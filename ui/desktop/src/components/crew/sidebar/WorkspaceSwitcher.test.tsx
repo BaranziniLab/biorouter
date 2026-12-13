@@ -412,6 +412,7 @@ describe('WorkspaceSwitcher', () => {
       .map((item) => item.textContent);
     // Signed in: no "Sign in…" under "Signed in as @alice" (T-40).
     expect(names).toEqual([
+      copy.general,
       copy.invite('Fixture'),
       copy.people,
       copy.privacy,
@@ -435,6 +436,7 @@ describe('WorkspaceSwitcher', () => {
 
   it.each([
     [copy.invite('Fixture'), { kind: 'invite-people' }],
+    [copy.general, { kind: 'workspace-settings', tab: 'general' }],
     [copy.people, { kind: 'workspace-settings', tab: 'people' }],
     [copy.privacy, { kind: 'workspace-settings', tab: 'privacy' }],
     [copy.access, { kind: 'workspace-settings', tab: 'agent-access' }],
@@ -514,7 +516,7 @@ describe('WorkspaceSwitcher', () => {
       })
     );
     const { menu } = await openMenu();
-    for (const item of [copy.people, copy.privacy, copy.access, copy.createTeam]) {
+    for (const item of [copy.general, copy.people, copy.privacy, copy.access, copy.createTeam]) {
       expect(within(menu).getByRole('menuitem', { name: item })).toHaveAttribute(
         'aria-disabled',
         'true'

@@ -11,11 +11,7 @@ import { join } from 'node:path';
  * #37 — the FLIP pass: on reorder/close, tabs get an INVERTED inline translate
  * and are released to identity with the spring easing, instead of teleporting.
  *
- * The offset rides the INDIVIDUAL `translate` property, never the `transform`
- * list (Codex B6 re-review finding 4): the br-tab-select settle animates the
- * individual `scale`, and the CTM composes translate → rotate → scale →
- * `transform` — a translateX() in `transform` would sit inside that scale and
- * be shrunk with it, starting the active successor off-slot.
+ * Reorder uses the individual translate property, independent of entry scale.
  *
  * jsdom computes no layout (offsetLeft is 0 everywhere), so these tests stub
  * offsetLeft to a synthetic 100px grid — they verify the WIRING (measure →
@@ -38,7 +34,6 @@ function renderStrip(tabs: ChatTab[], over: Partial<ChatTabStripProps> = {}) {
     onClose: vi.fn(),
     onReorder: vi.fn(),
     reserveTitlebar: false,
-    isCompactSidebarOverlayOpen: false,
     ...over,
   };
   const utils = render(<ChatTabStrip {...props} />);
@@ -116,10 +111,6 @@ describe('ChatTabStrip — FLIP slide on reorder (#37)', () => {
     expect(b.style.translate).toBe(`${TAB_SLOT_PX}px`);
     expect(a.style.transition).toBe('none');
     expect(b.style.transition).toBe('none');
-    // Finding 4: the offset must NOT ride the `transform` list — in the CTM
-    // the standalone br-tab-select `scale` composes before `transform`, so a
-    // translateX() there would be scaled during the settle and the sliding tab
-    // would start away from its previous slot.
     expect(a.style.transform).toBe('');
     expect(b.style.transform).toBe('');
 
@@ -149,12 +140,6 @@ describe('ChatTabStrip — FLIP slide on reorder (#37)', () => {
   });
 
   it('an active SUCCESSOR slides on translate with transform untouched (finding 4)', () => {
-    // The exact overlap the Codex re-review flagged: closing the active tab
-    // makes the successor gain data-active (starting the br-tab-select scale
-    // settle) in the same commit the FLIP pass writes its slide offset on the
-    // same element. The offset must ride the individual `translate` property —
-    // `transform` stays untouched through invert AND release, so the settle
-    // scale (which composes before the transform list) can never shrink it.
     const { container, rerender, props } = renderStrip([tab('a'), tab('b'), tab('c')], {
       activeTabId: 'b',
     });
@@ -162,7 +147,7 @@ describe('ChatTabStrip — FLIP slide on reorder (#37)', () => {
     rerender(<ChatTabStrip {...props} tabs={[tab('a'), tab('c')]} activeTabId="c" />);
 
     const c = tabNode(container, 'c');
-    expect(c.dataset.active).toBe('true'); // settling…
+    expect(c.dataset.active).toBe('true');
     expect(c.style.translate).toBe(`${TAB_SLOT_PX}px`); // …while inverted…
     expect(c.style.transform).toBe(''); // …with the transform list untouched.
 
@@ -322,14 +307,10 @@ describe('ChatTabStrip: the new-tab entrance (spec 3.16)', () => {
     expect(b.dataset.tabEntering).toBe('true');
     expect(b.dataset.tabEntered).toBeUndefined();
 
-    // The entrance ends. Dropping `entering` alone would swap the computed
-    // animation to `br-tab-select` and settle the tab a second time, so the
-    // active tab takes `entered` (computes `animation: none`) in the same tick.
     fireEvent.animationEnd(b);
     expect(b.dataset.tabEntering).toBeUndefined();
     expect(b.dataset.tabEntered).toBe('true');
 
-    // Another tab becomes active: now it lets go, and selecting it later settles.
     rerender(<ChatTabStrip {...props} tabs={[tab('a'), tab('b')]} activeTabId="a" />);
     expect(b.dataset.tabEntering).toBeUndefined();
     expect(b.dataset.tabEntered).toBeUndefined();
@@ -346,7 +327,6 @@ describe('ChatTabStrip: the new-tab entrance (spec 3.16)', () => {
     expect(b.dataset.tabEntering).toBe('true');
     fireEvent.animationEnd(b);
     expect(b.dataset.tabEntering).toBeUndefined();
-    // An inactive tab has no settle to suppress, so it takes no `entered` mark.
     expect(b.dataset.tabEntered).toBeUndefined();
   });
 
@@ -397,7 +377,6 @@ describe('ChatTabStrip: the new-tab entrance (spec 3.16)', () => {
           onClose={vi.fn()}
           onReorder={vi.fn()}
           reserveTitlebar={false}
-          isCompactSidebarOverlayOpen={false}
           memory={memory}
         />
       );
@@ -473,8 +452,7 @@ describe('ChatTabStrip: the new-tab entrance (spec 3.16)', () => {
       css.indexOf(".br-tab[data-active='true'] {")
     );
 
-    // An active tab whose entrance has played holds NO animation: not the settle,
-    // and not a finished entrance a DOM move (React's keyed reorder) would replay.
+    // A keyed reorder must not replay a finished entrance.
     const entered = css.match(
       /\.br-tab\[data-active='true'\]\[data-tab-entered='true'\]\s*\{([^}]*)\}/
     );

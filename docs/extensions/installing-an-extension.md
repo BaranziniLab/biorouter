@@ -4,7 +4,7 @@
 > **Status:** Current.
 > **Audience:** contributors, and operators deciding how to configure extensions safely.
 
-Four surfaces install extensions: **Add extension** then **Browse marketplace** in the desktop app, **Add extension** then **Install from file (.brxt)** beside it, `biorouter extension install` at a terminal, and an agent asked to do it in chat. They are one transaction with four front doors — [`crates/biorouter/src/extension_install/`](../../crates/biorouter/src/extension_install/) — and before that existed they were three implementations that disagreed on the one thing that matters.
+Four surfaces install extensions: **Marketplace** on the desktop Extensions page, **Add extension** then **Install from file (.brxt)** beside it, `biorouter extension install` at a terminal, and an agent asked to do it in chat. They are one transaction with four front doors — [`crates/biorouter/src/extension_install/`](../../crates/biorouter/src/extension_install/) — and before that existed they were three implementations that disagreed on the one thing that matters.
 
 ---
 
@@ -162,13 +162,13 @@ Two consequences worth knowing:
 
 ## Per-surface behaviour
 
-### Desktop: Browse marketplace
+### Desktop marketplace
 
-Add downloads the bundle inside the installer, so progress, failure, **Retry** and **Back to marketplace** are all one surface. Local-file controls never appear on this route (issue #116). If the manifest declares values, the configuration step opens; if it declares none, the button says **Install extension** and installs.
+On **Extensions**, find the item under **Marketplace**, open its details and choose **Install**. Check the privacy tier and configuration requirements. A conflicting configuration needs review first. The installer downloads the bundle, reports any failure and offers a retry. Keep the file picker off this path. If the manifest requires values, complete configuration before the extension can run.
 
 ### Desktop: Install from file (local `.brxt`)
 
-Keeps the drag/drop and file picker, including after a bundle is loaded, so a mis-picked file can be replaced. A path preloaded over IPC (double-clicking a `.brxt` in Finder) is still this route — a preloaded path means "a file is chosen", never "this came from the marketplace".
+Choose **Extensions → Add extension → Install from file (.brxt)**. This path keeps drag and drop and the file picker, including after a bundle is loaded, so a mis-picked file can be replaced. A path preloaded over IPC (double-clicking a `.brxt` in Finder) is still this route — a preloaded path means "a file is chosen", never "this came from the marketplace".
 
 ### CLI
 
@@ -260,6 +260,8 @@ retry that had already read its archive when the grant ended finishes.
 ---
 
 ## Updating an installed extension
+
+On Extensions, expand **Local** under **Yours** or use search to find the bundle. Use **Update** for an eligible release, or **Review update…** when the update needs a separate decision. The counted bulk action covers eligible extensions. The selected skill check is a separate operation documented in [Skill updates](skill-updates.md).
 
 The desktop app checks installed extensions for a newer release in the background, and since the release that renamed `gptragent` to `gptr` it no longer takes the first `.brxt` of a repository's latest release. An extension BAAM lists follows its registry row (the row's version, its download URL and that asset's SHA-256 digest from GitHub's release API, so a prerelease that is never latest is reachable); any other extension takes only the asset named exactly `<its id>.brxt` from `releases/latest`. A bundle is applied only when its digest matches, its manifest name is one of the installed extension's ids, its entry point is the installed one and its version is the release's; the whole archive is checked by [the archive entry rule](#the-archive-entry-rule) before the install is touched, the manifest is read from the same map that is extracted, the extraction follows the rule's three steps (nothing written when two entries reach one file, never through an existing file), every extracted file must be the bytes that were checked, a download over 256 MiB is refused, and a refused or failed update restores the previous copy. Every install surface also applies Biorouter's extension rename map, so `gptragent.brxt` installs as `gptr` and keeps its own entry point. Why the rules are these, and how the rename reaches saved chats and permissions: [Extension id renames](extension-renames.md).
 

@@ -281,7 +281,7 @@ extensions:
 
 #### Capabilities turned on for every chat
 
-A workflow's `extensions` list adds to the capabilities you turned on in **Settings** > **Chat** > **Capabilities**. It does not replace them. A workflow that lists only its own tools still gets Crew, Workspace Control and the other capabilities that are on for every chat on this computer. This holds wherever the workflow runs: a desktop workflow chat, `biorouter run --workflow` and a scheduled run.
+A workflow's `extensions` list adds to the capabilities you turned on in **Settings → Advanced → New chats start with** and the linked pages. It does not replace them. A workflow that lists only its own tools still gets Crew, Workspace Control and the other capabilities that are on for every chat on this computer. This holds wherever the workflow runs: a desktop workflow chat, `biorouter run --workflow` and a scheduled run.
 
 - An installed extension, one that runs as its own program or over HTTP, is never added. Only the capabilities are.
 - A capability you turned off stays off.

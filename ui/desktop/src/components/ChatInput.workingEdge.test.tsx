@@ -211,7 +211,6 @@ describe('the composer working edge attribute', () => {
         onClose={vi.fn()}
         onReorder={vi.fn()}
         reserveTitlebar={false}
-        isCompactSidebarOverlayOpen={false}
       />
     );
 

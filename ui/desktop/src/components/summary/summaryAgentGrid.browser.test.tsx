@@ -6,7 +6,7 @@
  * marks and rows exist and never how big a square is, whether 150 of them wrap inside the card,
  * or where a square's card hangs. This file bundles the real `ChatSummaryRail` with esbuild (the
  * recipe of `summaryAgents.browser.test.tsx`), mounts it in the rail's own grid at its narrowest
- * (a 240px column, a 228px card), and measures the squares at 1, 8 and 150 agents, a hover on a
+ * (a 280px column, a 255px card), and measures the squares at 1, 8 and 150 agents, a hover on a
  * square, and the shapes the statuses draw.
  *
  * It also checks the owner's rule of 2026-11-12 in the real cascade: the sections are parted by
@@ -43,7 +43,7 @@ const SHEETS = [
   .join('\n');
 const SHOTS = process.env.SUMMARY_GRID_SHOTS ?? '';
 
-const RAIL_WIDTH = 240;
+const RAIL_WIDTH = 280;
 
 const ENTRY = `
 import * as React from 'react';
@@ -238,7 +238,7 @@ function Page() {
       data-preview-split=""
       data-summary-rail=""
       id="split"
-      style={{ width: '1100px', height: params.height + 'px', ['--summary-rail-width']: '${RAIL_WIDTH}px' }}
+      style={{ width: '1366px', height: params.height + 'px', ['--summary-rail-width']: '${RAIL_WIDTH}px' }}
     >
       <div data-preview-area="column">
         <div data-preview-area="body">
@@ -362,7 +362,7 @@ describe('the agent grid in the summary card, in a real layout engine', () => {
   async function mount(params: Params): Promise<Page> {
     const height = params.height ?? 720;
     const tab = await browser!.newPage({
-      viewport: { width: 1100, height },
+      viewport: { width: 1366, height },
       deviceScaleFactor: SHOTS ? 2 : 1,
       reducedMotion: 'reduce',
     });
@@ -453,7 +453,7 @@ describe('the agent grid in the summary card, in a real layout engine', () => {
       // A few agents read larger than a grid's 10px squares: the to-do list's 14px glyph.
       expect(measured.rowMarks[0].width).toBe(14);
       expect(measured.rowMarks[0].height).toBe(14);
-      // The comfortable row: an 18px name line over a 16px second line.
+      // The comfortable row: a 20px name line over a 16px second line.
       expect(measured.rows[0].height).toBe(44);
     } finally {
       await tab.close();
@@ -690,10 +690,11 @@ describe('the agent grid in the summary card, in a real layout engine', () => {
         );
         return { cardFill, sections, phases, boxed: [...new Set(boxed)], gates };
       });
+      expect(found.cardFill).toBe('rgba(0, 0, 0, 0)');
       expect(found.boxed).toEqual([]);
       for (const ground of found.gates) expect(ground).toBe('rgba(0, 0, 0, 0)');
       // To do, Plan, Decisions, This chat: the first draws no line, the rest one hairline each,
-      // across the card's whole width inside its 1px transparent border.
+      // across the card's whole width.
       expect(found.sections.map((section) => section.label)).toEqual([
         'To do',
         'Plan: Survey every trial of the drug',
@@ -704,16 +705,16 @@ describe('the agent grid in the summary card, in a real layout engine', () => {
       for (const section of found.sections.slice(1)) {
         expect(section.width).toBe('1px');
         expect(section.style).toBe('solid');
-        expect(section.left).toBe(1);
-        expect(section.right).toBe(1);
+        expect(section.left).toBe(0);
+        expect(section.right).toBe(0);
       }
       // A phase's hairline is inset to the content (the body's 12px gutter), so it never reads
       // as a section's.
       expect(found.phases[0].width).toBe('0px');
       for (const phase of found.phases.slice(1)) {
         expect(phase.width).toBe('1px');
-        expect(phase.left).toBe(13);
-        expect(phase.right).toBe(13);
+        expect(phase.left).toBe(12);
+        expect(phase.right).toBe(12);
       }
       // A decision-model subagent is a circle among the squares, and the key says which is which,
       // on one line under the Plan heading and above the first phase it explains.
@@ -741,7 +742,7 @@ describe('the agent grid in the summary card, in a real layout engine', () => {
         const word = line.querySelector('.br-summary__count')!.getBoundingClientRect();
         const title = line.querySelector('.br-agents__phase-title')!.getBoundingClientRect();
         return {
-          edge: card.right - 13,
+          edge: card.right - 12,
           wordRight: word.right,
           wordTop: word.top,
           titleTop: title.top,
@@ -752,7 +753,7 @@ describe('the agent grid in the summary card, in a real layout engine', () => {
       expect(pending.text).toBe('Pending');
       expect(Math.abs(pending.wordRight - pending.edge)).toBeLessThanOrEqual(1);
       expect(Math.abs(pending.wordTop - pending.titleTop)).toBeLessThanOrEqual(2);
-      expect(pending.titleHeight).toBeLessThanOrEqual(18);
+      expect(pending.titleHeight).toBe(20);
       // Every phase title is one line, cut with an ellipsis, with its count and its gate on
       // that same line (vision review, 2026-11-12: "Draft the dosing tables" wrapped and pushed
       // them down). The whole title is the title's tooltip.
@@ -782,7 +783,7 @@ describe('the agent grid in the summary card, in a real layout engine', () => {
       // The instrument: at the rail's narrowest the long title really is cut.
       expect(lines.find((line) => line.text === 'Draft the dosing tables')!.cut).toBe(true);
       for (const line of lines) {
-        expect(line.height, line.text!).toBe(18);
+        expect(line.height, line.text!).toBe(20);
         expect(line.tooltip).toBe(line.text);
         expect(Math.abs(line.countTop), line.text!).toBeLessThanOrEqual(2);
         expect(Math.abs(line.gateMiddle), line.text!).toBeLessThanOrEqual(1);

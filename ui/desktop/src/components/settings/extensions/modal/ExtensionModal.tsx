@@ -424,7 +424,7 @@ export default function ExtensionModal({
   }, [submitError]);
 
   // Update title based on current state. No title icon: no other dialog has one.
-  const modalTitle = showDeleteConfirmation ? COPY.removeTitle(formData.name) : title;
+  const modalTitle = showDeleteConfirmation ? COPY.removeTitle(initialData.name) : title;
 
   // Cancel at the removal step goes back to the form, unless the person never saw the form.
   const cancelRemoval = () => (startAtRemoval ? onClose() : setShowDeleteConfirmation(false));
@@ -486,7 +486,7 @@ export default function ExtensionModal({
               <Button
                 onClick={() => {
                   if (onDelete) {
-                    onDelete(formData.name);
+                    onDelete(initialData.name);
                     onClose();
                   }
                 }}

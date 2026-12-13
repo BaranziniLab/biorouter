@@ -49,9 +49,11 @@
 //! # The skill update routes are the exception
 //!
 //! `/skills/updates/*` (`docs/extensions/skill-updates.md`) reads state and
-//! runs checks under the secret alone, because a check without a person does
+//! runs global checks under the secret alone, because a check without a person does
 //! nothing the daemon's own schedule would not, under the same deferral for a
-//! running turn. Applying over a person's edited copy, switching it, stopping
+//! running turn. A selected check waits for leases and acts immediately, so
+//! it requires proof of a person even though it holds edits. Applying over a
+//! person's edited copy, switching it, stopping
 //! or resuming updates, restoring a backup and marking a notice shown overwrite
 //! or pin a person's content, so they ask what package removal asks
 //! (`shell::package_removal_allowed`): the user-action proof on a daemon that
@@ -291,6 +293,10 @@ pub fn routes(state: Arc<AppState>) -> Router {
         .route("/skills/updates", get(skill_updates_status))
         .route("/skills/updates/history", get(skill_update_history))
         .route("/skills/updates/check", post(check_skill_updates))
+        .route(
+            "/skills/updates/check-selected",
+            post(check_selected_skill_updates),
+        )
         .route("/skills/updates/notices", get(skill_update_notices))
         .route(
             "/skills/updates/notices/claim",
@@ -906,7 +912,19 @@ mod tests {
                 }),
             )
         };
+        let selected = |headers: HeaderMap, tokenless| {
+            super::check_selected_skill_updates(
+                axum::extract::State(state.clone()),
+                tokenless,
+                headers,
+                axum::Json(super::CheckSelectedSkillUpdatesRequest {
+                    ids: vec!["not-a-tracked-skill".to_string()],
+                }),
+            )
+        };
         // Admitted: the route's own answer for an id it does not track.
+        let error = selected(page.clone(), tokenless()).await.unwrap_err();
+        assert_eq!(error.0, StatusCode::NOT_FOUND, "{}", error.1);
         let error = apply(page.clone(), tokenless()).await.unwrap_err();
         assert_eq!(error.0, StatusCode::NOT_FOUND, "{}", error.1);
         let claimed = super::claim_skill_update_notices(
@@ -929,6 +947,9 @@ mod tests {
             ),
             ("the page on a daemon that serves with a token", page, None),
         ] {
+            let error = selected(headers.clone(), tokenless).await.unwrap_err();
+            assert_eq!(error.0, StatusCode::FORBIDDEN, "{named}: {}", error.1);
+            assert_eq!(error.1, super::SKILL_UPDATE_PERSON_REFUSAL, "{named}");
             let error = apply(headers, tokenless).await.unwrap_err();
             assert_eq!(error.0, StatusCode::FORBIDDEN, "{named}: {}", error.1);
             assert_eq!(error.1, super::SKILL_UPDATE_PERSON_REFUSAL, "{named}");
@@ -1435,6 +1456,63 @@ pub async fn check_skill_updates(
         report,
         deferred,
         reused,
+    }))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CheckSelectedSkillUpdatesRequest {
+    /// Nonempty list of install folder names, never registry ids.
+    #[schema(min_items = 1)]
+    pub ids: Vec<String>,
+}
+
+/// Check only the selected automatic updates. A check never approves replacing edits.
+/// A separate route keeps older daemons from ignoring the selection on a global check.
+#[utoipa::path(
+    post,
+    path = "/skills/updates/check-selected",
+    request_body = CheckSelectedSkillUpdatesRequest,
+    responses(
+        (status = 200, description = "Checked the selection", body = SkillUpdateCheckResponse),
+        (status = 400, description = "Empty selection or invalid update"),
+        (status = 401, description = "Unauthorized - invalid or missing secret key"),
+        (status = 403, description = "Needs the person at Biorouter (body = plain text)"),
+        (status = 404, description = "Not a skill Biorouter tracks from BAAM"),
+        (status = 409, description = "Another Biorouter is updating skills"),
+    ),
+    security(("api_key" = [])),
+    tag = "skills",
+)]
+pub async fn check_selected_skill_updates(
+    State(state): State<Arc<AppState>>,
+    tokenless_serve: Option<axum::Extension<TokenlessServedPackageRemoval>>,
+    headers: axum::http::HeaderMap,
+    Json(request): Json<CheckSelectedSkillUpdatesRequest>,
+) -> Result<Json<SkillUpdateCheckResponse>, (StatusCode, String)> {
+    refuse_without_a_person(&headers, tokenless_serve.is_some())?;
+    if request.ids.is_empty() {
+        return Err(bad_request("Select at least one skill to update."));
+    }
+    refuse_unknown(&overview_now().await?, &request.ids)?;
+    // A partial run neither consumes nor supplies the daemon's whole-run cache.
+    let report = to_the_end(async move {
+        let load = skill_update::fresh_load().await;
+        skill_update::check_selected_now(
+            &UpdateEnv::biorouter(),
+            &load,
+            &request.ids,
+            Some(state.session_manager()),
+        )
+        .await
+        .map_err(update_error)
+    })
+    .await?;
+    Ok(Json(SkillUpdateCheckResponse {
+        overview: overview_now().await?,
+        deferred: report.deferred,
+        report,
+        reused: false,
     }))
 }
 

@@ -12,6 +12,8 @@ import { appsCopy } from './copy';
 
 const copy = appsCopy.exportDialog;
 
+vi.mock('../ConfigContext', () => ({ useConfig: () => ({ extensionsList: [] }) }));
+
 vi.mock('../ui/scroll-area', () => ({
   ScrollArea: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));

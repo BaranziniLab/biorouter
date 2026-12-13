@@ -71,7 +71,7 @@ describe("a window's own change to one of its values", () => {
     const writes: [string, () => unknown][] = [
       ['text size', () => setFontSize('large')],
       ['chat list', () => setSidebarChatView({ groupBy: 'folder', sortBy: 'name' })],
-      ['summary panel', () => setSummaryRailPreference('closed')],
+      ['summary panel', () => setSummaryRailPreference('open')],
       ['home usage range', () => homeUsageRangeStore.set('7d')],
       ['open links in', () => writeLinkTarget('default')],
       ['microphone settings', () => writeDictationViewer({ noiseReduction: false })],

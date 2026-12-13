@@ -1057,7 +1057,7 @@ impl SettingsHost {
         Ok(parsed)
     }
 
-    /// " The person can change it in Settings > Chat > Approvals.": where the settings of a card
+    /// " The person can change it in Settings > Chats > Approval mode.": where the settings of a card
     /// that did not apply are changed by hand, so a reply after a Deny names a place that exists
     /// (S5-4) rather than one the model guesses.
     fn where_changed(&self, plans: &[Planned<'_>]) -> String {

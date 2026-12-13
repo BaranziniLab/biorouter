@@ -1,3 +1,4 @@
+import { CapabilityDefault } from '../settings/capabilities/CapabilitiesSection';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { MainPanelLayout } from '../Layout/MainPanelLayout';
@@ -343,6 +344,7 @@ export default function ApplicationsView() {
           info={copy.info}
           actions={
             <>
+              <CapabilityDefault capability="agent_drafter" />
               <FilterInput
                 value={searchTerm}
                 onValueChange={setSearchTerm}

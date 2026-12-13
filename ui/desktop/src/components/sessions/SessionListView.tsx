@@ -316,9 +316,9 @@ function HistoryLoading() {
 }
 
 /**
- * One cell of a History row's stats: the figure, then a 14px glyph 4px after it
+ * One cell of a History row's stats: the figure, then a 16px glyph 4px after it
  * on the cell's right edge, and for the screen reader "Messages: 6". The glyph
- * comes AFTER the figure so that it, a fixed 14px, is what touches the column's
+ * comes AFTER the figure so that it, a fixed 16px, is what touches the column's
  * edge: every glyph then sits at the same x down the list and every figure ends
  * at the same x, whatever its digit count. Before the figure, the glyph moved
  * with the figure's width and the glyphs did not form columns (vision V1-R6-2).
@@ -349,7 +349,7 @@ function HistoryStat({
       <span className="sr-only">{label}: </span>
       <span className="whitespace-nowrap">{value}</span>
       {detail ? <span className="sr-only"> ({detail})</span> : null}
-      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <Icon className="size-4 shrink-0" aria-hidden="true" />
     </span>
   );
   if (!tooltip) return cell;
@@ -410,7 +410,7 @@ function RunStatus({ outcome }: { outcome: SubagentOutcome }) {
             {RUN_STATUS_STAT}: {word}
           </span>
           {line ? <span className="sr-only"> ({detail})</span> : null}
-          <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <Icon className="size-4 shrink-0" aria-hidden="true" />
         </span>
       </TooltipTrigger>
       <TooltipContent side="top" className="max-w-xs">
@@ -1481,16 +1481,14 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
         )}
         {visibleDateGroups.map((group) => (
           <section key={group.key} aria-label={group.label}>
-            {/* Bucket labels are sentence case at 12px, the sidebar's, not caps:
-                caps are for page section labels only. */}
-            <h2 className="br-history-bucket text-supporting text-text-subtle">{group.label}</h2>
+            <h2 className="br-history-bucket text-section text-text-default">{group.label}</h2>
             {renderRows(group.sessions)}
           </section>
         ))}
 
         {visibleSessionCount < topLevelCount && (
           <div className="flex items-center justify-center gap-2 py-6 text-supporting text-text-muted">
-            <Spinner size={14} />
+            <Spinner size={16} />
             <span>{LOADING_MORE_CHATS}</span>
           </div>
         )}

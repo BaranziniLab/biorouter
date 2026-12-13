@@ -11,7 +11,6 @@ import { DEFAULT_SIDEBAR_CHAT_VIEW } from './sidebarChatView';
 const now = Date.parse('2026-07-15T12:00:00.000Z');
 
 beforeEach(() => {
-  // The disclosure persists to localStorage, which survives between tests.
   window.localStorage.clear();
 });
 
@@ -59,9 +58,7 @@ function renderRecentChats(props: Partial<ComponentProps<typeof RecentChats>> = 
         isLoadingMore={false}
         onLoadMore={vi.fn()}
         onOpen={vi.fn()}
-        onViewAll={vi.fn()}
         view={DEFAULT_SIDEBAR_CHAT_VIEW}
-        onViewChange={vi.fn()}
         {...props}
       />
     </SidebarProvider>
@@ -141,7 +138,7 @@ describe('RecentChats', () => {
     expect(screen.getByTestId('running-chat-indicator-session-1')).toHaveClass('br-chat-row-ring');
     expect(ongoingChat).toHaveTextContent('Chat 1');
     expect(ongoingChat).not.toHaveTextContent('1 message');
-    expect(screen.getByTestId('recents-disclosure')).toHaveTextContent(sidebarCopy.chats.header);
+    expect(screen.getByTestId('recent-chats')).toHaveAccessibleName(sidebarCopy.chats.header);
 
     fireEvent.click(currentChat);
     // One click, one real tab. The row hands over the NAME it is already
@@ -198,78 +195,22 @@ describe('RecentChats', () => {
     expect(summary).toHaveTextContent(longTitle);
   });
 
-  it('keeps the full chat history one click away from the Chats header', () => {
-    const onViewAll = vi.fn();
-    renderRecentChats({ onViewAll });
-
-    // A 24px icon button named "All chats", in place of the "See all" link.
-    const viewAllButton = screen.getByTestId('view-all-chat-history');
-    expect(viewAllButton).toHaveAccessibleName(sidebarCopy.chats.allChats);
-    expect(viewAllButton).not.toHaveTextContent('See all');
-    expect(screen.getByRole('button', { name: sidebarCopy.chats.viewOptions })).toHaveAttribute(
-      'aria-haspopup',
-      'menu'
-    );
-
-    fireEvent.click(viewAllButton);
-    expect(onViewAll).toHaveBeenCalledOnce();
-  });
-
-  it('reads Chats in sentence case, with no caps label and no See all', () => {
+  it('shows conversations even when the retired Chats disclosure was closed', () => {
+    const key = 'biorouter:sidebar-recents-expanded';
+    window.localStorage.setItem(key, 'false');
     renderRecentChats();
-    expect(screen.queryByText('Recents')).toBeNull();
-    expect(screen.queryByText('RECENTS')).toBeNull();
-    expect(screen.queryByText('See all')).toBeNull();
-    expect(screen.getByText(sidebarCopy.chats.header)).toBeInTheDocument();
-  });
-
-  it('keeps All chats reachable while the list is retracted, so history is never stranded', () => {
-    renderRecentChats();
-
-    fireEvent.click(screen.getByTestId('recents-disclosure'));
-
-    expect(screen.getByTestId('view-all-chat-history')).toBeVisible();
-  });
-
-  it('keeps All chats beside the header when the list is empty', () => {
-    renderRecentChats({ sessions: [] });
-
-    expect(screen.getByTestId('recent-chat-scroll')).toHaveClass('br-sidebar-chats-scroll');
-    expect(screen.getByText(sidebarCopy.chats.empty)).toBeInTheDocument();
-    expect(screen.getByTestId('view-all-chat-history')).toBeInTheDocument();
-  });
-
-  it('retracts the history behind the Chats header', () => {
-    renderRecentChats();
-
-    const disclosure = screen.getByTestId('recents-disclosure');
-    const scrollWell = screen.getByTestId('recent-chat-scroll');
-    expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-    expect(disclosure).toHaveAttribute('aria-controls', scrollWell.id);
-    expect(scrollWell).toBeVisible();
+    expect(screen.getByTestId('recent-chat-scroll')).toBeVisible();
     expect(screen.getByTestId('recent-chat-session-0')).toBeVisible();
-
-    fireEvent.click(disclosure);
-
-    expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-    expect(scrollWell).not.toBeVisible();
-    expect(screen.getByTestId('recent-chat-session-0')).not.toBeVisible();
-
-    fireEvent.click(disclosure);
-
-    expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-    expect(scrollWell).toBeVisible();
+    expect(screen.queryByTestId('recents-disclosure')).toBeNull();
+    expect(screen.queryByTestId('view-all-chat-history')).toBeNull();
+    expect(screen.queryByTestId('sidebar-view-options')).toBeNull();
+    expect(window.localStorage.getItem(key)).toBe('false');
   });
 
-  it('restores the retracted state from storage on the next mount', () => {
-    const { unmount } = renderRecentChats();
-    fireEvent.click(screen.getByTestId('recents-disclosure'));
-    unmount();
-
-    renderRecentChats();
-
-    expect(screen.getByTestId('recents-disclosure')).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByTestId('recent-chat-scroll')).not.toBeVisible();
+  it('keeps an accessible Chats group and empty state before the first chat', () => {
+    renderRecentChats({ sessions: [] });
+    expect(screen.getByTestId('recent-chats')).toHaveAccessibleName(sidebarCopy.chats.header);
+    expect(screen.getByText(sidebarCopy.chats.empty)).toBeVisible();
   });
 
   it('leads each row with a glyph for the session kind and accents the active one', () => {
@@ -304,7 +245,7 @@ describe('RecentChats', () => {
     // The icon library pins every glyph to one stroke weight (design.md §3.9).
     expect(screen.getByTestId('recent-chat-glyph-session-0')).toHaveAttribute(
       'stroke-width',
-      '1.5'
+      '1.25'
     );
   });
 
@@ -408,9 +349,7 @@ describe('opening a chat is not activity', () => {
           isLoadingMore={false}
           onLoadMore={vi.fn()}
           onOpen={onOpen}
-          onViewAll={vi.fn()}
           view={DEFAULT_SIDEBAR_CHAT_VIEW}
-          onViewChange={vi.fn()}
           activeSessionId={activeSessionId}
         />
       </SidebarProvider>
@@ -452,9 +391,7 @@ describe('a full read that lands under the pointer', () => {
     runningSessionIds: new Set<string>(),
     onLoadMore: vi.fn(),
     onOpen: vi.fn(),
-    onViewAll: vi.fn(),
     view: byName,
-    onViewChange: vi.fn(),
   };
   type View = ComponentProps<typeof RecentChats>['view'];
   const reading = (sessions: SessionSummary[], view: View = byName) => (
@@ -607,19 +544,6 @@ describe('a full read that lands under the pointer', () => {
  * window's top-left over the titlebar controls until the pointer next moved.
  */
 describe('the hover card goes with its row', () => {
-  it('closes when the Chats list collapses', async () => {
-    renderRecentChats();
-    focusWithTab(screen.getByTestId('recent-chat-session-0'));
-    await screen.findAllByTestId('recent-chat-summary-session-0');
-
-    fireEvent.click(screen.getByTestId('recents-disclosure'));
-    expect(screen.queryAllByTestId('recent-chat-summary-session-0')).toEqual([]);
-
-    // Opening the list again does not bring back a card nobody asked for.
-    fireEvent.click(screen.getByTestId('recents-disclosure'));
-    expect(screen.queryAllByTestId('recent-chat-summary-session-0')).toEqual([]);
-  });
-
   it('closes when the sidebar closes', async () => {
     renderRecentChats();
     focusWithTab(screen.getByTestId('recent-chat-session-0'));
@@ -747,9 +671,7 @@ describe('ACP chats', () => {
           isLoadingMore={false}
           onLoadMore={vi.fn()}
           onOpen={vi.fn()}
-          onViewAll={vi.fn()}
           view={DEFAULT_SIDEBAR_CHAT_VIEW}
-          onViewChange={vi.fn()}
         />
       </SidebarProvider>
     );

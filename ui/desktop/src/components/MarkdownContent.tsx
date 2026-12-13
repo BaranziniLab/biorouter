@@ -264,12 +264,6 @@ const CodeBlock = memo(function CodeBlock({
         : codeCopy.runTip;
 
   return (
-    // Crew's code block (`.br-md-code*`, main.css), filled (R-27): the well as
-    // a solid fill with no frame, a head row on the same ground with no rule
-    // under it, and a 10px 12px mono body that fades at its right edge while it
-    // scrolls. The syntax palettes are measured against the well
-    // (`themes/*.theme.mjs`).
-    //
     // `not-prose` is a correction, not decoration. The typography plugin's
     // inline-code rules target every `<code>` under `.prose`, and the
     // highlighter's own `<code>` is one; its element variants skip `.not-prose`
@@ -395,8 +389,7 @@ const ARTIFACT_LINK_BASE_CLASS = 'inline break-all rounded-inner text-left';
 // A path it named in a sentence is where a file lives, so it keeps the
 // sentence's own face and size (design.md D-42), as the unlinkable prose path
 // below already does; only real code is set in mono.
-const ARTIFACT_LINK_CODE_CLASS =
-  'font-mono text-code biorouter-inline-code bg-background-medium px-1 py-0.5';
+const ARTIFACT_LINK_CODE_CLASS = 'font-mono text-code biorouter-inline-code';
 
 function ArtifactLinkButton({
   artifact,
@@ -478,7 +471,7 @@ function BrokenImage({ alt }: { alt?: string }) {
       title={alt?.trim() ? codeCopy.imageUnavailableNamed(alt) : codeCopy.imageUnavailable}
       // A chip: filled, no outline (R-27). The border stays, transparent, so
       // forced colours still draw the chip's edge.
-      className="inline-flex items-center gap-1 rounded-inner border border-transparent bg-background-medium px-1.5 py-0.5 align-middle text-supporting text-text-muted"
+      className="inline-flex items-center gap-1 rounded-inner border border-transparent bg-background-fill px-1.5 py-0.5 align-middle text-supporting text-text-muted"
     >
       <ImageIcon className="size-3.5 shrink-0" aria-hidden="true" />
       {label}
@@ -493,7 +486,7 @@ function LoadingImage({ alt }: { alt?: string }) {
   return (
     <span
       role="status"
-      className="inline-block h-4 w-24 rounded-inner bg-background-medium align-middle"
+      className="inline-block h-4 w-24 rounded-inner bg-background-fill align-middle"
     >
       <span className="sr-only">
         {name ? codeCopy.loadingImageNamed(name) : codeCopy.loadingImage}
@@ -609,7 +602,7 @@ const RemoteMarkdownImage = memo(function RemoteMarkdownImage({
     return (
       // The unavailable chip's recipe, so an image that has not loaded reads the
       // same inside a link and out of one.
-      <span className="inline-flex max-w-full items-center gap-1 rounded-inner border border-transparent bg-background-medium px-1.5 py-0.5 align-middle text-supporting text-text-muted">
+      <span className="inline-flex max-w-full items-center gap-1 rounded-inner border border-transparent bg-background-fill px-1.5 py-0.5 align-middle text-supporting text-text-muted">
         <ImageIcon className="size-3.5 shrink-0" aria-hidden="true" />
         <span className="truncate">
           {name ? codeCopy.imageFromNamed(target.host, name) : codeCopy.imageFrom(target.host)}
@@ -1147,10 +1140,8 @@ function MarkdownListItem({ children, node: _node, ...props }: SlotProps<'li'>) 
 }
 
 /**
- * Crew's table (`.br-md-table`, main.css), filled (R-27): a solid fill at
- * radius 8 with no frame, rules between rows only, a muted 12px header, 13px
- * tabular cells. The scroll box is a
- * region a keyboard can reach only while the table is wider than the column,
+ * The scroll box is a region a keyboard can reach only while the table
+ * is wider than the column,
  * and fades at its right edge while there is more to see, the fade no wider
  * than what is still past the edge (`--br-overflow-fade`), so a table that
  * nearly fits keeps its last column readable.

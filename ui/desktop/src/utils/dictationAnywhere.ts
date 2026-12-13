@@ -275,7 +275,11 @@ export function wordCount(text: string): number {
   return text.trim().split(/\s+/u).filter(Boolean).length;
 }
 
-export function copyAndVerify(text: string, write: (text: string) => void, read: () => string): boolean {
+export function copyAndVerify(
+  text: string,
+  write: (text: string) => void,
+  read: () => string
+): boolean {
   try {
     write(text);
     return read() === text;
@@ -292,7 +296,8 @@ export function clipboardOutcome(
   if (transcript.no_speech || !transcript.text.trim()) return { kind: 'nothing' };
   if (transcript.dictionary_only === undefined) return { kind: 'old-backend' };
   if (transcript.dictionary_only) return { kind: 'echo' };
-  if (!copyAndVerify(transcript.text, write, read)) return { kind: 'review', text: transcript.text };
+  if (!copyAndVerify(transcript.text, write, read))
+    return { kind: 'review', text: transcript.text };
   return { kind: 'copied', words: wordCount(transcript.text) };
 }
 
@@ -617,7 +622,8 @@ export type AnywhereDelivered =
   | { kind: 'nothing' | 'echo' | 'old-backend' | 'cancelled' };
 
 /** The review card's sentence when the clipboard did not keep a copy (also main's Copy last dictation). */
-export const REVIEW_PASTE_UNCONFIRMED = 'Biorouter could not confirm the paste. Check the target before using the text on this card.';
+export const REVIEW_PASTE_UNCONFIRMED =
+  'Biorouter could not confirm the paste. Check the target before using the text on this card.';
 export const REVIEW_CLIPBOARD_CHANGED = 'Your clipboard changed. Your dictation is on this card.';
 export const REVIEW_COPY_FAILED = 'The clipboard did not keep the text. Copy it from this card.';
 
@@ -709,7 +715,8 @@ export async function deliverAnywhereTranscript(
     });
   }
   if (refused === 'clipboard-changed' || refused === 'unconfirmed') {
-    const message = refused === 'clipboard-changed' ? REVIEW_CLIPBOARD_CHANGED : REVIEW_PASTE_UNCONFIRMED;
+    const message =
+      refused === 'clipboard-changed' ? REVIEW_CLIPBOARD_CHANGED : REVIEW_PASTE_UNCONFIRMED;
     await delivery.review(message, transcript.text);
     return { kind: 'review', reason: refused };
   }

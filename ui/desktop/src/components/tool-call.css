@@ -74,7 +74,7 @@
 .br-tool-preview {
   overflow: hidden;
   border: 1px solid transparent;
-  border-radius: var(--radius-element);
+  border-radius: var(--shape-block);
   background: var(--background-fill);
 }
 
@@ -151,7 +151,7 @@
 /* @ws WS-TOOLS end: action card */
 
 /* @ws WS-TOOLS begin: artifact card */
-/* The artifact card (`MCPUIResourceRenderer`): spans the 760px column, a 12px
+/* The artifact card (`MCPUIResourceRenderer`): spans the 760px column, a 6px
    radius, the subtle fill with no resting outline (R-27; the 1px border stays,
    transparent, for forced colours), no shadow, a 32px kind tile, the title over
    a human kind. It asks for a click, so the pointer steps the fill to

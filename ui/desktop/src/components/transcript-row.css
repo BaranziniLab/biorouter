@@ -76,9 +76,7 @@
 
 button.br-transcript-row-head {
   cursor: pointer;
-  transition:
-    background-color var(--dur-fast-min) var(--ease-out),
-    color var(--dur-fast-min) var(--ease-out);
+  transition: none;
 }
 
 button.br-transcript-row-head:hover {
@@ -150,10 +148,8 @@ button.br-transcript-row-head:focus-visible {
   flex-shrink: 0;
   width: 16px;
   height: 16px;
-  opacity: 0.6;
-  transition:
-    opacity var(--dur-fast-min) var(--ease-out),
-    transform var(--dur-fast) var(--ease-out);
+  opacity: 0;
+  transition: transform var(--dur-fast) var(--ease-out);
 }
 
 button.br-transcript-row-head:hover .br-transcript-row-chevron,
@@ -164,7 +160,7 @@ button.br-transcript-row-head:focus-visible .br-transcript-row-chevron,
 
 .br-transcript-row[data-state='open'] > .br-transcript-row-line .br-transcript-row-chevron {
   transform: rotate(90deg);
-  transition-duration: var(--dur-fast-min), var(--dur-fast-max);
+  transition-duration: var(--dur-fast-max);
 }
 
 /* Work in progress: the label breathes. One period for every "working" loop in
@@ -193,7 +189,7 @@ button.br-transcript-row-head:focus-visible .br-transcript-row-chevron,
 }
 
 /* The well is the subtle fill every in-page box takes (fills before lines,
-   R-27, design.md 9.11): no visible outline, the element radius. Its 1px
+   R-27, design.md 9.11): no visible outline, the block radius. Its 1px
    border is transparent and the padding one less, so the content still starts
    12px in: forced colours repaint the fill as Canvas and draw the border in
    the system ink, so the well keeps its box there (with no border it had
@@ -205,13 +201,13 @@ button.br-transcript-row-head:focus-visible .br-transcript-row-chevron,
   min-width: 0;
   padding: 11px;
   border: 1px solid transparent;
-  border-radius: var(--radius-element);
+  border-radius: var(--shape-block);
   background: var(--background-fill);
 }
 
-/* A tool's output is machine text. It reads in the code role (13/20, mono), the
+/* A tool's output is machine text. It reads in the code role (12/20, mono), the
    same as the input above it and the clipped preview it grows from; without
-   this the full text turned into 14/21 prose the moment "Show more" opened it.
+   this the full text turned into 15/24 prose the moment "Show more" opened it.
    Markdown still renders (file paths stay links), only its voice is the well's. */
 .br-transcript-row-well .biorouter-markdown.prose {
   font-family: var(--font-mono);
@@ -281,12 +277,6 @@ button.br-transcript-row-head:focus-visible .br-transcript-row-chevron,
 
 .br-transcript-row-well .biorouter-markdown.prose ol:where(:has(> li:nth-child(100))) {
   padding-inline-start: 5ch;
-}
-
-/* A code block or a table in the output steps back to the page ground: the
-   well is already the fill, and a fill never sits on a fill. */
-.br-transcript-row-well :is(.br-md-code, .br-md-table) {
-  background-color: var(--background-default);
 }
 
 /* So does a tool's progress track. The shared Progress paints its track in

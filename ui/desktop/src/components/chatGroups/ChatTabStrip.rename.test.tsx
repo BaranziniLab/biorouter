@@ -43,7 +43,6 @@ function renderStrip(over: Partial<ChatTabStripProps> = {}) {
     onClose: vi.fn(),
     onReorder: vi.fn(),
     reserveTitlebar: false,
-    isCompactSidebarOverlayOpen: false,
     ...over,
   };
   const utils = render(<ChatTabStrip {...props} />);

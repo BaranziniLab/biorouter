@@ -117,14 +117,19 @@ describe('task status rows', () => {
     );
   });
 
-  it('asks before stopping: Stop opens the stop-task confirmation', async () => {
+  it('confirms Stop inline, focuses Keep, restores focus on Escape and cancels only on consent', async () => {
     const { row, controller } = renderTask('running');
-    await userEvent.click(within(row).getByRole('button', { name: timelineCopy.taskStopLabel }));
-    expect(controller.openDialog).toHaveBeenCalledWith({
-      kind: 'confirm',
-      confirm: { action: 'stop-task', runId: ID.run },
-    });
+    const stop = () => within(row).getByRole('button', { name: timelineCopy.taskStopLabel });
+    await userEvent.click(stop());
+    expect(within(row).getByRole('button', { name: 'Keep running' })).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(stop()).toHaveFocus();
     expect(controller.cancelRun).not.toHaveBeenCalled();
+    await userEvent.click(stop());
+    await userEvent.click(within(row).getByRole('button', { name: 'Stop task' }));
+    expect(controller.cancelRun).toHaveBeenCalledTimes(1);
+    expect(controller.cancelRun).toHaveBeenCalledWith(ID.run);
+    expect(screen.queryByText('Stop your agent?')).toBeNull();
   });
 
   it('retries an unconfirmed stop directly, and disables it while a stop is in flight', async () => {
@@ -196,7 +201,7 @@ describe('task status rows', () => {
     expect(screen.queryByRole('menuitem', { name: timelineCopy.taskCopyError })).toBeNull();
   });
 
-  it('pulses a running word gently and holds the others still', () => {
+  it('distinguishes the running word from a completed one', () => {
     const running = renderTask('running');
     expect(within(running.row).getByText('Working…')).toHaveClass('crew-task-running');
     running.unmount();
@@ -235,7 +240,7 @@ describe('task status rows', () => {
     expect(row.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('never stands above the loading skeleton (Q2-62)', () => {
+  it('never stands above the loading status (Q2-62)', () => {
     const controller = makeController({
       messages: [],
       messagesLoaded: false,
@@ -243,7 +248,7 @@ describe('task status rows', () => {
     });
     renderWithController(<Timeline />, controller);
     expect(screen.queryByRole('group', { name: /^Your agent · / })).toBeNull();
-    expect(document.querySelector('.crew-timeline-skeleton')).not.toBeNull();
+    expect(screen.getByText(timelineCopy.loadingMessages)).toBeVisible();
   });
 
   it('shows a task whose request is not loaded at the end of the log, without a title', () => {

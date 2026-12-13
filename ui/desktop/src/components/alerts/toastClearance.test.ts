@@ -503,6 +503,52 @@ describe('watchToastClearance', () => {
     expect(actions.style.getPropertyValue(TOAST_ASIDE)).toBe('');
   });
 
+  it('wraps only a colliding group without room for its title, and restores on pointer leave', async () => {
+    Object.defineProperty(document.documentElement, 'clientWidth', {
+      configurable: true,
+      value: 721,
+    });
+    const section = layer();
+    const row = sized(document.createElement('div'), box(60, 80, 685, 144));
+    const title = row.appendChild(sized(document.createElement('div'), box(60, 80, 212, 100)));
+    const actions = document.createElement('div');
+    actions.getBoundingClientRect = () => {
+      const shift = parseFloat(actions.style.getPropertyValue(TOAST_ASIDE)) || 0;
+      return new DOMRect(450 - shift, 76, 235, 28);
+    };
+    actions.setAttribute(TOAST_ASIDE_ATTRIBUTE, '');
+    row.append(actions);
+    document.body.append(row);
+    let hovered = false;
+    actions.matches = (selector) => selector === ':hover' && hovered;
+    stop = watchToastClearance();
+    const stack = container(section);
+    await frames();
+    expect(row.style.getPropertyValue('--toast-aside-available')).toBe('349px');
+    expect(row.hasAttribute('data-toast-stacked')).toBe(true);
+    expect(actions.style.getPropertyValue(TOAST_ASIDE)).toBe('');
+
+    // Shorter names fit on the same line at this same viewport.
+    sized(title, box(60, 80, 140, 100));
+    window.dispatchEvent(new Event('resize'));
+    await frames();
+    expect(row.hasAttribute('data-toast-stacked')).toBe(false);
+    expect(actions.getBoundingClientRect().right).toBe(409);
+    sized(title, box(60, 80, 212, 100));
+    window.dispatchEvent(new Event('resize'));
+    await frames();
+    expect(row.hasAttribute('data-toast-stacked')).toBe(true);
+    hovered = true;
+    stack.remove();
+    await frames();
+    expect(row.hasAttribute('data-toast-stacked')).toBe(true);
+    hovered = false;
+    actions.dispatchEvent(new Event('pointerleave'));
+    await frames();
+    expect(row.hasAttribute('data-toast-stacked')).toBe(false);
+    expect(row.style.getPropertyValue('--toast-aside-available')).toBe('');
+  });
+
   it('gives the actions back when it stops watching', async () => {
     const { actions, report } = smokePage();
     stop = watchToastClearance();

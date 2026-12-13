@@ -67,10 +67,9 @@ Workflow import is only available in Biorouter Desktop.
 
 Import a workflow from a workflow file:
 
-1. Click the sidebar button in the top-left to open the sidebar.
-2. Click `Workflows` in the sidebar.
-3. Click `Import workflow`.
-4. Drop a `.yaml` or `.json` file on the dialog ("Drop a .yaml or .json file here"), or click the dialog to choose a file. Biorouter saves a copy of the workflow to your Workflow Library at once.
+1. Open **Workflows** on the left rail or under **Components**. In a narrow window, open the sidebar first.
+2. Choose **Add workflow → Import workflow…**.
+3. Drop a `.yaml` or `.json` file on the dialog or choose a file. Biorouter saves a copy in **Yours**.
 
 > **Warning.** Biorouter Desktop accepts `.yaml`, `.yml`, and `.json` files, but **the CLI only supports `.yaml` and `.json`**. For full compatibility across both interfaces, avoid `.yml` extensions.
 
@@ -80,14 +79,9 @@ All workflow formats follow the same [schema structure](workflow-schema-referenc
 
 ### In Desktop
 
-**Access the Workflow Library:**
+Open **Workflows**. Find your own workflows under **Yours**. Expand **Local** for installed entries. Choose a name for details or use its menu to run, edit, schedule or export where available. To create one, choose **Add workflow → New workflow…**.
 
-1. Click the sidebar button in the top-left to open the sidebar.
-2. Click `Workflows` to view your Workflow Library.
-3. Browse your available workflows, which show:
-   - Workflow title and description
-   - Last modified date
-   - Whether they're stored globally or locally
+Search covers **Yours** and **Marketplace**. Select a marketplace workflow and choose **Add to my workflows** to keep a copy. Adding a workflow leaves it ready to run when you choose.
 
 > **Note.** The Desktop Workflow Library displays all workflows you've explicitly saved or imported. It doesn't automatically discover workflow files from your filesystem like the CLI does.
 

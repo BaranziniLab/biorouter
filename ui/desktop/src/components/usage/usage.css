@@ -50,7 +50,10 @@
   margin: 0;
   align-items: baseline;
   gap: 4px;
-  font-variant-numeric: tabular-nums;
+}
+
+.br-stat-value[data-numeric] {
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .br-stat-figure {
@@ -222,7 +225,7 @@
    edge); only the box around them is a fill now. The wrapper clips the rounded
    corners, and scrolls sideways before it ever squeezes a column. */
 .br-usage-table-frame {
-  border-radius: var(--radius-element);
+  border-radius: var(--shape-block);
   background-color: var(--background-fill);
 }
 
@@ -261,7 +264,7 @@
   position: relative;
   block-size: 4px;
   overflow: hidden;
-  border-radius: var(--radius-full, 9999px);
+  border-radius: 0;
   background-color: var(--heat-0);
 }
 
@@ -290,7 +293,7 @@
 /* Loading: label and figure skeletons in place of the six tiles. */
 .br-usage-skeleton {
   display: block;
-  border-radius: var(--radius-inner);
+  border-radius: var(--shape-inner);
   background-color: var(--heat-0);
 }
 

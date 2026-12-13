@@ -28,14 +28,14 @@ vi.mock('../BioRouterSidebar/AppSidebar', () => ({
   default: function StandInRail() {
     const navigate = useNavigate();
     return (
-      <div>
+      <Sidebar variant="inset" id="conversations-column">
         <button type="button" onClick={() => navigate('/settings')}>
           Settings
         </button>
         <button type="button" aria-expanded={false}>
           Components
         </button>
-      </div>
+      </Sidebar>
     );
   },
 }));
@@ -43,6 +43,7 @@ vi.mock('../DependencySetupModal', () => ({ default: () => null }));
 vi.mock('../ExtensionUpdateReporter', () => ({ default: () => null }));
 vi.mock('../../hooks/useNavigation', () => ({ useNavigation: () => vi.fn() }));
 
+import { waitForQueuedZeroDelayTimers } from '../../test/queuedTimers';
 import { AppLayout } from '../Layout/AppLayout';
 import { BROWSER_SURFACE_MARKER } from '../../utils/surface';
 import {
@@ -99,16 +100,8 @@ describe('responsive Sidebar', () => {
       'max-w-(--sidebar-width)'
     );
     expect(drawer).not.toHaveClass('!w-fit', '!max-w-none');
-    // ⚠ A LITERAL, exactly as this line read `'15rem'` before the sidebar became
-    // resizable. Writing `` `${SIDEBAR_DEFAULT_WIDTH}px` `` here reads as the
-    // same assertion and is not one: the drawer's width IS that constant, so
-    // both sides move together and the expectation can never fail because the
-    // shipped width changed. The number is load-bearing outside this file (the
-    // docked sidebar every install ships with, and the summary rail's worked
-    // table in `Layout/yieldLadder.ts`), so moving it must be a deliberate act
-    // that trips a test, not a silent one.
-    expect(drawer.style.getPropertyValue('--sidebar-width')).toBe('288px');
-    expect(SIDEBAR_DEFAULT_WIDTH).toBe(288);
+    expect(drawer.style.getPropertyValue('--sidebar-width')).toBe('270px');
+    expect(SIDEBAR_DEFAULT_WIDTH).toBe(260);
   });
 
   /**
@@ -130,9 +123,7 @@ describe('responsive Sidebar', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Toggle sidebar' }));
 
-    expect(screen.getByRole('dialog').style.getPropertyValue('--sidebar-width')).toBe(
-      `${SIDEBAR_DEFAULT_WIDTH}px`
-    );
+    expect(screen.getByRole('dialog').style.getPropertyValue('--sidebar-width')).toBe('270px');
   });
 
   /**
@@ -228,6 +219,37 @@ describe('the resizable sidebar', () => {
   it('opens at the default width', () => {
     renderSidebar();
     expect(widthVariable()).toBe(`${SIDEBAR_DEFAULT_WIDTH}px`);
+  });
+
+  it('restores a capped preference on widening and resizes from the visible edge', () => {
+    const original = window.innerWidth;
+    const resize = (width: number) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      fireEvent(window, new Event('resize'));
+    };
+    try {
+      localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, '360');
+      resize(1170);
+      renderSidebar();
+      expect(widthVariable()).toBe('260px');
+      expect(handle()).toHaveAttribute('aria-valuemax', '260');
+      expect(handle()).toHaveAttribute('aria-valuenow', '260');
+      fireEvent.keyDown(handle(), { key: 'End' });
+      expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('360');
+      resize(1270);
+      expect(widthVariable()).toBe('360px');
+      resize(1200);
+      expect(widthVariable()).toBe('290px');
+      fireEvent.keyDown(handle(), { key: 'ArrowLeft' });
+      expect(widthVariable()).toBe('282px');
+      expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('282');
+      fireEvent.pointerDown(handle(), { pointerId: 1, clientX: 366 });
+      fireEvent.pointerMove(window, { pointerId: 1, clientX: 390 });
+      fireEvent.pointerUp(window, { pointerId: 1, clientX: 390 });
+      expect(widthVariable()).toBe('290px');
+    } finally {
+      resize(original);
+    }
   });
 
   it('opens at the width the user last chose', () => {
@@ -556,6 +578,32 @@ describe('the sidebar toggle and ⌘B, for a keyboard user', () => {
       'aria-expanded',
       'true'
     );
+  });
+
+  it('returns focus to the toggle when its mobile drawer closes', async () => {
+    isMobile.value = true;
+    onBrowserSurface();
+    renderSidebar();
+    fireEvent.click(toggle());
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await act(waitForQueuedZeroDelayTimers);
+    expect(toggle()).toHaveFocus();
+  });
+
+  it('does not hand focus to a replacement sidebar when an open mobile drawer unmounts', async () => {
+    isMobile.value = true;
+    onBrowserSurface();
+    const drawer = renderSidebar();
+    fireEvent.click(toggle());
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    drawer.unmount();
+
+    isMobile.value = false;
+    renderSidebar();
+    const outside = screen.getByRole('button', { name: 'Add channel' });
+    act(() => outside.focus());
+    await act(waitForQueuedZeroDelayTimers);
+    expect(outside).toHaveFocus();
   });
 
   it('moves focus into an overlay ⌘B opens, and back where it was when ⌘B closes it', () => {
@@ -921,6 +969,9 @@ describe('an overlay sidebar steps aside once something is chosen', () => {
           <button type="button" aria-haspopup="menu">
             More
           </button>
+          <button type="button" role="switch" aria-checked={false}>
+            Default
+          </button>
           {extra}
         </Sidebar>
       </SidebarProvider>
@@ -943,6 +994,7 @@ describe('an overlay sidebar steps aside once something is chosen', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Components' }));
     fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Default' }));
     expect(sidebarState()).toBe('expanded');
   });
 
@@ -955,6 +1007,35 @@ describe('an overlay sidebar steps aside once something is chosen', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete chat' }));
     expect(sidebarState()).toBe('expanded');
+  });
+
+  it('dismisses for a portalled channel choice and leaves local actions alone', () => {
+    document.body.classList.add(SIDEBAR_OVERLAY_BODY_CLASS);
+    function CrewColumn() {
+      const [host, setHost] = useState<HTMLDivElement | null>(null);
+      return (
+        <SidebarProvider>
+          <Sidebar>
+            <div ref={setHost} />
+          </Sidebar>
+          {host &&
+            createPortal(
+              <>
+                <button type="button" data-sidebar-keep-open="">
+                  Show more
+                </button>
+                <button type="button">Channel</button>
+              </>,
+              host
+            )}
+        </SidebarProvider>
+      );
+    }
+    render(<CrewColumn />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(sidebarState()).toBe('expanded');
+    fireEvent.click(screen.getByRole('button', { name: 'Channel' }));
+    expect(sidebarState()).toBe('collapsed');
   });
 
   // A docked column sits beside the content, not over it: it stays as the user
@@ -1127,7 +1208,7 @@ describe('a choice made in the overlay hands focus to the page', () => {
  * primitive alone: the body class comes from AppLayout's own width watcher, the
  * toggle from its own titlebar, and the landmarks from its own route container.
  *
- * jsdom's window is 1024 px wide, which is below rung 1 (1120 px), so the shell
+ * The fixture opens at 800px, below the rail threshold, so the shell
  * starts exactly where Erin did: sidebar auto-collapsed, overlay on demand.
  */
 describe('the app shell, as a keyboard and screen-reader user meets it', () => {
@@ -1181,7 +1262,7 @@ describe('the app shell, as a keyboard and screen-reader user meets it', () => {
   });
 
   it('keeps the auto-collapsed rail out of the tab order, and closes the overlay after a choice', () => {
-    setWindowWidth(1024);
+    setWindowWidth(800);
     renderShell();
 
     expect(document.body).toHaveClass(SIDEBAR_OVERLAY_BODY_CLASS);
@@ -1216,7 +1297,7 @@ describe('the app shell, as a keyboard and screen-reader user meets it', () => {
 
   // Q4-54 in the real shell: a destination that puts focus somewhere itself keeps it.
   it('leaves focus to a destination that takes it, after a choice in the overlay', () => {
-    setWindowWidth(1024);
+    setWindowWidth(800);
     renderShell(<FocusesOnArrival label="Search settings" />);
     toggleWithShortcut();
     const settings = screen.getByRole('button', { name: 'Settings' });
@@ -1231,9 +1312,33 @@ describe('the app shell, as a keyboard and screen-reader user meets it', () => {
     expect(screen.getByRole('main')).not.toHaveAttribute('tabindex');
   });
 
+  it('dismisses on page pointerdown without cancelling the page action', () => {
+    setWindowWidth(800);
+    renderShell();
+    toggleWithShortcut();
+    expect(fireEvent.pointerDown(screen.getByRole('main'))).toBe(true);
+    expect(sidebarState()).toBe('collapsed');
+    setWindowWidth(1170);
+    fireEvent(window, new Event('resize'));
+    expect(sidebarState()).toBe('expanded');
+  });
+
+  it('keeps a hand-closed dock closed after a temporary overlay', () => {
+    setWindowWidth(1280);
+    renderShell();
+    toggleWithShortcut();
+    setWindowWidth(800);
+    fireEvent(window, new Event('resize'));
+    toggleWithShortcut();
+    expect(sidebarState()).toBe('expanded');
+    setWindowWidth(1170);
+    fireEvent(window, new Event('resize'));
+    expect(sidebarState()).toBe('collapsed');
+  });
+
   // Q3-60 in the real shell: the titlebar toggle opens the overlay, Escape closes it.
   it('closes the overlay the titlebar toggle opened on Escape', () => {
-    setWindowWidth(1024);
+    setWindowWidth(800);
     renderShell();
     const titlebarToggle = screen.getByTestId('titlebar-sidebar-toggle');
     act(() => titlebarToggle.focus());

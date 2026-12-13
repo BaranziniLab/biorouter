@@ -13,21 +13,21 @@
  *
  * No Electron and no DOM here, so main and the renderer both import it.
  */
-import { THEME_FAMILY_IDS } from '../styles/themes.generated';
+import { THEME_FAMILY_IDS, type ThemeFamilyId } from '../styles/themes.generated';
 import type { Settings } from './settings';
 import { isWindowCanvasMode, type WindowCanvasMode } from './windowCanvas';
 
 /** What a chat window reports: its family, its mode, and whether the mode follows the system. */
-export type ThemeAppearance = { family: string; mode: WindowCanvasMode; followsSystem: boolean };
+export type ThemeAppearance = ThemeAppearanceView & { followsSystem: boolean };
 
 /** What main resolved and hands to a surface with no theme of its own. */
-export type ThemeAppearanceView = { family: string; mode: WindowCanvasMode };
+export type ThemeAppearanceView = { family: ThemeFamilyId; mode: WindowCanvasMode };
 
 /** The family every fallback lands on, as `sandboxedSurface` and `BioRouterMark` do. */
 export const DEFAULT_THEME_FAMILY = 'parchment';
 
 /** One of the generated family ids, and nothing else (a new family is accepted with no edit here). */
-export function isThemeFamilyId(value: unknown): value is string {
+export function isThemeFamilyId(value: unknown): value is ThemeFamilyId {
   return typeof value === 'string' && (THEME_FAMILY_IDS as readonly string[]).includes(value);
 }
 
@@ -68,7 +68,7 @@ export type SavedAppearance = Pick<
  * 1. the last report a chat window sent (checked again, so a caller cannot hand in a bad one);
  * 2. the persisted settings, so the bubble is right while no chat window is open (fn in other
  *    apps and the global shortcut need none);
- * 3. for the mode, `initialWindowCanvas`'s rule: the mode the app last showed, else the system;
+ * 3. for the mode, the last explicit preference, else the system;
  * 4. for the family, Parchment.
  *
  * A mode that follows the system is read from `nativeDark` (main's

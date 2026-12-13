@@ -13,6 +13,7 @@ vi.mock('./crewApi', async () => {
   return { ...actual, crewHttp: vi.fn(), crewRequest: vi.fn(), observeCrew: vi.fn() };
 });
 const config = vi.hoisted(() => ({
+  extensionsList: [],
   getProviders: async () => [],
   read: async () => '',
   getProviderModels: async () => [],
@@ -60,12 +61,13 @@ afterEach(() => {
 });
 
 describe('the Crew route on each surface (CROSSCUT-5)', () => {
-  it('in a serve browser, says Crew needs the desktop app, offers nothing and asks nothing', () => {
+  it('in a serve browser, says Crew needs the desktop app, offers only the new-chat default and makes no Crew request', () => {
     document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
     renderRoute();
     expect(screen.getByRole('heading', { name: crewNeedsDesktopCopy.title })).toBeInTheDocument();
     expect(screen.getByText(crewNeedsDesktopCopy.body)).toBeInTheDocument();
-    // Why is the page's one info tip (owner, 2026-11-13); it is help, and no other control is here.
+    // The default is ordinary app configuration, independent of desktop-only Crew actions.
+    expect(screen.getByRole('switch', { name: /new chats with crew/i })).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: `About ${crewNeedsDesktopCopy.whyLabel}` })
     ).toHaveAccessibleDescription(crewNeedsDesktopCopy.whyHelp);

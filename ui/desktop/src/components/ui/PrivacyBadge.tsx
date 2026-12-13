@@ -257,9 +257,9 @@ export function PrivacyBadge({
         {/* `block`, so the wrapper is exactly 12×12 — an inline svg sits on the
             text baseline and drags a descender's worth of empty space under it,
             which is how a 12px mark ends up nudging a 28px chip's row height.
-            `h-3 w-3` is the size `AffiliationBadge`'s dense glyph already uses,
-            and the two sit side by side on the composer's model chip. */}
-        <Lock className="block h-3 w-3" aria-hidden="true" />
+            The registry sizes line icons outside Tailwind's utility layer,
+            so the dense lock needs its 12px size on the icon token too. */}
+        <Lock className="block h-3 w-3 [--shape-icon:12px]" aria-hidden="true" />
       </span>
     );
     if (insideAControl) return mark;

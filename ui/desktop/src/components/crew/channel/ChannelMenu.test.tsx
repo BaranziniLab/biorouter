@@ -242,9 +242,10 @@ describe('ChannelMenu actions', () => {
     expect(currentCrew().ui.dialog).toEqual({ kind: 'transfer-ownership', channelId: general.id });
 
     await choose(user, menu.archive);
-    expect(currentCrew().ui.dialog).toEqual({
-      kind: 'confirm',
-      confirm: { action: 'archive-channel', channelId: general.id },
+    expect(currentCrew().ui.pane).toEqual({
+      mode: 'details',
+      tab: 'about',
+      decision: { action: 'archive', channelId: general.id, expectedName: general.name },
     });
   });
 
@@ -327,9 +328,10 @@ describe('ChannelMenu under open governance and deletion (OW-2, OW-4)', () => {
     expect(item).toHaveAttribute('data-variant', 'destructive');
     await user.click(item);
     await waitFor(() =>
-      expect(currentCrew().ui.dialog).toEqual({
-        kind: 'confirm',
-        confirm: { action: 'delete-channel', channelId: methods.id },
+      expect(currentCrew().ui.pane).toEqual({
+        mode: 'details',
+        tab: 'about',
+        decision: { action: 'delete', channelId: methods.id, expectedName: methods.name },
       })
     );
   });

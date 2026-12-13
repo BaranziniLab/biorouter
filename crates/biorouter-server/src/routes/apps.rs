@@ -252,6 +252,8 @@ fn app_page_response(status: StatusCode, html: String, csp: &str) -> Response {
 /// the error that matters.
 const BUILD_LOG_SHOWN: usize = 8000;
 
+const STANDALONE_HEAD: &str = include_str!("standalone-head.html");
+
 /// The page an app that cannot run without a bundle gets when it has none and
 /// its build failed, instead of a blank page whose only clue was a line in the
 /// daemon's log. A `500`, under the app page's own policy; it runs nothing.
@@ -273,16 +275,13 @@ fn build_failure_page(title: &str, log: &str) -> Response {
     };
     let title = escape(title);
     let page = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\">\
-         <meta name=\"color-scheme\" content=\"light dark\">\
-         <title>{title} could not be built</title></head>\
-         <body style=\"font:15px/1.5 system-ui,sans-serif;margin:3rem auto;max-width:46rem;padding:0 1rem\">\
-         <h1 style=\"font-size:20px\">{title} could not be built</h1>\
-         <p>This app's code did not build, so there is nothing to run yet. Ask the agent \
-         in the chat where the app was built to fix it (it can run <code>build_app</code> \
-         to see this error), then reload this page.</p>\
-         <pre style=\"white-space:pre-wrap;background:rgba(127,127,127,.12);padding:12px;\
-         border-radius:8px;font-size:12px;overflow:auto\">{}</pre></body></html>",
+        r#"<!doctype html><html lang="en"><head>{STANDALONE_HEAD}
+         <title>{title} could not be built</title></head>
+         <body class="diagnostic"><h1>{title} could not be built</h1>
+         <p>This app's code did not build, so there is nothing to run yet. Ask the agent
+         in the chat where the app was built to fix it (it can run <code>build_app</code>
+         to see this error), then reload this page.</p>
+         <pre>{}</pre></body></html>"#,
         escape(&shown)
     );
     app_page_response(StatusCode::INTERNAL_SERVER_ERROR, page, APP_CSP)
@@ -473,11 +472,13 @@ fn launch_bounce(cookie: Option<String>) -> Response {
     // `./` rather than `/apps/{id}/`: the link is redeemed at the page's own
     // address, `/apps/{id}/?t=…`, so `./` is that page, and it stays so under a
     // reverse proxy's path prefix the daemon never sees (issue #402).
-    let page = "<!doctype html><meta charset=utf-8>\
-         <meta http-equiv=\"refresh\" content=\"0;url=./\">\
-         <title>Opening Biorouter application</title>\
-         <body style=\"font:15px system-ui;margin:3rem auto;max-width:32rem\">\
-         <p>Opening the application. If nothing happens, <a href=\"./\">open it here</a>.</p>";
+    let page = format!(
+        r#"<!doctype html><html lang="en"><head>{STANDALONE_HEAD}
+         <meta http-equiv="refresh" content="0;url=./">
+         <title>Opening Biorouter application</title></head><body>
+         <h1>Opening the application</h1>
+         <p>If nothing happens, <a href="./">open it here</a>.</p></body></html>"#
+    );
     let mut bounce = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
@@ -9771,6 +9772,22 @@ mod tests {
             assert_eq!(bounce.status(), StatusCode::OK);
             assert_eq!(policy(&bounce), expected, "{cookie:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn build_failure_escapes_a_long_diagnostic_at_a_character_boundary() {
+        let log = format!("discarded{}<end>&", "界".repeat(3000));
+        let page = super::build_failure_page("A & <B>", &log);
+        let bytes = axum::body::to_bytes(page.into_body(), 16 * 1024)
+            .await
+            .unwrap();
+        let html = std::str::from_utf8(&bytes).unwrap();
+        assert!(html.contains(super::STANDALONE_HEAD));
+        assert!(html.contains("<h1>A &amp; &lt;B&gt; could not be built</h1>"));
+        assert!(html.contains("<pre>…界"));
+        assert!(html.contains("&lt;end&gt;&amp;</pre>"));
+        assert!(!html.contains("discarded"));
+        assert!(!html.contains("<script"));
     }
 
     /// The HTML responders in `production` (Rust source), each with whether it

@@ -5,7 +5,7 @@
  *
  * The row's terms (each beside its own Keep and Undo) and Review in Dictionary used to sit on
  * the label's line, where they took the room the label needed: as the last tool row of a message
- * (whose line `message-meta.css` ends 192px short for the hover actions), the collapsed label
+ * (whose line `message-meta.css` ends 200px short for the hover actions), the collapsed label
  * read "Added te…" and Review in Dictionary wrapped onto a line of its own. They now take a line
  * of their own under the label (`trailingPlacement="below"`, `transcript-row.css`).
  *
@@ -33,7 +33,7 @@ const requireFromDesktop = createRequire(resolve(here, '../../package.json'));
 const SHOTS = process.env.DICTIONARY_ROW_SHOTS_DIR;
 const COLUMN = 760;
 /** `message-meta.css`: the last tool row of a message ends this short under its hover actions. */
-const ACTIONS_BELOW_PADDING = 192;
+const ACTIONS_BELOW_PADDING = 200;
 
 type Row = {
   id: string;
@@ -67,7 +67,7 @@ const CASES: Record<string, { rows: Row[]; short?: boolean }> = {
       },
     ],
   },
-  /** The same row as the last tool row of a message, whose line ends 192px short. */
+  /** The same row as the last tool row of a message, whose line ends 200px short. */
   twoShort: {
     short: true,
     rows: [
@@ -235,6 +235,7 @@ type Reading = {
   actions: Box | null;
   pairs: Array<{ term: Box | null; buttons: Box[]; termClipped: boolean }>;
   review: Box | null;
+  reviewClipped: boolean;
 };
 
 describe('the dictionary__add_terms row in the 760px column', () => {
@@ -313,6 +314,10 @@ describe('the dictionary__add_terms row in the 760px column', () => {
               };
             }),
             review: box(review ?? null),
+            reviewClipped:
+              !!review &&
+              (review.scrollWidth > review.clientWidth ||
+                review.scrollHeight > review.clientHeight),
           };
         }
         return out as Record<string, Reading>;
@@ -336,7 +341,7 @@ describe('the dictionary__add_terms row in the 760px column', () => {
       expect(c.head.height, name).toBe(28);
       expect(c.actions!.top, name).toBeGreaterThanOrEqual(c.head.bottom - 0.5);
       expect(Math.abs(c.actions!.left - c.label.box.left), name).toBeLessThanOrEqual(0.5);
-      // Inside the line's content box, so the hover actions' 192px stay clear.
+      // Inside the line's content box, so the hover actions' 200px stay clear.
       expect(c.actions!.right, name).toBeLessThanOrEqual(c.line.contentRight + 0.5);
     }
   });
@@ -352,13 +357,15 @@ describe('the dictionary__add_terms row in the 760px column', () => {
         expect(pair.termClipped, name).toBe(false);
         const middle = (b: Box) => (b.top + b.bottom) / 2;
         for (const button of pair.buttons) {
+          expect(button.height, name).toBe(28);
           expect(Math.abs(middle(button) - middle(pair.term!)), name).toBeLessThanOrEqual(1);
           expect(button.left, name).toBeGreaterThanOrEqual(pair.term!.right);
         }
       }
-      // One line of text in a 24px control, on the line the last term's buttons sit on.
+      // The same 28px control rung as the last term's actions, on the same line.
       expect(c.review, name).not.toBeNull();
-      expect(c.review!.height, name).toBe(24);
+      expect(c.review!.height, name).toBe(28);
+      expect(c.reviewClipped, name).toBe(false);
       const last = c.pairs[c.pairs.length - 1].buttons[0];
       expect(Math.abs(c.review!.top - last.top), name).toBeLessThanOrEqual(1);
     }

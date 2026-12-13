@@ -1,0 +1,1693 @@
+{
+  "commit": "ddb57f06e2e3810793160e11be50de220abb8ba9",
+  "skills": {
+    "scientific-research": {
+      "version": "1.2.1",
+      "members": [],
+      "path": "scientific-research"
+    },
+    "empirical-research-router": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "empirical-research-router"
+    },
+    "causal-identification-gates": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "causal-identification-gates"
+    },
+    "replication-package-audit": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "replication-package-audit"
+    },
+    "claim-evidence-integrity": {
+      "version": "1.3.1",
+      "members": [],
+      "path": "claim-evidence-integrity"
+    },
+    "empirical-benchmark-harness": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "empirical-benchmark-harness"
+    },
+    "scientific-artifacts": {
+      "version": "1.3.2",
+      "members": [],
+      "path": "scientific-artifacts"
+    },
+    "scientific-data-engineering": {
+      "version": "1.1.1",
+      "members": [],
+      "path": "scientific-data-engineering"
+    },
+    "statistical-modeling-bayes": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "statistical-modeling-bayes"
+    },
+    "scientific-machine-learning": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "scientific-machine-learning"
+    },
+    "geospatial-science": {
+      "version": "1.1.2",
+      "members": [],
+      "path": "geospatial-science"
+    },
+    "neurophysiology-analysis": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "neurophysiology-analysis"
+    },
+    "quantum-scientific-computing": {
+      "version": "1.1.1",
+      "members": [],
+      "path": "quantum-scientific-computing"
+    },
+    "materials-informatics": {
+      "version": "1.1.1",
+      "members": [],
+      "path": "materials-informatics"
+    },
+    "biomedical-imaging-pathology": {
+      "version": "1.1.1",
+      "members": [],
+      "path": "biomedical-imaging-pathology"
+    },
+    "citation-library-management": {
+      "version": "1.2.1",
+      "members": [],
+      "path": "citation-library-management"
+    },
+    "laboratory-automation-planning": {
+      "version": "1.1.1",
+      "members": [],
+      "path": "laboratory-automation-planning"
+    },
+    "econometrics-toolkit": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "econometrics-toolkit"
+    },
+    "systematic-review-prisma": {
+      "version": "1.2.1",
+      "members": [],
+      "path": "systematic-review-prisma"
+    },
+    "simulation-optimization": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "simulation-optimization"
+    },
+    "physical-science-computing": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "physical-science-computing"
+    },
+    "clinical-decision-support-review": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "clinical-decision-support-review"
+    },
+    "grant-funding-strategy": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "grant-funding-strategy"
+    },
+    "regulatory-quality-systems": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "regulatory-quality-systems"
+    },
+    "gpu-compute-optimization": {
+      "version": "1.1.1",
+      "members": [],
+      "path": "gpu-compute-optimization"
+    },
+    "research-evaluation-venues": {
+      "version": "1.2.1",
+      "members": [],
+      "path": "research-evaluation-venues"
+    },
+    "qualitative-thematic-analysis": {
+      "version": "1.2.1",
+      "members": [],
+      "path": "qualitative-thematic-analysis"
+    },
+    "survey-weights-complex-samples": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "survey-weights-complex-samples"
+    },
+    "psychometrics-sem-measurement": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "psychometrics-sem-measurement"
+    },
+    "social-science-text-as-data": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "social-science-text-as-data"
+    },
+    "empirical-paper-submission-rr": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "empirical-paper-submission-rr"
+    },
+    "causal-heterogeneity-policy-learning": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "causal-heterogeneity-policy-learning"
+    },
+    "autoskill-workflow-discovery": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "autoskill-workflow-discovery"
+    },
+    "arbor-optimization": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "arbor-optimization"
+    },
+    "hugging-science-resource-discovery": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "hugging-science-resource-discovery"
+    },
+    "molecular-dynamics": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "molecular-dynamics"
+    },
+    "general-time-series-forecasting": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "general-time-series-forecasting"
+    },
+    "bids-neuroimaging": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "bids-neuroimaging"
+    },
+    "clinical-ai-modeling": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "clinical-ai-modeling"
+    },
+    "computational-fluid-dynamics": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "computational-fluid-dynamics"
+    },
+    "anti-ai-writing": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "anti-ai-writing"
+    },
+    "ggplot-visualization": {
+      "version": "1.1.2",
+      "members": [],
+      "path": "ggplot-visualization"
+    },
+    "r-scripting": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "r-scripting"
+    },
+    "python-scripting": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "python-scripting"
+    },
+    "ralph": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "ralph"
+    },
+    "superpowers": {
+      "version": "1.2.0",
+      "members": [
+        "brainstorming",
+        "dispatching-parallel-agents",
+        "executing-plans",
+        "finishing-a-development-branch",
+        "receiving-code-review",
+        "requesting-code-review",
+        "subagent-driven-development",
+        "systematic-debugging",
+        "test-driven-development",
+        "using-git-worktrees",
+        "verification-before-completion",
+        "writing-plans",
+        "writing-skills"
+      ],
+      "path": "superpowers"
+    },
+    "ucsf-hpc": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "ucsf-hpc"
+    },
+    "code-review": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "code-review"
+    },
+    "skill-package-security-audit": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "skill-package-security-audit"
+    },
+    "code-simplifier": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "code-simplifier"
+    },
+    "commit-commands": {
+      "version": "1.3.1",
+      "members": [],
+      "path": "commit-commands"
+    },
+    "hookify": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "hookify"
+    },
+    "code-modernization": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "code-modernization"
+    },
+    "playground": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "playground"
+    },
+    "frontend-design": {
+      "version": "1.1.1",
+      "members": [],
+      "path": "frontend-design"
+    },
+    "alignment": {
+      "version": "1.2.0",
+      "members": [
+        "alignment-io",
+        "alignment-trimming",
+        "alignment-msa-parsing",
+        "alignment-msa-statistics",
+        "alignment-multiple",
+        "alignment-pairwise",
+        "alignment-structural"
+      ],
+      "path": "bio-skills/alignment"
+    },
+    "alignment-files": {
+      "version": "1.1.1",
+      "members": [
+        "alignment-amplicon-clipping",
+        "alignment-filtering",
+        "alignment-indexing",
+        "alignment-sorting",
+        "alignment-validation",
+        "bam-statistics",
+        "duplicate-handling",
+        "pileup-generation",
+        "reference-operations",
+        "sam-bam-basics"
+      ],
+      "path": "bio-skills/alignment-files"
+    },
+    "alternative-splicing": {
+      "version": "1.2.1",
+      "members": [
+        "differential-splicing",
+        "isoform-switching",
+        "long-read-splicing",
+        "outlier-splicing-detection",
+        "sashimi-plots",
+        "single-cell-splicing",
+        "splice-variant-prediction",
+        "splicing-qc",
+        "splicing-quantification",
+        "alternative-splicing-pipeline"
+      ],
+      "path": "bio-skills/alternative-splicing"
+    },
+    "atac-seq": {
+      "version": "1.2.1",
+      "members": [
+        "atac-seq-atac-peak-calling",
+        "atac-seq-atac-qc",
+        "atac-seq-co-accessibility",
+        "atac-seq-consensus-peakset",
+        "atac-seq-differential-accessibility",
+        "atac-seq-enhancer-gene-linking",
+        "atac-seq-footprinting",
+        "atac-seq-motif-deviation",
+        "atac-seq-nucleosome-positioning",
+        "atac-seq-single-cell-atac",
+        "atac-seq-pipeline"
+      ],
+      "path": "bio-skills/atac-seq"
+    },
+    "causal-genomics": {
+      "version": "1.3.0",
+      "members": [
+        "causal-genomics-pipeline",
+        "causal-genomics-colocalization-analysis",
+        "causal-genomics-effector-gene-prioritization",
+        "causal-genomics-fine-mapping",
+        "causal-genomics-genetic-correlation",
+        "causal-genomics-genomic-sem",
+        "causal-genomics-heritability-partitioning",
+        "causal-genomics-mediation-analysis",
+        "causal-genomics-mendelian-randomization",
+        "causal-genomics-pleiotropy-detection",
+        "causal-genomics-proteome-mr-drug-target",
+        "causal-genomics-qtl-mapping",
+        "causal-genomics-sumstats-harmonisation-and-meta-analysis",
+        "causal-genomics-transcriptome-wide-association"
+      ],
+      "path": "bio-skills/causal-genomics"
+    },
+    "chemoinformatics": {
+      "version": "1.2.0",
+      "members": [
+        "admet-prediction",
+        "conformer-generation",
+        "covalent-design",
+        "free-energy-calculations",
+        "generative-design",
+        "ml-docking-rescoring",
+        "molecular-descriptors",
+        "molecular-io",
+        "molecular-standardization",
+        "pharmacophore-modeling",
+        "pose-validation",
+        "protac-degraders",
+        "qsar-modeling",
+        "reaction-enumeration",
+        "retrosynthesis",
+        "scaffold-analysis",
+        "shape-similarity",
+        "similarity-searching",
+        "substructure-search",
+        "virtual-screening",
+        "chemoinformatics-drug-drug-interaction",
+        "chemoinformatics-bioactivity-data-curation",
+        "reaction-step-review",
+        "ligand-docking-poses",
+        "compound-screen-analysis",
+        "drug-target-assessment",
+        "drug-landscape-report"
+      ],
+      "path": "bio-skills/chemoinformatics"
+    },
+    "chip-seq": {
+      "version": "1.2.1",
+      "members": [
+        "chipseq-allele-specific-binding",
+        "chipseq-chip-deep-learning",
+        "chipseq-qc",
+        "chipseq-visualization",
+        "chipseq-chromatin-state-segmentation",
+        "chipseq-cut-and-run-tag",
+        "chipseq-differential-binding",
+        "chipseq-motif-analysis",
+        "chipseq-peak-annotation",
+        "chipseq-peak-calling",
+        "chipseq-spike-in-normalization",
+        "chipseq-super-enhancers",
+        "chip-seq-pipeline"
+      ],
+      "path": "bio-skills/chip-seq"
+    },
+    "clinical-biostatistics": {
+      "version": "1.2.0",
+      "members": [
+        "clinical-biostatistics-adaptive-designs",
+        "clinical-biostatistics-analyze-stats",
+        "clinical-biostatistics-bayesian-trials",
+        "clinical-biostatistics-calc-sample-size",
+        "clinical-biostatistics-categorical-tests",
+        "clinical-biostatistics-cdisc-data",
+        "clinical-biostatistics-effect-measures",
+        "clinical-biostatistics-logistic-regression",
+        "clinical-biostatistics-make-figures",
+        "clinical-biostatistics-missing-data",
+        "clinical-biostatistics-multiplicity-graphical",
+        "clinical-biostatistics-power-sample-size",
+        "clinical-biostatistics-subgroup-analysis",
+        "clinical-biostatistics-survival-analysis",
+        "clinical-biostatistics-trial-reporting",
+        "clinical-biostatistics-pipeline"
+      ],
+      "path": "bio-skills/clinical-biostatistics"
+    },
+    "clinical-databases": {
+      "version": "1.2.1",
+      "members": [
+        "clinical-databases-acmg-classification",
+        "clinical-databases-clinvar-lookup",
+        "clinical-databases-dbsnp-queries",
+        "clinical-databases-gnomad-frequencies",
+        "clinical-databases-myvariant-queries",
+        "clinical-databases-pharmacogenomics",
+        "clinical-databases-variant-prioritization"
+      ],
+      "path": "bio-skills/clinical-databases"
+    },
+    "clip-seq": {
+      "version": "1.2.0",
+      "members": [
+        "clip-seq-ago-clip-mirna-targets",
+        "clip-seq-binding-site-annotation",
+        "clip-seq-clip-alignment",
+        "clip-seq-clip-deep-learning",
+        "clip-seq-clip-motif-analysis",
+        "clip-seq-clip-peak-calling",
+        "clip-seq-clip-preprocessing",
+        "clip-seq-clip-qc",
+        "clip-seq-crosslink-site-detection",
+        "clip-seq-differential-clip",
+        "clip-seq-stamp-antibody-free",
+        "clip-seq-pipeline"
+      ],
+      "path": "bio-skills/clip-seq"
+    },
+    "comparative-genomics": {
+      "version": "1.1.1",
+      "members": [
+        "comparative-genomics-ancestral-reconstruction",
+        "comparative-genomics-comparative-annotation-projection",
+        "comparative-genomics-gene-family-evolution",
+        "comparative-genomics-gene-tree-species-tree-reconciliation",
+        "comparative-genomics-genome-distance-and-species-delineation",
+        "comparative-genomics-hgt-detection",
+        "comparative-genomics-introgression-detection",
+        "comparative-genomics-ortholog-inference",
+        "comparative-genomics-pangenome-analysis",
+        "comparative-genomics-positive-selection",
+        "comparative-genomics-synteny-analysis",
+        "comparative-genomics-whole-genome-alignment",
+        "comparative-genomics-whole-genome-duplication"
+      ],
+      "path": "bio-skills/comparative-genomics"
+    },
+    "copy-number": {
+      "version": "1.2.0",
+      "members": [
+        "copy-number-allele-specific-copy-number",
+        "copy-number-cnv-annotation",
+        "copy-number-cnv-visualization",
+        "copy-number-cnvkit-analysis",
+        "copy-number-copy-ratio-segmentation",
+        "copy-number-focal-amplification-ecdna",
+        "copy-number-gatk-cnv",
+        "copy-number-germline-cnv-interpretation",
+        "copy-number-hrd-scoring",
+        "copy-number-recurrent-cnv",
+        "copy-number-subclonal-copy-number",
+        "copy-number-pipeline"
+      ],
+      "path": "bio-skills/copy-number"
+    },
+    "crispr-screens": {
+      "version": "1.2.0",
+      "members": [
+        "crispr-screens-bagel-essentiality",
+        "crispr-screens-base-editing-analysis",
+        "crispr-screens-batch-correction",
+        "crispr-screens-combinatorial-screens",
+        "crispr-screens-copy-number-correction",
+        "crispr-screens-drugz-chemogenomic",
+        "crispr-screens-hit-calling",
+        "crispr-screens-in-vivo-screens",
+        "crispr-screens-jacks-analysis",
+        "crispr-screens-library-design",
+        "crispr-screens-mageck-analysis",
+        "crispr-screens-perturb-seq-analysis",
+        "crispr-screens-prime-editing-screens",
+        "crispr-screens-screen-qc",
+        "crispr-screens-pipeline"
+      ],
+      "path": "bio-skills/crispr-screens"
+    },
+    "data-visualization": {
+      "version": "1.1.2",
+      "members": [
+        "data-visualization-circos-plots",
+        "data-visualization-color-palettes",
+        "data-visualization-dimensionality-reduction-plots",
+        "data-visualization-distribution-plots",
+        "data-visualization-flow-and-transition-plots",
+        "data-visualization-forest-funnel-plots",
+        "data-visualization-genome-tracks",
+        "data-visualization-heatmaps-clustering",
+        "data-visualization-interactive-visualization",
+        "data-visualization-lollipop-protein-maps",
+        "data-visualization-manhattan-qq-locuszoom",
+        "data-visualization-multipanel-figures",
+        "data-visualization-network-visualization",
+        "data-visualization-oncoprint-mutation-matrices",
+        "data-visualization-sequence-logos",
+        "data-visualization-statistical-annotation",
+        "data-visualization-upset-plots",
+        "data-visualization-volcano-and-ma-plots"
+      ],
+      "path": "bio-skills/data-visualization"
+    },
+    "database-access": {
+      "version": "1.3.0",
+      "members": [
+        "database-access-archive-samplesheets",
+        "batch-downloads",
+        "biomart-queries",
+        "blast-searches",
+        "ensembl-rest",
+        "entrez-fetch",
+        "entrez-link",
+        "entrez-search",
+        "geo-data",
+        "database-access-go-annotations",
+        "interaction-databases",
+        "local-blast",
+        "ncbi-datasets-cli",
+        "database-access-ontology-term-resolution",
+        "ortholog-inference",
+        "database-access-protein-domain-lookup",
+        "database-access-regulatory-element-databases",
+        "remote-homology",
+        "sra-data",
+        "database-access-tcga-gdc-xena",
+        "database-access-tissue-expression-atlases",
+        "database-access-ucsc-genome-browser-api",
+        "uniprot-access"
+      ],
+      "path": "bio-skills/database-access"
+    },
+    "differential-expression": {
+      "version": "1.3.0",
+      "members": [
+        "differential-expression-batch-correction",
+        "de-results",
+        "de-visualization",
+        "de-deseq2-basics",
+        "de-edger-basics",
+        "differential-expression-pydeseq2",
+        "differential-expression-timeseries-de",
+        "differential-expression-pipeline",
+        "differential-expression-processed-matrix-limma",
+        "differential-expression-expression-meta-analysis"
+      ],
+      "path": "bio-skills/differential-expression"
+    },
+    "ecological-genomics": {
+      "version": "1.2.0",
+      "members": [
+        "ecological-genomics-biodiversity-metrics",
+        "ecological-genomics-community-ecology",
+        "ecological-genomics-conservation-genetics",
+        "ecological-genomics-edna-metabarcoding",
+        "ecological-genomics-landscape-genomics",
+        "ecological-genomics-species-delimitation",
+        "ecological-genomics-pipeline"
+      ],
+      "path": "bio-skills/ecological-genomics"
+    },
+    "epidemiological-genomics": {
+      "version": "1.2.0",
+      "members": [
+        "epidemiological-genomics-amr-surveillance",
+        "epidemiological-genomics-pathogen-typing",
+        "epidemiological-genomics-phylodynamics",
+        "epidemiological-genomics-transmission-inference",
+        "epidemiological-genomics-variant-surveillance",
+        "epidemiological-genomics-pipeline"
+      ],
+      "path": "bio-skills/epidemiological-genomics"
+    },
+    "epitranscriptomics": {
+      "version": "1.3.0",
+      "members": [
+        "epitranscriptomics-m6a-differential",
+        "epitranscriptomics-m6a-peak-calling",
+        "epitranscriptomics-m6anet-analysis",
+        "epitranscriptomics-merip-preprocessing",
+        "epitranscriptomics-modification-visualization",
+        "epitranscriptomics-m6a-clip",
+        "epitranscriptomics-pipeline",
+        "epitranscriptomics-rna-editing-and-nanopore-modifications"
+      ],
+      "path": "bio-skills/epitranscriptomics"
+    },
+    "experimental-design": {
+      "version": "1.3.0",
+      "members": [
+        "experimental-design-batch-design",
+        "experimental-design-multiple-testing",
+        "experimental-design-power-analysis",
+        "experimental-design-randomization-blocking",
+        "experimental-design-doe-designs",
+        "experimental-design-prospective-experiment-plan",
+        "experimental-design-planning-next-experiments",
+        "experimental-design-ablation-sensitivity-register"
+      ],
+      "path": "bio-skills/experimental-design"
+    },
+    "expression-matrix": {
+      "version": "1.3.0",
+      "members": [
+        "expression-matrix-counts-ingest",
+        "expression-matrix-gene-id-mapping",
+        "expression-matrix-immune-deconvolution",
+        "expression-matrix-metadata-joins",
+        "expression-matrix-normalization",
+        "expression-matrix-sparse-handling",
+        "expression-matrix-characteristics-to-covariates",
+        "expression-matrix-probe-collapse",
+        "expression-matrix-feasibility-gates"
+      ],
+      "path": "bio-skills/expression-matrix"
+    },
+    "flow-cytometry": {
+      "version": "1.2.0",
+      "members": [
+        "flow-cytometry-bead-normalization",
+        "flow-cytometry-clustering-phenotyping",
+        "flow-cytometry-compensation-transformation",
+        "flow-cytometry-cytometry-qc",
+        "flow-cytometry-differential-analysis",
+        "flow-cytometry-doublet-detection",
+        "flow-cytometry-fcs-handling",
+        "flow-cytometry-gating-analysis",
+        "flow-cytometry-pipeline"
+      ],
+      "path": "bio-skills/flow-cytometry"
+    },
+    "gene-regulatory-networks": {
+      "version": "1.1.0",
+      "members": [
+        "gene-regulatory-networks-coexpression-networks",
+        "gene-regulatory-networks-differential-networks",
+        "gene-regulatory-networks-grn-inference",
+        "gene-regulatory-networks-multiomics-grn",
+        "gene-regulatory-networks-perturbation-simulation",
+        "gene-regulatory-networks-scenic-regulons"
+      ],
+      "path": "bio-skills/gene-regulatory-networks"
+    },
+    "genome-annotation": {
+      "version": "1.2.0",
+      "members": [
+        "genome-annotation-annotation-qc",
+        "genome-annotation-annotation-transfer",
+        "genome-annotation-eukaryotic-gene-prediction",
+        "genome-annotation-functional-annotation",
+        "genome-annotation-ncrna-annotation",
+        "genome-annotation-prokaryotic-annotation",
+        "genome-annotation-repeat-annotation",
+        "genome-annotation-bgc-and-defence-systems"
+      ],
+      "path": "bio-skills/genome-annotation"
+    },
+    "genome-assembly": {
+      "version": "1.2.0",
+      "members": [
+        "genome-assembly-assembly-polishing",
+        "genome-assembly-assembly-qc",
+        "genome-assembly-contamination-detection",
+        "genome-assembly-genome-profiling",
+        "genome-assembly-hifi-assembly",
+        "genome-assembly-long-read-assembly",
+        "genome-assembly-metagenome-assembly",
+        "genome-assembly-scaffolding",
+        "genome-assembly-short-read-assembly",
+        "genome-assembly-organelle-assembly"
+      ],
+      "path": "bio-skills/genome-assembly"
+    },
+    "genome-engineering": {
+      "version": "1.2.0",
+      "members": [
+        "genome-engineering-base-editing-design",
+        "genome-engineering-grna-design",
+        "genome-engineering-hdr-template-design",
+        "genome-engineering-off-target-prediction",
+        "genome-engineering-prime-editing-design",
+        "genome-engineering-crispresso-editing",
+        "genome-engineering-pipeline"
+      ],
+      "path": "bio-skills/genome-engineering"
+    },
+    "genome-intervals": {
+      "version": "1.2.0",
+      "members": [
+        "genome-intervals-bed-file-basics",
+        "genome-intervals-bigwig-tracks",
+        "genome-intervals-coverage-analysis",
+        "genome-intervals-gtf-gff-handling",
+        "genome-intervals-interval-arithmetic",
+        "genome-intervals-overlap-significance",
+        "genome-intervals-proximity-operations",
+        "genome-intervals-bedgraph-handling"
+      ],
+      "path": "bio-skills/genome-intervals"
+    },
+    "hi-c-analysis": {
+      "version": "1.2.0",
+      "members": [
+        "hi-c-analysis-compartment-analysis",
+        "hi-c-analysis-contact-pairs",
+        "hi-c-analysis-hic-data-io",
+        "hi-c-analysis-hic-differential",
+        "hi-c-analysis-hic-visualization",
+        "hi-c-analysis-hichip-plac-loops",
+        "hi-c-analysis-loop-calling",
+        "hi-c-analysis-matrix-operations",
+        "hi-c-analysis-tad-detection",
+        "hi-c-analysis-pipeline"
+      ],
+      "path": "bio-skills/hi-c-analysis"
+    },
+    "imaging-mass-cytometry": {
+      "version": "1.2.1",
+      "members": [
+        "imaging-mass-cytometry-cell-segmentation",
+        "imaging-mass-cytometry-data-preprocessing",
+        "imaging-mass-cytometry-differential-analysis",
+        "imaging-mass-cytometry-interactive-annotation",
+        "imaging-mass-cytometry-phenotyping",
+        "imaging-mass-cytometry-quality-metrics",
+        "imaging-mass-cytometry-spatial-analysis",
+        "imaging-mass-cytometry-spatial-proteomics",
+        "imaging-mass-cytometry-pipeline"
+      ],
+      "path": "bio-skills/imaging-mass-cytometry"
+    },
+    "immunoinformatics": {
+      "version": "1.3.0",
+      "members": [
+        "immunoinformatics-epitope-prediction",
+        "immunoinformatics-immunogenicity-scoring",
+        "immunoinformatics-mhc-binding-prediction",
+        "immunoinformatics-mhc-class-ii-prediction",
+        "immunoinformatics-neoantigen-prediction",
+        "immunoinformatics-hla-typing",
+        "immunoinformatics-antibody-informatics"
+      ],
+      "path": "bio-skills/immunoinformatics"
+    },
+    "liquid-biopsy": {
+      "version": "1.2.0",
+      "members": [
+        "liquid-biopsy-analytical-validation",
+        "liquid-biopsy-cfdna-preprocessing",
+        "liquid-biopsy-ctdna-mutation-detection",
+        "liquid-biopsy-fragment-analysis",
+        "liquid-biopsy-longitudinal-monitoring",
+        "liquid-biopsy-methylation-based-detection",
+        "liquid-biopsy-tumor-fraction-estimation",
+        "liquid-biopsy-cfdna-pipeline"
+      ],
+      "path": "bio-skills/liquid-biopsy"
+    },
+    "long-read-sequencing": {
+      "version": "1.2.0",
+      "members": [
+        "long-read-sequencing-clair3-variants",
+        "long-read-sequencing-haplotype-phasing",
+        "long-read-sequencing-isoseq-analysis",
+        "longread-alignment",
+        "longread-qc",
+        "longread-medaka",
+        "long-read-sequencing-nanopore-methylation",
+        "longread-structural-variants",
+        "long-read-sequencing-basecalling",
+        "long-read-sequencing-pipeline"
+      ],
+      "path": "bio-skills/long-read-sequencing"
+    },
+    "machine-learning": {
+      "version": "1.2.0",
+      "members": [
+        "machine-learning-biomarker-discovery",
+        "machine-learning-model-validation",
+        "machine-learning-omics-classifiers",
+        "machine-learning-prediction-explanation",
+        "machine-learning-survival-analysis",
+        "machine-learning-pipeline"
+      ],
+      "path": "bio-skills/machine-learning"
+    },
+    "metabolomics": {
+      "version": "1.3.0",
+      "members": [
+        "metabolomics-isotope-tracing",
+        "metabolomics-lipidomics",
+        "metabolomics-metabolite-annotation",
+        "metabolomics-msdial-preprocessing",
+        "metabolomics-normalization-qc",
+        "metabolomics-pathway-mapping",
+        "metabolomics-statistical-analysis",
+        "metabolomics-targeted-analysis",
+        "metabolomics-xcms-preprocessing",
+        "metabolomics-pipeline",
+        "metabolomics-nmr",
+        "metabolomics-13c-flux"
+      ],
+      "path": "bio-skills/metabolomics"
+    },
+    "metagenomics": {
+      "version": "1.3.1",
+      "members": [
+        "metagenomics-abundance",
+        "metagenomics-amr-detection",
+        "metagenomics-contamination-controls",
+        "metagenomics-functional-profiling",
+        "metagenomics-kraken",
+        "metagenomics-visualization",
+        "metagenomics-metaphlan",
+        "metagenomics-strain-tracking",
+        "metagenomics-pipeline",
+        "metagenomics-virome-analysis",
+        "metagenomics-clinical-pathogen-detection",
+        "metagenomics-epidemiological-typing"
+      ],
+      "path": "bio-skills/metagenomics"
+    },
+    "methylation-analysis": {
+      "version": "1.2.0",
+      "members": [
+        "methylation-array-preprocessing",
+        "methylation-array-qc-filtering",
+        "methylation-bismark-alignment",
+        "methylation-cell-type-deconvolution",
+        "methylation-differential-cpg",
+        "methylation-dmr-detection",
+        "methylation-epigenetic-clocks",
+        "methylation-ewas-design",
+        "methylation-calling",
+        "methylation-methylkit",
+        "methylation-analysis-pipeline"
+      ],
+      "path": "bio-skills/methylation-analysis"
+    },
+    "microbiome": {
+      "version": "1.3.0",
+      "members": [
+        "microbiome-amplicon-processing",
+        "microbiome-differential-abundance",
+        "microbiome-diversity-analysis",
+        "microbiome-functional-prediction",
+        "microbiome-qiime2-workflow",
+        "microbiome-taxonomy-assignment",
+        "microbiome-pipeline",
+        "microbiome-co-occurrence-networks"
+      ],
+      "path": "bio-skills/microbiome"
+    },
+    "multi-omics-integration": {
+      "version": "1.2.0",
+      "members": [
+        "multi-omics-data-harmonization",
+        "multi-omics-integration-design",
+        "multi-omics-mixomics-analysis",
+        "multi-omics-mofa-integration",
+        "multi-omics-similarity-network",
+        "multi-omics-integration-pipeline"
+      ],
+      "path": "bio-skills/multi-omics-integration"
+    },
+    "pathway-analysis": {
+      "version": "1.3.0",
+      "members": [
+        "pathway-activity-inference",
+        "pathway-enrichment-visualization",
+        "pathway-gene-set-interpretation",
+        "pathway-gene-set-retrieval",
+        "pathway-go-enrichment",
+        "pathway-gsea",
+        "pathway-kegg-pathways",
+        "pathway-analysis-pipeline",
+        "pathway-python-enrichment",
+        "pathway-reactome",
+        "pathway-wikipathways"
+      ],
+      "path": "bio-skills/pathway-analysis"
+    },
+    "phasing-imputation": {
+      "version": "1.1.1",
+      "members": [
+        "phasing-imputation-genotype-imputation",
+        "phasing-imputation-haplotype-phasing",
+        "phasing-imputation-imputation-qc",
+        "phasing-imputation-reference-panels"
+      ],
+      "path": "bio-skills/phasing-imputation"
+    },
+    "phylogenetics": {
+      "version": "1.2.0",
+      "members": [
+        "phylo-bayesian-inference",
+        "phylo-distance-calculations",
+        "phylo-divergence-dating",
+        "phylo-modern-tree-inference",
+        "phylo-species-trees",
+        "phylo-tree-io",
+        "phylo-tree-manipulation",
+        "phylo-tree-visualization",
+        "phylogenetics-comparative-methods-and-placement"
+      ],
+      "path": "bio-skills/phylogenetics"
+    },
+    "population-genetics": {
+      "version": "1.3.0",
+      "members": [
+        "population-genetics-association-testing",
+        "population-genetics-linkage-disequilibrium",
+        "population-genetics-plink-basics",
+        "population-genetics-population-structure",
+        "population-genetics-rare-variant-association",
+        "population-genetics-scikit-allel-analysis",
+        "population-genetics-selection-statistics",
+        "population-genetics-polygenic-risk",
+        "population-genetics-prs-reporting-gate",
+        "population-genetics-variant-phewas",
+        "population-genetics-sequence-polymorphism",
+        "population-genetics-demographic-inference",
+        "population-genetics-local-ancestry-and-ibd"
+      ],
+      "path": "bio-skills/population-genetics"
+    },
+    "primer-design": {
+      "version": "1.2.1",
+      "members": [
+        "primer-design-primer-basics",
+        "primer-design-primer-specificity",
+        "primer-design-primer-validation",
+        "primer-design-qpcr-primers",
+        "primer-design-multiplex-amplicon-panels",
+        "primer-design-overlap-assembly-design"
+      ],
+      "path": "bio-skills/primer-design"
+    },
+    "proteomics": {
+      "version": "1.3.0",
+      "members": [
+        "proteomics-affinity-proteomics",
+        "proteomics-data-import",
+        "proteomics-dia-analysis",
+        "proteomics-differential-abundance",
+        "proteomics-peptide-identification",
+        "proteomics-protein-inference",
+        "proteomics-pipeline",
+        "proteomics-proteomics-qc",
+        "proteomics-ptm-analysis",
+        "proteomics-quantification",
+        "proteomics-spectral-libraries"
+      ],
+      "path": "bio-skills/proteomics"
+    },
+    "read-alignment": {
+      "version": "1.1.1",
+      "members": [
+        "read-alignment-bowtie2-alignment",
+        "read-alignment-bwa-alignment",
+        "read-alignment-hisat2-alignment",
+        "read-alignment-star-alignment"
+      ],
+      "path": "bio-skills/read-alignment"
+    },
+    "read-qc": {
+      "version": "1.1.1",
+      "members": [
+        "read-qc-adapter-trimming",
+        "read-qc-contamination-screening",
+        "read-qc-fastp-workflow",
+        "read-qc-quality-filtering",
+        "read-qc-quality-reports",
+        "rnaseq-qc",
+        "read-qc-umi-processing"
+      ],
+      "path": "bio-skills/read-qc"
+    },
+    "reporting": {
+      "version": "1.2.0",
+      "members": [
+        "reporting-automated-qc-reports",
+        "reporting-jupyter-notebook",
+        "reporting-marimo-notebook",
+        "reporting-publication-tables",
+        "reporting-quarto-authoring",
+        "reporting-rmarkdown-reports",
+        "reporting-jupyter-batch-reports"
+      ],
+      "path": "reporting"
+    },
+    "restriction-analysis": {
+      "version": "1.1.1",
+      "members": [
+        "restriction-enzyme-selection",
+        "restriction-fragment-analysis",
+        "restriction-golden-gate-assembly",
+        "restriction-mapping",
+        "restriction-sites"
+      ],
+      "path": "bio-skills/restriction-analysis"
+    },
+    "ribo-seq": {
+      "version": "1.2.0",
+      "members": [
+        "ribo-seq-initiation-site-mapping",
+        "ribo-seq-orf-detection",
+        "ribo-seq-riboseq-preprocessing",
+        "ribo-seq-ribosome-periodicity",
+        "ribo-seq-ribosome-stalling",
+        "ribo-seq-translation-efficiency",
+        "ribo-seq-pipeline"
+      ],
+      "path": "bio-skills/ribo-seq"
+    },
+    "rna-quantification": {
+      "version": "1.2.0",
+      "members": [
+        "rna-quantification-alignment-free-quant",
+        "rna-quantification-featurecounts-counting"
+      ],
+      "path": "bio-skills/rna-quantification"
+    },
+    "rna-structure": {
+      "version": "1.1.1",
+      "members": [
+        "rna-structure-covariation-analysis",
+        "rna-structure-ncrna-search",
+        "rna-structure-secondary-structure-prediction",
+        "rna-structure-structure-probing"
+      ],
+      "path": "bio-skills/rna-structure"
+    },
+    "sequence-io": {
+      "version": "1.2.0",
+      "members": [
+        "sequence-io-batch-processing",
+        "sequence-io-compressed-files",
+        "sequence-io-fastq-quality",
+        "sequence-io-filter-sequences",
+        "sequence-io-format-conversion",
+        "sequence-io-paired-end-fastq",
+        "sequence-io-read-sequences",
+        "sequence-io-sequence-statistics",
+        "sequence-io-write-sequences"
+      ],
+      "path": "bio-skills/sequence-io"
+    },
+    "sequence-manipulation": {
+      "version": "1.2.0",
+      "members": [
+        "sequence-manipulation-codon-usage",
+        "sequence-manipulation-motif-search",
+        "sequence-manipulation-reverse-complement",
+        "sequence-manipulation-seq-objects",
+        "sequence-manipulation-sequence-properties",
+        "sequence-manipulation-sequence-slicing",
+        "sequence-manipulation-transcription-translation"
+      ],
+      "path": "bio-skills/sequence-manipulation"
+    },
+    "single-cell": {
+      "version": "1.3.2",
+      "members": [
+        "single-cell-batch-integration",
+        "single-cell-cell-annotation",
+        "single-cell-cell-communication",
+        "single-cell-clustering",
+        "single-cell-cnv-inference",
+        "single-cell-data-io",
+        "single-cell-differential-abundance",
+        "single-cell-doublet-detection",
+        "single-cell-hashing-demultiplexing",
+        "single-cell-lineage-tracing",
+        "single-cell-markers-annotation",
+        "single-cell-metabolite-communication",
+        "single-cell-multimodal-integration",
+        "single-cell-preprocessing",
+        "single-cell-trajectory-inference",
+        "single-cell-reference-mapping",
+        "single-cell-pipeline",
+        "single-cell-genotype-demultiplexing",
+        "single-cell-pseudobulk-differential-state",
+        "single-cell-raw-to-counts"
+      ],
+      "path": "bio-skills/single-cell"
+    },
+    "small-rna-seq": {
+      "version": "1.2.0",
+      "members": [
+        "small-rna-seq-differential-mirna",
+        "small-rna-seq-mirdeep2-analysis",
+        "small-rna-seq-mirge3-analysis",
+        "small-rna-seq-smrna-preprocessing",
+        "small-rna-seq-target-prediction",
+        "small-rna-seq-trf-pirna-profiling",
+        "small-rna-seq-pipeline"
+      ],
+      "path": "bio-skills/small-rna-seq"
+    },
+    "spatial-transcriptomics": {
+      "version": "1.3.0",
+      "members": [
+        "spatial-transcriptomics-high-resolution-binning",
+        "spatial-transcriptomics-image-analysis",
+        "spatial-transcriptomics-spatial-communication",
+        "spatial-transcriptomics-spatial-data-io",
+        "spatial-transcriptomics-spatial-deconvolution",
+        "spatial-transcriptomics-spatial-domains",
+        "spatial-transcriptomics-spatial-multiomics",
+        "spatial-transcriptomics-spatial-neighbors",
+        "spatial-transcriptomics-spatial-preprocessing",
+        "spatial-transcriptomics-spatial-statistics",
+        "spatial-transcriptomics-spatial-visualization",
+        "spatial-transcriptomics-pipeline",
+        "spatial-transcriptomics-panel-design",
+        "spatial-transcriptomics-reference-mapping-imputation"
+      ],
+      "path": "bio-skills/spatial-transcriptomics"
+    },
+    "structural-biology": {
+      "version": "1.3.0",
+      "members": [
+        "structural-biology-alphafold-predictions",
+        "structural-biology-binding-site-detection",
+        "pdb-geometric-analysis",
+        "structural-biology-interface-analysis",
+        "structural-biology-modern-structure-prediction",
+        "structural-biology-protein-language-models",
+        "pdb-structure-io",
+        "pdb-structure-modification",
+        "pdb-structure-navigation",
+        "structural-biology-structure-preparation",
+        "structural-biology-structure-validation",
+        "structural-biology-analysis-rules",
+        "structural-biology-structure-rendering"
+      ],
+      "path": "bio-skills/structural-biology"
+    },
+    "systems-biology": {
+      "version": "1.2.0",
+      "members": [
+        "systems-biology-community-metabolic-modeling",
+        "systems-biology-context-specific-models",
+        "systems-biology-flux-balance-analysis",
+        "systems-biology-gene-essentiality",
+        "systems-biology-metabolic-reconstruction",
+        "systems-biology-model-curation",
+        "systems-biology-strain-design",
+        "systems-biology-pipeline"
+      ],
+      "path": "bio-skills/systems-biology"
+    },
+    "tcr-bcr-analysis": {
+      "version": "1.2.0",
+      "members": [
+        "tcr-bcr-analysis-immcantation-analysis",
+        "tcr-bcr-analysis-mixcr-analysis",
+        "tcr-bcr-analysis-repertoire-visualization",
+        "tcr-bcr-analysis-scirpy-analysis",
+        "tcr-bcr-analysis-specificity-annotation",
+        "tcr-bcr-analysis-vdjtools-analysis",
+        "tcr-bcr-analysis-pipeline"
+      ],
+      "path": "bio-skills/tcr-bcr-analysis"
+    },
+    "temporal-genomics": {
+      "version": "1.2.1",
+      "members": [
+        "temporal-genomics-circadian-rhythms",
+        "temporal-genomics-differential-rhythmicity",
+        "temporal-genomics-periodicity-detection",
+        "temporal-genomics-temporal-clustering",
+        "temporal-genomics-temporal-grn",
+        "temporal-genomics-trajectory-modeling"
+      ],
+      "path": "bio-skills/temporal-genomics"
+    },
+    "variant-calling": {
+      "version": "1.3.0",
+      "members": [
+        "variant-calling-deepvariant",
+        "variant-calling-filtering-best-practices",
+        "variant-calling-joint-calling",
+        "variant-calling-regulatory-variant-effect",
+        "variant-calling-repeat-expansions",
+        "variant-calling-somatic-variant-calling",
+        "variant-calling-structural-variant-calling",
+        "variant-calling-annotation",
+        "variant-calling-consensus-sequences",
+        "variant-calling-gatk-workflow",
+        "variant-calling-germline-calling",
+        "variant-calling-normalization",
+        "variant-calling-pipeline",
+        "variant-calling-vcf-basics",
+        "variant-calling-vcf-manipulation",
+        "variant-calling-vcf-statistics"
+      ],
+      "path": "bio-skills/variant-calling"
+    },
+    "workflow-management": {
+      "version": "1.2.0",
+      "members": [
+        "workflow-management-cwl-workflows",
+        "workflow-management-nextflow-pipelines",
+        "workflow-management-nf-core-pipelines",
+        "workflow-management-snakemake-workflows",
+        "workflow-management-targets-pipelines",
+        "workflow-management-wdl-workflows"
+      ],
+      "path": "bio-skills/workflow-management"
+    },
+    "workflows": {
+      "version": "1.2.1",
+      "members": [
+        "workflows-genome-annotation-pipeline",
+        "workflows-genome-assembly-pipeline",
+        "workflows-grn-pipeline",
+        "workflows-gwas-pipeline",
+        "workflows-multiome-pipeline",
+        "workflows-neoantigen-pipeline",
+        "workflows-somatic-variant-pipeline",
+        "workflows-timecourse-pipeline"
+      ],
+      "path": "bio-skills/workflows"
+    },
+    "exploratory-data-analysis": {
+      "version": "1.1.0",
+      "members": [],
+      "path": "exploratory-data-analysis"
+    },
+    "figure-qa": {
+      "version": "1.1.0",
+      "members": [],
+      "path": "figure-qa"
+    },
+    "high-performance-r": {
+      "version": "1.1.0",
+      "members": [],
+      "path": "high-performance-r"
+    },
+    "interactive-dashboards": {
+      "version": "1.0.0",
+      "members": [
+        "brand-yml",
+        "developing-with-streamlit",
+        "shiny-bslib",
+        "shiny-bslib-theming",
+        "shiny-for-r"
+      ],
+      "path": "interactive-dashboards"
+    },
+    "julia-development": {
+      "version": "1.1.2",
+      "members": [
+        "julia-docs",
+        "julia-freshen-aqua",
+        "julia-freshen-coverage",
+        "julia-freshen-docs",
+        "julia-freshen-docstrings",
+        "julia-freshen-explicit-imports",
+        "julia-freshen-generic-axes",
+        "julia-freshen-gitignore",
+        "julia-freshen-package",
+        "julia-profile-performance",
+        "julia-review-api",
+        "julia-review-implement",
+        "julia-review-design",
+        "julia-review-integration"
+      ],
+      "path": "julia-development"
+    },
+    "manuscript-peer-review": {
+      "version": "1.2.0",
+      "members": [],
+      "path": "manuscript-peer-review"
+    },
+    "microscopy-image-analysis": {
+      "version": "1.1.0",
+      "members": [],
+      "path": "microscopy-image-analysis"
+    },
+    "python-visualization": {
+      "version": "1.1.0",
+      "members": [],
+      "path": "python-visualization"
+    },
+    "r-package-development": {
+      "version": "1.2.1",
+      "members": [
+        "r-cli",
+        "r-cran-extrachecks",
+        "r-lifecycle",
+        "r-mirai",
+        "r-package-workflow",
+        "r-testthat",
+        "rlang-conditions",
+        "tidy-evaluation",
+        "r-bioconductor-package",
+        "r-cran-status",
+        "r-release-checklist"
+      ],
+      "path": "r-package-development"
+    },
+    "research-code-hardening": {
+      "version": "1.1.0",
+      "members": [],
+      "path": "research-code-hardening"
+    },
+    "science-superpowers": {
+      "version": "1.1.2",
+      "members": [
+        "designing-the-analysis",
+        "establishing-feasibility-first",
+        "executing-analysis",
+        "framing-research-questions",
+        "investigating-anomalous-results",
+        "preregistering-analysis",
+        "receiving-critical-review",
+        "reporting-and-archiving-findings",
+        "requesting-red-team-review",
+        "setting-up-reproducible-analysis",
+        "surveying-prior-work",
+        "verifying-results-before-claiming",
+        "declaring-implementation-assumptions"
+      ],
+      "path": "science-superpowers"
+    },
+    "scientific-manuscript-writing": {
+      "version": "1.1.1",
+      "members": [],
+      "path": "scientific-manuscript-writing"
+    },
+    "scientific-problem-selection": {
+      "version": "1.1.0",
+      "members": [],
+      "path": "scientific-problem-selection"
+    },
+    "scientific-prose-review": {
+      "version": "1.1.0",
+      "members": [],
+      "path": "scientific-prose-review"
+    },
+    "scientific-python-development": {
+      "version": "1.2.2",
+      "members": [
+        "pixi-package-manager",
+        "python-code-quality-tools",
+        "python-packaging",
+        "python-scientific-documentation",
+        "python-testing",
+        "python-release",
+        "python-agent-cli"
+      ],
+      "path": "scientific-python-development"
+    },
+    "phi-deidentification": {
+      "version": "1.0.2",
+      "members": [],
+      "path": "phi-deidentification"
+    },
+    "untrusted-content-reading": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "untrusted-content-reading"
+    },
+    "human-subjects-research-protocols": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "human-subjects-research-protocols"
+    },
+    "pharmacometrics-pkpd": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "pharmacometrics-pkpd"
+    },
+    "independent-review-loop": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "independent-review-loop"
+    },
+    "robustness-and-sensitivity-analysis": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "robustness-and-sensitivity-analysis"
+    },
+    "scientific-translation": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "scientific-translation"
+    },
+    "audio-transcription": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "audio-transcription"
+    },
+    "bench-assay-analysis": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "bench-assay-analysis"
+    },
+    "animal-research-protocols": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "animal-research-protocols"
+    },
+    "neuropsychological-assessment": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "neuropsychological-assessment"
+    },
+    "high-performance-python": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "high-performance-python"
+    },
+    "bibliometric-science-mapping": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "bibliometric-science-mapping"
+    },
+    "network-analysis": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "network-analysis"
+    },
+    "security-threat-model": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "security-threat-model"
+    },
+    "ml-experiment-campaign": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "ml-experiment-campaign"
+    },
+    "mechanistic-dynamic-modeling": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "mechanistic-dynamic-modeling"
+    },
+    "health-economic-evaluation": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "health-economic-evaluation"
+    },
+    "neuroimaging-analysis": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "neuroimaging-analysis"
+    },
+    "plain-language-science-communication": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "plain-language-science-communication"
+    },
+    "patent-drafting": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "patent-drafting"
+    },
+    "mathematical-derivation-and-proof": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "mathematical-derivation-and-proof"
+    },
+    "cancer-genomics": {
+      "version": "1.0.0",
+      "members": [
+        "cancer-genomics-somatic-signatures",
+        "cancer-genomics-tumor-mutational-burden",
+        "cancer-genomics-msi-detection",
+        "cancer-genomics-gene-fusion-detection",
+        "cancer-genomics-driver-gene-detection",
+        "cancer-genomics-clonal-architecture"
+      ],
+      "path": "bio-skills/cancer-genomics"
+    },
+    "research-data-cleaning": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "research-data-cleaning"
+    },
+    "pdf-pii-redaction": {
+      "version": "1.0.1",
+      "members": [],
+      "path": "pdf-pii-redaction"
+    },
+    "remote-compute-runs": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "remote-compute-runs"
+    },
+    "health-equity-analysis": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "health-equity-analysis"
+    },
+    "biosecurity-dual-use-screening": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "biosecurity-dual-use-screening"
+    },
+    "email-inbox-triage": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "email-inbox-triage"
+    },
+    "cloud-account-hygiene": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "cloud-account-hygiene"
+    },
+    "manuscript-docx-typesetting": {
+      "version": "1.0.1",
+      "members": [],
+      "path": "manuscript-docx-typesetting"
+    },
+    "spreadsheet-audit": {
+      "version": "1.0.1",
+      "members": [],
+      "path": "spreadsheet-audit"
+    },
+    "latex-manuscript-workbench": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "latex-manuscript-workbench"
+    },
+    "clinical-trial-protocol-drafting": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "clinical-trial-protocol-drafting"
+    },
+    "protein-design": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "protein-design"
+    },
+    "cloning-construct-planning": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "cloning-construct-planning"
+    },
+    "drug-safety-pharmacovigilance": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "drug-safety-pharmacovigilance"
+    },
+    "target-and-indication-dossier": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "target-and-indication-dossier"
+    },
+    "lab-protocol-sop-writing": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "lab-protocol-sop-writing"
+    },
+    "pdf-accessibility": {
+      "version": "1.0.1",
+      "members": [],
+      "path": "pdf-accessibility"
+    },
+    "repo-sensitive-data-hygiene": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "repo-sensitive-data-hygiene"
+    },
+    "researcher-profile-management": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "researcher-profile-management"
+    },
+    "target-trial-emulation": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "target-trial-emulation"
+    },
+    "data-management-sharing-plan": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "data-management-sharing-plan"
+    },
+    "research-environments-and-ci": {
+      "version": "1.0.1",
+      "members": ["research-ci", "research-containers", "research-environment-decision"],
+      "path": "research-environments-and-ci"
+    },
+    "evidence-argument-map": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "evidence-argument-map"
+    },
+    "paper-reading-and-appraisal": {
+      "version": "1.0.1",
+      "members": [],
+      "path": "paper-reading-and-appraisal"
+    },
+    "social-presence-manager": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "social-presence-manager"
+    },
+    "research-meeting-notes": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "research-meeting-notes"
+    },
+    "research-integrity-forensics": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "research-integrity-forensics"
+    },
+    "literature-landscape-review": {
+      "version": "1.0.1",
+      "members": [],
+      "path": "literature-landscape-review"
+    },
+    "biomedical-ai-evaluation": {
+      "version": "1.0.3",
+      "members": [],
+      "path": "biomedical-ai-evaluation"
+    },
+    "sql-duckdb-analytics": {
+      "version": "1.0.1",
+      "members": [],
+      "path": "sql-duckdb-analytics"
+    },
+    "office-toolkit": {
+      "version": "1.0.0",
+      "members": [],
+      "path": "office-toolkit"
+    }
+  }
+}

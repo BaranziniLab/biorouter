@@ -87,9 +87,8 @@ function Thumbnail({
                 shape="round"
                 aria-label={COPY.removeImage}
                 onClick={onRemove}
-                className="size-5"
               >
-                <X className="size-3" aria-hidden />
+                <X className="size-4" aria-hidden />
               </Button>
             </TooltipTrigger>
             <TooltipContent>{COPY.removeImage}</TooltipContent>
@@ -128,16 +127,16 @@ function FailedChip({
       className="max-w-[280px] min-w-0"
       data-testid="composer-failed-chip"
     >
-      <Icon className="size-3.5 shrink-0" aria-hidden />
+      <Icon className="size-4 shrink-0" aria-hidden />
       <span className="min-w-0 truncate">{name}</span>
       <InfoTip label={name} help={error} />
       {onRetry && (
         <ChipAction label={COPY.retryLabel} onClick={onRetry}>
-          <RotateCcw className="size-3.5" aria-hidden />
+          <RotateCcw className="size-4" aria-hidden />
         </ChipAction>
       )}
       <ChipAction label={removeLabel} onClick={onRemove}>
-        <X className="size-3.5" aria-hidden />
+        <X className="size-4" aria-hidden />
       </ChipAction>
     </Badge>
   );
@@ -237,13 +236,13 @@ export function ComposerChips({
               className="max-w-[240px] min-w-0"
               data-testid="composer-file-chip"
             >
-              <File className="size-3.5 shrink-0" aria-hidden />
+              <File className="size-4 shrink-0" aria-hidden />
               <span className="min-w-0 truncate text-text-default">{file.name}</span>
               {file.isLoading ? (
-                <Spinner size={14} />
+                <Spinner size={16} />
               ) : (
                 <ChipAction label={COPY.removeFile} onClick={() => onRemoveFile(file.id)}>
-                  <X className="size-3.5" aria-hidden />
+                  <X className="size-4" aria-hidden />
                 </ChipAction>
               )}
             </Badge>

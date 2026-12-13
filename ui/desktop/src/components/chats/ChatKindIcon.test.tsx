@@ -95,7 +95,7 @@ describe('ChatKindIcon — a tier nobody has read is not Public', () => {
         const badge = glyph.querySelector('.br-icon-lock-badge');
         expect(Boolean(badge), `${session.name} / ${tier}`).toBe(tier === 'private');
         // The pinned stroke weight sits on the root of every glyph, badged or not.
-        expect(glyph.getAttribute('stroke-width'), session.name).toBe('1.5');
+        expect(glyph.getAttribute('stroke-width'), session.name).toBe('1.25');
         unmount();
       }
     }
@@ -192,16 +192,16 @@ describe('the unknown glyph is visibly not the public one', () => {
 });
 
 /**
- * The lock badge carries the family accent and the glyph always takes the
+ * The lock badge inherits the glyph colour and the glyph always takes the
  * 16px row slot. Both are authored CSS, so they are asserted at the source:
  * jsdom never loads main.css.
  */
 describe('the lock badge and the glyph slot are authored', () => {
   const CSS = readFileSync(join(__dirname, '../../styles/main.css'), 'utf8');
 
-  it('inks the lock badge in the family accent', () => {
+  it('inks the lock badge like its glyph', () => {
     const body = CSS.match(/\.br-icon-lock-badge\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(body).toMatch(/color:\s*var\(--text-accent\)/);
+    expect(body).toMatch(/color:\s*currentColor/);
   });
 
   it('sizes every chat glyph to the row icon box', () => {

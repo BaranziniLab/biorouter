@@ -1,3 +1,4 @@
+import { showLocal, openCard, rowOf } from './skillsViewTestHelpers';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,6 +22,7 @@ import type {
 
 const mocks = vi.hoisted(() => ({
   skillCatalogHandler: vi.fn(),
+  upsert: vi.fn(),
   refreshSkillCatalog: vi.fn(),
   skillUpdatesStatus: vi.fn(),
   applySkillUpdates: vi.fn(),
@@ -28,12 +30,24 @@ const mocks = vi.hoisted(() => ({
   restoreSkillBackup: vi.fn(),
   deleteSkillBackups: vi.fn(),
   checkSkillUpdates: vi.fn(),
+  checkSelectedSkillUpdates: vi.fn(),
   installSkillPackage: vi.fn(),
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
   toastInfo: vi.fn(),
 }));
 
+vi.mock('../ConfigContext', () => ({ useConfig: () => ({ config: {}, upsert: mocks.upsert }) }));
+vi.mock('../settings/capabilities/CapabilitiesSection', () => ({ CapabilityDefault: () => null }));
+
+vi.mock('../library/catalog', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../library/catalog')>()),
+  useLibraryRegistry: () => ({
+    load: { registry: { skills: [], extensions: [] }, live: true },
+    loading: false,
+    refresh: vi.fn(),
+  }),
+}));
 vi.mock('../../api', () => ({
   skillCatalogHandler: (...a: unknown[]) => mocks.skillCatalogHandler(...a),
   refreshSkillCatalog: (...a: unknown[]) => mocks.refreshSkillCatalog(...a),
@@ -42,6 +56,7 @@ vi.mock('../../api', () => ({
   setSkillUpdateSettings: (...a: unknown[]) => mocks.setSkillUpdateSettings(...a),
   restoreSkillBackup: (...a: unknown[]) => mocks.restoreSkillBackup(...a),
   deleteSkillBackups: (...a: unknown[]) => mocks.deleteSkillBackups(...a),
+  checkSelectedSkillUpdates: (...a: unknown[]) => mocks.checkSelectedSkillUpdates(...a),
   checkSkillUpdates: (...a: unknown[]) => mocks.checkSkillUpdates(...a),
   installSkillPackage: (...a: unknown[]) => mocks.installSkillPackage(...a),
   setSessionSkills: vi.fn(),
@@ -152,10 +167,6 @@ function serve(skills: CatalogSkill[], items: SkillUpdateStatus[]) {
   mocks.skillUpdatesStatus.mockResolvedValue({ data: overview(items) });
 }
 
-async function rowOf(name: string): Promise<HTMLElement> {
-  return (await screen.findByText(name)).closest('.biorouter-list-row') as HTMLElement;
-}
-
 const PROOF = { headers: { 'X-User-Action': 'proof-of-person' }, throwOnError: true };
 
 beforeEach(() => {
@@ -172,6 +183,7 @@ describe('SkillsView BAAM updates', () => {
       [status('r-scripting')]
     );
     render(<SkillsView />);
+    await showLocal();
     const row = await rowOf('r-scripting');
     expect(within(row).getByTestId('skill-update-version')).toHaveTextContent('v1.1.0');
     expect(within(row).queryByTestId('skill-update-actions')).toBeNull();
@@ -199,15 +211,20 @@ describe('SkillsView BAAM updates', () => {
       ]
     );
     render(<SkillsView />);
+    await showLocal();
     const strip = await screen.findByTestId('skill-updates-strip');
     expect(strip).toHaveTextContent(SKILL_UPDATES_COPY.needYou(1));
-    // The waiting row says why in place of its description, and offers its two actions.
+    // Edited copies require a separate decision on the card.
     const row = await rowOf('r-scripting');
     expect(row).toHaveTextContent('1.2.0 is available.');
     expect(row).toHaveTextContent(SKILL_UPDATES_COPY.state.changedLocally);
     expect(row).not.toHaveTextContent('r-scripting does things');
-    within(row).getByRole('button', { name: SKILL_UPDATES_COPY.updateNamed('r-scripting') });
-    within(row).getByRole('button', { name: SKILL_UPDATES_COPY.keepMineNamed('r-scripting') });
+    const card = await openCard('r-scripting');
+    within(card).getByRole('button', { name: /Update/ });
+    within(card).getByRole('button', { name: /Keep my version/ });
+    expect(card).toHaveTextContent('Keeping your version stops automatic updates');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     await user.click(within(strip).getByRole('button', { name: SKILL_UPDATES_COPY.review }));
     await waitFor(() => expect(screen.queryByText('python-scripting')).toBeNull());
@@ -232,10 +249,9 @@ describe('SkillsView BAAM updates', () => {
       data: { overview: overview([status('r-scripting', { state: 'updated' })]) },
     });
     render(<SkillsView />);
-    const row = await rowOf('r-scripting');
-    await user.click(
-      within(row).getByRole('button', { name: SKILL_UPDATES_COPY.updateNamed('r-scripting') })
-    );
+    await showLocal();
+    const card = await openCard('r-scripting');
+    await user.click(within(card).getByRole('button', { name: /Update/ }));
     await waitFor(() =>
       expect(mocks.applySkillUpdates).toHaveBeenCalledWith({
         body: { ids: ['r-scripting'] },
@@ -265,10 +281,9 @@ describe('SkillsView BAAM updates', () => {
       data: { overview: overview([status('r-scripting', { state: 'stopped', updates: 'off' })]) },
     });
     render(<SkillsView />);
-    const row = await rowOf('r-scripting');
-    await user.click(
-      within(row).getByRole('button', { name: SKILL_UPDATES_COPY.keepMineNamed('r-scripting') })
-    );
+    await showLocal();
+    const card = await openCard('r-scripting');
+    await user.click(within(card).getByRole('button', { name: /Keep my version/ }));
     await waitFor(() =>
       expect(mocks.setSkillUpdateSettings).toHaveBeenCalledWith({
         body: { id: 'r-scripting', updates: 'off', keep: true },
@@ -284,22 +299,26 @@ describe('SkillsView BAAM updates', () => {
       [skill('r-scripting', { baam: summary('r-scripting', { state: 'failed' }) })],
       [status('r-scripting', { state: 'failed', reason: 'The download was cut short.' })]
     );
-    mocks.applySkillUpdates.mockRejectedValue(new Error('This changes a person’s skills.'));
+    mocks.checkSelectedSkillUpdates.mockRejectedValue(new Error('This changes a person’s skills.'));
     render(<SkillsView />);
+    await showLocal();
     const row = await rowOf('r-scripting');
     expect(row).toHaveTextContent('The download was cut short.');
-    await user.click(
-      within(row).getByRole('button', { name: SKILL_UPDATES_COPY.updateNamed('r-scripting') })
-    );
+    await user.click(within(await openCard('r-scripting')).getByRole('button', { name: /Update/ }));
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith({
         title: SKILL_UPDATES_COPY.actionFailed('r-scripting'),
         msg: 'This changes a person’s skills.',
       })
     );
+    expect(mocks.applySkillUpdates).not.toHaveBeenCalled();
+    expect(mocks.checkSelectedSkillUpdates).toHaveBeenCalledWith({
+      ...PROOF,
+      body: { ids: ['r-scripting'] },
+    });
     // A failed update has no Keep my version.
     expect(
-      within(row).queryByRole('button', { name: SKILL_UPDATES_COPY.keepMineNamed('r-scripting') })
+      within(screen.getByRole('dialog')).queryByRole('button', { name: /Keep my version/ })
     ).toBeNull();
   });
 
@@ -345,6 +364,7 @@ describe('SkillsView BAAM updates', () => {
       data: { overview: overview([status('r-scripting', { state: 'stopped' })]) },
     });
     render(<SkillsView />);
+    await showLocal();
     const row = await rowOf('r-scripting');
     await user.click(
       within(row).getByRole('button', { name: SKILLS_COPY.moreActionsNamed('r-scripting') })
@@ -393,6 +413,7 @@ describe('SkillsView BAAM updates', () => {
       data: { overview: overview([status('r-scripting')]) },
     });
     render(<SkillsView />);
+    await showLocal();
     const row = await rowOf('r-scripting');
     await user.click(
       within(row).getByRole('button', { name: SKILLS_COPY.moreActionsNamed('r-scripting') })
@@ -454,6 +475,7 @@ describe('SkillsView BAAM updates', () => {
       data: { overview: overview([status('r-scripting')]) },
     });
     render(<SkillsView />);
+    await showLocal();
     await rowOf('r-scripting');
     const strip = await screen.findByTestId('skill-leftover-copies');
     expect(strip).toHaveTextContent('old-skill');
@@ -486,6 +508,35 @@ describe('SkillsView BAAM updates', () => {
     );
   });
 
+  it('updates only automatic tracked rows, leaving edited and stopped skills out of the request', async () => {
+    const items = [
+      status('clean', { state: 'updateListed' }),
+      status('failed', { state: 'failed' }),
+      status('edit', { state: 'changedLocally' }),
+      status('held', { state: 'updateListed', updates: 'off' }),
+      status('personal', { state: 'failed', managed: false }),
+    ];
+    serve(
+      items.map((item) =>
+        skill(item.installId, { baam: item.managed ? summary(item.installId) : null })
+      ),
+      items
+    );
+    mocks.checkSelectedSkillUpdates.mockResolvedValue({
+      data: { overview: overview(items), report: { changed: [], failed: false } },
+    });
+    render(<SkillsView />);
+    await userEvent.click(await screen.findByRole('button', { name: /Update all 2/ }));
+    await waitFor(() =>
+      expect(mocks.checkSelectedSkillUpdates).toHaveBeenCalledWith({
+        ...PROOF,
+        body: { ids: ['clean', 'failed'] },
+      })
+    );
+    expect(mocks.applySkillUpdates).not.toHaveBeenCalled();
+    expect(mocks.checkSkillUpdates).not.toHaveBeenCalled();
+  });
+
   it('checks for updates from the page menu and says when nothing changed', async () => {
     const user = userEvent.setup();
     serve([skill('r-scripting', { baam: summary('r-scripting') })], [status('r-scripting')]);
@@ -498,8 +549,9 @@ describe('SkillsView BAAM updates', () => {
       },
     });
     render(<SkillsView />);
+    await showLocal();
     await rowOf('r-scripting');
-    await user.click(screen.getByTestId('skills-page-menu'));
+    await user.click(screen.getByRole('button', { name: SKILL_UPDATES_COPY.pageMenu }));
     await user.click(await screen.findByRole('menuitem', { name: SKILL_UPDATES_COPY.checkAll }));
     await waitFor(() => expect(mocks.checkSkillUpdates).toHaveBeenCalledWith(PROOF));
     await waitFor(() =>

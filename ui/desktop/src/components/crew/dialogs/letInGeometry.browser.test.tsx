@@ -91,13 +91,9 @@ const UTILITIES: Record<string, string> = {
   'text-label': 'font-size: 14px; line-height: 20px; font-weight: 500',
   'text-body': 'font-size: 14px; line-height: 20px; font-weight: 400',
   'text-code': 'font-size: 12px; line-height: 20px; font-weight: 400',
-  // The InfoTip's glyph button (main.css `.br-info-tip`): a 24px hit box that adds 14px to its line,
-  // and the visually hidden node that carries its words.
-  'br-info-tip':
-    'position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 24px; margin-block: -5px; margin-inline: -1px -5px; padding: 0; border: 0',
   'sr-only':
     'position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border-width: 0',
-  // The checkbox's own parts: absolutely placed inside its 24px box, so only the box lays out.
+  // Only the outer checkbox participates in the row's layout.
   relative: 'position: relative',
   absolute: 'position: absolute',
   'inset-0': 'inset: 0',
@@ -111,19 +107,20 @@ const UTILITIES: Record<string, string> = {
   'w-2.5': 'width: 10px',
   // A team's button: the control ladder's `sm` rung (main.css `--control-sm`).
   'h-control-sm': 'height: 28px',
-  // The shared Checkbox at `main.css`'s `.br-checkbox*` values (spec 2.6): a 24px target whose
-  // parts sit inside it, so only the target lays out.
-  'br-checkbox':
-    'position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; width: 24px; height: 24px',
-  'br-checkbox-input':
-    'position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; appearance: none; opacity: 0',
-  'br-checkbox-box': 'position: absolute; inset: 4px',
-  'br-checkbox-check': 'position: relative; width: 10px; height: 10px',
-  'br-checkbox-bar': 'position: absolute; width: 8px; height: 2px',
 };
 
-/** Classes that only paint, or that `dialogs.css` itself lays out. */
+const sharedControls = [
+  'br-info-tip',
+  'br-checkbox',
+  'br-checkbox-input',
+  'br-checkbox-box',
+  'br-checkbox-check',
+  'br-checkbox-bar',
+];
+
+/** Classes that only paint, or that the imported stylesheets lay out. */
 const PAINT_ONLY = [
+  /^br-icon(-info)?$/,
   /^crew-/,
   /^(bg|text-text|border-border|rounded|opacity|cursor|pointer-events|transition|peer)-?/,
   /^border-\[/,
@@ -153,7 +150,10 @@ function unmeasuredClasses(html: string): string[] {
     for (const name of match[1].split(/\s+/)) if (name) names.add(name);
   }
   return [...names].filter(
-    (name) => !(name in UTILITIES) && !PAINT_ONLY.some((pattern) => pattern.test(name))
+    (name) =>
+      !(name in UTILITIES) &&
+      !sharedControls.includes(name) &&
+      !PAINT_ONLY.some((pattern) => pattern.test(name))
   );
 }
 
@@ -192,7 +192,14 @@ describe('Let in keeps its height when the joiner arrives, in a real layout engi
           'Run `npx playwright install chromium` to enable them.'
       );
     }
-    css = readFileSync(resolve(dialogsDir, 'dialogs.css'), 'utf8');
+    // Measure the real controls so a new hit target cannot silently outgrow its sizer.
+    const main = readFileSync(resolve(dialogsDir, '../../../styles/main.css'), 'utf8');
+    const controls = [...sharedControls, 'br-info-tip > svg'].map((selector) => {
+      const start = main.indexOf('.' + selector + ' {');
+      if (start < 0) throw new Error('Missing shared control style for ' + selector);
+      return main.slice(start, main.indexOf('}', start) + 1);
+    });
+    css = [...controls, readFileSync(resolve(dialogsDir, 'dialogs.css'), 'utf8')].join('\n');
   }, 120_000);
 
   afterAll(async () => {

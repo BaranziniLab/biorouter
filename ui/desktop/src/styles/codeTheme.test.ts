@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { blend, contrast } from '../../scripts/lib/theme-tokens.mjs';
 import {
+  artifactCodeTheme,
   CODE_BG,
   codePalettes,
   codePalettesAlma,
@@ -11,18 +13,6 @@ import {
   withFadedGutter,
 } from './codeTheme';
 import { GENERATED_THEMES, THEME_FAMILY_IDS } from './themes.generated';
-
-function luminance(hex: string): number {
-  const channels = [1, 3, 5]
-    .map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
-    .map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
-  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
-}
-
-function contrast(fg: string, bg: string): number {
-  const [a, b] = [luminance(fg), luminance(bg)];
-  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-}
 
 describe('code theme', () => {
   it.each(['light', 'dark'] as const)('%s palette clears WCAG AA on its own ground', (theme) => {
@@ -192,18 +182,21 @@ describe('code theme', () => {
   // The panel's line numbers are the comment ink mixed toward transparent and
   // composited on the paper. At 55% that came to about 2.3:1 in every family —
   // numbers you had to hunt for. A gutter should recede, not disappear.
-  it('keeps the faded gutter at 3:1 on the paper in every family and mode', () => {
+  it('keeps the rendered gutter at 3:1 on the paper in every family and mode', () => {
     const amount = parseFloat(GUTTER_INK_MIX) / 100;
     expect(GUTTER_INK_MIX).toBe(`${amount * 100}%`);
-    const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
     for (const family of THEME_FAMILY_IDS) {
       for (const mode of ['light', 'dark'] as const) {
         const { syntax, surface } = GENERATED_THEMES[family][mode];
-        const [ink, paper] = [channels(syntax.comment), channels(surface.background)];
-        const composite = `#${ink
-          .map((v, i) => Math.round(v * amount + paper[i] * (1 - amount)))
-          .map((v) => v.toString(16).padStart(2, '0'))
-          .join('')}`;
+        const gutter = artifactCodeTheme(family, mode)['react-syntax-highlighter-line-number'];
+        const mix = family === 'alma-mater' ? 1 : amount;
+        expect(gutter.color).toBe(
+          mix === 1
+            ? syntax.comment
+            : `color-mix(in srgb, ${syntax.comment} ${GUTTER_INK_MIX}, transparent)`
+        );
+        expect(gutter).not.toHaveProperty('opacity');
+        const composite = blend(syntax.comment, mix, surface.background);
         expect(
           contrast(composite, surface.background),
           `${family}.${mode} gutter ${composite} on ${surface.background}`

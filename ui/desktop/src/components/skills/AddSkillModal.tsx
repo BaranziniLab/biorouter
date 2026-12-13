@@ -8,6 +8,7 @@ import { Note } from '../ui/note';
 import { InfoTip, useInfoTipId } from '../ui/info-tip';
 import { Upload } from '../icons/app-icons';
 import { ModalShell } from '../ModalShell';
+import { installedToast } from '../baam/installCopy';
 import { focusFieldOnOpen } from '../baam/focusFieldOnOpen';
 import { toastSuccess, toastError } from '../../toasts';
 import { ADD_SKILL_COPY } from './copy';
@@ -15,6 +16,7 @@ import { installSkillPackage, previewSkillPackage } from '../../api';
 import type { ImportPreview, ImportRequest, ImportResult } from '../../api';
 
 interface Props {
+  initialChoice?: Extract<ImportResult, { status: 'needsChoice' }>;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -40,12 +42,12 @@ const AMBIGUITY_HELP =
  * The preview shown below is the daemon's, not a second interpretation of the
  * same bytes.
  */
-export default function AddSkillModal({ onClose, onSaved }: Props) {
+export default function AddSkillModal({ onClose, onSaved, initialChoice }: Props) {
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<ImportPreview | null>(null);
-  const [planId, setPlanId] = useState<string | null>(null);
-  const [sourceLabel, setSourceLabel] = useState<string>('');
+  const [preview, setPreview] = useState<ImportPreview | null>(initialChoice?.preview ?? null);
+  const [planId, setPlanId] = useState<string | null>(initialChoice?.planId ?? null);
+  const [sourceLabel, setSourceLabel] = useState<string>(initialChoice ? 'BAAM' : '');
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -128,14 +130,25 @@ export default function AddSkillModal({ onClose, onSaved }: Props) {
         return;
       }
       const count = result.installed.reduce((total, one) => total + one.skills.length, 0);
-      toastSuccess({
-        title: result.installed[0]?.displayName ?? preview.displayName,
-        msg: ADD_SKILL_COPY.installed(
-          result.installed.length === 1 && result.installed[0].kind === 'bundle'
-            ? count
-            : result.installed.length
-        ),
-      });
+      toastSuccess(
+        result.installed.some((unit) => unit.replaced)
+          ? installedToast(
+              result.installed.map((unit) => ({
+                name: unit.displayName,
+                skills: unit.skills.length,
+                isPackage: unit.kind === 'bundle',
+                replaced: unit.replaced,
+              }))
+            )
+          : {
+              title: result.installed[0]?.displayName ?? preview.displayName,
+              msg: ADD_SKILL_COPY.installed(
+                result.installed.length === 1 && result.installed[0].kind === 'bundle'
+                  ? count
+                  : result.installed.length
+              ),
+            }
+      );
       onSaved();
       onClose();
     } catch (err) {
@@ -156,7 +169,7 @@ export default function AddSkillModal({ onClose, onSaved }: Props) {
       // First focus lands on the field, not on the help glyph beside its label. Not `autoFocus`:
       // with focus already inside, Radix never announces the open, the dialog never records
       // which control opened it, and Escape leaves focus on the page (see `focusFieldOnOpen`).
-      onOpenAutoFocus={focusFieldOnOpen(urlFieldRef)}
+      onOpenAutoFocus={initialChoice ? undefined : focusFieldOnOpen(urlFieldRef)}
       // A typed URL survives a stray backdrop click; nothing is dismissible
       // while a preview or an install is in flight.
       purpose={busy ? 'required' : 'form'}
@@ -192,82 +205,85 @@ export default function AddSkillModal({ onClose, onSaved }: Props) {
         </>
       }
     >
-      <div className="flex flex-col gap-1.5">
-        {/* The label row `Field` draws (`flex items-center`, no gap): the InfoTip carries its own
+      {!initialChoice && (
+        <>
+          <div className="flex flex-col gap-1.5">
+            {/* The label row `Field` draws (`flex items-center`, no gap): the InfoTip carries its own
             air, so a gap here put this glyph 4px further from its label than "Write a skill"'s. */}
-        <div className="flex min-w-0 items-center">
-          <label htmlFor="skill-source-url" className="text-label text-text-default">
-            {ADD_SKILL_COPY.repositoryLabel}
-          </label>
-          <InfoTip
-            id={repositoryHelpId}
-            label={ADD_SKILL_COPY.repositoryLabel.toLowerCase()}
-            help={ADD_SKILL_COPY.repositoryHelp}
-          />
-        </div>
-        <div className="flex gap-2">
-          {/* A repository URL is a machine string: no spellcheck underline, no auto-capital
+            <div className="flex min-w-0 items-center">
+              <label htmlFor="skill-source-url" className="text-label text-text-default">
+                {ADD_SKILL_COPY.repositoryLabel}
+              </label>
+              <InfoTip
+                id={repositoryHelpId}
+                label={ADD_SKILL_COPY.repositoryLabel.toLowerCase()}
+                help={ADD_SKILL_COPY.repositoryHelp}
+              />
+            </div>
+            <div className="flex gap-2">
+              {/* A repository URL is a machine string: no spellcheck underline, no auto-capital
               (V4-R7-5; `<Input machine />`). */}
-          <Input
-            id="skill-source-url"
-            ref={urlFieldRef}
-            type="text"
-            machine
-            placeholder={ADD_SKILL_COPY.repositoryPlaceholder}
-            aria-describedby={repositoryHelpId}
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') void previewUrl();
-            }}
-            // No height here: `Input` is already the 32px md rung, the same
-            // box the "Look up" Button beside it takes.
-            className="flex-1"
-            disabled={busy}
-          />
-          <Button
-            variant="secondary"
-            onClick={() => void previewUrl()}
-            disabled={busy || !url.trim()}
-          >
-            {ADD_SKILL_COPY.lookUp}
-          </Button>
-        </div>
-      </div>
+              <Input
+                id="skill-source-url"
+                ref={urlFieldRef}
+                type="text"
+                machine
+                placeholder={ADD_SKILL_COPY.repositoryPlaceholder}
+                aria-describedby={repositoryHelpId}
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void previewUrl();
+                }}
+                // No height here: `Input` is already the 32px md rung, the same
+                // box the "Look up" Button beside it takes.
+                className="flex-1"
+                disabled={busy}
+              />
+              <Button
+                variant="secondary"
+                onClick={() => void previewUrl()}
+                disabled={busy || !url.trim()}
+              >
+                {ADD_SKILL_COPY.lookUp}
+              </Button>
+            </div>
+          </div>
 
-      {/* The one drop zone recipe (Workflows' Import, the .brxt dialog; `skills.css`): a 32px
+          {/* The one drop zone recipe (Workflows' Import, the .brxt dialog; `skills.css`): a 32px
           glyph plate over one label line, on the subtle fill with no resting outline. A real
           button, so the keyboard reaches the file chooser it opens. Its drag and error states are
           authored in `skills.css` and keyed on `data-state`, not utilities: the unlayered
           `biorouter-modal-panel` it once borrowed beat every utility, so the zone never changed on
           drag, on error or on hover. */}
-      <button
-        type="button"
-        aria-label={ADD_SKILL_COPY.dropZoneName}
-        disabled={busy}
-        data-state={isDragging ? 'dragging' : error ? 'error' : undefined}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setIsDragging(true);
-        }}
-        onDragLeave={() => setIsDragging(false)}
-        onDrop={handleDrop}
-        onClick={() => fileInputRef.current?.click()}
-        className="br-skill-dropzone"
-      >
-        <span aria-hidden="true" className="br-skill-drop-plate">
-          <Upload className="h-4 w-4" />
-        </span>
-        <span className="text-label text-text-default">{ADD_SKILL_COPY.dropZone}</span>
-      </button>
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".zip"
-        className="hidden"
-        onChange={handleBrowse}
-      />
-
+          <button
+            type="button"
+            aria-label={ADD_SKILL_COPY.dropZoneName}
+            disabled={busy}
+            data-state={isDragging ? 'dragging' : error ? 'error' : undefined}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={handleDrop}
+            onClick={() => fileInputRef.current?.click()}
+            className="br-skill-dropzone"
+          >
+            <span aria-hidden="true" className="br-skill-drop-plate">
+              <Upload className="h-4 w-4" />
+            </span>
+            <span className="text-label text-text-default">{ADD_SKILL_COPY.dropZone}</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".zip"
+            className="hidden"
+            onChange={handleBrowse}
+          />
+        </>
+      )}
       {/* One note (V4). Tone is a `--wash-*`, derived per family and per mode. A file this
           surface cannot read is a refusal: its reason stays the note, and how to install the
           skill on the daemon's machine folds under it (design.md 9.16). */}

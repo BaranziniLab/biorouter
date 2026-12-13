@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   userActionHeaders: vi.fn(),
 }));
 
+vi.mock('../../ConfigContext', () => ({ useConfig: () => ({ remove: vi.fn() }) }));
+
 vi.mock('../../../api', () => ({
   previewReset: mocks.previewReset,
   resetAppData: mocks.resetAppData,
@@ -39,6 +41,7 @@ const PROOF = { 'X-User-Action': 'desktop-user-action-key' };
 /** Open the dialog from the Danger zone row; the row's button is named by the row label. */
 function openDialog() {
   fireEvent.click(screen.getByRole('button', { name: resetCopy.row }));
+  fireEvent.click(screen.getByRole('button', { name: 'Choose data…' }));
   return screen.getByRole('dialog');
 }
 
@@ -68,13 +71,13 @@ describe('ResetPanel', () => {
   });
 
   /**
-   * The page shows ONE row and one small destructive button (Crew's danger zone). The
+   * The page shows both reset actions (Crew's danger zone). The
    * checklist, the counts and the consequence live in the dialog, at the moment of decision.
    */
-  it('puts one row on the page and the whole decision in the dialog', async () => {
+  it('keeps the category decision in the dialog', async () => {
     render(<ResetPanel />);
 
-    expect(screen.getByRole('heading', { name: resetCopy.section })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Reset' })).toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).toBeNull();
     expect(mocks.previewReset).not.toHaveBeenCalled();
 
@@ -86,6 +89,35 @@ describe('ResetPanel', () => {
     expect(within(dialog).getAllByRole('checkbox')).toHaveLength(7);
   });
 
+  it('lets Escape and the opener dismiss an inline question without requesting counts', () => {
+    render(<ResetPanel />);
+    const opener = screen.getByRole('button', { name: resetCopy.row });
+    fireEvent.click(opener);
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    expect(cancel).toHaveFocus();
+    fireEvent.keyDown(cancel, { key: 'Escape' });
+    expect(opener).toHaveFocus();
+    fireEvent.click(opener);
+    fireEvent.click(opener);
+    expect(screen.queryByText('Reset data?')).toBeNull();
+    expect(mocks.previewReset).not.toHaveBeenCalled();
+    expect(mocks.resetAppData).not.toHaveBeenCalled();
+  });
+
+  it('dismisses the provider question before review and focuses Cancel without deleting', async () => {
+    render(<ResetPanel />);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset provider and model' }));
+    expect(screen.getByRole('group', { name: 'Reset provider and model?' })).toBeVisible();
+    const dialog = openDialog();
+    expect(screen.queryByText('Reset provider and model?')).toBeNull();
+    const cancel = within(dialog).getByRole('button', { name: 'Cancel' });
+    await waitFor(() => expect(cancel).toHaveFocus());
+    fireEvent.click(within(dialog).getByRole('button', { name: resetCopy.selectAll }));
+    fireEvent.click(cancel);
+    expect(mocks.resetAppData).not.toHaveBeenCalled();
+    expect(within(openDialog()).getByText(resetCopy.selectedCount(0, 7))).toBeVisible();
+  });
+
   it('keeps each category’s meaning as help its checkbox hears', async () => {
     render(<ResetPanel />);
     const dialog = openDialog();
@@ -95,6 +127,9 @@ describe('ResetPanel', () => {
     expect(
       within(dialog).getByText('Delete every application created with Application Drafter.')
     ).toHaveClass('sr-only');
+    expect(apps).toHaveAccessibleDescription(
+      'Delete every application created with Application Drafter.'
+    );
     expect(apps).not.toBeChecked();
   });
 

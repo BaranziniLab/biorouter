@@ -1,4 +1,5 @@
 // ui/desktop/src/components/knowledge/KnowledgeView.tsx
+import { CapabilityDefault } from '../settings/capabilities/CapabilitiesSection';
 import { useEffect, useState, type AnimationEvent } from 'react';
 import { MainPanelLayout } from '../Layout/MainPanelLayout';
 import { PageHeader, PageHeaderAction } from '../Layout/PageHeader';
@@ -286,6 +287,7 @@ function KnowledgeViewInner() {
             }
             actions={
               <>
+                <CapabilityDefault capability="knowledge" />
                 {/* A check is READ-ONLY, so it does not belong behind the `⋯`
                     with the destructive actions. */}
                 <PageHeaderAction

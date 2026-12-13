@@ -4,7 +4,7 @@
  *
  * jsdom lays nothing out, so `SummaryDecisions.test.tsx` can say which rows exist and never how
  * tall they are or whether a long monitor name pushes the card sideways. This file bundles the
- * real `ChatSummaryRail` with esbuild, mounts it in the rail's own grid at its narrowest, a 240px
+ * real `ChatSummaryRail` with esbuild, mounts it in the rail's own grid at its narrowest, a 280px
  * column, with a chat that made 5,000 decision calls (four monitors, fifty decide calls, a gate),
  * compiles `styles/main.css` with Tailwind over the classes the bundle uses, adds the summary's
  * stylesheets unlayered as the app does, and measures.
@@ -32,7 +32,7 @@ const SHEETS = [
   .map((path) => readFileSync(path, 'utf8'))
   .join('\n');
 
-const RAIL_WIDTH = 240;
+const RAIL_WIDTH = 280;
 const PANE_HEIGHT = 720;
 
 const ENTRY = `
@@ -96,7 +96,7 @@ function Page() {
     <div
       data-preview-split=""
       data-summary-rail=""
-      style={{ width: '1100px', height: '${PANE_HEIGHT}px', ['--summary-rail-width']: '${RAIL_WIDTH}px' }}
+      style={{ width: '1366px', height: '${PANE_HEIGHT}px', ['--summary-rail-width']: '${RAIL_WIDTH}px' }}
     >
       <div data-preview-area="column">
         <div data-preview-area="body">
@@ -200,7 +200,7 @@ describe('the Decisions section in the summary card, in a real layout engine', (
   }, 30_000);
 
   async function mount(): Promise<Page> {
-    const tab = await browser!.newPage({ viewport: { width: 1100, height: PANE_HEIGHT } });
+    const tab = await browser!.newPage({ viewport: { width: 1366, height: PANE_HEIGHT } });
     tab.setDefaultTimeout(8000);
     await tab.setContent(
       `<!doctype html><html><head><style>${css}</style></head>` +
@@ -214,7 +214,7 @@ describe('the Decisions section in the summary card, in a real layout engine', (
     return tab;
   }
 
-  it('draws one row per source at 240px: 28px or taller, inside the card, no sideways scroll', async () => {
+  it('draws one row per source at 280px: 28px or taller, inside the card, no sideways scroll', async () => {
     if (!browser) return;
     const tab = await mount();
     // A picture for a person reviewing the layout: `DECISIONS_SCREENSHOT_DIR=/tmp/x`.
@@ -271,11 +271,11 @@ describe('the Decisions section in the summary card, in a real layout engine', (
     }
     // No probability bar anywhere in the section.
     expect(measured.bars).toBe(0);
-    // The heading is one 28px line at 240px: the toggle, then the 24px Monitors button,
+    // The heading is one 28px line at 280px: the toggle, then the 28px Monitors button,
     // inside the card.
     expect(measured.heading.height).toBe(28);
-    expect(measured.heading.buttonHeight).toBe(24);
-    expect(measured.heading.buttonWidth).toBe(24);
+    expect(measured.heading.buttonHeight).toBe(28);
+    expect(measured.heading.buttonWidth).toBe(28);
     expect(measured.heading.toggleRight).toBeLessThanOrEqual(measured.heading.buttonLeft + 0.5);
     expect(measured.heading.buttonRight).toBeLessThanOrEqual(measured.card.right);
     // The long names were long enough to overflow, and were cut rather than widening anything.

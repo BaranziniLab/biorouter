@@ -16,7 +16,7 @@ import { resetSummaryRailPreferenceForTests } from '../components/Layout/summary
 // (V2-01), where the only observer had been disconnected by the simulated unmount.
 let observers: Array<{ callback: () => void; connected: boolean }> = [];
 const originalResizeObserver = globalThis.ResizeObserver;
-const pane = { width: 1152 };
+const pane = { width: 1400 };
 
 type HarnessProps = Omit<UseSummaryRailOptions, 'splitPaneRef'>;
 
@@ -78,8 +78,9 @@ function resizeTo(width: number) {
 beforeEach(() => {
   observers = [];
   commits = [];
-  pane.width = 1152;
+  pane.width = 1400;
   window.localStorage.clear();
+  window.localStorage.setItem('biorouter:summary-rail', 'open');
   resetSummaryRailPreferenceForTests();
   class FakeResizeObserver {
     private entry: { callback: () => void; connected: boolean };
@@ -146,11 +147,11 @@ describe('useSummaryRail', () => {
     pane.width = 1000;
     mount();
     expect(latest.shown).toBe(false);
-    resizeTo(1152);
+    resizeTo(1400);
     expect(latest.shown).toBe(false);
     act(() => vi.advanceTimersByTime(SUMMARY_RAIL_SHOW_SETTLE_MS - 10));
     // Another sample restarts the settle.
-    resizeTo(1160);
+    resizeTo(1410);
     act(() => vi.advanceTimersByTime(SUMMARY_RAIL_SHOW_SETTLE_MS - 1));
     expect(latest.shown).toBe(false);
     act(() => vi.advanceTimersByTime(1));
@@ -159,15 +160,15 @@ describe('useSummaryRail', () => {
     expect(commits.filter((c) => c.rendered).every((c) => c.still)).toBe(true);
   });
 
-  it('keeps the return buffer after a measured hide', () => {
+  it('returns at the exact dock threshold after a measured hide', () => {
     vi.useFakeTimers();
     mount();
-    resizeTo(1055);
+    resizeTo(1365);
     expect(latest.shown).toBe(false);
-    resizeTo(1067);
+    resizeTo(1364);
     act(() => vi.advanceTimersByTime(SUMMARY_RAIL_SHOW_SETTLE_MS));
     expect(latest.shown).toBe(false);
-    resizeTo(1068);
+    resizeTo(1366);
     act(() => vi.advanceTimersByTime(SUMMARY_RAIL_SHOW_SETTLE_MS));
     expect(latest.shown).toBe(true);
   });
@@ -388,7 +389,7 @@ describe('useSummaryRail', () => {
   });
 
   it('opens on a toggle with its entrance and a glide', () => {
-    window.localStorage.setItem('biorouter:summary-rail', 'closed');
+    window.localStorage.removeItem('biorouter:summary-rail');
     resetSummaryRailPreferenceForTests();
     const onGlide = vi.fn();
     mount({ onGlide });
@@ -419,7 +420,7 @@ describe('useSummaryRail', () => {
       resizeTo(1032);
       expect(latest.shown).toBe(false);
       expect(latest.rendered).toBe(false);
-      resizeTo(1152);
+      resizeTo(1400);
       act(() => vi.advanceTimersByTime(SUMMARY_RAIL_SHOW_SETTLE_MS));
       expect(latest.shown).toBe(true);
       expect(latest.width).toBe(280);
@@ -430,7 +431,7 @@ describe('useSummaryRail', () => {
       pane.width = 812;
       mount({}, { strict: true });
       expect(latest.shown).toBe(false);
-      resizeTo(1100);
+      resizeTo(1400);
       act(() => vi.advanceTimersByTime(SUMMARY_RAIL_SHOW_SETTLE_MS));
       expect(latest.shown).toBe(true);
       expect(latest.width).toBe(280);
@@ -453,7 +454,7 @@ describe('useSummaryRail', () => {
     act(() => latest.onExited());
     expect(onGlide).not.toHaveBeenCalled();
     // A later geometry change is not mistaken for the close.
-    resizeTo(1152);
+    resizeTo(1400);
     act(() => vi.advanceTimersByTime(SUMMARY_RAIL_SHOW_SETTLE_MS));
     expect(onGlide).not.toHaveBeenCalled();
   });

@@ -11,7 +11,7 @@ import type { SessionUsageLimitController } from './useSessionUsageLimit';
 
 /**
  * The composer's footer line (spec 3.7, owner 2026-11-13): the working folder on
- * the left; the model, the context ring and the chat's cost on the right, in
+ * the left; the cost, the context ring and the model on the right, in
  * 12px muted ink under the one-line card. On Home (`sessionId === null`) the
  * folder and the model show, and a decision chat (`showContext={false}`) shows
  * no ring.
@@ -99,7 +99,7 @@ export interface ComposerFooterProps {
   /** Opens Settings > App > Usage (the monthly and default limits). */
   onOpenUsageSettings?: () => void;
   /**
-   * The model chip, first on the right. Shown on Home and in every chat; a
+   * The model chip, last on the right. Shown on Home and in every chat; a
    * decision chat names its decision model here.
    */
   model?: ReactNode;
@@ -157,7 +157,18 @@ export function ComposerFooter({
         </div>
         {(inChat || model) && (
           <div className="br-footline__side" data-side="end">
-            {model}
+            {inChat && COST_TRACKING_ENABLED && (
+              <CostTracker
+                inputTokens={inputTokens}
+                outputTokens={outputTokens}
+                sessionCosts={sessionCosts}
+                modelCostRows={modelCostRows}
+                reloadCost={reloadCost}
+                ledgerOnly={costFromLedgerOnly}
+                usageLimit={usageLimit}
+                onOpenUsageSettings={onOpenUsageSettings}
+              />
+            )}
             {inChat && showContext && (
               <ContextWindowIndicator
                 sessionId={sessionId}
@@ -171,18 +182,7 @@ export function ComposerFooter({
                 toolCount={toolCount}
               />
             )}
-            {inChat && COST_TRACKING_ENABLED && (
-              <CostTracker
-                inputTokens={inputTokens}
-                outputTokens={outputTokens}
-                sessionCosts={sessionCosts}
-                modelCostRows={modelCostRows}
-                reloadCost={reloadCost}
-                ledgerOnly={costFromLedgerOnly}
-                usageLimit={usageLimit}
-                onOpenUsageSettings={onOpenUsageSettings}
-              />
-            )}
+            {model}
           </div>
         )}
       </div>

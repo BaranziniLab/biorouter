@@ -55,7 +55,7 @@ export function stageSkeleton({ note, pane }: StageSkeletonOptions): string {
   return [
     '<div class="crew-stage" id="stage">',
     '<section class="crew-channel" id="channel">',
-    '<header id="header" style="height: var(--chrome-height); margin: 0"><h1 style="margin: 0">general</h1></header>',
+    '<header class="crew-channel-band" id="header" style="height: var(--chrome-height); margin: 0"><h1 style="margin: 0">general</h1></header>',
     `<div class="crew-connection-bar crew-channel-bar" id="bar">${bar}</div>`,
     '<div class="crew-channel-body" id="body">',
     '<div class="crew-frame-timeline" id="timeline"><p style="margin: 0">Counts are in.</p></div>',

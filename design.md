@@ -1,6 +1,6 @@
 # Biorouter Design System
 
-**Status:** ✅ **Signed off 2026-07-09** · **Sidebar density addendum 2026-07-15** · **UI cohesion pass 2026-07-16 ([Part 6b](#part-6b--ui-cohesion-pass--2026-07-16))** · **Row density superseded 2026-08-02 (Astryx A-03)** · **Neutrals shared across all three families 2026-08-08 ([§3.1](#31--colour))** · **Copy is American English 2026-09-09 ([§3.10](#310--spelling))** · **Codex simplicity redesign 2026-10 ([Part 9](#part-9--2026-10-redesign-decisions))** · **Simplicity first 2026-11-10 ([P9](#p9--simplicity-first))** · **Doc revision:** 1.87.2 (the app version at sign-off, not the current one) · **Owner:** Baranzini Lab, UCSF
+**Status:** ✅ **Signed off 2026-07-09** · **Sidebar density addendum 2026-07-15** · **UI cohesion pass 2026-07-16 ([Part 6b](#part-6b--ui-cohesion-pass--2026-07-16))** · **Row density superseded 2026-08-02 (Astryx A-03)** · **Neutrals shared across all three families 2026-08-08 ([§3.1](#31--colour))** · **Copy is American English 2026-09-09 ([§3.10](#310--spelling))** · **Codex simplicity redesign 2026-10 ([Part 9](#part-9--2026-10-redesign-decisions))** · **Simplicity first 2026-11-10 ([P9](#p9--simplicity-first))** · **[December 2026 design foundations](#december-2026-design-foundations)** · **Doc revision:** 1.87.2 (the app version at sign-off, not the current one) · **Owner:** Baranzini Lab, UCSF
 
 > All 14 open decisions are settled — see [Part 6](#part-6--open-decisions). Recommendations were accepted for
 > D-01 … D-11, D-13, D-14; **D-12 was refined to one fixed density profile — now 36px content rows and 32px sidebar
@@ -14,15 +14,21 @@ This is the single source of truth for how Biorouter looks and feels. It reconci
 > a `data-theme` attribute. The *tokens* below are the system-wide contract; the *hexes* are Parchment's
 > answer to it.
 
-> **⚠ 2026-08-08 — most of the hexes below are no longer "Parchment's answer"; they are everyone's.**
-> Backgrounds, greys, borders, the focus ring and fill, elevation and the scrim are now **one shared set**,
-> byte-identical across all three families in both modes. A family varies in exactly two things: its **ink**
-> (text and syntax colours) and its **accent**. Parchment's identity is now its warm ink `#2a2520` / `#f4f0e6`
-> and its dark orange `#b85a32` / `#e8895f` — not its ground, which is white on `#f4f4f2` like everyone
-> else's. The rule, the reasoning and the table of what is owned versus shared are in
-> [theme system architecture §8](docs/design/theming/theme-system-architecture.md#8--shared-neutrals--one-scaffolding-three-inks).
-> **Do not reintroduce a per-family grey**: if an ink fails on a shared ground, retune the ink.
->
+## December 2026 design foundations
+
+The [v16 design guide](docs/desktop-ui/v16-design.md) and December updates below take
+precedence for typography, control geometry, line icons and Alma Mater colors. Part 9
+continues to govern other decisions. Earlier sign-offs record their original values.
+
+- **Field typography** uses Schibsted Grotesk for UI and reading, Source Serif 4 for headings
+  and JetBrains Mono for code. Alma Mater has its own [heading and greeting roles](docs/desktop-ui/v16-design.md#choosing-a-text-role).
+- **Shared shapes** use [corners and hit targets](docs/desktop-ui/v16-design.md#corners-and-hit-targets)
+  by function. Keep dimensions consistent across families.
+- **Theme colors** use semantic tokens. Parchment and Roche Limit keep the August neutral set.
+  [Alma Mater](docs/desktop-ui/v16-design.md#alma-mater-colors) supplies its own surfaces,
+  blue actions and teal selection. Keep [contrast requirements](docs/desktop-ui/v16-design.md#checking-contrast-and-interaction)
+  across all six family and mode combinations.
+
 > Current-state tables below were updated. **Historical passages were not** — the drift register (Part 7),
 > the decision records (Part 6) and every "Was / Today" comparison keep the values that were true when they
 > were written, because rewriting them would falsify the record. Where such a passage states a live value,
@@ -130,7 +136,7 @@ Dark mode is not a filter applied to light mode. Every surface, overlay, inset h
 
 ### P8 — Density is a budget, not an accident
 The row rhythm, the type scale, and the spacing scale are fixed. You spend from them; you don't invent new values.
-**Forces:** 4 radii, 6 spacing steps, 7 type sizes, 3 motion durations. Any new value requires deleting an old one.
+**Forces:** Use the shared [type](#93--type), [shape and spacing](#94--spacing-rows-bands-radii) and [motion](#96--motion) roles. Keep sizes out of individual views.
 
 ### P9 · Simplicity first
 **Added 2026-11-10 by the owner, for every Biorouter surface ([D-44](#913--simplicity-first-2026-11-10)).** "Simplicity, simplicity, and simplicity is absolutely the key." A surface shows up front only the most important information and its primary action. Everything else is still there, one step away.
@@ -153,21 +159,18 @@ that ship, selected by a `data-theme` attribute on `<html>`, orthogonal to light
 | Family | `data-theme` | Character | Reference |
 |---|---|---|---|
 | **Parchment** | *(none — the base)* | Warm paper and terracotta. **The subject of this document.** | this file |
-| **Alma Mater** | `alma-mater` | UCSF brand — navy ground, teal accent | [`docs/design/theming/alma-mater-theme-tokens.md`](docs/design/theming/alma-mater-theme-tokens.md) |
+| **Alma Mater** | `alma-mater` | Cool gray and navy surfaces, blue actions, teal selection | [Alma Mater tokens](docs/design/theming/alma-mater-theme-tokens.md) |
 | **Roche Limit** | `roche-limit` | JupyterLab-inspired white / grey / orange | [`docs/design/theming/roche-limit-theme.md`](docs/design/theming/roche-limit-theme.md) |
 
 The architecture — how a family is defined, generated and guarded — is
 [`docs/design/theming/theme-system-architecture.md`](docs/design/theming/theme-system-architecture.md). Two facts from it
 change how you read the rest of Part 3:
 
-**1 · The tokens are the contract; the hexes are one family's answer to it — or, increasingly, everyone's.**
-Every family re-colours the *same* semantic token set. Since the 2026-08-08 neutral unification the
-backgrounds, greys, borders, focus surfaces, elevation and scrim are **identical across all three**, so a
-rule stated as "hover is `#ecece9`" is now as portable as one stated as "hover is `--background-medium`".
-What is still per family is the **ink** and the **accent**: a rule stated as "the accent is `#b85a32`" or
-"body text is `#2a2520`" is Parchment's answer and two other families answer differently. **Prefer the
-token regardless.** A hex that is shared today is shared by decision, not by definition, and writing the
-token is what keeps a component correct if that decision is ever revisited.
+**1 · Use semantic tokens in every family.** Parchment and Roche Limit share neutral surfaces.
+Alma Mater resolves its own surfaces, borders, focus cues, fills, control edges, shadows, selection,
+heat and avatar colors. Preserve the shared geometry and motion. Resolve the native app background,
+graph grounds and credibility colors by family and mode even on a family-only switch.
+Keep the light block before dark and utilities late-bound with `@theme inline`.
 
 **2 · A theme is now ONE file.** `ui/desktop/themes/<id>.theme.mjs` is the source of truth for a family:
 its light and dark token maps, its syntax palette, its ANSI-16 terminal palette, its boot-splash stops,
@@ -189,11 +192,10 @@ that family's `--background-code`, or whose terminal palette falls below its per
 
 ### 3.1 · Colour
 
-#### The neutral ramp — SHARED by every family
+#### The neutral ramp for Parchment and Roche Limit
 
-Warm neutral, very lightly paper-biased. It is deliberately quieter than the ramp Parchment used to
-carry: a ground that three different inks and three different accents all have to sit on cannot afford
-a strong cast of its own.
+These families share a lightly paper-biased ramp. See the [Alma Mater palette](docs/desktop-ui/v16-design.md#alma-mater-colors)
+for its resolved roles.
 
 | Token | Hex | Role |
 |---|---|---|
@@ -209,9 +211,8 @@ a strong cast of its own.
 | `neutral-900` | `#1b1b19` | Dark surface / card |
 | `neutral-950` | `#131312` | Dark canvas |
 
-**Canonical, and no longer Parchment's alone.** This is Roche Limit's ramp, adopted wholesale as the one
-neutral set on 2026-08-08. Editing a value here moves all three families and requires a matching edit in
-`parchment.theme.mjs`, `alma-mater.theme.mjs` and the hand-written `:root` / `.dark` blocks in `main.css`.
+Roche Limit supplied this ramp in August 2026. Keep the hand-written base blocks and
+the two families aligned. The August decision below predates the December Alma Mater revision.
 
 > **What it replaced, and why.** Parchment ran a warm cream ramp (`#faf8f3` / `#f4f0e6` / `#e8e1d2` /
 > `#d4cab6` / … / `#0d0a06`) whose hue drifted from bone toward umber, and Alma Mater a cool blue-grey one.
@@ -224,7 +225,7 @@ neutral set on 2026-08-08. Editing a value here moves all three families and req
 
 #### The accent
 
-Biorouter has exactly one brand hue: a terracotta coral.
+Parchment uses terracotta coral. Resolve the same semantic roles through the active theme.
 
 | Token | Hex | Contrast facts |
 |---|---|---|
@@ -253,15 +254,12 @@ The legacy aliases survive but are now honest about what they hold: `--color-blo
 
 **Canonical.** Split each status into two tokens — a **fill** (for badge/banner backgrounds, where the text on top is what must pass) and a **text/icon** colour (which must itself pass 4.5:1 on the page ground). Conflating them is the root cause. `DR-03`.
 
-> **The status hues stay PER FAMILY**, and that is a deliberate exception to the shared-neutrals rule
-> (2026-08-08). They are neither neutral scaffolding nor the family accent, so the rule does not reach
-> them; and Alma Mater's are UCSF institutional brand values rather than a palette choice. They are
-> re-verified against the shared grounds by the contrast guard like everything else — the dark column
-> above was recomputed when the dark canvas moved from `#0d0a06` to the shared `#131312`.
+> **Status hues stay per family.** Verify every ink against the resolved grounds in both modes.
+> Keep a word or glyph with each state.
 
 #### The usage-heatmap ramp
 
-> **Level 0 and Parchment's dark level 1 superseded 2026-10 ([Part 9.5](#95--colour-and-contrast-additions)).** The idle day is the shared neutral `#eeeeea` (light) and `#32312e` (dark, 1.33:1 on the card); Parchment's dark level 1 is `#573e2a`.
+> **Level 0 and Parchment's dark level 1 superseded 2026-10 ([Part 9.5](#95--colour-and-contrast-additions)).** Parchment and Roche Limit use the idle neutral `#eeeeea` (light) and `#32312e` (dark, 1.33:1 on the card); Parchment's dark level 1 is `#573e2a`.
 
 The Home page's usage heatmap is the one place a **sequential** scale is correct — it encodes a
 quantity, not a category. It is derived from the warm ramp and the accent, monotonic in luminance so
@@ -344,7 +342,7 @@ In light mode `--border-default`, `--border-input`, and `--border-strong` are **
 
 It is in fact *worse* than a no-op. `--border-strong` (`neutral-100 #f4f0e6`) is **lighter** than `--border-subtle` (`neutral-200 #e8e1d2`). So `hover:border-border-strong` applied to a `border-border-subtle` surface makes the border **weaker** on hover — the exact opposite of the documented intent. Dark mode spreads the three tokens correctly, so the two themes don't mirror each other's intent either. `DR-51`.
 
-**Canonical** — and **shared by every family** since 2026-08-08; borders are scaffolding, not identity:
+**Border values for Parchment and Roche Limit**
 
 | Token | Light | Dark |
 |---|---|---|
@@ -379,8 +377,8 @@ hairline directly instead of `--border-default`. `DR-45` closed.
 
 #### The two-tone canvas
 
-The sidebar is a distinct, slightly deeper surface against the lighter main canvas. **Shared by every
-family** — the two-tone is a structural idea, and what varies on it is the ink and the nav-icon colour.
+The sidebar has a separate surface from the reading canvas. These are the Parchment
+and Roche Limit values. Alma Mater resolves the same tokens independently.
 
 | | Light | Dark |
 |---|---|---|
@@ -412,9 +410,9 @@ re-invented as literals, which is how the scrim and the code ground got duplicat
 | Token | Light | Dark | What it is for |
 |---|---|---|---|
 | `--sidebar-icon` | `#635c54` | `#b0a892` | The nav-icon colour, split from the label. Every family points it at its own `--text-muted`, the ink a nav row's label and a chat row's glyph wear at rest, so the sidebar's 16px icon column is one ink (vision finding V1-R2-5, 2026-10-11; it was `--sidebar-foreground`, the default ink, which read heavier than the labels beside it). Before 2026-10-10 Alma Mater and Roche Limit painted nav icons in their accent, which put the accent outside the redesign's principle 7 list (V1-M3). `themeNeutrals.test.ts` holds both. The token stays per family. Declared in every family so `check-contrast.mjs` can assert it on `--sidebar`, `--sidebar-hover` and `--sidebar-active` (floor 3:1, a non-text indicator). |
-| `--background-code` | `#f5f5f3` | `#1b1b19` | The ground code actually paints on, and the ground the [§5.1](#51--code-blocks) syntax palette is measured against. Introduced by **D-20**: light wants a panel a hair off the page, dark wants the card ground, so no existing token expressed it and the value had been copy-pasted into `codeTheme.ts`, `main.css` and `InAppTerminalDock`. **Shared** since 2026-08-08 — every family's syntax palette is measured against these two values. |
-| `--scrim` | `rgba(31,30,28,.18)` | `rgba(0,0,0,.48)` | The modal / diagnostics backdrop. Was a hardcoded warm-brown `rgba()`, so **Roche Limit — added later — silently wore Parchment's brown scrim.** Tokenised so a family *could* tint its own ink — Alma Mater ran a navy scrim for a while. **Shared** since 2026-08-08: a full-screen backdrop is a background, and backgrounds no longer vary. The token stays so a future family can re-point one name. |
-| `--sidebar-ring` | `#5c5a55` | `#a5a39d` | `--ring` scoped to the sidebar; tracks `--ring`, which is neutral by design and therefore **shared**. |
+| `--background-code` | `#f5f5f3` | `#1b1b19` | Measure each family's syntax palette on its own code ground, paper and well. |
+| `--scrim` | `rgba(31,30,28,.18)` | `rgba(0,0,0,.48)` | Modal and diagnostics backdrop. Alma Mater supplies a navy scrim. |
+| `--sidebar-ring` | `#5c5a55` | `#a5a39d` | Tracks the family's `--ring` on the sidebar. |
 
 #### The boot splash
 
@@ -423,23 +421,26 @@ Its values are therefore literals, generated into a `THEMES:GENERATED:SPLASH` re
 [`ui/desktop/index.html`](ui/desktop/index.html) and cross-checked against `THEME_FAMILIES` by
 `boot-splash.test.ts` so a new family cannot silently miss this screen.
 
-**What it draws (2026-10-11, first-run vision FR-R1-7, R-29, R-34).** The Biorouter wordmark, at rest, centred, with
-a thin sweep under it. It used to draw the BR monogram with a staggered blur-slide entrance, which made the
-monogram the first logo a new person saw and a second logo before the wordmark the first-run page leads with.
-The lockup is static geometry (a viewBox, two bar rects and a text element in the bundled Inter at weight 600)
-copied from a rendered `<BioRouterWordmark/>` at 160 by 49 in Chrome on macOS. `bootSplash.browser.test.ts` holds
-it, on every platform, to the same pixels as the component drawn at the same numbers, and on macOS also to the
-numbers the component measures and to the same pixels unpinned. That second half is gated to macOS: Chrome on Linux
-measures text through FreeType, and on CI it put the box's x 0.12 units (about 0.04 px) off the markup (2026-10-12),
-so regenerate the numbers on macOS. The splash waits for Inter (up to 250 ms) before it shows, so
-the first frame is the whole logo rather than a bar with letters following. A launch that finishes inside 400 ms
-shows nothing.
+**B1 interface mark, December 2026.** The rail, first-run band and launch screen use the transparent BR
+monogram. This supersedes the horizontal wordmark in D-39 and the text-only launch decision in R-29.
+The packaged app icon remains the separate Inter artwork on its cream plate (D-38 to D-41).
+The B1 drawing consists of two Sora outlines, B at weight 720 and R at 800, and a split underline. The
+rail centres all four parts in a 40 × 40px box with viewBox `-4 -4 40 40`. The first-run band uses
+the same shapes in the ink box `5 6 22 20`, 22 × 20px before the app's font scale. Both instances
+have one accessible image name, “Biorouter”. The conversations column has no second logo.
+
+The splash stays hidden on launches shorter than 400 ms. At the threshold it draws the compact
+mark at 44 × 40px, centred above a separate 120 × 2px sweep. All four shapes appear together,
+without a font request or an entrance animation. The SVG is decorative. Its adjacent status,
+“Loading Biorouter…”, names the app once. The provider loader stays empty on the page canvas.
+`BrandMarks.test.tsx` compares the inline geometry with `BioRouterMark.tsx`, and
+`bootSplash.browser.test.ts` compares their pixels with font loading blocked.
 
 **The hand-off (2026-10-11, FR-R4-1).** The splash fades out over 260 ms in the frame the app mounts, in light as well
 as in dark. That depends on `<html>` carrying a mode class before React runs: the theme script in `index.html`
 stamps `dark` or `light`, never neither, and `ThemeContext` decides whether a mount is a theme change by asking
 whether the page is dark. A mount that counted as a change would put `biorouter-theme-switching` on `<html>` for two
-frames, and that class stills every transition on the page, the splash's own fade included, so the wordmark would
+frames, and that class stills every transition on the page, the splash's own fade included, so the mark would
 vanish in one frame and the empty loader would show before the band painted. That is what a light launch did until
 this fix, because a light page had no class to match. `bootSplash.browser.test.ts` mounts the real `ThemeProvider`
 and the dismissal that `renderer.tsx` runs after it, and asserts the opacity transition is running.
@@ -456,17 +457,15 @@ module restate the event's spelling, and `boot-splash.test.ts` pins them togethe
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `--br-bg` | `#ffffff` | `#131312` | The ground, **`--background-canvas`**: the ground the first-run page, Home and the loader paint, so the splash fades onto its own colour. It was `--background-muted`, one step off the page, and a launch that crossed the threshold flashed grey before the white. Shared by every family. |
-| `--br-navy` | `#052049` | `#18a3ac` | The `Bio` letters and the left half of the underline (D-39). **The same in every family**: it is the base family's mark ink. |
-| `--br-coral` | `#b85a32` | `#b85a32` | The `Router` letters and the right half of the underline. The same in every family. |
-| `--br-track` | `#e4e4e0` | `#302f2c` | The 120 by 2px sweep track, a hairline, so shared (`--border-subtle`). |
+| `--br-bg` | `#ffffff` | `#131312` or Alma Mater `#0a1327` | The family's page canvas, `--background-canvas` |
+| `--br-navy` | `#052049` | `#7697c9` or Alma Mater `#18a3ac` | The B and left underline |
+| `--br-coral` | `#b85a32` | `#d47a54` | The R and right underline |
+| `--br-track` | `#e4e4e0` or Alma Mater `#d9dade` | `#302f2c` or Alma Mater `#1f3760` | The sweep track |
 
-**The inks do not follow the family, because the wordmark does not.** `BioRouterWordmark.tsx` is deliberately fixed to
-the brand colours. A splash that took Alma Mater's teal or Roche Limit's orange from the family's own mark would hand
-off to a differently coloured logo one frame later, so the generator gives every family the base family's mark inks
-and the family's own `mark` now drives only the in-app BR monogram. `boot-splash.test.ts` reads the wordmark's
-`NAVY`, `CORAL` and `TEAL` constants from its source and fails if a splash rule disagrees. The generator still
-asserts the navy half at 3:1 against the splash ground, now each family's canvas (Parchment dark: 6.08:1, light: 16.04:1).
+The splash and React read the same family and mode inks from the theme definitions.
+`npm run themes` emits the launch rules and checks both inks against their canvas at 3:1 or better.
+The light Parchment base remains inline, guarded by `boot-splash.test.ts`. On the dark surface of
+the Alma Mater card or navy rail, the rail alone uses the dark inks even in light mode.
 
 **Drift found while documenting this, since fixed (`DR-61`).** `--br-navy` did not flip for dark mode in any family,
 and the mark sits directly on `--br-bg` with **no cream plate**, so on every dark boot splash the navy half was
@@ -475,22 +474,18 @@ invisible: `#052049` measured **1.02:1** on Parchment dark `#282217`, **1.12:1**
 underline. **D-39 had already decided this case**: "on a dark app surface UCSF navy all but vanishes, so the navy
 role becomes UCSF teal `#18A3AC`". The dark inks now flip, and the generator holds the line.
 
-Motion: the lockup has none. The sweep is a CSS animation on `transform` alone and stops under
-`prefers-reduced-motion`; under forced colours both inks take `CanvasText`, as the in-app wordmark does.
+Only the sweep moves. Its transform animation stops under `prefers-reduced-motion`.
+Both the inline and React drawings use `CanvasText` for all four shapes in forced colors.
 
 ---
 
 ### 3.2 · Typography
 
-> **Scale superseded 2026-10 ([Part 9.3](#93--type)).** The app now renders five sizes, 12 · 13 · 14 · 17 · 24, in two visible weights, as named roles (`text-supporting`, `text-secondary`, `text-body`, `text-label`, `text-prose`, `text-subheading`, `text-title`, `text-caps`). The table under "Canonical type scale" records the scale before the redesign.
+> **December 2026 update.** Use the [current type roles](#93--type) and
+> [font stacks and licensing rules](docs/desktop-ui/v16-design.md#shipping-fonts-offline).
+> The table below records the scale before the October redesign.
 
-**Today:** `--font-sans` aliases the `--font-body` role, an Arial-first native stack (`Arial, 'Helvetica Neue', Helvetica, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`), and `--font-mono` is `ui-monospace, 'SF Mono', SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, 'Liberation Mono', monospace`. **No webfont is loaded anywhere**; both stacks are the OS's own faces.
-
-`TERMINAL_FONT` in `InAppTerminalDock.tsx` is that mono stack byte-for-byte, at 13/20, with a comment requiring it to stay identical, because xterm measures glyph widths itself and cannot read `var(--font-mono)`. So a command pasted from a chat code block renders in exactly the same face as the terminal. `DR-07` described the mismatch these used to have and is **fixed**.
-
-Arial is a defensible choice for a tool that must render identically on a lab Windows box. It is also, bluntly, the reason the UI reads as slightly dated. See **[Decision D-06](#d-06--typeface)**.
-
-#### Canonical type scale
+#### Earlier type scale
 
 The values below are the unscaled baseline, the Small size. Settings → App → Appearance offers Small (1×), Standard (the default, 1.07×), and Large (1.15×); the default is the middle option so a person can go a step smaller or larger. Before 1.94.6 the same three sizes were called Standard (the default), Large and Larger; a saved choice keeps its size under the new name (`useFontSize.ts`, `index.html`). Scale typography and absolute line heights together, including code and terminal text. Padding, gaps, positive margins, and shared control/row heights follow the same preference so larger text has room; pane widths, viewport geometry, and window zoom remain independent. Relative em spacing already follows its text and must not scale twice. Sidebar navigation and recent-conversation rows share the same scalable 32px baseline height and 2px row gap; Components children keep their indentation within that rhythm. The sidebar wordmark uses a 24px base height multiplied by the same preference, with its aspect ratio preserved.
 
@@ -546,21 +541,22 @@ Six steps. Nothing between them.
 
 **Was, at audit: seven distinct radii in TSX** — `rounded-md` (127×), `rounded-full` (90×), `rounded-lg` (85×), `rounded-xl` (54×), `rounded-2xl` (17×), `rounded-sm` (7×), `rounded-none` (6×) — plus raw `border-radius` values of 4/8/16px in `main.css`, and no radius token at all. `DR-10` is **fixed**: a semantic ladder ships, named for the role a corner plays rather than a t-shirt size.
 
-**Canonical: four roles, plus `full`.**
+**December 2026 corner roles**
 
 | Token | Value | Applies to |
 |---|---|---|
-| `--radius-inner` | 4px | Inline code, chips, checkbox, swatches, nested inside a control |
-| `--radius-element` | 8px | Buttons, inputs, selects, tabs, list rows, menu items |
-| `--radius-container` | 12px | Cards, panels, dialogs, popovers, toasts, code blocks, the composer |
-| `--radius-surface` | 16px | RESERVED: the artifact / preview sheet only |
-| `--radius-full` | 9999px | Status dots, avatars, pills, toggle knobs |
+| Square ends | 0 | Active bars, progress and slider tracks, status squares |
+| `--shape-inner` | 2px | Thumbs, checkboxes, swatches, small marks |
+| `--shape-control` | 4px | Buttons, fields, chips, switches, rows, tooltips |
+| `--shape-block` | 6px | Cards, bubbles, composer, code blocks, tables |
+| `--shape-float` | 6px | Menus, popovers, pickers, footer cards, toasts |
+| `--shape-surface` | 10px | Dialogs and overlay free corners |
+| `--shape-frame` | 10px | Inset panel and rail |
+| `--radius-full` | 9999px | Circular data marks, context and activity rings, system lights and spinners |
 
-The nesting rule is normative: an element inside a container takes the next step **down**, and when a container's padding is `p`, its inner radius is `outer − p`.
-
-The old size names survive as deprecated aliases, and two of them do **not** resolve to what their name suggests: `--radius-sm` → `inner` (4px), `--radius-md` → `element` (8px), `--radius-lg` → `element` (**8px**, not 12px; it was already a silent alias of `md`), `--radius-xl` → `container` (**12px**, not 16px), `--radius-2xl` → `surface` (16px). Write the role name at new call sites.
-
-See **[Decision D-04](#d-04--radius-scale)** for the one genuinely contested value: list rows at 8px (current `.biorouter-list-row`) vs 12px (documented `rounded-xl`).
+Use the role at new call sites. The old `--radius-inner` and `--radius-element` both alias control,
+`--radius-container` aliases block and `--radius-surface` aliases frame. The sm, md and lg aliases
+resolve to 4px, xl to 6px and 2xl to 10px.
 
 ---
 
@@ -766,8 +762,9 @@ tab underline is: inside `@layer base` a `:where()` rule sits at specificity 0 a
 utility beats it. The panel keeps the third amendment's treatment unchanged, the `outline: none` stays
 in the layered rule so there is exactly one indicator, and `prefers-contrast: more` is still untouched.
 
-All three tokens are **shared** — the focus treatment was always explicitly neutral rather than accented
-(D-15), so unifying it changed its values without changing its intent.
+These values apply to Parchment and Roche Limit. Alma Mater supplies its own focus
+fill, edge and ring. Its search field keeps its fill and adds a focus edge plus a 1px inset.
+Preserve visible keyboard focus in forced colors.
 
 | Token | Light | Dark | Checked |
 |---|---|---|---|
@@ -784,8 +781,7 @@ default treatment is the fill shift above, not a ring.
 `--background-default`, `--background-muted`, `--sidebar`, `--background-medium`. The ring is drawn
 *outside* the control at 2px offset, so the page ground is what it lands on — not the control's own fill.
 Across that set the light floor is **5.82:1** and the dark floor is **5.55:1**, both set by
-`--background-medium`. (Because the ring and the grounds are now all shared, these two numbers are the
-same in every family — a small, real simplification.)
+`--background-medium`. These are Parchment measurements. Verify each family independently.
 
 Two fills sit outside that set and are worth stating so the "≥" is not read as a universal claim: on
 `--background-strong` the ring measures **5.01:1** light and **4.53:1** dark, and on `--background-focus`
@@ -818,10 +814,10 @@ site. All 68 such classes and all 54 focus-scoped ring utilities were removed; t
 
 ### 3.9 · Iconography
 
-> **Custom set and sizes superseded 2026-10 ([Part 9.8](#98--icons)).** Hand-drawn glyphs now sit beside Lucide in one registry, and the default icon size is 16px (14 in a chip, 20 in a banner or empty state).
+> **December 2026.** Follow [the shared icon registry](#98--icons) for default sizes and strokes.
 
-**Today:**
-- `app-icons.tsx` declares a `light()` wrapper whose contract is *"all icons render at `strokeWidth=1.5`."* But **~15 files import from `lucide-react` directly**, bypassing the wrapper, so those icons render at Lucide's native `strokeWidth=2`. Two icon weights coexist on screen. `DR-53`.
+**At the original audit** (superseded by [the shared registry](#98--icons))
+- Direct imports from `lucide-react` bypassed `light()` and drew heavier strokes (`DR-53`).
 - `react-icons` and `@radix-ui/react-icons` are in `package.json` but imported in **zero** files — dead dependencies, not a consistency problem. Remove them. `DR-17`.
 - `ui/icons.tsx` exports 11 icons; `components/icons/` holds ~40 hand-authored SVG components (including six `Bird1–6` decorative marks); there are **96 inline `<svg>` literals** scattered through TSX. `DR-18`.
 
@@ -830,9 +826,9 @@ site. All 68 such classes and all 54 focus-scoped ring utilities were removed; t
 | Property | Value |
 |---|---|
 | Library | `lucide-react` for everything with a Lucide equivalent |
-| Custom set | `components/icons/` only for domain marks (Biorouter logo, provider logos, SPOKE) |
-| Sizes | 16px (inline/dense), 20px (default), 24px (page-level) |
-| Stroke | 1.5px at all sizes |
+| Custom set | Shared registry for line icons, dedicated artwork for brand marks |
+| Sizes | 16px default, 20px in a 40px empty tile |
+| Stroke | 1.25px non-scaling on line geometry |
 | Colour | `currentColor`, always. Never a hex. |
 | Optical alignment | Icons sit on the text baseline box, not centred on the cap-height |
 
@@ -856,11 +852,17 @@ Enforced at the source by `ui/desktop/src/test/uiCopySpelling.test.ts`, which re
 
 ## Part 4 · Element specifications
 
+> **December 2026 update.** This section records the original component specifications.
+> For typography and geometry use the [v16 design guide](docs/desktop-ui/v16-design.md).
+> For current interactions use [the shared control rules](#97--interaction-states-and-controls).
+
 Every element below is rendered live, in every state, in [`docs/design/design-system-gallery.html`](docs/design/design-system-gallery.html).
 
 ### 4.1 · Buttons
 
-**Canonical.** Five variants. Four sizes. One radius (`--radius-md`, 8px). No shape variant.
+> **December 2026.** Use [the current button states](#97--interaction-states-and-controls) and
+> [hit targets](docs/desktop-ui/v16-design.md#corners-and-hit-targets). The following tables
+> record the earlier variants and sizes.
 
 | Variant | Fill | Text | Border | Hover | Use |
 |---|---|---|---|---|---|
@@ -968,7 +970,7 @@ Inline alerts are ad-hoc: `text-destructive bg-destructive/10 rounded-lg px-4 py
 
 ### 4.4 · Tooltips
 
-**Canonical.** `--background-inverse` fill, `--text-inverse` at 12/16, 6px×8px padding, a 12px radius (`--radius-container`), no arrow, 8px offset. It opens after 500ms (`TOOLTIP_DELAY_MS`), at once within 300ms of another label tooltip closing (`TOOLTIP_SKIP_DELAY_MS`), and closes at once; it fades in over 125ms and out over 95ms. A label tooltip is an action trigger's hint ([9.7](#97--interaction-states-and-controls), Hover and click): it closes on the press, never pins, and never shows over the menu or popover its trigger opened. Never contains interactive content. Never the only source of an action's meaning.
+**Canonical.** `--background-inverse` fill, `--text-inverse` at 12/16, 6px×8px padding, a 4px radius (`--shape-control`), no arrow, 8px offset. It opens after 500ms (`TOOLTIP_DELAY_MS`), at once within 300ms of another label tooltip closing (`TOOLTIP_SKIP_DELAY_MS`), and closes at once; it fades in over 125ms and out over 95ms. A label tooltip is an action trigger's hint ([9.7](#97--interaction-states-and-controls), Hover and click): it closes on the press, never pins, and never shows over the menu or popover its trigger opened. Never contains interactive content. Never the only source of an action's meaning.
 
 *Corrected 2026-11.* This passage said `--radius-sm`, a 120ms fade and nothing about the skip window; the values above are the ones `ui/Tooltip.tsx` and `main.css` ship, as 9.7 already recorded.
 
@@ -1058,7 +1060,7 @@ Also `text-base md:text-sm` — 16px below 930px, 14px above. `DR-08`
 
 ### 4.9 · Switch, checkbox, radio
 
-> **Superseded 2026-10 ([Part 9.7](#97--interaction-states-and-controls)).** The switch is 32×20 with a 16px knob that does not grow, off on `--control-track-off` with a `--border-control` ring; checkbox and radio rest on `--border-control`; the name of a switch is its row's visible label.
+> **Superseded.** Use [Part 9.7](#97--interaction-states-and-controls) for the December switch, checkbox and radio specifications.
 
 **Canonical.** Track 36×20px, `--radius-full`; knob 16px white, 2px inset, 120ms translate. Off: `--background-strong`. On: accent. Focus: standard outline on the track.
 Checkbox 16px, `--radius-sm`, 1.5px border, accent fill + white check when set.
@@ -1081,7 +1083,7 @@ All three: 8px gap to a 14/21 label; the **label is part of the hit target**; mi
 
 ### 4.11 · Sidebar & navigation
 
-> **Row density superseded 2026-10 ([Part 9.1](#91--decisions-where-the-reports-disagreed), [9.4](#94--spacing-rows-bands-radii)).** App sidebar rows are 28px at 13px with a 2px gap (`--row-height-nav`), the width is 216 to 360 (default 288), and group and bucket labels are sentence case. Crew's 32px rail is unchanged.
+> **Row density superseded 2026-10 ([Part 9.1](#91--decisions-where-the-reports-disagreed), [9.4](#94--spacing-rows-bands-radii)).** App sidebar rows are 28px at 14px with a 2px gap (`--row-height-nav`), the width is 216 to 360 (default 288), and group and bucket labels are sentence case. Crew's 32px rail is unchanged.
 
 **Canonical.** 240px expanded, 60px collapsed. The responsive overlay also stays at the fixed 240px expanded width; it never grows to fit content. Surface `--sidebar`, right edge 1px `--sidebar-border`. The first navigation action is **New Session**, followed by Home, Workflows, Scheduler, Extensions, Skills, Knowledge, Applications, and conditional Apps. A date-grouped Recents list follows it, with **View all chat history** attached to that section; Settings remains fixed in the footer.
 
@@ -1104,7 +1106,7 @@ The accent bar is the *only* place the coral appears in the sidebar. Active stat
 
 ### 4.12 · Page header & layout
 
-> **Superseded 2026-10 ([Part 9.1](#91--decisions-where-the-reports-disagreed)).** A page header is a 44px band with a 14px `<h1>`, actions on the right and the description in an `InfoTip`. The 24px title, paragraph and own-line action strip below are the pre-redesign canon.
+> **Superseded 2026-10 ([Part 9.1](#91--decisions-where-the-reports-disagreed)).** A page header is a 44px band with a 17px `<h1>`, actions on the right and the description in an `InfoTip`. The 24px title, paragraph and own-line action strip below are the pre-redesign canon.
 
 **Canonical.**
 
@@ -1169,7 +1171,8 @@ It has **zero call sites.** Delete the file. `DR-35`
 
 ### 4.17 · Tables
 
-> **Markdown tables superseded 2026-10 ([Part 9.1](#91--decisions-where-the-reports-disagreed)).** Chat, documents, CSV and notebook tables share Crew's recipe: a 1px `--border-subtle` frame, radius 8, top rules only, a `--background-muted` header row at 12px muted 600, cells 8px 12px with tabular numbers and no bold first column.
+> **Current table rules.** Use [the shared shape roles](#34--radius) and [fill treatment](#911--fills-before-lines-owner-message-13).
+> Keep internal rules, tabular numbers and keyboard-accessible horizontal scrolling.
 
 Header row 32px, 11px caps `--text-muted`, bottom hairline. Body rows 36px ([D-12·C](#d-12--row-density)), hairline between. Numeric columns right-aligned with `tabular-nums`. No zebra striping, no vertical rules. Sortable headers show a 12px chevron on hover and when active.
 
@@ -1179,7 +1182,8 @@ Header row 32px, 11px caps `--text-muted`, bottom hairline. Body rows 36px ([D-1
 
 ### 4.18 · Chat messages
 
-> **Headings and prose superseded 2026-10 ([Part 9.3](#93--type)).** Markdown has no coral bar beside h1 and h2; chat h1 and h2 are 17px, a document h1 is 24px at weight 400, and prose is 14/21. Blockquotes are a 2px `--border-strong` edge with no tint. Code blocks follow Crew's head-row recipe.
+> **December 2026.** Use [the family heading roles and 15/24 prose](#93--type).
+> Keep the 2px blockquote edge and shared code header. Headings have no accent bar.
 
 The chat surface is an instrument readout, not a messaging app.
 
@@ -1233,7 +1237,7 @@ Streaming: a 2px × 1em caret in `--text-muted`, blinking at 1s; removed on comp
 
 **Skeleton.** `--background-medium` fill, `--radius-sm`, shimmer 1.4s linear infinite; disabled under reduced motion (falls back to a static fill). Only for content whose shape is known.
 
-**Spinner.** One implementation: 1.5px stroke, `currentColor`, 700ms linear rotation, sizes 14/16/20/24.
+**Spinner.** Use the shared `Spinner` at 14 or 16 px. It inherits `currentColor`, turns once every 1,050 ms at a constant speed and stays still with reduced motion. Give it a label only when it stands alone. Beside a loading message, the text supplies the status.
 
 ---
 
@@ -1257,9 +1261,7 @@ generated *to*.
 > ✅ **Code renders in monospace.** This blockquote used to read *"Code in Biorouter does not render in a
 > monospace font"* — `MarkdownContent.tsx` set `fontFamily: 'var(--font-sans)'` on the fenced-code
 > renderer, and `--font-sans` was Arial, so every code block, diff and inline path was proportional and
-> columns did not align. Both halves are fixed: `codeTheme.ts` sets `var(--font-mono)`, and D-06 replaced
-> Arial with a native stack (`ui-monospace, 'SF Mono', SFMono-Regular, 'Cascadia Mono', Menlo, Consolas,
-> 'Liberation Mono', monospace` — [`main.css:705`](ui/desktop/src/styles/main.css#L705)). The **same**
+> columns did not align. `codeTheme.ts` now sets `var(--font-mono)`. The same
 > `--font-mono` string is used verbatim by the xterm terminal, so a pasted command and its output are set
 > identically (`DR-07`). `DR-46` closed — the drift register has recorded it as fixed for some time; this
 > paragraph simply had not been updated to match.
@@ -1274,12 +1276,12 @@ via `useResolvedTheme()` + `useThemeFamily()`. Code blocks paint on `--backgroun
 `prose-invert` complaint no longer applies: the prose tokens are remapped to the Parchment tokens outright
 (D-19). `DR-39` closed.
 
-**Canonical markdown blocks.** Use a 10px-radius panel with a 1px `--border-subtle` edge and no shadow. A header at least 36px tall carries the language in its authored case and the existing copy/run controls on `--background-muted`. The body uses `--background-code`, the shared mono theme, and 14px × 16px padding. Document code preserves lines and scrolls horizontally; chat code wraps long lines. Unlabelled fences use the same card with a `text` label and Copy control.
+**Canonical markdown blocks.** Use a 6px-radius panel with a 1px `--border-subtle` edge and no shadow. A header at least 36px tall carries the language in its authored case and the existing copy/run controls on `--background-muted`. The body uses `--background-code`, the shared mono theme, and 14px × 16px padding. Document code preserves lines and scrolls horizontally; chat code wraps long lines. Unlabelled fences use the same card with a `text` label and Copy control.
 
 The syntax palette is derived from the system, not imported:
 
 The palette itself is **Parchment's ink** and is unchanged by the neutral unification; the two grounds
-it is measured on are the shared `--background-code`.
+it is measured on are Parchment's `--background-code` values.
 
 | Token | Light (on `#f5f5f3`) | Dark (on `#1b1b19`) |
 |---|---|---|
@@ -1320,16 +1322,11 @@ background is gone. There are now **six** terminal palettes (3 families × light
 family's `terminal` block and selected at runtime via `useResolvedTheme()` + `useThemeFamily()`;
 `grep -r fffdf7 src` returns 0 hits. `DR-41` closed.
 
-Which token the dock paints is **recorded per family rather than assumed** — `terminalGround` in the
-theme definition. All three families now answer **`--background-muted`** in both modes (`#f4f4f2` /
-`#232320`). Parchment used to answer `--background-code` in dark, which was a genuine difference while
-the two tokens held different per-family values; once the neutral set became one set, a dock painting a
-different token would have been the only surface still varying by family. The declaration stays in the
-contract — the point of writing it down was that the choice be *measured*, and that is still worth doing
-when the answer agrees. Parchment's dark ANSI palette was re-verified against the ground it moved to
-rather than assumed compatible with it.
+Read `terminalGround` from the theme definition. All three families use `--background-muted`.
+Parchment and Roche Limit resolve it to `#f4f4f2` / `#232320` and Alma Mater to `#f2f3f4` /
+`#0d2954`. Verify each ANSI palette against its own resolved ground.
 
-**Canonical.** Font: `--font-mono` at 13px/1.5 — literally the same stack and size as code blocks, so a
+**Canonical.** Font: `--font-mono` at 12/20, the same stack and size as code blocks, so a
 pasted command and its output look identical. Cursor: **the accent** — `#b85a32` light / `#e8895f` dark
 (`--background-accent`), block, 1.2s blink; 4.19:1 and 6.13:1 on their grounds, clearing the 3:1 a
 non-text indicator owes. Selection: **`#e4d9c3`** light and **`#403928`** dark, opaque — **no alpha**.
@@ -1691,6 +1688,9 @@ The rule, stated plainly: **BioRouter signals state with fills, not outlines.**
 | D-40 | **The abstract circle glyph is retired** | **2026-07-17.** The old mark was an abstract circle-and-nodes glyph, rendered as a mono `currentColor` mask (`glyph.svg`) and rasterized into the app icon. It is replaced everywhere: the **app icon** (`icon.icns`/`.ico`/`.png`) is now the BR mark on the cream plate, **inset to the macOS icon safe-area** (the plate is 824/1024 ≈ 79% of the tile, ~100px transparent margin, so it doesn't read oversized next to native icons — a full-bleed plate looked bigger than Chrome); the **menu-bar template** (`glyph.svg` → 22px `iconTemplate`) is a **monochrome BR**; and every in-app lockup (sidebar brand row, welcome, loader) flies the two-tone `<BioRouterWordmark>`/`<BioRouterMark>`. Rasters are built by resizing a **browser-rendered** PNG master, never by `sips`-rasterizing the text SVG — `sips` flattens font-weight, turning the heavy 800 mark medium. |
 | <a name="d-41--the-brand-font-is-inter"></a>D-41 | **The brand font is Inter, not SF Pro** | **2026-07-18.** The mark shipped in the native UI stack (`-apple-system` → **SF Pro** on macOS), but Apple's font license forbids SF Pro "in app icons, logos, or any trademark use" — fine as live UI text, wrong as a brand mark baked into cross-platform icon rasters and a served landing SVG; a native stack also renders the logo in a *different* face per OS. From a 7-font study (all **SIL Open Font License**, which explicitly permits logos, embedding, and outlining) the user chose **Inter** — closest to SF Pro's face with a rounder feel. Shipped as a latin-subset **variable** `@font-face` embedded (data URI) in `main.css` — a deliberate **logo-only exception to D-06's** native-stack rule, used only by `<BioRouterWordmark>`/`<BioRouterMark>` (native stack stays as the load fallback); the icon SVGs embed a weight-800 Inter `@font-face` so they rasterize Inter without it installed. Re-tuned in the (now-Inter) studios: the **BR icon** to size **60%** / offset **−10** / gap 2% (supersedes D-38's 70/−20), the **wordmark** ratios unchanged (D-39). Every raster + the CLI/landing logos re-propagated via `prepare.sh`. |
 
+The [December B1 interface mark](#the-boot-splash) supersedes the in-app artwork and font
+instructions in D-38 through D-41. Those entries retain the history of the packaged icon.
+
 **Deferred, and specified:** the tabbed + splittable chat area (Y/Z/Æ/Ø in the
 companion) maps BioRouter onto VS Code's layout — primary sidebar → the rail,
 editor group → chat group, panel → terminal dock, secondary side bar → preview
@@ -1848,9 +1848,9 @@ The original backlog, as audited:
 
 > **What this is.** The record of the Codex simplicity redesign (2026-10): the decisions it made where
 > the research disagreed, the principles it binds, and the tokens and control specs it sets.
-> **Status:** Current. Where this part and an earlier passage disagree, **this part wins**. The
-> passages it supersedes carry an inline note pointing here, and are otherwise left as written
-> because they record what was true when they were signed off.
+> **Status:** Current with the [December 2026 design foundations](#december-2026-design-foundations).
+> These foundations supersede the original typography, shape and Alma Mater decisions.
+> Other Part 9 decisions take precedence over earlier passages.
 > **Source:** the implementation spec,
 > [`docs/design/codex-simplicity-redesign/implementation-spec.md`](docs/design/codex-simplicity-redesign/implementation-spec.md)
 > (sections 0, 1 and 2, plus the owner decisions in section 6), and the requirement list `R-01` to
@@ -1866,6 +1866,10 @@ sizes, hover help instead of paragraphs, one control style, and a sidebar as den
 Claude Code's.
 
 ### 9.1 · Decisions where the reports disagreed
+
+> **October decision record.** The [December B1 mark](#the-boot-splash) replaces the Inter
+> wordmark in the interface. For the current type scale, headings, controls and icons,
+> see [9.3](#93--type), [9.7](#97--interaction-states-and-controls) and [9.8](#98--icons).
 
 | Question | Decision | Why |
 |---|---|---|
@@ -1891,14 +1895,14 @@ stay at `--row-height` 40px, because A-03's 36px is not part of this pass.
 
 ### 9.2 · Principles
 
-1. **One reading column, quiet chrome.** Every surface has one 44px band holding a 14px title and a
+1. **One reading column, quiet chrome.** Every surface has one 44px band holding a 17px title and a
    cluster of actions. Content sits in the 760px measure. Every band is a window drag region
    and every interactive thing in it is `no-drag`. Home is the one exception.
 2. **Say it once, then hide the explanation.** A visible line is a label, a value or a state word.
    Explanations live in an `InfoTip`. These always stay visible: errors, refusals, privacy disclosures,
    the consequence of a destructive action at the moment of decision, and empty-state one-liners.
    No solid block of text anywhere (owner, 2026-11-13; 9.16): one visible line, the rest folded.
-3. **Five sizes, two visible weights, two families.** Regular (400) and strong (600). 500 never carries
+3. **Use the shared type roles.** A weight change never carries
    a state alone. Mono is for machine strings read as data only: code, IDs, versions, terminal text, a
    tool's argument, a decision's exact folder. A folder shown as where something lives is a name with a
    place, in sans, written from `~` (D-42, 9.12). Counts, dates, costs and percentages use the sans
@@ -1914,7 +1918,7 @@ stay at `--row-height` 40px, because A-03's 36px is not part of this pass.
 6. **Actions appear when wanted.** Row actions show on hover, on `:focus-within` and while their menu is
    open, and always under `(hover: none)`. Right-click, Shift+F10 and the ContextMenu key open the same
    menu as `⋯`. Only opacity changes, so the actions stay in the tab order.
-7. **The accent marks state and adds zest, nothing else.** Coral appears only on the 2px active-row rail,
+7. **The accent marks state and adds zest, nothing else.** The family accent appears only on the 2px active-row rail,
    the focused field and composer edge, the single primary button of a view, a ready Send button, the
    on-state of switches and checkboxes, the active tab underline, the in-progress to-do glyph, the
    composer's working sweep, links, text selection, the heatmap ramp, "New" or unread marks, the lock
@@ -1949,35 +1953,41 @@ period. InfoTip text is full sentences, at most two (about 160 characters).
 
 ### 9.3 · Type
 
-| Role (utility) | Size / line | Weight | Tracking | Use |
-|---|---|---|---|---|
-| `text-supporting` | 12 / 16 | 400 | 0 | Metadata, times, counts, helper text, tooltip text, sidebar bucket and group labels, menu group labels, table heads, footnotes |
-| `text-chip` | 12 / 16 | 500 | 0 | Badges and chips, sentence case |
-| `text-caps` | 12 / 16 | 500 | +0.04em, uppercase | Page section labels only |
-| `text-secondary` | 13 / 18 | 400 | 0 | Sidebar rows, menu rows, tab labels, segmented labels, dense controls in strips of 36px or less, tool-call rows, table cells, composer controls |
-| `text-code` | 12 / 20 mono | 400 | 0 | Code and terminal text (13 / 20 until 2026-11-12; 9.15) |
-| `text-body` | 14 / 20 | 400 | 0 | UI prose and values |
-| `text-label` | 14 / 20 | 500 | 0 | Control text, row titles, band titles, field labels |
-| `text-prose` | 14 / 21 | 400 | 0 | Chat markdown, document prose, Crew messages |
-| `text-subheading` | 17 / 24 | 600 | 0 | Dialog titles, empty-state titles, markdown h1 and h2 in chat, h2 in documents |
-| `text-title` | 24 / 32 | 400 | −0.01em | The Home greeting, the document h1, the preview front-matter title, stat values (with `tabular-nums`) |
+Use the [v16 type table](docs/desktop-ui/v16-design.md#choosing-a-text-role) for the complete
+metrics at scale 1. `--font-sans` follows `--font-body`. Keep `--font-heading`, `--font-greeting`
+and `--font-mono` late-bound. Use real weights, optical sizing and lining figures.
 
-Markdown: chat h1 and h2 are 17/24 600, h3 to h6 are 14/21 600, prose is 14/21. A document (`[data-variant='document']`)
-has an h1 of 24/32 400, an h2 of 17/24 600, and prose at 14/21 (was 15). The 3px coral bar on h1 and h2,
-the tinted blockquote (now a 2px `--border-strong` left edge, muted ink, no fill) and the −0.015em
-tracking are gone. When front matter supplies a title, the first `# H1` takes the h2 style.
+| Role | Size / line | Weight | Use |
+|---|---|---|---|
+| `text-supporting` | 12 / 16 | 400 | Metadata, helper text, tooltips, group labels and table heads |
+| `text-chip` | 12 / 16 | 500 | Badges and chips |
+| `text-secondary` | 14 / 20 | 400 | Sidebar and menu rows, tab labels, dense controls and table cells |
+| `text-code` | 12 / 20 | 400 | Code and terminal text |
+| `text-body` | 14 / 20 | 400 | Default UI text and values |
+| `text-label` | 14 / 20 | 500 | Controls, rows and field labels |
+| `text-prose` | 15 / 24 | 400 | Chat markdown, document prose and Crew messages |
+| `text-greeting` | 30 / 38 | 400 | Home and empty chat |
+| `text-title` | 24 / 32 | 400 | Statistics |
+| `text-band` and `text-section` | 17 / 24 | 600 | Page and section headings |
+| `text-card` | 16 / 22 | 600 | Card headings |
+| `text-subheading` | 19 / 26 | 600 | Subheadings |
+| `text-preview` | 15 / 20 | 600 | Preview names |
+| `text-headline` | 21 / 28 | 600 | Markdown h1 |
 
-Deleted from call sites: every `tracking-*` utility except those a role carries, `uppercase` beside
-`text-caps`, `font-bold` and CSS 700 (both become 600), and `leading-*` that only restates a role.
-`text-display` and `text-heading` are deleted; a title is `text-title` and a dialog or section heading is `text-subheading`.
-`styles/typeScale.test.ts` pins the roles and guards the call sites.
+Field headings use Source Serif 4 at 600. Section headings are sentence case in default ink.
+Counts stay muted sans, 14/20 at 400. The 30/38 greeting at 400 belongs to Home and empty
+chat. Keep statistics and document titles separate.
 
-The document default is `text-body`: `body` sets `font-size: var(--text-body)`, 14px, where it used to be
-16px (`calc(1rem * scale)`). Anything that names no size (a dialog's paragraph, a raw input, a menu's text)
-now lands on the scale. Only the size moved: the line height is still the inherited unitless 1.5, because a
-fixed 20px would cramp every larger size set without a line height, and `html` stays 16px, so rem spacing
-is unchanged. The Text size preference still scales it, through the token. It moved last, at the end of
-wave 2 and before the vision loop, so the loop reviews the final sizes.
+Alma Mater headings use the Helvetica Neue stack at 500. Bands take 17/24, sections 16/22,
+cards 15/22 and subheadings 18/24. Use EB Garamond 500 at 34/40 for the greeting alone.
+
+Markdown h1 through h3 take 21/28, 19/26 and 16/24 in Field, or 20/28, 18/26 and 16/24
+at 700 in Alma Mater. Keep h4 through h6 sans. When front matter supplies a title, the first
+h1 takes the h2 style. Keep blockquotes muted with a 2px `--border-strong` left edge and no fill.
+
+Keep tracking and weight in the role. `styles/typeScale.test.ts` guards call sites against raw
+sizes, tracking, uppercase and bold overrides. Text size scales type, leading, spacing, controls
+and rows once. Keep window and pane geometry independent.
 
 ### 9.4 · Spacing, rows, bands, radii
 
@@ -1990,31 +2000,30 @@ wave 2 and before the vision loop, so the loop reviews the final sizes.
 | `--row-height-nav` | 28 | App sidebar rows only (scales with Text size) |
 | `--row-height-rail` | 32 | Crew rail and menu rows |
 | `--row-height` | 40 | Content and settings rows (A-03's 36px is not part of this pass) |
-| Controls | 24 `compact`, 28 `sm`, 32 `md`, 36 `lg` | Unchanged |
-| Icons | 14 chip and inline help glyph, 16 rows and controls, 20 banners and empty states | `--icon-chip`, `--icon-row`, `--icon-banner` |
-| Radii | 4 inner, 8 element, 12 container, 16 surface (the preview sheet only), full | A nested radius is outer minus padding. `rounded-2xl` is banned outside `artifacts/`. |
+| Buttons | 28 compact, xs and sm, 32 default and lg | Square icon targets with zero padding |
+| Icons | 16 in rows, controls and InfoTip, 20 in empty tiles | See [Icons](#98--icons) |
+| Radii | 2 inner, 4 control, 6 block and float, 10 surface and frame | See [Radius](#34--radius) for aliases and exceptions |
 | `--measure-chat` | 760 flat | Unchanged |
 | Sidebar width | 216 to 360, default 288 | `minWidth` 1048 is 288 + 760 |
 
 ### 9.5 · Colour and contrast additions
 
-- `--border-control` is the resting edge of every input, checkbox, radio, select trigger and the switch
-  knob ring: `#86847f` in light (3.74:1 on the page and the card), `#817f7a` in dark (4.31:1). It replaces
-  `--border-emphasized`, which measured 1.6:1.
-- `--control-track-off` is the Switch's off track: `#ebebe8` light, `#33332f` dark. The off knob ring
-  clears 3:1 against it (3.13 and 3.17), which is why the track sits a quiet step off the page (1.19 and
-  1.36) rather than a mid-grey slab. Both are **hex literals declared once per mode in the base blocks**
-  because `check-contrast.mjs` resolves hex only; no family restates them. A dark popover sinks the track to
-  `#1b1b19` (9.11), where `#33332f` measured 1.05:1 on a highlighted row.
-- Dark `--heat-0` is `#32312e` (was `#1e1d1b`, 1.02:1 on the card, so a quiet day vanished): 1.33:1 now.
-  Light is unchanged at `#eeeeea`. Each family's dark `--heat-1` moved one step where the lifted zero would
-  have swallowed it (Parchment `#573e2a`, Roche Limit `#5c3410`), so the first active step stays 1.2:1 or
-  more above zero.
-- `--background-fill` and `--background-fill-strong` are the fills of 9.11: `#f4f4f2` and `#eaeae6` in light,
-  `#232320` and `#2c2c29` in dark. Shared neutrals, hex, declared once per mode in the base blocks like the
-  two above, with `bg-background-fill` and `bg-background-fill-strong` utilities.
+- Parchment and Roche Limit share `--border-control` (`#86847f` light, `#817f7a` dark)
+  and `--control-track-off` (`#ebebe8` light, `#33332f` dark). Alma Mater resolves both
+  independently. Keep the dark popover adjustment in 9.11.
+- Parchment and Roche Limit use `#eeeeea` and `#32312e` for the idle heatmap cell.
+  Read Alma Mater's own heat scale from the family definition.
+- Parchment and Roche Limit use orange selection at 24%. Alma Mater uses teal at 18%.
+  Apply the resolved selection in notebook previews as well. Keep all syntax at 4.5:1 on code,
+  paper and well, and at least 3:1 under selection. Check terminal slots on the actual dock ground.
+- In light mode cap accent label and link OKLCH lightness at 0.48. The accent badge wash is
+  12% light and 16% dark, or 16% in both modes for Alma Mater. Its critical action uses 14%.
+  Verify actual composited states at 4.5:1 for text. Keep reference chips and privacy semantics intact.
+- Require 3:1 for active bars against both their wash and adjacent ground. Preserve all existing
+  floors including fill, border, focus, avatar separation, heat and graph checks. Change a failing
+  stop within its color family and recheck dependent pairs.
 - New assertions in `scripts/check-contrast.mjs`, all six scopes: control edge on the default and card
-  grounds at 3:1; the off knob ring on its track at 3:1; the off track a step off the page; the on knob on
+  grounds at 3:1; the off thumb on its track at 3:1; the off track a step off the page; the on knob on
   the accent at 3:1; the zero day on the card (1.3 dark, 1.1 light); the first heat step above zero (1.2
   dark, 1.1 light); the lock badge ink (`--text-accent`) on `--sidebar`, `--sidebar-active` and
   `--background-default` at 3:1; and the fill set listed in 9.11.
@@ -2051,32 +2060,33 @@ four.
 
 ### 9.7 · Interaction states and controls
 
-Hover is `--overlay-hover` (ink at 5%). Press is `--overlay-pressed` plus the `--press-scale` 0.98 transform.
+Hover is `--overlay-hover` (ink at 5%). Press uses `--overlay-pressed`. Only accent and critical
+buttons take the `--press-scale` 0.98 transform.
 Focus follows D-15: controls take the surface shift (`.biorouter-focus-surface`), rows take
 `--background-focus` plus an inset `0 0 0 2px var(--border-focus)`, tabs take no fill and their underline
 firms from 2px to 3px. Programmatic focus never matches the visible-focus treatment, and the tooltip layer
 opens on focus only after a Tab.
 
-- **Switch.** One style, no variants. Track 32×20, `--radius-full`; off `--control-track-off`, on
-  `--background-accent`. Knob 16px, inset 2px on every side in both states, travel 12px, no growth; off it is
-  the page ground (`--background-default`) ringed by `--border-control`, in light and dark, so the accent
-  track alone carries on; on, the knob is `--text-on-accent`. A dark `--text-muted` off knob was dropped
-  (coordinator ruling 8): it was the brightest thing in the control, so off read as on.
+- **Switch.** Track 36×20px with 4px corners in a 36×28px target. Use `--control-track-off`
+  off and `--background-accent` on. The 14px square thumb has 2px corners and no shadow.
+  It moves from x=3px in muted ink to x=19px in `--text-on-accent`. Alma Mater adds a 1px
+  inset control edge when off and unfocused. Preserve the 2px focus treatment.
   Knob and track animate over 125ms; a value that loads asynchronously does not animate
   (`data-motion-still`). Named by the row's visible label through `aria-labelledby`. Stays a Radix
   `button[role=switch]`.
-- **Checkbox.** A 16px box inside a 24px hit target, radius 4, 1.5px `--border-control` edge. Checked is an
+- **Checkbox.** A 16px box inside a 28px hit target, radius 2, 1px `--border-control` edge. Checked is an
   accent fill with a 10px check in `--text-on-accent`; indeterminate is an 8×2px bar. The fill transitions
   over 95ms. The label sits 8px to the right.
-- **Radio.** A 16px ring on the same edge token with a 6px dot that scales from 0.6 to 1 over 125ms.
+- **Radio.** Use 4px corners and a distinct selected mark. Preserve radio semantics and arrow keys.
 - **SegmentedControl.** `role="radiogroup"` with roving arrow keys. Track 28px tall, 2px padding,
   `--radius-element`, `--background-fill` (9.11; the same value `--background-muted` had), no border.
-  Segment 24px tall, radius 6, `text-secondary`, resting ink `--text-muted`, selected ink `--text-default`.
-  One thumb (`--background-default`, `--shadow-raised`, `--inset-hairline`) slides with `translate` over
-  175ms `--ease-spring`. It never uses coral, and its first placement does not animate.
+  Segments are 24px tall with 16px glyphs and `text-secondary` labels. Keep `--text-muted` at rest
+  and `--text-default` when selected. The flat thumb has 2px corners and an inset hairline,
+  in default ink for Alma Mater. Keep it neutral and slide over 175ms with `--ease-spring`.
+  Skip the transition on first placement, asynchronous updates and reduced motion.
 - **Menus.** One row for DropdownMenu, ContextMenu, Command, Select options and composer popups. Surface
-  `.biorouter-popover-surface`, radius 12, 4px padding, no row gap, width 180 to 320. Row 32px, padding 0 12px,
-  radius 8, `text-secondary`, a muted leading 16px icon, highlight `--overlay-hover` over 95ms. A selected item
+  `.biorouter-popover-surface`, radius 6, 4px padding, no row gap, width 180 to 320. Row 32px, padding 0 12px,
+  radius 4, `text-secondary`, a muted leading 16px icon, highlight `--overlay-hover` over 95ms. A selected item
   shows a trailing 16px check; a submenu shows a chevron. Group label `text-supporting` muted, sentence case.
   Open: opacity, `scale(.97)` and 4px toward the trigger over 175ms. Close: opacity only over 125ms.
 - **Hover and click: hover peeks, click pins** (D-43, 2026-11). A pointer hover only shows words or a
@@ -2100,9 +2110,9 @@ opens on focus only after a Tab.
   the folder chip's ⌘-click on macOS, Ctrl-click on Windows and Linux, desktop only. Full rule:
   `docs/desktop-ui/shared-controls.md`, "Hover and click".
 - **Tooltip.** One app-level provider (500ms delay, 300ms skip), whose two constants `AppTooltipLayer`
-  shares for title tooltips. Inverse fill, radius 12, padding 6×8, 12/16. Fade in over 125ms, out over
+  shares for title tooltips. Inverse fill, radius 4, padding 6×8, 12/16. Fade in over 125ms, out over
   95ms. Help text never goes in `title=`.
-- **InfoTip.** A 14px `Info` glyph in a 24×24 hit box, `--text-subtle` at rest and visible. A hover after
+- **InfoTip.** A 16px `Info` glyph in a 28×28 hit box, `--text-subtle` at rest and visible. A hover after
   200ms or a Tab previews it, and a preview closes on leave, blur, Escape and an ancestor scroll. A click,
   a tap, Enter, Space or a press on the preview keeps it (`data-pinned`, the strong fill on the glyph's
   20px mark box, a pressed wash over an `asChild` badge), and a kept tip survives a blur and a scroll and
@@ -2111,20 +2121,21 @@ opens on focus only after a Tab.
   sentences, no links. Never inside a `<label>`.
 - **SettingRow and SettingSection.** A row is `min-height: var(--row-height)`, padding 10px 12px, gap 12px:
   a real `<label>` in `text-label`, the InfoTip as its sibling, an optional transient `status` line, an
-  optional `value`, and exactly one control at the trailing edge. A section is a `text-caps` muted label with
-  an optional InfoTip and action; no paragraph under the header. The row hairline is straight and inset by
-  the row radius, drawn with `::after`, and absent on the last row.
+  optional `value`, and exactly one control at the trailing edge. A section uses a sentence-case
+  heading with an optional InfoTip and action. Keep the header free of explanatory paragraphs.
+  Inset straight hairlines by 12px in settings rows and 8px in list rows. Omit the last rule.
 - **RowActions.** A primary icon plus `⋯`, revealed over 95ms on row hover, `:focus-within` and an open menu,
   always shown under `(hover: none)`. The same items open as a context menu on right-click.
 - **Fields and buttons.** `Input`, `Select` and `Textarea` are 32px tall (textarea at least three rows),
-  radius 8, resting on `--background-fill` with a transparent 1px border (9.11); the focus treatment
-  draws the edge. Checkboxes, radios and the switch knob keep their `--border-control` edge. Buttons keep the 24, 28, 32 and 36px ladder, radius 8, 12px
-  padding and `text-label`; `secondary` is the default secondary action and `destructive` is a 22% danger wash
-  with danger ink.
-- **A button that cannot act is not coloured** (V4-R7-4, coordinator ruling 22). Coral and danger mean "this will
+  with 4px corners and a transparent 1px border over `--background-fill` (9.11). Focus draws the edge.
+  Buttons use 28px or 32px targets, 4px corners and `text-label`. Use 12px horizontal padding for
+  labels, 8px for xs and zero for square icon buttons. Keep link buttons unboxed.
+  `secondary` is the default secondary action and `destructive` uses a danger wash with danger ink.
+- **A button that cannot act is not coloured** (V4-R7-4, coordinator ruling 22). Accent and danger mean "this will
   do something", so a disabled `default` or `destructive` draws what a disabled `secondary` draws: the control
-  ground, the default ink and the 50% fade every disabled button takes (`.br-button-inert`, `main.css`, applied by
-  the primitive, so no dialog restates it). A primary that can be pressed and has something to say, such as a Save
+  ground, the default ink and the 50% fade in Parchment and Roche Limit. Alma Mater uses muted ink
+  and a half-strength ground at full opacity. Keep this in the shared primitive (`.br-button-inert`).
+  A primary that can be pressed and has something to say, such as a Save
   whose click names the missing field, stays `secondary` until it can act and stays enabled (first-run FR-R3-3).
   A button that is working and says so with `aria-busy="true"` keeps its colour: the composer's Send has only a
   spinner to say "Sending". A labelled button that is disabled while it works goes neutral and its label carries
@@ -2137,13 +2148,13 @@ opens on focus only after a Tab.
 - **Filter field.** One 28px list filter for every view band, with a leading 16px `Search` glyph, the
   placeholder "Filter", and ⌘F to focus it.
 - **Page band controls** (owner, 2026-11-19). Every control in a page band (`PageHeader`) is 28px, the
-  `sm` rung: the one coral primary, a ghost or secondary text button, every icon button and the filter
-  field, at radius 8 with a 16px glyph, 12px side padding and a 6px glyph-to-label gap on a labelled
+  `sm` rung: the one primary action, a ghost or secondary text button, every icon button and the filter
+  field, at radius 4 with a 16px glyph, 12px side padding and a 6px glyph-to-label gap on a labelled
   button, 8px apart and centred in the band. The band points the default rung at `sm` for its own
   controls, so a view passes no size. The primary is a verb and its object in sentence case: "New
   schedule" and "New workflow" make one from scratch, "Add extension", "Add skill" and "Add terms"
   bring one in. The chat header and Crew's channel header keep their 32px ghost icon buttons.
-- **Message actions.** They float: a compact cluster (24px icon buttons and the time in 12px muted tabular
+- **Message actions.** They float: a compact cluster (28px icon buttons and the time in 12px muted tabular
   figures) sits 12px above the message's top right on the popover ground with the popover shadow, so no row
   is reserved for it. It shows when its own message is hovered, holds keyboard focus or has its menu open,
   and it only fades, so it stays in the tab order. On touch devices without hover it sits in the flow under
@@ -2154,9 +2165,10 @@ opens on focus only after a Tab.
 ### 9.8 · Icons
 
 - One registry: `components/icons/app-icons.tsx`. Lucide through `light()`, plus hand-drawn glyphs with the
-  same contract (24 grid, stroke 1.5, `currentColor`): `ChatBubble`, `CrewChat`, `Agent`, `KnowledgeGraph`,
-  `Skill` and `Copilot`. Each stamps `br-icon br-icon-<name>`. This supersedes the "custom set is only for
-  domain marks" line in §3.9.
+  same contract (24 grid, 1.25px non-scaling strokes on line geometry, `currentColor`). These include
+  `ChatBubble`, `CrewChat`, `Agent`, `KnowledgeGraph`, `Skill` and `Copilot`. Each stamps
+  `br-icon br-icon-<name>`. Preserve mask geometry, brand artwork, data marks and circular objects.
+- Status frames use an 18×18 square at (3, 3) with a 2px radius. Preserve dashed running states.
 - One glyph per concept: `ENTITY_ICONS` (`entity-icons.ts`) holds workflow, knowledge, extension, skill,
   application, schedule, crew, agent, chat, model and folder. Chat kinds and tool rows read their glyphs from it.
 - New chat is `NewChat` (SquarePen); `Plus` means add. Slash commands are `SquareSlash`. Resume is `Play`.
@@ -2166,21 +2178,21 @@ opens on focus only after a Tab.
   muted at rest and default ink on the active row, always in a 16px slot.
 - Tool rows (`utils/toolGlyph.ts`) use a seven-rung ladder. Specific glyphs exist only for Biorouter's own
   extensions; every external extension draws the Puzzle; the wrench is for an unknown tool.
-- Sizes: 14 chip and inline help glyph, 16 rows and controls, 20 banners and empty states.
+- Use 16px by default, including InfoTip, and 20px in a 40px empty tile.
 
 ### 9.9 · Where this part supersedes earlier passages
 
 | Earlier passage | What changed |
 |---|---|
-| §3.1 heatmap ramp | Level 0 is the shared neutral `#eeeeea` light and `#32312e` dark; Parchment's dark level 1 is `#573e2a` |
+| §3.1 heatmap ramp | Parchment and Roche Limit use `#eeeeea` light and `#32312e` dark; Parchment's dark level 1 is `#573e2a` |
 | §3.2 type scale | Replaced by 9.3 |
 | §3.6 motion | The tiers are 95, 125, 175, 250, 300 and 525ms; `--ease-spring` is sanctioned for physical gestures; the `--motion-*` aliases are deleted |
 | §3.9 iconography | Hand-drawn glyphs sit beside Lucide, default 16px; see 9.8 |
 | §4.9 switch, checkbox, radio | Replaced by the specs in 9.7 |
-| §4.11 sidebar | Rows are 28px at 13px with a 2px gap; section labels are sentence case |
-| §4.12 page header | A 44px band with a 14px `<h1>`; the description moves into an `InfoTip` |
+| §4.11 sidebar | Rows are 28px at 14px with a 2px gap, section labels are sentence case |
+| §4.12 page header | A 44px band with a 17px `<h1>`. The description moves into an `InfoTip` |
 | §4.17 markdown tables | Crew's table recipe, top rules only, one look for chat, documents, CSV and notebooks |
-| §4.18 chat headings | No accent bar; chat h1 and h2 are 17px, document h1 is 24px at 400 |
+| §4.18 chat headings | Use the family heading roles in [9.3](#93--type) without an accent bar |
 | D-12 | The sidebar row is 28px; content rows are unchanged at `--row-height` |
 | §4 message timestamps and actions | A floating cluster above the message instead of a reserved footer; see 9.7 |
 | P1 surfaces, and 9.2 principle 8 as first written | Fills before lines: in-page boxes and controls are a subtle fill with no resting outline; see 9.11 |
@@ -2223,14 +2235,17 @@ tokens may reach it.
 this card only, in a chat and on Home). It is the page ground (white in light, `--background-default` in dark)
 with its resting 1px hairline, `border-border-subtle/60`, not the grey fill. It carries no `.br-fill-surface`,
 so a control inside it (the quiet Send, a chip, a queued message's edit field) rests as it does on any page
-ground. Its coral focus edge and its working sweep turn that same 1px border, as they did before the fill rule,
+ground. Its accent focus edge and its working sweep turn that same 1px border, as they did before the fill rule,
 and Crew's card already wrote the same pair. A reviewer who sees a white card with a resting hairline there is
 looking at the specified design, not at a missed fill. The card's classes live in
 `components/composer/composerCard.ts`; `composer/composerCard.browser.test.tsx` paints them under the real
 stylesheet.
 
-**The tokens.** Two shared neutrals, declared once per mode in the base `:root` and `.dark` blocks
-(`theme-contract.mjs` lists them as structural, so no family restates them):
+Alma Mater uses `--border-control` at rest on the composer. Idle textarea focus adds an accent
+border and a 1px inset accent. Preserve the working sweep, reduced motion and forced colors.
+
+**The tokens.** Parchment and Roche Limit share the base values below. Alma Mater resolves its
+[own fills](docs/desktop-ui/v16-design.md#alma-mater-colors) in the generated family blocks.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
@@ -2258,24 +2273,20 @@ visible step in dark. On the dark canvas the transcript paints, the fill is 1.18
   field, the Select trigger, a secondary button, a `CopyField` or an empty-state tile rests),
   `--br-control-hover` (where a filled button goes under the pointer) and `--br-track-ground` (the segmented
   track and a neutral progress track, one step deeper than the ground, so a white thumb stays visible). They
-  are set by the grounds above, never at a call site, and are not shared tokens: the fills stay declared once
-  per mode. The table is in `docs/desktop-ui/shared-controls.md` ("Fills before lines").
+  are set by the grounds above, never at a call site. See [Shared controls](docs/desktop-ui/shared-controls.md).
 - A row list that reads apart by air and the hover wash drops its hairlines with `.br-rows-flat` on its shell;
   forced colours draw the divider again, because they repaint the wash as Canvas.
 - A dark popover re-points `--background-default` to `--background-medium`, which equals the dark strong step;
   a field there rests on the fill as a quiet well, 1.13:1 below the popover ground, and
-  `.dark .biorouter-popover-surface` re-points `--background-fill-strong` to `#1b1b19` so the hover step goes
+  `.dark .biorouter-popover-surface` re-points `--background-fill-strong` to the family's well so the hover step goes
   one step deeper (1.10:1 off the rest, 1.23:1 under the ground) instead of equalling the ground. Write
   nothing special at the call site: `bg-background-fill` and `hover:bg-background-fill-strong` do the right
   thing inside a popover. The fill is not lifted above the popover ground on purpose: `--text-subtle`
   (placeholders) measures 4.15, 4.44 and 4.50:1 on the smallest useful lift (`#333330`) and 3.74 to 4.06:1 on
   `--background-strong`, below the 4.5:1 a field owes it, and on the well it only gains.
-- The off switch track sinks to the same well inside a dark popover (`--control-track-off` re-pointed to
-  `#1b1b19` in the same rule). The page's `#33332f` is a raised step on the page, but on the lifted ground it
-  measured 1.10:1 and on a highlighted row (the `--overlay-hover` wash a command list opens with) 1.05:1, a
-  bare knob. The well is 1.23:1 under the ground and 1.42:1 under the highlighted row, the nearest match to
-  light's 1.19:1 in lightness (dL* 8.2 against light's 7.0; `--background-fill` as the track gave 4.3), and
-  the knob ring gains (4.31:1). The Effort slider's rail paints the same token.
+- Inside a dark popover, the off switch track and strong fill use the deeper well. Resolve
+  this through the family palette, `#1b1b19` for Parchment and Roche Limit, `#052049` for
+  Alma Mater. Measure the thumb on its actual track, including a highlighted row.
 - Opaque on purpose: a sticky table head, a fade that ends at the fill and anything that sits over content
   need a solid ground, which a translucent ink would not give them.
 
@@ -2289,14 +2300,14 @@ popover" rows): the fill is 1.08 to 1.35:1 and the hover step at least 1.08:1 of
 and ink, placeholder and both edges clear their floors on both fills (lowest 4.31:1 for the control edge).
 The off switch track is held at 1.08:1 off a popover's resting row and off its highlighted row in all six
 scopes (the highlight is composited from the `--overlay-hover` declaration; light's highlighted row, 1.09:1,
-is the binding case), and the knob ring at 3:1 on the popover's track. `styles/themeNeutrals.test.ts` keeps both tokens shared, and
+is the binding case), and the thumb at 3:1 on the popover's track. `styles/themeNeutrals.test.ts` checks family values, and
 `styles/fillTokens.browser.test.ts` measures the forced colours claim in Chromium.
 
 **The accessibility trade-off.** Text inputs and selects lose their resting border. A fill of 1.08 to 1.35:1 is
 below the 3:1 a boundary owes when it is the only cue, so it is not the only cue: a field is identified by its
 fill, its visible label or placeholder (`--text-subtle` clears 4.5:1 on the fill) and its position, and the
-focused field by the focus edge (D-15, 3:1 or more on both fills). Checkboxes, radios and the switch keep their
-3:1 edges, because their boundary is the control. Under forced colours the fill is repainted as Canvas and the
+focused field by the focus edge (D-15, 3:1 or more on both fills). Checkbox and radio edges and the switch thumb keep their
+3:1 contrast, because their boundary is the control. Under forced colours the fill is repainted as Canvas and the
 transparent border is drawn in the system ink, so every filled box keeps its outline there (measured: the
 border reads `rgb(0, 0, 0)` and the box keeps its size). A box that drops its border with `border-0` has no
 edge in forced colours, which is why the rule above says keep it.
@@ -2372,23 +2383,15 @@ beside it. Code should read like the text around it, the way Codex's does, while
 code. That covers every code surface: markdown code in chat, tool arguments and output, the artifact panel, the
 Crew timeline and the terminal. Syntax colours are unchanged.
 
-- **The stack is Codex's, verbatim** (`openai/codex`, `codex-rs/tui/assets/inline_visualization/visualize.css`):
-  `ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace`. `--font-mono`, the
-  terminal's `TERMINAL_FONT` and the knowledge graph's `CANVAS_MONO_FALLBACK` carry it, and
-  `styles/fontStacks.test.ts` keeps them one stack.
-- **SF Mono on macOS.** Under WebKit `ui-monospace` is SF Mono, Apple's system monospace, drawn to sit beside
-  the system text. Under Chromium none of the first three names resolves (measured with
-  `CSS.getPlatformFontsForNode`), so every code surface fell back to Menlo, the wider, heavier face the owner
-  saw. The desktop main process hands the renderer the installed `SFNSMono.ttf` and its italic
-  (`get-system-mono-font`), and `utils/systemMonoFont.ts` registers them under "SF Mono" with the FontFace API,
-  declared over the variable font's whole weight range. Nothing is bundled: it is the font macOS ships. Windows
-  (Consolas), Linux (Liberation Mono) and a `biorouter serve` browser follow the stack as Codex's does, and
-  Safari reaches SF Mono on its own.
-- **12 / 20, Codex's code size.** SF Mono at 13px read wide beside the 13 to 14px text, so code blocks, inline
-  code, tool arguments and output, the terminal and Crew's sign-in terminal moved to 12px on the same 20px line
-  (`--text-code`, `CODE_FONT_SIZE`, `TERMINAL_FONT_SIZE`), still byte-identical to each other.
-- **Nothing waits for it.** The face registers in the background after launch; code draws in the fallback for
-  the moment the local file takes. A terminal opened before then re-measures its cells once the face is ready.
+- **One code stack.** Use `"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace`
+  for `--font-mono`, xterm, Crew sign-in and the graph's mono fallback.
+  `styles/fontStacks.test.ts` guards parity.
+- **One size.** Keep code blocks, inline code, tool arguments, output and terminals at 12/20
+  before Text size scaling. Recheck cell alignment when the preference changes.
+- **Offline loading.** Ship [licensed WOFF2 subsets](docs/desktop-ui/v16-design.md#shipping-fonts-offline)
+  with both package and upstream OFL notices. Preserve CSP and the isolated preview's trusted
+  data-font boundary. Render with fallbacks immediately, then remeasure terminals and repaint
+  canvases when the actual faces load.
 
 ### 9.16 · One line, then helper text
 

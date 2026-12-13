@@ -147,19 +147,6 @@
   resize: none;
 }
 
-/* Start's spinner while the task starts (Q2-67). The words beside it say
-   "Starting…", so under reduced motion it rests as a still ring. */
-.crew-agent-start-spinner {
-  flex: none;
-  animation: crew-pane-spin 700ms linear infinite;
-}
-
-@keyframes crew-pane-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 /* Focus turns the Task's border to the accent edge, the chat composer's
    (`.biorouter-composer-card:has(textarea:focus)` in `main.css`). The field
    used to REMOVE its hover ring on focus, which left focus invisible (T-16).
@@ -219,10 +206,6 @@
   .crew-model-chevron,
   .crew-model-trigger[data-state='open'] .crew-model-chevron {
     transition: none;
-  }
-
-  .crew-agent-start-spinner {
-    animation: none;
   }
 
   .crew-member-actions {

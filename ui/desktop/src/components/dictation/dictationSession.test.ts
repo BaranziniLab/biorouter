@@ -1498,66 +1498,72 @@ describe('S17 plain HTTP confirmation', () => {
     expect(readDictationViewer().ackHosts[0]).toMatch(/^remote-http:sha256:[0-9a-f]{64}$/);
   });
 
-  it.each(['end-hold', 'cancel-hold'] as const)('leaves a button-owned confirmation intact through Fn %s', async (release) => {
-    remote();
-    const answer = new Deferred<{ response: number }>();
-    window.electron.showMessageBox = vi.fn(() => answer.promise);
-    const chat = composer('tab:a');
-    const button = () => startDictation({ key: 'tab:a', target: { target_kind: 'chat' } });
-    const press = vi.fn(() => void button());
-    const off = registerFnGestureTarget('tab:a', { press, field: () => chat.field });
-    try {
-      chat.field.focus();
-      const started = button();
-      await vi.waitFor(() => expect(window.electron.showMessageBox).toHaveBeenCalledTimes(1));
-      handleFnIntent('prime');
-      handleFnIntent('start-hold');
-      handleFnIntent(release);
-      expect(press).not.toHaveBeenCalled();
-      expect(captures).toHaveLength(0);
-      answer.resolve({ response: 0 });
-      await expect(started).resolves.toEqual({ kind: 'recording' });
-      expect(captures).toHaveLength(1);
-      expect(captures[0].stopped).toBe(false);
-      expect(captures[0].cancelled).toBe(false);
-    } finally {
-      off();
-      resetFnGestureClientForTests();
+  it.each(['end-hold', 'cancel-hold'] as const)(
+    'leaves a button-owned confirmation intact through Fn %s',
+    async (release) => {
+      remote();
+      const answer = new Deferred<{ response: number }>();
+      window.electron.showMessageBox = vi.fn(() => answer.promise);
+      const chat = composer('tab:a');
+      const button = () => startDictation({ key: 'tab:a', target: { target_kind: 'chat' } });
+      const press = vi.fn(() => void button());
+      const off = registerFnGestureTarget('tab:a', { press, field: () => chat.field });
+      try {
+        chat.field.focus();
+        const started = button();
+        await vi.waitFor(() => expect(window.electron.showMessageBox).toHaveBeenCalledTimes(1));
+        handleFnIntent('prime');
+        handleFnIntent('start-hold');
+        handleFnIntent(release);
+        expect(press).not.toHaveBeenCalled();
+        expect(captures).toHaveLength(0);
+        answer.resolve({ response: 0 });
+        await expect(started).resolves.toEqual({ kind: 'recording' });
+        expect(captures).toHaveLength(1);
+        expect(captures[0].stopped).toBe(false);
+        expect(captures[0].cancelled).toBe(false);
+      } finally {
+        off();
+        resetFnGestureClientForTests();
+      }
     }
-  });
+  );
 
-  it.each(['end-hold', 'cancel-hold'] as const)('withdraws a remote Fn request on %s', async (intent) => {
-    remote();
-    const answer = new Deferred<{ response: number }>();
-    window.electron.showMessageBox = vi.fn(() => answer.promise);
-    const chat = composer('tab:a');
-    const off = registerFnGestureTarget('tab:a', {
-      press: () => void startDictation({ key: 'tab:a', target: { target_kind: 'chat' } }),
-      field: () => chat.field,
-    });
-    try {
-      chat.field.focus();
-      handleFnIntent('start-hold');
-      await vi.waitFor(() => expect(window.electron.showMessageBox).toHaveBeenCalledTimes(1));
-      handleFnIntent(intent);
-      answer.resolve({ response: 0 });
-      await settle();
-      expect(captures).toHaveLength(0);
-      expect(readDictationViewer().ackHosts).toEqual([]);
-      // Accept one request explicitly, then use the same host's acknowledged path.
-      await startDictation({ key: 'tab:a', target: { target_kind: 'chat' } });
-      cancelDictation();
-      handleFnIntent('start-hold');
-      await vi.waitFor(() => expect(captures).toHaveLength(2));
-      captures[1].live();
-      captures[1].speak(1);
-      handleFnIntent(intent);
-      expect(intent === 'end-hold' ? captures[1].stopped : captures[1].cancelled).toBe(true);
-    } finally {
-      off();
-      resetFnGestureClientForTests();
+  it.each(['end-hold', 'cancel-hold'] as const)(
+    'withdraws a remote Fn request on %s',
+    async (intent) => {
+      remote();
+      const answer = new Deferred<{ response: number }>();
+      window.electron.showMessageBox = vi.fn(() => answer.promise);
+      const chat = composer('tab:a');
+      const off = registerFnGestureTarget('tab:a', {
+        press: () => void startDictation({ key: 'tab:a', target: { target_kind: 'chat' } }),
+        field: () => chat.field,
+      });
+      try {
+        chat.field.focus();
+        handleFnIntent('start-hold');
+        await vi.waitFor(() => expect(window.electron.showMessageBox).toHaveBeenCalledTimes(1));
+        handleFnIntent(intent);
+        answer.resolve({ response: 0 });
+        await settle();
+        expect(captures).toHaveLength(0);
+        expect(readDictationViewer().ackHosts).toEqual([]);
+        // Accept one request explicitly, then use the same host's acknowledged path.
+        await startDictation({ key: 'tab:a', target: { target_kind: 'chat' } });
+        cancelDictation();
+        handleFnIntent('start-hold');
+        await vi.waitFor(() => expect(captures).toHaveLength(2));
+        captures[1].live();
+        captures[1].speak(1);
+        handleFnIntent(intent);
+        expect(intent === 'end-hold' ? captures[1].stopped : captures[1].cancelled).toBe(true);
+      } finally {
+        off();
+        resetFnGestureClientForTests();
+      }
     }
-  });
+  );
 });
 
 describe('starting from fn down', () => {
@@ -1687,30 +1693,33 @@ describe('a transcript whose field is gone (MSG-INSERT-LOST)', () => {
     }
   });
 
-  it.each(['Copy', 'Insert'])('checks a held transcript at %s when its timer was suspended', async (action) => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const home = composer('tab:a', '', { showsLostText: true });
-    const editor = composer('editor:m1', 'edited', { storesDraft: false });
-    await startDictation({ key: 'editor:m1', target: { target_kind: 'editor' } });
-    captures[0].speak(1);
-    editor.detach();
-    editor.field.parentElement!.remove();
-    vi.advanceTimersByTime(0);
-    await settle();
-    streams[0].finishDeferred.resolve(transcript('kept words'));
-    await settle();
-    expect(getLostDictation()).not.toBeNull();
-    const clock = vi.spyOn(Date, 'now');
-    try {
-      clock.mockReturnValue(Date.now() + KEEP_LOST_MS + 1);
-      expect(getLostDictation()).toBeNull();
-      if (action === 'Copy') await expect(copyLostDictation()).resolves.toBe(false);
-      else expect(insertLostDictation('tab:a')).toBe(false);
-      expect(home.field.value).toBe('');
-    } finally {
-      clock.mockRestore();
+  it.each(['Copy', 'Insert'])(
+    'checks a held transcript at %s when its timer was suspended',
+    async (action) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const home = composer('tab:a', '', { showsLostText: true });
+      const editor = composer('editor:m1', 'edited', { storesDraft: false });
+      await startDictation({ key: 'editor:m1', target: { target_kind: 'editor' } });
+      captures[0].speak(1);
+      editor.detach();
+      editor.field.parentElement!.remove();
+      vi.advanceTimersByTime(0);
+      await settle();
+      streams[0].finishDeferred.resolve(transcript('kept words'));
+      await settle();
+      expect(getLostDictation()).not.toBeNull();
+      const clock = vi.spyOn(Date, 'now');
+      try {
+        clock.mockReturnValue(Date.now() + KEEP_LOST_MS + 1);
+        expect(getLostDictation()).toBeNull();
+        if (action === 'Copy') await expect(copyLostDictation()).resolves.toBe(false);
+        else expect(insertLostDictation('tab:a')).toBe(false);
+        expect(home.field.value).toBe('');
+      } finally {
+        clock.mockRestore();
+      }
     }
-  });
+  );
 
   it('is kept for five minutes', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -1870,7 +1879,10 @@ describe('fn into a field no composer owns', () => {
     const dispose = installFnGestureClient();
     try {
       let composing = true;
-      const chat = composer('tab:a', 'Draft', { showsLostText: true, isComposing: () => composing });
+      const chat = composer('tab:a', 'Draft', {
+        showsLostText: true,
+        isComposing: () => composing,
+      });
       const host = document.createElement('div');
       host.contentEditable = 'true';
       host.setAttribute('contenteditable', 'true');

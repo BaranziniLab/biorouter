@@ -315,7 +315,7 @@ pub struct DetectableProvidersResponse {
                                       person's own under a key one of Biorouter's own \
                                       capabilities holds"),
         (status = 403, description = "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy \
-                                      switch and may only be written from Settings > App > \
+                                      switch and may only be written from Settings > \
                                       Privacy, \
                                       with its typed confirmation, or (issue #56, DR-27) \
                                       relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system \
@@ -482,7 +482,7 @@ pub(super) async fn check_bundle_secret_write(
     responses(
         (status = 200, description = "Configuration value removed successfully", body = String),
         (status = 403, description = "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy \
-                                      switch and may only be changed from Settings > App > \
+                                      switch and may only be changed from Settings > \
                                       Privacy, \
                                       never removed, and (issue #56, DR-27) \
                                       `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, \
@@ -2722,7 +2722,7 @@ pub struct PrivacyDisclosureResponse {
     /// The one-line form: the model chip's tooltip and the provider grid's
     /// Commercial section.
     pub short: String,
-    /// Settings > App > Privacy's heading and long form: about non-private
+    /// Settings > Privacy's heading and long form: about non-private
     /// models as a class, never "this model" or "this chat" (W2-PRV-14). The
     /// panel shows it whatever model is bound, beside that model's tier.
     pub settings_title: String,
@@ -5375,7 +5375,7 @@ mod usage_limits_config_tests {
             said(switch, Some(TEST_USER_ACTION_KEY)).await,
             Err(format!(
                 "'{switch}' is the master privacy switch. It cannot be written or removed as an \
-                 ordinary configuration value: change it in Settings > App > Privacy, which asks \
+                 ordinary configuration value: change it in Settings > Privacy, which asks \
                  the user to type the confirmation phrase and explains what turning it off \
                  exposes."
             ))

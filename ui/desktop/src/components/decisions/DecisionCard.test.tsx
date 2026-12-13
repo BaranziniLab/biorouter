@@ -162,7 +162,7 @@ describe('the decision card', () => {
     const verdict = within(card).getByTestId('decision-verdict');
     expect(verdict).toHaveTextContent(/^Doesn't meet the threshold$/);
     expect(verdict).toHaveAttribute('data-meets', 'false');
-    expect(verdict.querySelector('svg')).toHaveClass('lucide-circle');
+    expect(verdict.querySelector('svg')).toHaveClass('lucide-square');
     expect(verdict.querySelector('.lucide-x')).toBeNull();
     expect(verdict.className).not.toMatch(/danger|success/);
     expect(card).not.toHaveTextContent(/Failed|Passed/);

@@ -648,8 +648,8 @@ export function ChannelChoices({
             key={choice.id}
             className="flex min-w-0 items-center gap-2 text-body text-text-default"
           >
-            {/* The checkbox's own box: `Checkbox` is a 24px target. */}
-            <span className="inline-flex h-6 w-6 shrink-0" />
+            {/* Reserve the shared Checkbox's hit box without a second form control. */}
+            <span className="br-checkbox" aria-hidden="true" />
             <span className="crew-say min-w-0 truncate" data-say={choice.label} />
             {choice.always ? (
               <span

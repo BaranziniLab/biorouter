@@ -15,8 +15,8 @@
  *    text, every control on that line's centre, and the controls keep to the
  *    LAST line as the text grows. The card is 8px all round; the `+` glyph sits
  *    on the stack's 16px edge, the text 4px past the `+`, and Send ends the row
- *    at the card's inner right edge, with the 28px microphone immediately left
- *    of it (DD-60) and its recording pill 28px high in the same place. With no
+ *    at the card's inner right edge, with the 32px microphone immediately left
+ *    of it (DD-60) and its recording pill 32px high in the same place. With no
  *    `+` (a decision chat) the text itself starts on the stack's edge;
  *  - a queue row is 28px, reads `↳ text` at rest, and its actions (and its
  *    grip, in place of the arrow) appear on hover and on keyboard focus;
@@ -46,12 +46,16 @@ const read = (path: string) => readFileSync(resolve(here, path), 'utf8');
 
 const TOKENS = `:root {
   --control-md: 32px;
-  --text-secondary: 13px;
-  --text-secondary--line-height: 18px;
+  --text-secondary: 14px;
+  --text-secondary--line-height: 20px;
+  --shape-icon: 16px;
+  --shape-block: 6px;
+  --shape-inner: 2px;
+  --shape-control: 4px;
   --text-supporting: 12px;
   --text-supporting--line-height: 16px;
   --radius-inner: 4px;
-  --radius-element: 8px;
+  --radius-element: 4px;
   --border-subtle: #e5e3df;
   --border-danger: #c0392b;
   --border-strong: #d2d2cd;
@@ -79,17 +83,17 @@ p { margin: 0; }`;
  * is not written here.
  */
 const CARD = `position: relative; display: flex; flex-direction: column; width: 640px;
-  border: 1px solid #ddd; border-radius: 12px;`;
+  border: 1px solid #ddd; border-radius: var(--shape-block);`;
 const CARD_CLASS = 'br-composer-chat-card biorouter-composer-card';
-/** A ghost round `sm` button (28px) and the round default one (32px), with a 16px glyph. */
+/** Square icon buttons, centered around a 16px glyph. */
 const BUTTON = (size: number) =>
   `display: inline-flex; align-items: center; justify-content: center; width: ${size}px; height: ${size}px; flex: none;`;
 const GLYPH = 'display: block; width: 16px; height: 16px; background: #000;';
-/** `QuotedTextChip`'s markup; the words at `text-secondary`'s 13/18. */
+/** `QuotedTextChip`'s markup; the words at `text-secondary`'s 14/20. */
 const QUOTE = (id: string, words: string) =>
   `<span id="${id}" class="br-quote-chip"><span class="br-quote-chip__body">` +
   `<span class="br-quote-chip__source">Response</span>` +
-  `<span id="${id}-text" class="br-quote-chip__text" style="font-size: 13px; line-height: 18px">${words}</span>` +
+  `<span id="${id}-text" class="br-quote-chip__text" style="font-size: 14px; line-height: 20px">${words}</span>` +
   `</span></span>`;
 
 /** The text field as `ChatInput` draws it: `py-1.5` on a 20px line, inside the row's form. */
@@ -99,9 +103,9 @@ const TEXTAREA = (id: string) =>
 /** The microphone's slot: `DictationButton`'s own `br-dictation-slot` inside the row's slot. */
 const MIC =
   `<span class="br-composer-row__slot"><span class="br-dictation-slot">` +
-  `<button id="mic" class="br-dictation-button" data-dictation-phase="idle" style="${BUTTON(28)}"><i id="mic-glyph" style="${GLYPH}"></i></button>` +
+  `<button id="mic" class="br-dictation-button" data-dictation-phase="idle" style="${BUTTON(32)}"><i id="mic-glyph" style="${GLYPH}"></i></button>` +
   '</span></span>';
-/** Send, always the row's last child: the tooltip trigger's span, then the 32px round button. */
+/** Send, always the row's last child: the tooltip trigger's span, then the 32px square button. */
 const SEND = (id: string) =>
   `<span class="br-composer-row__slot"><span style="flex-shrink: 0">` +
   `<button id="${id}" class="br-composer-send" style="${BUTTON(32)}"><span class="br-composer-send__glyph"><i style="${GLYPH}"></i></span></button>` +
@@ -315,7 +319,7 @@ describe('the composer recipes in a real layout engine', () => {
     expect(text.height).toBe(32);
     // 8px all round: the row ends 1px border plus 8px of padding above the card's bottom.
     expect(card.y + card.height - (row.y + row.height)).toBe(1 + 8);
-    // Every control on the text line's centre, the 28px microphone included.
+    // Every control on the text line's centre, the 32px microphone included.
     for (const control of ['#plus', '#plus-glyph', '#mic', '#send']) {
       expect(centre(await box(control)), control).toBe(centre(text));
     }
@@ -356,9 +360,7 @@ describe('the composer recipes in a real layout engine', () => {
     const lastLineCentre = text.y + text.height - 16;
     for (const control of ['#plus', '#mic', '#send']) {
       const rect = await box(control);
-      expect(rect.y + rect.height, `${control} keeps to the bottom`).toBe(
-        control === '#mic' ? text.y + text.height - 2 : text.y + text.height
-      );
+      expect(rect.y + rect.height, `${control} keeps to the bottom`).toBe(text.y + text.height);
       expect(centre(rect), `${control} on the last line`).toBe(lastLineCentre);
     }
     await page.fill('#text', '');
@@ -379,11 +381,12 @@ describe('the composer recipes in a real layout engine', () => {
     ).toBe(true);
   });
 
-  it('puts the 28px microphone immediately left of Send, and keeps its pill there', async (ctx) => {
+  it('puts the 32px microphone immediately left of Send, and keeps its pill there', async (ctx) => {
     if (!page) return ctx.skip();
+    await page.fill('#text', '');
     const mic = await box('#mic');
     const send = await box('#send');
-    expect([mic.width, mic.height]).toEqual([28, 28]);
+    expect([mic.width, mic.height]).toEqual([32, 32]);
     // The row's 4px gap, and nothing between them.
     expect(send.x - (mic.x + mic.width)).toBe(4);
     expect(centre(mic)).toBe(centre(send));
@@ -399,15 +402,15 @@ describe('the composer recipes in a real layout engine', () => {
     });
     const pill = await box('#mic');
     const card = await box('#card');
-    expect(pill.height).toBe(28);
-    expect(pill.width).toBeGreaterThan(28);
+    expect(pill.height).toBe(32);
+    expect(pill.width).toBeGreaterThan(32);
     expect((await box('#send')).x - (pill.x + pill.width)).toBe(4);
     expect(centre(pill)).toBe(centre(await box('#send')));
     expect(card.x + card.width - ((await box('#send')).x + 32)).toBe(1 + 8);
     expect((await box('#controls')).height).toBe(32);
     await page.$eval('#mic', (el) => {
       el.setAttribute('data-dictation-phase', 'idle');
-      el.style.width = '28px';
+      el.style.width = '32px';
       el.innerHTML = '<i id="mic-glyph"></i>';
     });
   });
@@ -490,7 +493,7 @@ describe('the composer recipes in a real layout engine', () => {
     expect(style.top).toBe('0px');
     // The words sit 12px inside the rule.
     expect((await box('#quote-text')).x - (await box('#quote')).x).toBe(2 + 12);
-    expect((await box('#quote-text')).height).toBe(4 * 18);
+    expect((await box('#quote-text')).height).toBe(4 * 20);
     const scrolls = await page.$eval('#quote-text', (el) => el.scrollHeight > el.clientHeight);
     expect(scrolls).toBe(true);
   });
@@ -498,7 +501,7 @@ describe('the composer recipes in a real layout engine', () => {
   it('folds a quotation in a queue row to the row line', async (ctx) => {
     if (!page) return ctx.skip();
     expect((await box('#queue-quote-row')).height).toBe(28);
-    expect((await box('#queue-quote-text')).height).toBe(18);
+    expect((await box('#queue-quote-text')).height).toBe(20);
   });
 
   it('opens the mention menu with the menus entrance, composed with its lift', async (ctx) => {

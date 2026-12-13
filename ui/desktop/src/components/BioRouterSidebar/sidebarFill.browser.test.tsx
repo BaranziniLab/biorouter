@@ -8,8 +8,7 @@
  * compiled by Tailwind from the classes the bundle uses plus the authored `sidebar.css`, in light
  * and dark, and asserts what the fill rules promise there:
  *
- * - the sidebar draws no line but its structural ones (the band's edge at y=44, the footer's rule,
- *   the pane divider): no row, header, group or control has a resting outline;
+ * - the docked column has no divider and no resting outlines;
  * - rows rest clear and light with the sidebar's own fill steps;
  * - a trigger keeps its place while its menu is open (the ⋯ stays on its lit row, "View options"
  *   stays pressed on the strong fill), read by `aria-expanded`, because the tooltip wrapped around
@@ -48,7 +47,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { ChatProvider } from '../../contexts/ChatContext';
 import {
-  Sidebar, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider,
+  useSidebar, SidebarInset, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarProvider,
 } from '../ui/sidebar';
 import { Badge } from '../ui/badge';
 import { TitlebarControls } from '../Layout/TitlebarControls';
@@ -80,15 +79,14 @@ function CrewRows() {
 }
 
 function Shell() {
+  const { showRail } = useSidebar();
   const [chat, setChat] = React.useState<any>({ sessionId: 's2', name: 'Survival analysis', messages: [], workflow: null });
   return (
     <ChatProvider chat={chat} setChat={setChat}>
-      <div style={{ height: '100vh', display: 'flex', width: '100%' }}>
-        <Sidebar variant="inset" collapsible="offcanvas">
-          <AppSidebar onSelectSession={() => {}} currentPath="/pair" />
-        </Sidebar>
+      <div className="biorouter-shell relative flex w-full" data-rail={showRail ? 'visible' : 'hidden'}>
+        <TitlebarControls hidden={false} isMacOS />
+        <AppSidebar onSelectSession={() => {}} currentPath="/pair" />
         <SidebarInset>
-          <TitlebarControls hidden={false} isMacOS onNewWindow={() => {}} />
           <CrewRows />
         </SidebarInset>
       </div>
@@ -218,7 +216,9 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
     css =
       compiler.build(new Scanner({}).scanFiles([{ content: script, extension: 'js' }])) +
       '\n' +
-      readFileSync(resolve(here, 'sidebar.css'), 'utf8');
+      readFileSync(resolve(here, 'sidebar.css'), 'utf8') +
+      readFileSync(resolve(here, 'rail.css'), 'utf8') +
+      readFileSync(resolve(here, '../Layout/shell.css'), 'utf8');
   }, 180_000);
 
   afterAll(async () => {
@@ -245,12 +245,15 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
     list: {
       serve?: (url: string) => unknown;
       height?: number;
+      width?: number;
       init?: string;
       scale?: number;
       fixedTime?: number;
     } = {}
   ): Promise<Page> {
-    const tab = await browser!.newPage({ viewport: { width: 1200, height: list.height ?? 900 } });
+    const tab = await browser!.newPage({
+      viewport: { width: list.width ?? 1200, height: list.height ?? 900 },
+    });
     if (list.fixedTime !== undefined) await tab.clock.setFixedTime(list.fixedTime);
     if (forcedColors) await tab.emulateMedia({ forcedColors: 'active' });
     if (list.init) await tab.addInitScript(list.init);
@@ -258,7 +261,7 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
       `<!doctype html><html class="${mode === 'dark' ? 'dark' : ''}"` +
       (list.scale ? ` style="--app-font-scale: ${list.scale}"` : '') +
       `><head><style>${list.scale ? await scaledCss() : css}</style></head>` +
-      `<body style="margin:0"><div id="root"></div>` +
+      `<body class="${(list.width ?? 1200) < 1170 ? 'biorouter-sidebar-compact' : ''}" style="margin:0"><div id="root"></div>` +
       `<script>${stubs(daemon)}</script><script>${script.replace(/<\/script/gi, '<\\/script')}</script>` +
       `</body></html>`;
     await tab.route(`${ORIGIN}/**`, async (route) => {
@@ -332,22 +335,81 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
       return out.sort();
     });
 
-  it('draws only its structural lines: the band edge, the footer rule and the pane divider', async (ctx) => {
+  it('keeps rail, dock, compact overlay and floor coordinates in CSS pixels', async (ctx) => {
+    if (!browser) return ctx.skip();
+    for (const [width, preference, expected] of [
+      [1280, 216, 216],
+      [1280, 260, 260],
+      [1280, 360, 360],
+      [1170, 360, 260],
+      [1169, 360, 270],
+      [815, 216, 270],
+      [814, 260, 270],
+      [721, 360, 270],
+    ] as const) {
+      const tab = await open('light', false, 'attached', {
+        width,
+        height: 800,
+        init: `localStorage.setItem('biorouter:sidebar-width', '${preference}')`,
+      });
+      try {
+        const rail = width >= 815;
+        const docked = width >= 1170;
+        const x = rail ? 84 : 0;
+        const y = rail ? 10 : 0;
+        const panelStart = x + (docked ? expected : 0);
+        const column = tab.locator('#conversations-column');
+        expect(await column.boundingBox(), `column at ${width}`).toEqual({
+          x,
+          y,
+          width: expected,
+          height: 800 - 2 * y,
+        });
+        expect(
+          await tab.locator('[data-slot="sidebar-inset"]').boundingBox(),
+          `panel at ${width}`
+        ).toEqual({
+          x: panelStart,
+          y,
+          width: width - panelStart - y,
+          height: 800 - 2 * y,
+        });
+        expect(await tab.getByRole('img', { name: 'Biorouter', exact: true }).count()).toBe(1);
+        expect(await tab.locator('[data-sidebar="trigger"]').count()).toBe(1);
+        expect(await tab.locator('[data-slot="sidebar-resize-handle"]').isVisible()).toBe(docked);
+        expect(await tab.locator('nav.shell-rail').count()).toBe(rail ? 1 : 0);
+        expect(await tab.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+        const trigger = (await tab.getByTestId('sidebar-view-options').boundingBox())!;
+        expect(trigger.height).toBe(28);
+        expect(trigger.y).toBe(y + 8);
+        expect(trigger.x + trigger.width).toBe(x + expected - 14);
+        const action = await column
+          .getByRole('button', { name: 'New chat', exact: true })
+          .boundingBox();
+        expect(action).toEqual({
+          x: x + (docked ? 0 : 10),
+          y: y + (rail ? 50 : 84),
+          width: expected - (docked ? 10 : 20),
+          height: 32,
+        });
+      } finally {
+        await tab.close();
+      }
+    }
+  }, 120_000);
+
+  it('keeps the docked column free of additional lines', async (ctx) => {
     if (!browser) return ctx.skip();
     for (const mode of ['light', 'dark'] as const) {
       const tab = await open(mode);
       try {
-        expect(await lines(tab), `${mode}: the sidebar's lines`).toEqual([
-          'sidebar-container: shadow', // the pane divider, `.biorouter-sidebar-shell`
-          'sidebar-footer: Top',
-          'sidebar-titlebar-band: Bottom',
-        ]);
+        expect(await lines(tab), `${mode}: the column's lines`).toEqual([]);
         // Hovering a row and the view button adds a fill, never a line.
         await tab.hover('[data-testid="recent-chat-s4"]');
         await settle(tab);
         await tab.hover('[data-testid="sidebar-view-options"]');
         await settle(tab);
-        expect((await lines(tab)).length, `${mode}: hover draws no line`).toBe(3);
+        expect((await lines(tab)).length, `${mode}: hover draws no line`).toBe(0);
       } finally {
         await tab.close();
       }
@@ -362,12 +424,12 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
         const clear = 'rgba(0, 0, 0, 0)';
         expect(await ground(tab, '[data-testid="recent-chat-s4"]')).toBe(clear);
         expect(await ground(tab, '[data-testid="recent-chat-s2"]'), `${mode} current row`).toBe(
-          await paint(tab, 'var(--sidebar-active)')
+          await paint(tab, 'var(--shell-active)')
         );
         await tab.hover('[data-testid="recent-chat-s4"]');
         await settle(tab);
         expect(await ground(tab, '[data-testid="recent-chat-s4"]'), `${mode} hovered row`).toBe(
-          await paint(tab, 'var(--sidebar-hover)')
+          await paint(tab, 'var(--shell-hover)')
         );
       } finally {
         await tab.close();
@@ -401,7 +463,7 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
           trailing: '0',
         });
         expect(await ground(tab, '[data-testid="recent-chat-s4"]'), `${mode} lit row`).toBe(
-          await paint(tab, 'var(--sidebar-hover)')
+          await paint(tab, 'var(--shell-hover)')
         );
         // ...and the ⋯ itself pressed on the strong fill, one step past its lit row, as every
         // trigger whose menu a click opened (H4). It rested clear on the lit row.
@@ -424,13 +486,13 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
         await away(tab);
         await settle(tab);
         expect(await ground(tab, view), `${mode}: View options pressed`).toBe(
-          await paint(tab, 'var(--background-fill-strong)')
+          await paint(tab, 'var(--shell-active)')
         );
-        // Closed with a key, focus comes back to it and shows (the D-15 focus fill)...
+        // Closed with a key, focus comes back to it and shows...
         await tab.keyboard.press('Escape');
         await tab.waitForTimeout(600);
         expect(await ground(tab, view), `${mode}: View options focused by a key close`).toBe(
-          await paint(tab, 'var(--background-focus)')
+          'rgba(0, 0, 0, 0)'
         );
         // ...and once focus moves on, it rests clear again.
         await tab.mouse.click(1190, 890);
@@ -480,10 +542,10 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
             });
           }
         }
-        // No layout shift: the 24px editor sits 2px into the 28px row, text on the label column.
+        // No layout shift: the 24px editor sits 4px into the 32px row, text on the label column.
         expect(editor.height).toBe(24);
-        expect(editor.inset).toBe(2);
-        expect(Math.abs(editor.textX - 40)).toBeLessThanOrEqual(0.5);
+        expect(editor.inset).toBe(4);
+        expect(Math.abs(editor.textX - 120)).toBeLessThanOrEqual(0.5);
       } finally {
         await tab.close();
       }
@@ -548,18 +610,21 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
     }
   });
 
-  it('hovers the titlebar controls on the strong fill', async (ctx) => {
+  it('keeps the floor toggle reachable over the open column', async (ctx) => {
     if (!browser) return ctx.skip();
     for (const mode of ['light', 'dark'] as const) {
-      const tab = await open(mode);
+      const tab = await open(mode, false, 'attached', { width: 721 });
       try {
-        for (const id of ['titlebar-sidebar-toggle', 'titlebar-new-window']) {
-          await tab.hover(`[data-testid="${id}"]`);
-          await settle(tab);
-          expect(await ground(tab, `[data-testid="${id}"]`), `${mode} ${id}`).toBe(
-            await paint(tab, 'var(--background-fill-strong)')
-          );
-        }
+        const toggle = tab.getByTestId('titlebar-sidebar-toggle');
+        expect(await toggle.boundingBox()).toEqual({ x: 76, y: 8, width: 28, height: 28 });
+        expect(await tab.getByTestId('titlebar-new-window').count()).toBe(0);
+        await toggle.hover();
+        await settle(tab);
+        expect(await ground(tab, '[data-testid="titlebar-sidebar-toggle"]')).toBe(
+          await paint(tab, 'var(--background-fill-strong)')
+        );
+        await toggle.click();
+        expect(await toggle.getAttribute('aria-pressed')).toBe('false');
       } finally {
         await tab.close();
       }
@@ -652,16 +717,7 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
         await tab.keyboard.press('Escape');
         await settle(tab);
 
-        // View options: Group by opens a submenu of radio rows. The trigger row and the radio row
-        // the pointer reaches are both unringed; a key rings the one it lands on.
         await tab.click('[data-testid="sidebar-view-options"]');
-        await tab.locator('[data-testid="sidebar-view-group-by"]').hover();
-        await settle(tab);
-        expect(await active(tab), `${mode}: pointed-at Group by`).toMatchObject({
-          role: 'menuitem',
-          surface: 'pointer',
-          shadow: 'none',
-        });
         await tab.getByRole('menuitemradio').first().hover();
         await settle(tab);
         expect(await active(tab), `${mode}: pointed-at radio row`).toMatchObject({
@@ -773,10 +829,10 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
    * muted label ink, at rest, and the label's own ink once the row is lit; the icon used to stay
    * muted beside a default-ink label on hover and on the current row.
    */
-  it('paints a nav row’s icon in its label’s ink, at rest and lit', async (ctx) => {
+  it('uses muted icons at rest and full ink on hover in the floor menu', async (ctx) => {
     if (!browser) return ctx.skip();
     for (const mode of ['light', 'dark'] as const) {
-      const tab = await open(mode);
+      const tab = await open(mode, false, 'attached', { width: 721 });
       try {
         const inks = (rowSelector: string) =>
           tab.evaluate((selector) => {
@@ -796,7 +852,7 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
 
         await away(tab);
         await settle(tab);
-        expect(await inks(home), `${mode}: at rest`).toEqual({ icon: muted, label: muted });
+        expect(await inks(home), `${mode}: at rest`).toEqual({ icon: muted, label: ink });
         for (const row of [home, '[data-testid="sidebar-components-disclosure"]']) {
           await tab.hover(row);
           await settle(tab);
@@ -862,7 +918,7 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
           next_cursor: next < TOTAL ? String(next) : null,
         };
       };
-      const tab = await open('light', false, 'attached', { serve, height: 480 });
+      const tab = await open('light', false, 'attached', { serve, height: 420 });
       try {
         await settle(tab);
         const short = await scrollBox(tab);
@@ -1005,7 +1061,7 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
      * a pixel off line N × `pitch`, where it sits with every row drawn), and the placeholders in
      * view.
      */
-    const readLongList = (tab: Page, expectedPitch = 30) =>
+    const readLongList = (tab: Page, expectedPitch = 34) =>
       tab.evaluate((pitch) => {
         const scroll = document.querySelector('[data-testid="recent-chat-scroll"]')!;
         const box = scroll.getBoundingClientRect();
@@ -1057,7 +1113,7 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
      * scroll to its end every chat was a mounted row, and with 5,542 drawn a right-click took
      * about 2.2 s, most of it restyling them. Now only the lines near the viewport are rows; the
      * rest are placeholders, and every row must still sit exactly where it would with all of them
-     * drawn: line N of the list at N × 30px (a 28px row and the list's 2px), and the list exactly
+     * drawn: line N of the list at N × 34px (a 32px row and the list's 2px), and the list exactly
      * as tall as its lines. Home still reaches the first chat, and the right-click menu is not
      * modal, so it leaves <body> alone.
      */
@@ -1069,8 +1125,8 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
         await scrollLongList(tab, 0.5);
         const state = await readLongList(tab);
         expect(state.lines, 'every chat is in reach').toBe(TOTAL);
-        expect(state.pitch).toBe(30);
-        expect(state.listHeight, 'the list is as tall as its lines').toBe(TOTAL * 30 - 2);
+        expect(state.pitch).toBe(34);
+        expect(state.listHeight, 'the list is as tall as its lines').toBe(TOTAL * 34 - 2);
         expect(state.visible).toBeGreaterThan(10);
         expect(state.misplaced, 'every visible row on its own line').toEqual([]);
         expect(state.gapsInView, 'no placeholder shows').toBe(0);
@@ -1104,8 +1160,8 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
 
     /**
      * The same list under the Large text preference (`--app-font-scale` 1.15): the rows and the
-     * list's 2px scale with the type (`vite-plugins/fontScale.mjs`), so a line is 34.5px, not 30.
-     * Read at 30px, the lines in view came out 15% too far down the list, so from the middle on
+     * list's 2px scale with the type (`vite-plugins/fontScale.mjs`), so a line is 39.1px.
+     * Read at 34px, the lines in view came out 15% too far down the list, so from the middle on
      * the view showed placeholder where rows should be; and a placeholder that kept its 2px
      * unscaled drifted from the rows it stands for.
      */
@@ -1116,15 +1172,15 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
       try {
         for (const fraction of [0.5, 0.9]) {
           await scrollLongList(tab, fraction);
-          // 28px × 1.15 and the list's 2px × 1.15.
-          const state = await readLongList(tab, 34.5);
+          const pitch = (32 + 2) * 1.15;
+          const state = await readLongList(tab, pitch);
           expect(state.lines, 'every chat is in reach').toBe(TOTAL);
           expect(state.visible, `${fraction}: rows in view`).toBeGreaterThan(10);
-          expect(state.pitch, 'a line scales with the type').toBeCloseTo(34.5, 1);
+          expect(state.pitch, 'a line scales with the type').toBeCloseTo(39.1, 1);
           expect(state.gapsInView, `${fraction}: no placeholder shows`).toBe(0);
           expect(state.misplaced, `${fraction}: every visible row on its own line`).toEqual([]);
           expect(
-            Math.abs(state.listHeight - (TOTAL * 34.5 - 2.3)),
+            Math.abs(state.listHeight - (TOTAL * pitch - 2.3)),
             'the list is as tall as its lines'
           ).toBeLessThanOrEqual(1);
         }
@@ -1227,13 +1283,25 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
       try {
         await scrollLongList(tab, 0);
         expect(await current()).toBe('chat:s2');
-        const other = (await tab.locator(row('s8')).boundingBox())!;
+        // The end-aligned ⋯ menu covers most of the 260px column. Aim below
+        // both menus, so the pointer tests the list's dismissal behaviour.
+        const otherRow = row('s16');
+        const other = (await tab.locator(otherRow).boundingBox())!;
         const onOther = { x: other.x + 40, y: other.y + other.height / 2 };
 
         for (const opener of ['right-click', '⋯'] as const) {
           await openMenu(opener);
           const rowBefore = await tab.locator(row('s4')).boundingBox();
           const menuBefore = await tab.getByRole('menu').boundingBox();
+
+          expect(
+            await tab.evaluate(
+              ({ x, y, list }) =>
+                document.querySelector(list)?.contains(document.elementFromPoint(x, y)),
+              { ...onOther, list }
+            ),
+            `${opener}: the pointer is over the list, clear of the menu`
+          ).toBe(true);
 
           // The wheel over the list scrolls nothing: the menu stays beside its row.
           await tab.mouse.move(onOther.x, onOther.y);
@@ -1252,13 +1320,13 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
 
           // Another row under the pointer neither lights nor opens its card (past its 700ms).
           await tab.waitForTimeout(1_000);
-          expect(await ground(tab, row('s8')), `${opener}: the other row rests`).toBe(
+          expect(await ground(tab, otherRow), `${opener}: the other row rests`).toBe(
             'rgba(0, 0, 0, 0)'
           );
           expect(await cards(), `${opener}: no hover card`).toBe(0);
           // The row the menu is about stays lit.
           expect(await ground(tab, row('s4')), `${opener}: its row lit`).toBe(
-            await paint(tab, 'var(--sidebar-hover)')
+            await paint(tab, 'var(--shell-hover)')
           );
 
           // A press on another row closes the menu, and opens nothing.
@@ -1279,11 +1347,11 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
         // scrolls, and a click opens the chat.
         await tab.mouse.move(onOther.x, onOther.y + 1);
         await settle(tab);
-        expect(await ground(tab, row('s8')), 'the row lights again').toBe(
-          await paint(tab, 'var(--sidebar-hover)')
+        expect(await ground(tab, otherRow), 'the row lights again').toBe(
+          await paint(tab, 'var(--shell-hover)')
         );
         await tab.mouse.click(onOther.x, onOther.y);
-        await expect.poll(current, { timeout: 2_000 }).toBe('chat:s8');
+        await expect.poll(current, { timeout: 2_000 }).toBe('chat:s16');
         await tab.mouse.wheel(0, 300);
         await expect.poll(scrollTop, { timeout: 2_000 }).toBeGreaterThan(0);
       } finally {
@@ -1393,7 +1461,7 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
         await tab.evaluate((l) => {
           const el = document.querySelector<HTMLElement>(l)!;
           el.style.overflowAnchor = 'none';
-          el.scrollTop = 101 * 30 - el.clientHeight / 2;
+          el.scrollTop = 101 * 34 - el.clientHeight / 2;
         }, list);
         await tab.waitForTimeout(200);
         expect(await inView(toggle('p0'))).toBe('in view');
@@ -1633,7 +1701,6 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
       tab.setDefaultTimeout(8_000);
       try {
         await tab.click('[data-testid="sidebar-view-options"]');
-        await tab.locator('[data-testid="sidebar-view-sort-by"]').hover();
         await tab.getByRole('menuitemradio', { name: 'Name' }).click();
         await tab.waitForSelector('[data-testid="recent-chat-loading"]');
         await expect.poll(() => topRow(tab), { timeout: 5_000 }).toBe(byName[0]);

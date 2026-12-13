@@ -29,6 +29,8 @@ const PICKERS_CSS = readFileSync(resolve(here, 'pickers.css'), 'utf8');
 const TOKEN_NAMES = [
   '--control-sm',
   '--control-md',
+  '--shape-control',
+  '--shape-inner',
   '--radius-full',
   '--radius-element',
   '--radius-inner',
@@ -205,7 +207,7 @@ describe('the built-in section of a picker list in a real layout engine', () => 
       near(m.trigger, 32, 'trigger height');
       near(m.labelLeft, m.ownNameLeft, 'label on the rows’ text edge');
       near(m.chevronRight, m.ownSwitchRight, 'chevron on the switches’ trailing edge');
-      near(m.chevronSize, 14, 'chevron size');
+      near(m.chevronSize, 16, 'chevron size');
       near(m.builtInHeight, 32, 'a built-in row');
       near(m.builtInNameLeft, m.ownNameLeft, 'a built-in row’s name');
       expect(m.builtInInList).toBe(true);

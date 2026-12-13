@@ -50,6 +50,7 @@ vi.mock('../ConfigContext', async () => {
   return {
     ...actual,
     useConfig: () => ({
+      extensionsList: [],
       getProviders: mocks.getProviders,
       read: mocks.read,
       getProviderModels: mocks.getProviderModels,

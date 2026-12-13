@@ -3,35 +3,10 @@
  * Keyboard focus comes back to Add when a dialog opened from its menu closes, in a real browser
  * (vision round 3, V3-R3-2).
  *
- * jsdom cannot see this: Radix decides whether to announce "the content mounted, take focus" by
- * asking the browser whether focus is already inside it, and a field that carries `autoFocus`
- * (the marketplace's search box, before `baam/focusFieldOnOpen`) has taken it by the time Radix
- * asks. The dialog then never records which control opened it (`useReturnFocusToOpener`), and
- * Escape left focus on `<body>`: measured in the running app, twice, for Add > Browse
- * marketplace. "Install from file (.brxt)" has no such field and always returned to Add, which is
- * how the page looked half fixed. The repair is in the shared `MarketplaceDialog` (WS-SKILLS,
- * V3-R3-1: the same defect on Skills' Browse and Add dialogs); this file pins the Extensions
- * page's three mounts so the page cannot lose it without a failing case.
- *
- * Two layers hold it now, and either one alone returns focus. `MarketplaceDialog` leaves its box
- * alone until Radix asks, and since 218cfe015 the dialog primitive also reads the opener when its
- * content mounts with focus already inside (a field with `autoFocus`; WS-PRIMITIVES, whose
- * `dialogAutoFocusReturn.browser.test` pins that layer). Measured 2026-10-11: with `autoFocus`
- * put back into `MarketplaceDialog` the Browse case below still passes. So these cases pin what a
- * person sees (Escape lands on Add), not which layer did it. The instrument below is what proves
- * they can fail: it removes the primitive's return itself.
- *
- * The REAL `ExtensionsView` is bundled with esbuild and rendered in Chromium, with the real
- * Browse, Install from file and Custom extension dialogs. Only the data edges are stubbed (the
- * config hook, the extension list and the marketplace feed). Each case drives the keyboard the
- * way the finding does: focus Add, Enter, arrow to the item, Enter, Escape. The primitive's rule
- * is that the CLOSE decides (V1-R8-1): Escape returns to Add however the item was picked, and a
- * close made with the pointer gives none back (a script-focused Add would wear a keyboard ring
- * after a mouse click). One case pins each.
- *
- * "The instrument" proves a case can fail: Browse is also read with the dialog primitive's
- * "return focus to the opener" removed, which must leave focus on `<body>`. A mutation that
- * matches nothing throws, so a refactor cannot turn the case into a no-op.
+ * Browse now jumps within the library. The two other Add actions open forms.
+ * Keyboard dismissal must give focus back to Add, while pointer dismissal must
+ * leave it alone. A mutated copy removes the primitive’s focus return, proving
+ * these cases discriminate a failure in the real browser.
  */
 import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
@@ -47,9 +22,10 @@ const ENTRY = `
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import ExtensionsView from './ExtensionsView';
+import { MemoryRouter } from 'react-router-dom';
 
 createRoot(document.getElementById('root')!).render(
-  <ExtensionsView onClose={() => {}} setView={() => {}} viewOptions={{}} />
+  <MemoryRouter><ExtensionsView onClose={() => {}} setView={() => {}} viewOptions={{}} /></MemoryRouter>
 );
 `;
 
@@ -68,15 +44,10 @@ const STUBS: Array<[RegExp, string]> = [
     };
     export const useConfig = () => value;
     export const usePrivacyTiersEnabled = () => true;
+    export const useExtensionsListIfProvided = () => value.extensionsList;
   `,
   ],
-  [
-    /settings\/extensions\/ExtensionsSection$/,
-    `
-    export default function ExtensionsSection() { return null; }
-    export const listedExtensions = () => [];
-  `,
-  ],
+  [/settings\/capabilities\/CapabilitiesSection$/, `export const CapabilityDefault = () => null;`],
   [
     /(^|\/)settings\/extensions$/,
     `
@@ -85,6 +56,7 @@ const STUBS: Array<[RegExp, string]> = [
     export const deleteExtension = async () => {};
   `,
   ],
+  [/\/CrossMatches$/, `export const CrossMatches = () => null;`],
   [/\/ExtensionLoadFailureNotice$/, `export const ExtensionLoadFailureNotice = () => null;`],
   [/\/sessions$/, `export const startNewSession = async () => {};`],
 ];
@@ -141,7 +113,7 @@ const launchChromium = async (): Promise<Browser | null> => {
   return null;
 };
 
-/** The marketplace feed the Browse dialog reads: one extension, so the list is not empty. */
+/** A deterministic empty feed keeps the focus checks offline. */
 const REGISTRY = {
   registry: {
     skills: [],
@@ -171,11 +143,11 @@ describe('keyboard focus returns to Add after a dialog closes (V3-R3-2)', () => 
 
   async function open(script: string): Promise<Page> {
     const tab = await browser!.newPage({ viewport: { width: 1100, height: 760 } });
-    // Just enough stylesheet for a press to land where a person's would: a scrim over the window
-    // and a dialog box on top of it. Nothing here is under test, only where things sit.
+    // ModalShell supplies the top anchor's inline translate. A second translateX here
+    // would move the dialog's first footer action outside the viewport.
     await tab.setContent(`<!doctype html><html><head><style>
       [data-slot="dialog-overlay"] { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.3); }
-      [role="dialog"] { position: fixed; top: 120px; left: 50%; z-index: 50; width: 640px; transform: translateX(-50%); background: #fff; }
+      [role="dialog"] { position: fixed; top: 120px; left: 50%; z-index: 50; width: 640px; translate: -50% 0; background: #fff; }
       .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
     </style></head><body><div id="root"></div></body></html>`);
     await tab.evaluate((registry) => {
@@ -244,7 +216,6 @@ describe('keyboard focus returns to Add after a dialog closes (V3-R3-2)', () => 
   }
 
   const itemsToCheck: Array<[string, string]> = [
-    ['Browse marketplace', EXTENSIONS_COPY.browse],
     ['Install from file (.brxt)', EXTENSIONS_COPY.fromFile],
     ['Custom extension', EXTENSIONS_COPY.custom],
   ];
@@ -269,12 +240,12 @@ describe('keyboard focus returns to Add after a dialog closes (V3-R3-2)', () => 
   // The primitive's rule since 758e8975f (V1-R8-1): the CLOSE decides, not the pick. A menu item
   // clicked open and left with Escape gives focus back to Add, ringed, because a key closed it;
   // before, this case read BODY and the next Tab began at the top of the window.
-  it('Browse picked with the mouse and closed with Escape gives focus back to Add, ringed', async (ctx) => {
+  it('File install picked with the mouse and closed with Escape gives focus back to Add, ringed', async (ctx) => {
     if (!browser) return ctx.skip();
     const tab = await open(fixed);
     try {
       await addButton(tab).click();
-      await tab.getByRole('menuitem', { name: EXTENSIONS_COPY.browse }).click();
+      await tab.getByRole('menuitem', { name: EXTENSIONS_COPY.fromFile }).click();
       await tab.getByRole('dialog').waitFor();
       await tab.waitForFunction(() => Boolean(document.activeElement?.closest('[role="dialog"]')));
       await closeWithEscape(tab);
@@ -291,13 +262,20 @@ describe('keyboard focus returns to Add after a dialog closes (V3-R3-2)', () => 
     }
   });
 
-  it('Browse picked with the keyboard and closed with the mouse gives nothing back', async (ctx) => {
+  it('File install picked with the keyboard and closed with the mouse gives nothing back', async (ctx) => {
     if (!browser) return ctx.skip();
     const tab = await open(fixed);
     try {
-      await pickByKeyboard(tab, EXTENSIONS_COPY.browse);
-      // A press on the scrim dismisses an `info` dialog; the window corner is the scrim.
-      await tab.locator('[data-slot="dialog-overlay"]').click({ position: { x: 5, y: 5 } });
+      await pickByKeyboard(tab, EXTENSIONS_COPY.fromFile);
+      const cancel = tab.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true });
+      expect(
+        await cancel.evaluate((button) => {
+          const rect = button.getBoundingClientRect();
+          return rect.left >= 0 && rect.right <= innerWidth;
+        }),
+        'Cancel must be fully inside the viewport for a pointer dismissal'
+      ).toBe(true);
+      await cancel.click();
       await tab.getByRole('dialog').waitFor({ state: 'detached' });
       await tab.waitForTimeout(150);
       expect((await focused(tab)).tag).toBe('BODY');
@@ -306,11 +284,11 @@ describe('keyboard focus returns to Add after a dialog closes (V3-R3-2)', () => 
     }
   });
 
-  it('the instrument: with the primitive’s return removed, Browse leaves focus on the page', async (ctx) => {
+  it('the instrument: with the primitive’s return removed, file install leaves focus on the page', async (ctx) => {
     if (!browser) return ctx.skip();
     const tab = await open(stripped);
     try {
-      await pickByKeyboard(tab, EXTENSIONS_COPY.browse);
+      await pickByKeyboard(tab, EXTENSIONS_COPY.fromFile);
       await closeWithEscape(tab);
       expect((await focused(tab)).tag).toBe('BODY');
     } finally {

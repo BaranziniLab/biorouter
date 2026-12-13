@@ -39,7 +39,7 @@ import {
 import { ChatRowRenameInput } from '../chats/ChatRowRenameInput';
 import { chatRowCopy } from '../chats/copy';
 import { keepFocusOffAfterPointerClose, returnFocusAfterKeyClose } from '../chats/menuFocusReturn';
-import { ChevronRight, Folder, History, MoreHorizontal, Plus } from '../icons/app-icons';
+import { ChevronRight, MoreHorizontal, Plus } from '../icons/app-icons';
 import { Button } from '../ui/button';
 import { ConfirmationModal } from '../ui/ConfirmationModal';
 import { ContextMenu, ContextMenuTrigger } from '../ui/context-menu';
@@ -51,10 +51,9 @@ import {
 } from '../ui/dropdown-menu';
 import { isContextMenuKey, openContextMenuFromKeyboard } from '../ui/keyboardContextMenu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip';
-import { useSidebar } from '../ui/sidebar';
+import { SIDEBAR_OVERLAY_BODY_CLASS, useSidebar } from '../ui/sidebar';
 import { inMenuOpenedFrom, useRovingRows } from '../ui/useRovingRows';
 import { sidebarCopy } from './copy';
-import SidebarViewMenu from './SidebarViewMenu';
 import {
   applyHeldArrangement,
   arrangeSidebarChatsCached,
@@ -81,7 +80,6 @@ import { useCollapsedFolders } from './useSidebarChatView';
 import './sidebar.css';
 
 const LOAD_MORE_THRESHOLD_PX = 64;
-const RECENTS_EXPANDED_STORAGE_KEY = 'biorouter:sidebar-recents-expanded';
 /**
  * A folder group shows this many chats (and the current chat, when it is
  * further down), then a "Show more" row.
@@ -107,14 +105,11 @@ export function keepInFolderPreview(
 }
 /** The hover card waits for intent (Astryx §4.1 item 6). */
 export const CHAT_HOVER_CARD_DELAY_MS = 700;
-/**
- * How far a row's hover card (and a folder's path tooltip) sits from the end of
- * the row it describes. A row ends 8px inside the sidebar (the list's inset), so
- * the app's 8px offset put the card's edge exactly ON the pane divider, where it
- * read as stuck to the column; 16 lets it float 8px clear of the divider, at
- * every sidebar width.
- */
-export const CHAT_HOVER_CARD_OFFSET = 16;
+/** The 10px list gutter plus 8px between the column and the hover card. */
+export const CHAT_HOVER_CARD_OFFSET = 18;
+function hoverCardOffset() {
+  return document.body.classList.contains(SIDEBAR_OVERLAY_BODY_CLASS) ? 8 : CHAT_HOVER_CARD_OFFSET;
+}
 
 /*
  * The kind resolver lives in `components/chats/chatKind.ts`, where the sidebar,
@@ -122,15 +117,6 @@ export const CHAT_HOVER_CARD_OFFSET = 16;
  * (`diverged_from`, `parent_session_id`, `session_type`) and the Crew task
  * folder over the title.
  */
-
-function readStoredRecentsExpanded(): boolean {
-  try {
-    return window.localStorage.getItem(RECENTS_EXPANDED_STORAGE_KEY) !== 'false';
-  } catch {
-    // Storage can be unavailable (private mode, sandboxed frame) — default open.
-    return true;
-  }
-}
 
 function isMacPlatform(): boolean {
   return typeof window !== 'undefined' && window.electron?.platform === 'darwin';
@@ -336,6 +322,7 @@ function LazyMenuButton({
     size: 'xs' as const,
     className,
     'aria-label': label,
+    'data-sidebar-keep-open': '',
     'data-testid': testId,
     tabIndex,
   };
@@ -408,10 +395,8 @@ interface RecentChatRowProps {
   isRunning: boolean;
   homeDir?: string | null;
   /**
-   * False while the row cannot be seen: the Chats list is collapsed or the
-   * sidebar is closed. The row is still mounted then (a `hidden` list, a panel
-   * translated off screen), so its hover card would stay open with no anchor
-   * and float to the window's top-left over the titlebar (vision V1-M9).
+   * Hidden columns stay mounted. Dismiss their hover cards so a hidden anchor
+   * cannot leave a card floating over the titlebar.
    */
   listShown: boolean;
   tabIndex: 0 | -1;
@@ -574,7 +559,11 @@ const RecentChatRow = memo(function RecentChatRow({
         onOpenChange={(open) => {
           if (open && rowMenuShown) return;
           if (open && labelRef.current) {
-            setTitleIsCut(labelRef.current.scrollWidth > labelRef.current.clientWidth);
+            const label = labelRef.current;
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            const width = range.getBoundingClientRect?.().width ?? label.scrollWidth;
+            setTitleIsCut(width > label.clientWidth - 26);
           }
           buildOnOpen('card')(open);
           setCardOpen(open);
@@ -631,7 +620,7 @@ const RecentChatRow = memo(function RecentChatRow({
           <TooltipContent
             side="right"
             align="start"
-            sideOffset={CHAT_HOVER_CARD_OFFSET}
+            sideOffset={hoverCardOffset()}
             hideWhenDetached
             className="px-2 py-1.5 font-normal"
           >
@@ -698,7 +687,7 @@ function FolderHeader({
   // card's own offset, so the two land on the same x past the divider.
   const actionCount = (canStartChat ? 1 : 0) + (group.workingDir ? 1 : 0);
   const pathTooltipOffset =
-    CHAT_HOVER_CARD_OFFSET + 2 + actionCount * 24 + Math.max(0, actionCount - 1) * 2;
+    hoverCardOffset() + 2 + actionCount * 24 + Math.max(0, actionCount - 1) * 2;
 
   const copyPath = async () => {
     const path = group.workingDir ?? '';
@@ -726,6 +715,7 @@ function FolderHeader({
         <TooltipTrigger asChild>
           <button
             type="button"
+            data-sidebar-keep-open=""
             className="br-sidebar-folder-toggle no-drag"
             data-row={key}
             tabIndex={tabIndex}
@@ -734,7 +724,6 @@ function FolderHeader({
             onClick={onToggle}
           >
             <ChevronRight className="br-nav-chevron" aria-hidden />
-            <Folder className="br-nav-row-icon" aria-hidden />
             <span className="br-nav-row-label">{group.label}</span>
           </button>
         </TooltipTrigger>
@@ -795,16 +784,12 @@ function FolderHeader({
 }
 
 /**
- * The list's line pitch, read off a drawn row: its height and the gap its
- * list puts below it. Both scale with the Text size preference (30px at Small,
- * 32.1px at Standard, the default, and 34.5px at Large), so reading the lines in
- * view at a fixed 30px put them further down the list the further it was
- * scrolled, until the view showed only placeholder. The unscaled pitch when no
- * row is drawn.
+ * Read the scaled row and gap together. A paging line is shorter than a chat
+ * and must never determine the height of virtual rows.
  */
 export function measuredLinePitch(container: HTMLElement): number {
   const item = container.querySelector<HTMLElement>(
-    'section[data-rows-line] > ul > li[data-row-item]'
+    'section[data-rows-line] > ul > li[data-row-item]:not([data-page])'
   );
   const list = item?.parentElement;
   if (!item || !list) return SIDEBAR_LINE_HEIGHT_PX;
@@ -890,9 +875,7 @@ interface RecentChatsProps {
   isLoadingAll?: boolean;
   onLoadMore: () => void;
   onOpen: (sessionId: string, title?: string, userSetName?: boolean) => void;
-  onViewAll: () => void;
   view: SidebarChatView;
-  onViewChange: (view: SidebarChatView) => void;
   /** The person's home folder, so folders read `~/…`. */
   homeDir?: string | null;
 }
@@ -911,13 +894,12 @@ export default function RecentChats({
   isLoadingAll = false,
   onLoadMore,
   onOpen,
-  onViewAll,
   view,
-  onViewChange,
   homeDir,
 }: RecentChatsProps) {
-  const [isExpanded, setIsExpanded] = useState(readStoredRecentsExpanded);
-  const { open: sidebarOpen, setOpen: setSidebarOpen } = useSidebar();
+  const sidebar = useSidebar();
+  const sidebarOpen = sidebar.isMobile ? sidebar.openMobile : sidebar.open;
+  const setSidebarOpen = sidebar.isMobile ? sidebar.setOpenMobile : sidebar.setOpen;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const { diverge } = useDiverge();
 
@@ -1357,18 +1339,6 @@ export default function RecentChats({
     else update();
   }, []);
 
-  const toggleExpanded = useCallback(() => {
-    setIsExpanded((wasExpanded) => {
-      const nextExpanded = !wasExpanded;
-      try {
-        window.localStorage.setItem(RECENTS_EXPANDED_STORAGE_KEY, String(nextExpanded));
-      } catch {
-        // Persisting is best-effort; the list still collapses.
-      }
-      return nextExpanded;
-    });
-  }, []);
-
   const startRename = useCallback(
     (sessionId: string) => {
       const session = sessions.find((candidate) => candidate.id === sessionId);
@@ -1483,7 +1453,6 @@ export default function RecentChats({
       // A closed sidebar is inert and off screen: an editor mounted in it could
       // not take focus and would sit there unseen. Open it first.
       if (!sidebarOpen) setSidebarOpen(true);
-      setIsExpanded(true);
       startRename(activeSessionId);
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1649,7 +1618,7 @@ export default function RecentChats({
     if (!container) return;
     markScrolledOffTop(container);
     syncDrawRange(container, false);
-  }, [windowed, listHeight, isExpanded, syncDrawRange]);
+  }, [windowed, listHeight, syncDrawRange]);
 
   // The list's own height, so the fill check below runs again when its box
   // changes (vision V1-R2-1). A list that ten rows filled in the short overlay
@@ -1766,7 +1735,7 @@ export default function RecentChats({
     isActive: activeSessionId === session.id,
     isRunning: runningSessionIds.has(session.id),
     homeDir,
-    listShown: isExpanded && sidebarOpen,
+    listShown: sidebarOpen,
     tabIndex: roving.tabIndexFor(chatKey(session.id)),
     onRowFocus,
     onLineMenuChange,
@@ -1792,46 +1761,16 @@ export default function RecentChats({
   const isEmpty = groups.length === 0;
 
   return (
-    <div className="br-sidebar-chats" data-expanded={isExpanded} data-testid="recent-chats">
-      <div className="br-sidebar-chats-header">
-        <button
-          type="button"
-          className="br-sidebar-chats-toggle no-drag"
-          data-testid="recents-disclosure"
-          aria-expanded={isExpanded}
-          aria-controls="recent-chat-scroll"
-          onClick={toggleExpanded}
-        >
-          <span className="br-nav-row-label">{sidebarCopy.chats.header}</span>
-          <ChevronRight className="br-nav-chevron" aria-hidden />
-        </button>
-        <div className="br-sidebar-chats-actions">
-          <SidebarViewMenu view={view} onViewChange={onViewChange} />
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                shape="round"
-                size="xs"
-                className="no-drag text-text-muted hover:text-text-default"
-                data-testid="view-all-chat-history"
-                aria-label={sidebarCopy.chats.allChats}
-                onClick={onViewAll}
-              >
-                <History className="size-4" aria-hidden />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{sidebarCopy.chats.allChats}</TooltipContent>
-          </Tooltip>
-        </div>
-      </div>
-
+    <div
+      className="br-sidebar-chats"
+      role="group"
+      aria-label={sidebarCopy.chats.header}
+      data-testid="recent-chats"
+    >
       <div
         ref={setScrollRef}
         id="recent-chat-scroll"
         data-testid="recent-chat-scroll"
-        hidden={!isExpanded}
         className="br-sidebar-chats-scroll"
         data-row-menu-open={listMenuOpen ? 'true' : undefined}
         onScroll={handleScroll}
@@ -1874,16 +1813,19 @@ export default function RecentChats({
                 data-view-changed={viewGeneration > 0 ? 'true' : undefined}
               >
                 {windowed.entries.map(
-                  ({
-                    group,
-                    collapsed,
-                    holdsActive,
-                    lines,
-                    more,
-                    firstRevealed,
-                    headerDrawn,
-                    rowsLine,
-                  }) => (
+                  (
+                    {
+                      group,
+                      collapsed,
+                      holdsActive,
+                      lines,
+                      more,
+                      firstRevealed,
+                      headerDrawn,
+                      rowsLine,
+                    },
+                    groupIndex
+                  ) => (
                     <section
                       key={group.key}
                       className={
@@ -1892,7 +1834,7 @@ export default function RecentChats({
                           : 'br-sidebar-group'
                       }
                       aria-label={group.label || sidebarCopy.chats.header}
-                      // Where this group's rows start, for the line math (`syncDrawRange`).
+                      data-page-gap={extent.entries[groupIndex].more && !more ? '' : undefined}
                       data-rows-line={rowsLine}
                       data-header-lines={headerLines({ group })}
                     >
@@ -1904,6 +1846,7 @@ export default function RecentChats({
                           {headerDrawn ? (
                             <button
                               type="button"
+                              data-sidebar-keep-open=""
                               className="br-sidebar-folder-toggle no-drag"
                               data-row={headerKey(group)}
                               tabIndex={roving.tabIndexFor(headerKey(group))}
@@ -1981,9 +1924,10 @@ export default function RecentChats({
                             }
                             if (more === 'acp') {
                               return (
-                                <li key="more" data-row-item="">
+                                <li key="more" data-row-item="" data-page="">
                                   <button
                                     type="button"
+                                    data-sidebar-keep-open=""
                                     className="br-nav-row br-sidebar-quiet-row no-drag"
                                     data-row={moreKey(group)}
                                     aria-expanded="false"
@@ -2011,9 +1955,10 @@ export default function RecentChats({
                               );
                             }
                             return (
-                              <li key="more" data-row-item="">
+                              <li key="more" data-row-item="" data-page="">
                                 <button
                                   type="button"
+                                  data-sidebar-keep-open=""
                                   className="br-nav-row br-sidebar-quiet-row no-drag"
                                   data-row={moreKey(group)}
                                   data-testid={`sidebar-folder-more-${group.key}`}

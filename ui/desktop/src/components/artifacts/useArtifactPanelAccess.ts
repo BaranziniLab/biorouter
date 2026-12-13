@@ -359,8 +359,7 @@ export function useArtifactPanelAccess({
       // `capturePage` is a compositor grab, so it sees straight through.
       const panel = panelRootRef.current?.querySelector<HTMLElement>(`[${ARTIFACT_PANEL_ATTR}]`);
       if (!panel) return null;
-      const displayedFileKind = panel
-        .querySelector<HTMLElement>('[data-preview-layer="current"]')
+      const displayedFileKind = panel.querySelector<HTMLElement>('[data-preview-layer="current"]')
         ?.dataset.previewFileKind;
       const htmlPath =
         current.kind === 'file' &&

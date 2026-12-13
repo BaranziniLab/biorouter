@@ -161,12 +161,18 @@ function OverviewTiles({
       suffix: copy.dayUnit(stats.longestStreak),
     };
   } else if (report.status === 'loading') {
-    lastItem = { key: 'favorite-model', label: copy.favoriteModel, value: copy.pending };
+    lastItem = {
+      key: 'favorite-model',
+      valueKind: 'name',
+      label: copy.favoriteModel,
+      value: copy.pending,
+    };
   } else {
     const favorite = favoriteModel(report.rows);
     const name = favorite ? modelName(favorite.modelId) : copy.none;
     lastItem = {
       key: 'favorite-model',
+      valueKind: 'name',
       label: copy.favoriteModel,
       value: name,
       title: favorite ? (modelTitle(favorite) ?? name) : undefined,

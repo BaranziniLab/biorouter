@@ -1,21 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { BRAND_SANS } from '../components/icons/brandFont';
-
 /**
- * The font stacks that are written out in more than one place.
- *
- * Nearly every face in the app is late-bound through a token, so it cannot
- * drift. Two cannot be, and each is a documented exception rather than an
- * oversight:
- *
- *  - the terminal's, because **xterm measures glyph widths itself** and so
- *    resolves no `var()`. Its stack has to be a literal string in TypeScript.
- *  - the brand mark's, because it is drawn into an SVG `fontFamily` attribute.
- *    That one is now a single exported constant, so the assertion below is
- *    about it not silently becoming two again.
+ * xterm measures glyph widths and needs a literal copy of the terminal stack.
  *
  * A comment saying "keep this identical to X" is not a guard, and until this
  * file existed that comment was the only thing holding the terminal stack to
@@ -29,7 +17,7 @@ const CSS = readFileSync(join(__dirname, 'main.css'), 'utf8');
 const TERMINAL_DOCK = readFileSync(join(__dirname, '../components/InAppTerminalDock.tsx'), 'utf8');
 const LANDING_CSS = readFileSync(join(__dirname, '../../../../landing/site.css'), 'utf8');
 const DOCUMENT_PREVIEW = readFileSync(
-  join(__dirname, '../components/artifacts/DocumentPreview.tsx'),
+  join(__dirname, '../components/artifacts/previewFonts.ts'),
   'utf8'
 );
 
@@ -53,74 +41,76 @@ describe('font stacks written out more than once', () => {
     const declared = TERMINAL_DOCK.match(/const TERMINAL_FONT =\s*\n?\s*'([^']+)'/);
     if (!declared) throw new Error('TERMINAL_FONT is no longer a single-quoted literal');
 
-    // Family for family, in order. A stack that merely SHARES its first family
-    // is not the same stack: the fallbacks decide what a machine without SF
-    // Mono actually renders, which is most of them.
+    // The fallback order determines terminal metrics if a glyph is absent.
     expect(families(declared[1])).toEqual(families(cssToken('font-mono')));
   });
 
-  it('keeps one brand face rather than a copy per mark', () => {
-    const marks = ['BioRouterMark.tsx', 'BioRouterWordmark.tsx'].map((file) =>
-      readFileSync(join(__dirname, '../components/icons', file), 'utf8')
-    );
-    for (const source of marks) {
-      expect(source).toContain("from './brandFont'");
-      expect(source).not.toMatch(/const SANS =\s*\n?\s*'Inter/);
-    }
-    expect(families(BRAND_SANS)[0]).toBe('Inter');
+  it('uses outlines for the mark without loading a separate brand face', () => {
+    const source = readFileSync(join(__dirname, '../components/icons/BioRouterMark.tsx'), 'utf8');
+    expect(source).not.toMatch(/fontFamily|<text|getBBox|document\.fonts/);
+    expect(CSS).not.toMatch(/font-family:\s*['"]?Inter\b/);
   });
 });
 
-/**
- * The interface face (redesign 2026-10, spec 2.1, owner decision of 2026-10-09):
- * the app wears the WEBSITE's Arial-first stack, so a screenshot of the app and
- * the page that sells it are set in one face. The two stylesheets are in
- * different packages and nothing else ties them together, so a change to one
- * stack would otherwise go unnoticed until someone compared screenshots.
- *
- * Arial draws 400 and 700 only, which is why the type scale has two visible
- * weights (`typeScale.test.ts`). Inter is the brand face, used for the wordmark
- * and the BR mark alone.
- */
-describe('the interface face is the website face', () => {
-  const body = families(cssToken('font-body'));
-
-  it('sets the body stack family for family as landing/site.css --font', () => {
-    const landing = LANDING_CSS.match(/[\s;{]--font:\s*([^;]+);/);
-    if (!landing) throw new Error('--font is not declared in landing/site.css');
-    expect(body).toEqual(families(landing[1]));
+describe('Field assets and roles', () => {
+  it.each([
+    ['font-body', 'font', 'Schibsted Grotesk'],
+    ['font-heading', 'heading', 'Source Serif 4'],
+    ['font-mono', 'mono', 'JetBrains Mono'],
+  ])('matches desktop %s and website %s', (role, token, first) => {
+    const site = LANDING_CSS.match(new RegExp(`--${token}:\\s*([^;]+);`));
+    expect(site).not.toBeNull();
+    const stack = families(cssToken(role));
+    expect(stack).toEqual(families(site![1]));
+    expect(stack[0]).toBe(first);
+    expect(stack).not.toContain('Inter');
   });
 
-  it('leads with Arial and never names Inter, which is the mark only', () => {
-    expect(body[0]).toBe('Arial');
-    expect(body).not.toContain('Inter');
-    expect(body[body.length - 1]).toBe('sans-serif');
-  });
-
-  it('keeps --font-heading and --font-sans as aliases of the body role', () => {
-    expect(cssToken('font-heading').trim()).toBe('var(--font-body)');
+  it('keeps interface and greeting roles overridable by a theme', () => {
     expect(cssToken('font-sans').trim()).toBe('var(--font-body)');
+    expect(cssToken('font-greeting').trim()).toBe('var(--font-heading)');
   });
 
-  /**
-   * A sandboxed document cannot read a custom property, so the preview's iframe
-   * carries the stack as a resolved string. It may drop a family the body names
-   * (a fallback it never needs) but it may not add one, reorder them, or start
-   * with anything but Arial: that is how a third UI face got into the app.
-   */
-  it('sets the document preview iframe in the body stack, in order', () => {
-    const stacks = [...DOCUMENT_PREVIEW.matchAll(/font-family:\s*([^;]+);/g)]
-      .map((m) => families(m[1]))
-      .filter((stack) => !stack.some((family) => /mono/i.test(family)));
-    expect(stacks.length).toBeGreaterThan(0);
-    for (const stack of stacks) {
-      expect(stack[0]).toBe('Arial');
-      let from = 0;
-      for (const family of stack) {
-        const at = body.indexOf(family, from);
-        expect(at, `${family} is not in the body stack, in order`).toBeGreaterThanOrEqual(0);
-        from = at + 1;
-      }
+  it.each([
+    ['FIELD_BODY', 'font-body'],
+    ['MONO', 'font-mono'],
+  ])('keeps sandboxed previews in the same %s stack', (name, role) => {
+    const stack = DOCUMENT_PREVIEW.match(new RegExp(`const ${name} = '([^']+)';`));
+    expect(stack).not.toBeNull();
+    expect(families(stack![1])).toEqual(families(cssToken(role)));
+  });
+
+  it('ships identical offline fonts and licenses in both standalone packages', () => {
+    const site = join(__dirname, '../../../../landing/assets/fonts');
+    const desktop = join(__dirname, '../../public/fonts');
+    const html = readFileSync(join(__dirname, '../../index.html'), 'utf8');
+    expect(html).toContain('href="/fonts/Field.css"');
+    expect(LANDING_CSS).toContain("@import 'assets/fonts/Field.css'");
+    const css = readFileSync(join(site, 'Field.css'), 'utf8');
+    expect(css).not.toMatch(/@import|https?:/);
+    const files = readdirSync(join(site, 'files'));
+    expect(files).toHaveLength(28);
+    for (const file of files) {
+      expect(css).toContain(`./files/${file}`);
+      expect(
+        readFileSync(join(site, 'files', file))
+          .subarray(0, 4)
+          .toString()
+      ).toBe('wOF2');
+    }
+    expect(css).toContain('source-serif-4-latin-standard-normal.woff2');
+    for (const family of ['schibsted-grotesk', 'source-serif-4', 'jetbrains-mono']) {
+      expect(readFileSync(join(site, 'licenses', family, 'OFL.txt'), 'utf8')).toContain(
+        'SIL OPEN FONT LICENSE Version 1.1'
+      );
+    }
+    for (const file of readdirSync(site, { recursive: true, withFileTypes: true })) {
+      if (!file.isFile()) continue;
+      const relative = join(file.parentPath, file.name).slice(site.length + 1);
+      expect(
+        readFileSync(join(site, relative)).equals(readFileSync(join(desktop, relative))),
+        relative
+      ).toBe(true);
     }
   });
 });

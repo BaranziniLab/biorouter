@@ -69,7 +69,10 @@ async function readPreview(page: Page, documentHtml: string) {
           }
           clearTimeout(timeout);
           const end = event.data.indexOf('\n', prefix.length);
-          const [truncation, ...sizes] = event.data.slice(prefix.length, end).split(',').map(Number);
+          const [truncation, ...sizes] = event.data
+            .slice(prefix.length, end)
+            .split(',')
+            .map(Number);
           resolve({
             text: event.data.slice(end + 1),
             truncated: truncation === 1,

@@ -36,7 +36,6 @@ export const rowKeys = {
   team: (teamId: string) => `team:${teamId}`,
   channel: (channelId: string) => `channel:${channelId}`,
   archived: (teamId: string) => `archived:${teamId}`,
-  addChannel: (teamId: string) => `add-channel:${teamId}`,
   browse: (teamId: string) => `browse:${teamId}`,
   addTeam: 'add-team',
 } as const;
@@ -239,6 +238,7 @@ export function TeamSection({
                 shape="round"
                 className="no-drag text-text-muted"
                 aria-label={copy.team.addChannel(section.name)}
+                data-sidebar-keep-open=""
                 tabIndex={headerTabIndex}
                 disabled={!actionable}
                 onClick={createChannel}
@@ -381,23 +381,6 @@ export function TeamSection({
             />
           );
         })}
-        {!collapsed && (
-          <li data-crew-row-item="">
-            <button
-              type="button"
-              className="crew-sidebar-row no-drag"
-              data-quiet="true"
-              data-crew-row={rowKeys.addChannel(section.id)}
-              tabIndex={tabIndexFor(rowKeys.addChannel(section.id))}
-              onFocus={() => onRowFocus(rowKeys.addChannel(section.id))}
-              disabled={!actionable}
-              onClick={createChannel}
-            >
-              <Plus className="crew-sidebar-row-icon" aria-hidden="true" />
-              <span className="crew-sidebar-row-name">{copy.channel.add}</span>
-            </button>
-          </li>
-        )}
         {!collapsed && canBrowse && (
           <li data-crew-row-item="">
             <button

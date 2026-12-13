@@ -60,9 +60,7 @@ function renderRows(sessions: SessionSummary[]) {
     isLoadingMore: false,
     onLoadMore: vi.fn(),
     onOpen: vi.fn(),
-    onViewAll: vi.fn(),
     view: DEFAULT_SIDEBAR_CHAT_VIEW,
-    onViewChange: vi.fn(),
   };
   return render(
     <SidebarProvider>

@@ -152,8 +152,8 @@ export function BottomMenuReasoningEffort({ scope }: { scope: string }) {
                     {REASONING_EFFORT_DESCRIPTIONS[level]}
                   </div>
                 </div>
-                <span aria-hidden="true" className="mt-0.5 size-3.5 shrink-0">
-                  {selected && <Check className="size-3.5 text-text-default" />}
+                <span aria-hidden="true" className="mt-0.5 size-4 shrink-0">
+                  {selected && <Check className="size-4 text-text-default" />}
                 </span>
               </Button>
             );

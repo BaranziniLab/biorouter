@@ -192,7 +192,11 @@ export interface AgentPaneSeed {
 
 /** The one non-modal details pane has one mode at a time. */
 export type PaneIntent =
-  | { mode: 'details'; tab?: DetailsTab }
+  | {
+      mode: 'details';
+      tab?: DetailsTab;
+      decision?: { action: 'archive' | 'delete'; channelId: string; expectedName: string };
+    }
   | { mode: 'agent'; seed?: AgentPaneSeed }
   | { mode: 'chat-access'; sessionId?: string };
 export type PaneMode = PaneIntent['mode'];

@@ -2029,8 +2029,18 @@ async function opDrag(ctx: Context): Promise<BrowserAgentResult> {
 }
 
 const PAGE_MUTATING_OPERATIONS = new Set([
-  'open', 'navigate', 'screenshot', 'scroll', 'hover', 'click', 'fill',
-  'type', 'press', 'select', 'dialog', 'drag',
+  'open',
+  'navigate',
+  'screenshot',
+  'scroll',
+  'hover',
+  'click',
+  'fill',
+  'type',
+  'press',
+  'select',
+  'dialog',
+  'drag',
 ]);
 
 const OPERATIONS: Record<string, (ctx: Context) => Promise<BrowserAgentResult>> = {

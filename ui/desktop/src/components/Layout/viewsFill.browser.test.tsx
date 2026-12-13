@@ -418,7 +418,7 @@ describe('Workflows, Scheduler and Applications under the fill rule (R-27)', () 
         expect(card.ground, `${mode} card fill`).toBe(await paint(tab, 'var(--background-fill)'));
         expect(card.edgeWidth).toBe('1px');
         expect(card.edge, 'the edge is kept, transparent').toBe(await paint(tab, 'transparent'));
-        expect(card.radius).toBe('12px');
+        expect(card.radius).toBe('6px');
 
         // A fill never sits on a fill: the secondary button steps back to the page ground and
         // still hovers on the strong fill.

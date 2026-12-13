@@ -13,11 +13,8 @@
  * (R-27). The preview panel's tabs draw the same control.
  */
 export const TAB_CLOSE_CLASS =
-  'flex-none rounded-inner p-0.5 text-text-muted opacity-0 transition-[background-color,color,opacity] hover:bg-overlay-hover hover:text-text-default focus-visible:opacity-100 group-hover:opacity-100';
+  'br-tab__close text-text-muted hover:bg-overlay-hover hover:text-text-default';
 
-/**
- * The "+" after the last tab (a new chat, a new terminal): a 24px ghost square
- * that hovers on the band's fill step, as the band's pressed toggles do (R-27).
- */
+/** New chat and New terminal use the same trailing slot. */
 export const TAB_NEW_CLASS =
-  'br-tab-new ml-0.5 flex h-6 w-6 flex-none items-center justify-center rounded-element text-text-muted transition-colors hover:bg-background-fill-strong hover:text-text-default';
+  'br-tab-new text-text-muted transition-colors hover:bg-overlay-hover hover:text-text-default';

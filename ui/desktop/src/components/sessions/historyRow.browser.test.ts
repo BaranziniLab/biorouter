@@ -62,8 +62,8 @@ function historyContainment(): string {
 
 const TOKENS = `:root {
   --radius-inner: 4px;
-  --radius-md: 8px;
-  --radius-element: 8px;
+  --radius-md: 4px;
+  --radius-element: 4px;
   --row-height: 40px;
   --border-subtle: rgb(200, 200, 200);
   --border-focus: rgb(90, 90, 90);
@@ -76,8 +76,8 @@ const TOKENS = `:root {
   --background-default: rgb(255, 255, 255);
   --background-fill: rgb(244, 244, 242);
   --background-fill-strong: rgb(234, 234, 230);
-  --text-secondary: 13px;
-  --text-secondary--line-height: 18px;
+  --text-secondary: 14px;
+  --text-secondary--line-height: 20px;
   --text-secondary--font-weight: 400;
   --dur-fast-min: ${DUR.fastMin}ms;
   --dur-fast: ${DUR.fast}ms;
@@ -105,7 +105,7 @@ button { font: inherit; border: 0; background: none; padding: 0; }
  * this mirror and the row it stands for cannot drift apart unnoticed.
  */
 const stat = (id: string, figure: string) =>
-  `<span class="br-history-stat" id="${id}"><span class="sr-only">Stat: </span><span class="figure">${figure}</span><svg width="14" height="14" style="flex:none"></svg></span>`;
+  `<span class="br-history-stat" id="${id}"><span class="sr-only">Stat: </span><span class="figure">${figure}</span><svg width="16" height="16" style="flex:none"></svg></span>`;
 
 const row = (
   id: string,
@@ -145,7 +145,7 @@ const DEFAULT_ROWS = [
 
 /**
  * A subagent run nested under its parent, in the component's DOM (`HistoryRow` with `nested`):
- * `data-depth="1"`, the 13px title and the muted line on ONE line (the time, then the model
+ * `data-depth="1"`, the 14px title and the muted line on ONE line (the time, then the model
  * chip, a neutral Badge), two stat cells and the run's status in the third track, and 28px
  * actions. `SessionListView.nested.test.tsx` pins that shape on the real component.
  */
@@ -159,7 +159,7 @@ const nestedRow = (id: string, title: string, model = 'gpt-5.5') => `
     <div class="br-history-row-stats text-supporting" id="${id}-stats">
       ${stat(`${id}-messages`, '9')}
       ${stat(`${id}-tokens`, '412,330')}
-      <span class="br-history-stat br-history-run-status" id="${id}-status"><span class="sr-only">Run status: Completed</span><svg width="14" height="14" style="flex:none"></svg></span>
+      <span class="br-history-stat br-history-run-status" id="${id}-status"><span class="sr-only">Run status: Completed</span><svg width="16" height="16" style="flex:none"></svg></span>
     </div>
     <div class="br-row-actions-slot">
       <div class="br-row-actions" data-state="closed" id="${id}-actions">
@@ -633,7 +633,7 @@ describe('Chat history rows in a real layout engine', () => {
   /**
    * The person's ask: in History a subagent run looked as wide and as heavy as the chat that
    * started it. A run now sits in an inset block under its parent, narrower on BOTH sides, on
-   * one line at the 40px floor, with a 13px title, tied to the parent by the rail and an elbow
+   * one line at the 40px floor, with a 14px title, tied to the parent by the rail and an elbow
    * per run, all of it inside the list shell (whose paint containment would clip anything
    * outside it) and none of it widening the page.
    */
@@ -697,7 +697,7 @@ describe('Chat history rows in a real layout engine', () => {
           };
         });
         expect(ground.fill).toBe('rgb(244, 244, 242)');
-        expect(ground.radius).toBe('8px');
+        expect(ground.radius).toBe('4px');
         expect(ground.control).toBe('rgb(255, 255, 255)');
       } finally {
         await tab.close();
@@ -728,7 +728,7 @@ describe('Chat history rows in a real layout engine', () => {
       }
     });
 
-    it('draws a run as one 13px line at the 40px row floor, shorter than its parent', async (ctx) => {
+    it('draws a run as one 14px line at the 40px row floor, shorter than its parent', async (ctx) => {
       if (!browser) return ctx.skip();
       const tab = await openNested();
       try {
@@ -742,7 +742,7 @@ describe('Chat history rows in a real layout engine', () => {
           const run = await box(tab, id);
           expect(run.height, id).toBe(40);
           expect(run.height, id).toBeLessThan(parent.height);
-          expect(await font(`${id}-title`), id).toEqual({ size: '13px', weight: '400' });
+          expect(await font(`${id}-title`), id).toEqual({ size: '14px', weight: '400' });
           // One line: the title and the model chip share a row.
           const title = await box(tab, `${id}-title`);
           const model = await box(tab, `${id}-model`);

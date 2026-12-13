@@ -5,10 +5,7 @@ import { describe, expect, it } from 'vitest';
 /**
  * The type scale, asserted at the token (redesign 2026-10, spec §2.1).
  *
- * The owner asked for "very few" font sizes and weights. The app had thirteen
- * sizes in use; the redesign settles on five (12 · 13 · 14 · 17 · 24) and two
- * visible weights, because the face is Arial and Arial draws 400 and 700 only
- * (500 renders as 400, 600 as 700). This file pins the ROLES: what each type
+ * Field separates editorial headings from the interface. This pins what each
  * token is allowed to be, and then holds the CALL SITES to them (no `text-sm`, no
  * `text-[11px]`, no stray `tracking-*`, no bare `uppercase`, no `font-bold`).
  *
@@ -22,7 +19,7 @@ const CSS = readFileSync(join(__dirname, 'main.css'), 'utf8');
 const UTILS = readFileSync(join(__dirname, '../utils.ts'), 'utf8');
 const CODE = CSS.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '));
 
-const SCALE = [12, 13, 14, 17, 24];
+const SCALE = [12, 14, 15, 16, 17, 19, 21, 24, 30];
 
 /** Every `--text-<role>` declared in a plain `@theme` block, with its parts. */
 function roles(): Map<string, Record<string, string>> {
@@ -64,6 +61,12 @@ describe('the type roles', () => {
   it('declares the roles the redesign names', () => {
     expect([...ROLES.keys()].sort()).toEqual(
       [
+        'band',
+        'card',
+        'greeting',
+        'headline',
+        'preview',
+        'section',
         'body',
         'caps',
         'chip',
@@ -78,7 +81,7 @@ describe('the type roles', () => {
     );
   });
 
-  it.each([...ROLES.keys()])('%s renders at one of the five sizes', (role) => {
+  it.each([...ROLES.keys()])('%s renders at a Field size', (role) => {
     expect(SCALE).toContain(px(resolve(role, 'size')));
   });
 
@@ -90,12 +93,18 @@ describe('the type roles', () => {
     ['supporting', '12px', '16px', '400'],
     ['chip', '12px', '16px', '500'],
     ['caps', '12px', '16px', '500'],
-    ['secondary', '13px', '18px', '400'],
+    ['secondary', '14px', '20px', '400'],
     ['code', '12px', '20px', '400'],
     ['body', '14px', '20px', '400'],
     ['label', '14px', '20px', '500'],
-    ['prose', '14px', '21px', '400'],
-    ['subheading', '17px', '24px', '600'],
+    ['prose', '15px', '24px', '400'],
+    ['greeting', '30px', '38px', '400'],
+    ['band', '17px', '24px', '600'],
+    ['section', '17px', '24px', '600'],
+    ['card', '16px', '22px', '600'],
+    ['preview', '15px', '20px', '600'],
+    ['headline', '21px', '28px', '600'],
+    ['subheading', '19px', '26px', '600'],
     ['title', '24px', '32px', '400'],
   ])('%s is %s / %s at %s', (role, size, lineHeight, weight) => {
     expect(resolve(role, 'size')).toBe(size);
@@ -103,13 +112,25 @@ describe('the type roles', () => {
     expect(resolve(role, 'font-weight')).toBe(weight);
   });
 
-  /** One caps style, 12px so it is not a sixth size, tracked +0.04em. */
-  it('keeps tracking only on the caps label and the title', () => {
+  it('limits tracking to headings and caps', () => {
     const tracked = [...ROLES.entries()]
       .filter(([, parts]) => parts['letter-spacing'])
       .map(([role]) => role)
       .sort();
-    expect(tracked).toEqual(['caps', 'title']);
+    expect(tracked).toEqual([
+      'band',
+      'caps',
+      'greeting',
+      'headline',
+      'section',
+      'subheading',
+      'title',
+    ]);
+    expect(resolve('greeting', 'letter-spacing')).toBe('-0.015em');
+    expect(resolve('headline', 'letter-spacing')).toBe('-0.01em');
+    for (const role of ['band', 'section', 'subheading']) {
+      expect(resolve(role, 'letter-spacing')).toBe('-0.005em');
+    }
     expect(resolve('caps', 'letter-spacing')).toBe('0.04em');
     expect(resolve('title', 'letter-spacing')).toBe('-0.01em');
   });
@@ -128,10 +149,7 @@ describe('the type roles', () => {
 
 /**
  * The document default (wave 2). Anything that names no size inherits `body`, so
- * `body` itself must be a step on the scale: it was 16px, a size the redesign
- * retired, and every unsized dialog paragraph, raw input and menu text rendered
- * at it. Only the size is pinned; the line height stays inherited (main.css says
- * why).
+ * the default follows the UI body role. The line height stays inherited.
  */
 describe('the document default', () => {
   it('sets body to text-body, not to a rem or px literal', () => {
@@ -165,8 +183,7 @@ describe('tailwind-merge knows every role', () => {
  * the rule cannot trip it):
  *  - `.ts` / `.tsx`: a legacy size class (`text-xs|sm|base|lg|xl|2xl…`,
  *    `text-[Npx]`, or the retired `text-heading` / `text-display`), a `tracking-*` class, a bare `uppercase` class (`text-caps`
- *    carries its own casing) and `font-bold` (Arial draws 400 and 700, so the
- *    strong weight is `font-semibold`, which the face renders as bold anyway).
+ *    carries its own casing) and `font-bold`. Strong text uses `font-semibold`.
  *  - `.css`: a `font-size` in px (a role is a `--text-*` token) and a
  *    `font-weight` of 700 or heavier.
  *

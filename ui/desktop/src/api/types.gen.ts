@@ -1157,6 +1157,13 @@ export type CheckProviderResponse = {
     unreachable: boolean;
 };
 
+export type CheckSelectedSkillUpdatesRequest = {
+    /**
+     * Nonempty list of install folder names, never registry ids.
+     */
+    ids: Array<string>;
+};
+
 /**
  * One thing a check can run against.
  */
@@ -7192,7 +7199,7 @@ export type PrivacyDisclosureResponse = {
     long: string;
     settings: string;
     /**
-     * Settings > App > Privacy's heading and long form: about non-private
+     * Settings > Privacy's heading and long form: about non-private
      * models as a class, never "this model" or "this chat" (W2-PRV-14). The
      * panel shows it whatever model is bound, beside that model's tier.
      */
@@ -13126,7 +13133,7 @@ export type RemoveConfigData = {
 
 export type RemoveConfigErrors = {
     /**
-     * Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be changed from Settings > App > Privacy, never removed, and (issue #56, DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, or the `usage` limits section was removed without proof the request came from the user, or removing a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would loosen it without that proof
+     * Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be changed from Settings > Privacy, never removed, and (issue #56, DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, or the `usage` limits section was removed without proof the request came from the user, or removing a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would loosen it without that proof
      */
     403: unknown;
     /**
@@ -13245,7 +13252,7 @@ export type UpsertConfigErrors = {
      */
     400: unknown;
     /**
-     * Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > App > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user, or a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would be loosened without that proof
+     * Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user, or a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would be loosened without that proof
      */
     403: unknown;
     /**
@@ -20902,6 +20909,45 @@ export type CheckSkillUpdatesResponses = {
 };
 
 export type CheckSkillUpdatesResponse = CheckSkillUpdatesResponses[keyof CheckSkillUpdatesResponses];
+
+export type CheckSelectedSkillUpdatesData = {
+    body: CheckSelectedSkillUpdatesRequest;
+    path?: never;
+    query?: never;
+    url: '/skills/updates/check-selected';
+};
+
+export type CheckSelectedSkillUpdatesErrors = {
+    /**
+     * Empty selection or invalid update
+     */
+    400: unknown;
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+    /**
+     * Needs the person at Biorouter (body = plain text)
+     */
+    403: unknown;
+    /**
+     * Not a skill Biorouter tracks from BAAM
+     */
+    404: unknown;
+    /**
+     * Another Biorouter is updating skills
+     */
+    409: unknown;
+};
+
+export type CheckSelectedSkillUpdatesResponses = {
+    /**
+     * Checked the selection
+     */
+    200: SkillUpdateCheckResponse;
+};
+
+export type CheckSelectedSkillUpdatesResponse = CheckSelectedSkillUpdatesResponses[keyof CheckSelectedSkillUpdatesResponses];
 
 export type SkillUpdateHistoryData = {
     body?: never;

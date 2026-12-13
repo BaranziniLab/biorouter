@@ -73,7 +73,7 @@ One shape is refused rather than put to you: reading the *whole* global store in
 
 ## Seeing and deleting what was remembered
 
-Open **Settings → Chat → Memory**. It lists both stores separately: **Global**, shared by every chat on this computer, and **This project**, which only chats opened in that project can read. Each store shows how many memories it holds, and the info icon beside its name shows who can read it and the folder it lives in. Expand a category to read its contents.
+Open **Settings → Advanced → Memory**. It lists both stores separately: **Global**, shared by every chat on this computer, and **This project**, which only chats opened in that project can read. Each store shows how many memories it holds, and the info icon beside its name shows who can read it and the folder it lives in. Expand a category to read its contents.
 
 This matters most for the global store. A conversation asking to read a global memory category has to be approved by you first, and that approval card names the category; this section is where you find out what is in it before deciding. The card names that folder, which is the one the info icon beside **Global** shows, so you know where to look.
 

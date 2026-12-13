@@ -46,7 +46,6 @@ function renderStrip(over: Partial<ChatTabStripProps> = {}) {
     onClose: vi.fn(),
     onReorder: vi.fn(),
     reserveTitlebar: false,
-    isCompactSidebarOverlayOpen: false,
     ...over,
   };
   return render(<ChatTabStrip {...props} />);
@@ -62,7 +61,7 @@ describe('ChatTabStrip: the title a tab shows', () => {
     expect(node.querySelector('[data-chat-kind]')?.getAttribute('data-chat-kind')).toBe('subagent');
     expect(node.querySelector('.br-tab__label')?.textContent).toBe(SHOWN);
     const button = within(node).getByRole('tab');
-    expect(button.getAttribute('title')).toBe(SHOWN);
+    expect(button).not.toHaveAttribute('title');
     expect(within(node).getByRole('button', { name: chatTabStripCopy.close(SHOWN) })).toBeTruthy();
     expect(node.textContent).not.toContain('Subagent:');
   });
@@ -72,7 +71,9 @@ describe('ChatTabStrip: the title a tab shows', () => {
     const { container } = renderStrip({ sessionRoles: { s1: 'Reviewer' } });
     const node = tabNode(container);
     expect(node.querySelector('.br-tab__label')?.textContent).toBe('Reviewer');
-    expect(within(node).getByRole('tab').getAttribute('title')).toBe(`Reviewer: ${SHOWN}`);
+    expect(within(node).getByRole('tab').getAttribute('aria-description')).toBe(
+      `Reviewer: ${SHOWN}`
+    );
     expect(
       within(node).getByRole('button', { name: chatTabStripCopy.close('Reviewer') })
     ).toBeTruthy();
@@ -155,7 +156,7 @@ describe('ChatTabStrip: the overflow menu shows and finds the same title', () =>
       return this.dataset.testid === 'chat-tab-strip' ? 2000 : 0;
     });
     client.mockImplementation(function (this: HTMLElement) {
-      return this.dataset.testid === 'chat-tab-strip' ? 300 : 0;
+      return this.dataset.testid === 'chat-tab-strip-reserve' ? 300 : 0;
     });
     return () => {
       scroll.mockRestore();

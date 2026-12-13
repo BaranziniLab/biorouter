@@ -131,7 +131,7 @@
   margin: 4px 12px 8px;
   padding: 10px 12px;
   border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-container);
   background: var(--background-fill);
 }
 

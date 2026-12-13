@@ -69,7 +69,7 @@ function teamOf(snapshot: Snapshot | null, id: string) {
 /**
  * Every team section, then the quiet "+ Add team" row, as ONE roving-focus list: ↑/↓ move
  * between rows across teams, Tab leaves it, and coming back in lands on the current channel —
- * never on the last row arrowed to, which could be "+ Add channel" (Q2-46). Shown whenever a
+ * never on the last row arrowed to, which could be "+ Add team" (Q2-46). Shown whenever a
  * verified (or last verified) snapshot exists; while it is only the last verified copy the rows
  * still navigate but nothing is actionable.
  */
@@ -109,7 +109,6 @@ export function TeamSections({ renameEnabled = false }: { renameEnabled?: boolea
       rows.channels.forEach((row) => list.push(rowKeys.channel(row.id)));
       if (!collapsed && section.archived.length > 0) list.push(rowKeys.archived(section.id));
       rows.archived.forEach((row) => list.push(rowKeys.channel(row.id)));
-      if (!collapsed && actionable) list.push(rowKeys.addChannel(section.id));
       if (!collapsed && browsable.has(section.id)) list.push(rowKeys.browse(section.id));
     }
     if (actionable) list.push(rowKeys.addTeam);
@@ -175,6 +174,7 @@ export function TeamSections({ renameEnabled = false }: { renameEnabled?: boolea
           type="button"
           className="crew-sidebar-row no-drag"
           data-quiet="true"
+          data-sidebar-keep-open=""
           data-crew-row={rowKeys.addTeam}
           tabIndex={roving.tabIndexFor(rowKeys.addTeam)}
           onFocus={() => roving.onRowFocus(rowKeys.addTeam)}

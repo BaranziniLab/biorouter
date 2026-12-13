@@ -1,38 +1,26 @@
 import { act, render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsView from './SettingsView';
-import { CONFIGURATION_ENABLED } from '../../updates';
 import { SETTINGS_SECTION_IDS } from './settingsSections';
 import { settingsShellCopy } from './app/copy';
 import { recall } from './lastKnown';
 
-// Every section but Privacy is stubbed, and each stub is identifiable, so this
-// file can assert both that the Privacy panel is really mounted (the failure
-// mode being a settings component that is declared and plausible but has zero
-// consumers repo-wide, so it renders for nobody) and WHERE it sits relative to
-// its neighbours.
-vi.mock('./models/ModelsSection', () => ({
-  default: () => <div data-testid="section-models" />,
-}));
-vi.mock('./chat/ChatSettingsSection', () => ({
-  default: () => (
-    <div data-testid="section-chat">
-      <section id={SETTINGS_SECTION_IDS.approvals} data-testid="section-approvals">
-        <h2>Approvals</h2>
-        <div className="biorouter-settings-row" data-testid="row-approval-mode" />
-      </section>
-      {/* A section with no row in it (a card, a list of its own): the wash covers it whole. */}
-      <section id={SETTINGS_SECTION_IDS.display} data-testid="section-display" />
-    </div>
-  ),
-}));
-vi.mock('./app/AppSettingsSection', () => ({
-  default: () => <div data-testid="section-app" />,
-}));
-vi.mock('./config/ConfigSettings', () => ({
-  default: () => <div data-testid="section-config" />,
-}));
+vi.mock('./app/AppSettingsSection', async () => {
+  const { default: PrivacyPanel } = await import('./privacy/PrivacyPanel');
+  return {
+    default: ({ sectionId }: { sectionId?: string }) => (
+      <div data-testid="section-app" data-target={sectionId}>
+        <section id={SETTINGS_SECTION_IDS.appearance} />
+        <section id={SETTINGS_SECTION_IDS.approvals} data-testid="section-approvals">
+          <h2>Approvals</h2>
+          <div className="biorouter-settings-row" data-testid="row-approval-mode" />
+        </section>
+        <section id={SETTINGS_SECTION_IDS.display} data-testid="section-display" />
+        <PrivacyPanel />
+      </div>
+    ),
+  };
+});
 
 vi.mock('../ConfigContext', () => ({
   useConfig: () => ({
@@ -41,8 +29,6 @@ vi.mock('../ConfigContext', () => ({
   }),
 }));
 
-// The served privacy statement is asked for when Settings opens, not when the App tab does. The
-// real function runs (the panel's own hook shares its store); this only counts the asks.
 const disclosureAsks = vi.hoisted(() => ({ count: 0 }));
 vi.mock('../privacy/disclosureCopy', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../privacy/disclosureCopy')>();
@@ -68,13 +54,6 @@ vi.mock('./usage/loadUsage', () => ({
 const renderSettings = (viewOptions = {}) =>
   render(<SettingsView onClose={() => {}} setView={() => {}} viewOptions={viewOptions} />);
 
-/** Document order of the sections that actually rendered. */
-function sectionOrder(): string[] {
-  return [...document.querySelectorAll('[data-testid^="section-"], [data-privacy-panel]')].map(
-    (el) => el.getAttribute('data-testid') ?? 'section-privacy'
-  );
-}
-
 const scrollIntoView = vi.fn();
 
 beforeEach(() => {
@@ -87,32 +66,17 @@ afterEach(() => {
 });
 
 describe('SettingsView', () => {
-  /**
-   * Vision round 2, V4-R2-1. The statement is the tallest thing in Privacy and arrives on its own
-   * request, so a panel that fetched it only when the App tab opened pushed every row below it
-   * down 100px a moment after the tab appeared. Settings asks for it while it opens, on a tab that
-   * is not the App tab, so the answer is waiting when the person gets there.
-   */
-  it('asks for the privacy statement on open, before the App tab is visited', () => {
+  it('preloads the privacy statement and current usage on open', async () => {
     disclosureAsks.count = 0;
+    usageWarmups.count = 0;
     renderSettings();
-    expect(screen.queryByTestId('section-app')).toBeNull();
-    expect(disclosureAsks.count).toBe(1);
+    await act(async () => {});
+    expect(disclosureAsks.count).toBeGreaterThanOrEqual(1);
+    expect(usageWarmups.count).toBe(1);
   });
 
-  /**
-   * Vision round 8, V4-R7-2. Each tab mounts when it is chosen, and a control that has to read its
-   * value first is an empty box for the first frames of the visit. Settings opens on Models, which
-   * shows none of the Chat or App values, so it asks for them while it opens and the first visit
-   * to either tab has an answer to start from (`warmSettings.test.ts` has the reads themselves).
-   */
-  it('asks for the Chat and App values on open, before either tab is visited', async () => {
-    expect(recall('approvalMode')).toBeUndefined();
-    expect(recall('maxTurns')).toBeUndefined();
+  it('asks for Chat and App values on open', async () => {
     renderSettings();
-    expect(screen.queryByTestId('section-chat')).toBeNull();
-    expect(screen.queryByTestId('section-app')).toBeNull();
-    // The stubbed daemon answers "nothing saved" to every key: Autonomous, and no Max turns.
     await act(async () => {});
     expect(recall('approvalMode')).toBe('auto');
     expect(recall('maxTurns')).toBeNull();
@@ -120,119 +84,32 @@ describe('SettingsView', () => {
     expect(recall('openSubagentTabs')).toBe(false);
   });
 
-  /**
-   * Vision round 8, V4-R7-3. The Usage row seeds from the last month-to-date read, and the first
-   * visit to the App tab in a process has none, so Settings asks for it while it opens too.
-   */
-  it('asks for this month’s usage once on open, before the App tab is visited', async () => {
-    usageWarmups.count = 0;
+  it('puts privacy on the same page as the appearance and approval controls', async () => {
     renderSettings();
-    expect(screen.queryByTestId('section-app')).toBeNull();
-    await act(async () => {});
-    expect(usageWarmups.count).toBe(1);
+    const page = screen.getByTestId('section-app');
+    expect(await within(page).findByRole('switch', { name: /Privacy tiers/ })).toBeInTheDocument();
+    expect(page.querySelector('#' + SETTINGS_SECTION_IDS.appearance)).toBeInTheDocument();
+    expect(within(page).getByRole('heading', { name: 'Approvals' })).toBeInTheDocument();
   });
 
-  /**
-   * ⚠ **Privacy is a SECTION of App, not a tab.** It shipped as a fourth tab,
-   * which made it read as a separate product rather than a property of this
-   * install. There is no `settings-privacy-tab` any more, and a test that
-   * clicked one would fail loudly rather than quietly asserting nothing.
-   */
-  it('mounts the Privacy panel inside the App tab, with no tab of its own', async () => {
-    const user = userEvent.setup();
-    renderSettings();
-    expect(screen.queryByTestId('settings-privacy-tab')).toBeNull();
-
-    await user.click(screen.getByTestId('settings-app-tab'));
-    expect(await screen.findByRole('switch', { name: /Privacy tiers/ })).toBeInTheDocument();
-  });
-
-  /**
-   * The operator's order, and it is the point of the change: Configuration,
-   * Privacy, then everything `AppSettingsSection` owns (General, which now holds
-   * the old one-row Workspace section, Appearance, Usage, About, Danger zone).
-   *
-   * Asserted as document order rather than by eyeballing the JSX, because the
-   * JSX is exactly what a later edit reorders.
-   */
-  it('orders the App tab: Configuration, Privacy, then the rest', async () => {
-    const user = userEvent.setup();
-    renderSettings();
-    await user.click(screen.getByTestId('settings-app-tab'));
-    await screen.findByRole('switch', { name: /Privacy tiers/ });
-
-    const order = sectionOrder();
-    const expected = CONFIGURATION_ENABLED
-      ? ['section-config', 'section-privacy', 'section-app']
-      : ['section-privacy', 'section-app'];
-    expect(order).toEqual(expected);
-  });
-
-  /**
-   * ⚠ A deep link to `section: 'privacy'` predates the move and must still land
-   * somewhere it exists. Selecting a tab value that no longer has a trigger
-   * leaves the whole panel blank, which is the shape of this bug.
-   */
   it('still honours an old deep link to the privacy section', async () => {
     renderSettings({ section: 'privacy' });
+    expect(screen.getByTestId('section-app')).toHaveAttribute(
+      'data-target',
+      SETTINGS_SECTION_IDS.privacy
+    );
     expect(await screen.findByRole('switch', { name: /Privacy tiers/ })).toBeInTheDocument();
   });
-});
 
-describe('the Settings band', () => {
-  /**
-   * One 44px band holds the title and the three tabs (spec §3.13): no description paragraph,
-   * no tab strip of its own under the header, and text-only tabs.
-   */
-  it('holds the title and the three text-only tabs, and no description', () => {
+  it('holds just the title in the page header', () => {
     renderSettings();
     const band = screen.getByTestId('page-header');
     expect(within(band).getByRole('heading', { level: 1 })).toHaveTextContent(
       settingsShellCopy.title
     );
-    const tabs = within(band).getAllByRole('tab');
-    expect(tabs.map((tab) => tab.textContent)).toEqual([
-      settingsShellCopy.tabs.models,
-      settingsShellCopy.tabs.chat,
-      settingsShellCopy.tabs.app,
-    ]);
-    for (const tab of tabs) expect(tab.querySelector('svg')).toBeNull();
-    expect(within(band).queryByText(/Manage models/)).toBeNull();
-  });
-
-  it('names the tab list, so a screen reader hears what the tabs switch', () => {
-    renderSettings();
-    expect(screen.getByRole('tablist', { name: settingsShellCopy.tabsLabel })).toBeInTheDocument();
-  });
-
-  it('keeps the tab test ids the e2e suite reads', () => {
-    renderSettings();
-    for (const id of ['settings-models-tab', 'settings-chat-tab', 'settings-app-tab']) {
-      expect(screen.getByTestId(id)).toBeInTheDocument();
-    }
-  });
-
-  /**
-   * Radix makes every panel a Tab stop, and a panel has no focus treatment by design, so one Tab
-   * from the tab list used to land on a stop with nothing drawn (vision V4-05). Every Settings
-   * panel opens with a control, so each leaves the Tab order and Tab goes to the control.
-   */
-  it('keeps the panels out of the Tab order, so Tab goes from the tabs to the first control', async () => {
-    const user = userEvent.setup();
-    renderSettings();
-    expect(screen.getByRole('tabpanel')).toHaveAttribute('tabindex', '-1');
-    for (const id of ['settings-chat-tab', 'settings-app-tab']) {
-      await user.click(screen.getByTestId(id));
-      expect(screen.getByRole('tabpanel')).toHaveAttribute('tabindex', '-1');
-    }
-  });
-
-  it('opens on Models, or on the tab a deep link names', () => {
-    const { unmount } = renderSettings();
-    expect(screen.getByTestId('settings-models-tab')).toHaveAttribute('data-state', 'active');
-    unmount();
-    renderSettings({ section: 'modes' });
-    expect(screen.getByTestId('settings-chat-tab')).toHaveAttribute('data-state', 'active');
+    expect(band.textContent).toBe(settingsShellCopy.title);
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.queryByRole('tabpanel')).toBeNull();
   });
 });
 
@@ -240,13 +117,10 @@ describe('Settings scrolling', () => {
   const viewport = () =>
     document.querySelector<HTMLElement>('[data-radix-scroll-area-viewport]') as HTMLElement;
 
-  /** One scroller holds all three tabs; a tab change starts the next tab at its top. */
-  it('starts each tab at the top', async () => {
-    const user = userEvent.setup();
+  it('starts at the top with no deep link', () => {
     renderSettings();
-    viewport().scrollTop = 600;
-    await user.click(screen.getByTestId('settings-chat-tab'));
     expect(viewport().scrollTop).toBe(0);
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
   it('scrolls a deep-linked section into view and washes its first row', async () => {
@@ -292,14 +166,19 @@ describe('Settings scrolling', () => {
     expect(section).not.toHaveClass('br-highlight');
   });
 
-  it('starts a different tab at the top when a deep link switches to it', async () => {
+  it('follows a new deep link on the open page', async () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'setTimeout', 'clearTimeout'] });
     const { rerender } = renderSettings();
     viewport().scrollTop = 600;
     rerender(
       <SettingsView onClose={() => {}} setView={() => {}} viewOptions={{ section: 'app' }} />
     );
-    expect(screen.getByTestId('settings-app-tab')).toHaveAttribute('data-state', 'active');
-    expect(viewport().scrollTop).toBe(0);
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(scrollIntoView.mock.contexts[0]).toBe(
+      document.getElementById(SETTINGS_SECTION_IDS.appearance)
+    );
   });
 
   it('keeps the section in view while the sections above it load, until the person scrolls (S5-6)', async () => {
@@ -402,10 +281,11 @@ describe('SettingsView sits on the chat measure', () => {
     for (const column of columns) expect(column.dataset.size).toBe('chat');
   });
 
-  it('keeps the column on the chat size after switching tabs', async () => {
-    const user = userEvent.setup();
-    renderSettings();
-    await user.click(screen.getByTestId('settings-app-tab'));
+  it('keeps the column on the chat size after following a link to privacy', async () => {
+    const { rerender } = renderSettings();
+    rerender(
+      <SettingsView onClose={() => {}} setView={() => {}} viewOptions={{ section: 'privacy' }} />
+    );
     await screen.findByRole('switch', { name: /Privacy tiers/ });
 
     const columns = readableColumns();

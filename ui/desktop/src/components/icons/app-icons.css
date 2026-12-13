@@ -1,0 +1,19 @@
+/* A private glyph nests its base at 24 units inside the mask. Only the outer box
+   takes a UI size. Explicit sizes such as the rail and notification dot survive. */
+:where([data-br-icon]:is([width='12'], [width='14'], [width='16'])) {
+  width: var(--shape-icon, 16px);
+  height: var(--shape-icon, 16px);
+}
+
+.br-empty-tile > [data-br-icon] {
+  width: var(--shape-icon-lg, 20px);
+  height: var(--shape-icon-lg, 20px);
+}
+
+/* vector-effect is not inherited. Target the actual drawing, leaving mask
+   geometry in the 24-unit grid and data and brand SVGs outside the registry. */
+[data-br-icon] > :is(path, circle, rect, line, polyline, polygon, ellipse),
+[data-br-icon] > .br-icon-lock-badge > :is(path, rect) {
+  vector-effect: non-scaling-stroke;
+  stroke-width: var(--shape-icon-stroke, 1.25px);
+}

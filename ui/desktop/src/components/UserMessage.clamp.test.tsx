@@ -61,7 +61,6 @@ describe('when the message is short', () => {
     render(<UserMessage message={userMessage('a short question')} />);
 
     expect(screen.queryByRole('button', { name: /show more/i })).toBeNull();
-    expect(screen.queryByTestId('message-clamp-count')).toBeNull();
     // Nothing in the bubble is clipped, so nothing can hide.
     expect(document.querySelector('.overflow-hidden')).toBeNull();
   });
@@ -76,9 +75,9 @@ describe('when the message is long', () => {
 
     const bubble = bubbleFor(toggle());
     expect(bubble).not.toBeNull();
-    expect(bubble!.className).toContain('bg-background-medium');
+    expect(bubble!.className).toContain('bg-background-fill');
     expect(bubble!.className).toContain('overflow-hidden');
-    expect(bubble!.className).toContain('var(--background-medium)');
+    expect(bubble!.className).toContain('var(--background-fill)');
     expect(bubble!.style.maxHeight).toBe(`${CLAMP_MAX_HEIGHT_PX}px`);
   });
 
@@ -95,14 +94,16 @@ describe('when the message is long', () => {
 
   it('carries the count, in lines and bytes for a line-structured message', () => {
     render(<UserMessage message={userMessage(LONG_PASTE)} />);
-    expect(screen.getByTestId('message-clamp-count').textContent).toMatch(
-      /^402 lines · \d+(\.\d)? KB$/
-    );
+    const extent = /^402 lines · \d+(\.\d)? KB$/;
+    expect(toggle()).toHaveAccessibleDescription(extent);
+    expect(screen.getByText(extent)).not.toBeVisible();
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAccessibleDescription(extent);
   });
 
   it('carries the count, in words for running prose', () => {
     render(<UserMessage message={userMessage(LONG_PROSE)} />);
-    expect(screen.getByTestId('message-clamp-count').textContent).toMatch(/^\d+ words$/);
+    expect(toggle()).toHaveAccessibleDescription(/^\d+ words$/);
   });
 
   it('clamps typed prose, not just pastes', () => {
@@ -126,7 +127,7 @@ describe('expanding', () => {
       expect(bubble.style.maxHeight).toBe('');
       expect(bubble.className).not.toContain('overflow-hidden');
       // The fade goes with the cap: there is nothing left to fade to.
-      expect(bubble.className).not.toContain('var(--background-medium)');
+      expect(bubble.className).not.toContain('var(--background-fill)');
     });
   });
 

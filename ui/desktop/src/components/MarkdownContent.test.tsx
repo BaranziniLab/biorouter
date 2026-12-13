@@ -1397,12 +1397,12 @@ Another very long URL: https://www.example.com/very/long/path/with/many/segments
       expect(block.querySelector(':scope > .br-md-code-head')).not.toBeNull();
       expect(block.querySelector(':scope > .br-md-code-body')).not.toBeNull();
       expect(block.querySelector('.br-md-code-lang')).toHaveTextContent('bash');
-      // Copy and Run are 24px glyph buttons: their words live in the name and
+      // Copy and Run are 28px glyph buttons: their words live in the name and
       // the tooltip, never in the button, so a press cannot change its width.
       for (const name of [transcriptCopy.code.copy, transcriptCopy.code.run]) {
         const button = screen.getByRole('button', { name });
         expect(button.textContent?.trim()).toBe('');
-        expect(button).toHaveClass('h-control-compact', 'w-control-compact');
+        expect(button).toHaveClass('h-control-sm', 'w-control-sm');
       }
     });
 
@@ -1951,7 +1951,7 @@ for the result.`;
       // The TEXT is unchanged — same family, size and fill as inline code.
       expect(mention).toHaveClass('font-mono');
       expect(mention).toHaveClass('text-code');
-      expect(mention).toHaveClass('bg-background-medium');
+      expect(mention).toHaveClass('biorouter-inline-code');
       expect(mention).not.toHaveClass('text-text-accent');
     });
 

@@ -55,7 +55,7 @@ Windows has no symlinks, so this *copies* the CLI into `%LOCALAPPDATA%\Biorouter
 
 ## Configure an LLM provider
 
-Biorouter needs an LLM provider to function. On first launch, you will be prompted to configure one.
+On first launch, choose a provider to start chatting. If you explore Biorouter first, you can finish setup from **Models → Chat models**. Look for Models on the left rail or under **Components** in a short window. In a narrow window, open the sidebar for page names.
 
 ### Recommended options for UCSF users
 
@@ -95,9 +95,9 @@ These are on the **Public** tab of the provider screens. For direct access using
 
 **Desktop setup:**
 
-1. On the welcome screen, enter your API key in the Quick Setup panel.
-2. Biorouter will test the key and prompt you to choose a model.
-3. You're ready to start a chat.
+1. Open **Public** in the provider list and choose the provider.
+2. Enter the required credentials in the setup dialog. Keep keys out of chat messages.
+3. Follow the provider check and model prompts. Use **Models → In use** to check the default for new chats.
 
 **CLI setup:**
 
@@ -141,7 +141,7 @@ The **Developer** capability is enabled by default and provides file, shell, edi
 
 ### Enable built-in capabilities
 
-**Desktop:** Sidebar > Extensions > toggle the extension on.
+On desktop, open **Settings**, choose **Show** beside **Advanced** and find **New chats start with**. Use the switches there or the links to settings on a component's own page. For example, the **New chats** switch on **Extensions** controls the Extension Manager capability. To enable an individual installed extension, open its details under **Extensions → Yours**.
 
 **CLI:**
 
@@ -150,13 +150,13 @@ biorouter configure
 # Select "Add Extension" > "Built-in Extension"
 ```
 
-Available built-in capabilities: Developer, Biorouter Copilot, Web & Documents, Memory, Auto Visualiser, Knowledge, Application Drafter, Code Execution, Extension Manager, Skills, Todo, Workspace Control, Crew, and Model setup are enabled by default. Chat Recall ships disabled by default. You can change any of these choices in Settings → Chat → Capabilities.
+Available built-in capabilities: Developer, Biorouter Copilot, Web & Documents, Memory, Auto Visualiser, Knowledge, Application Drafter, Code Execution, Extension Manager, Skills, Todo, Workspace Control, Crew, and Model setup are enabled by default. Chat Recall ships disabled by default.
 
 ### Add external MCP servers
 
 Any MCP-compatible server can be added as an extension.
 
-**Desktop:** Sidebar > Extensions > Add > Custom extension… > enter the command and configuration.
+On desktop, choose **Extensions → Add extension → Custom extension…** and enter the command or server address and configuration. For a published extension, choose it under **Marketplace** on the Extensions page. For a local bundle, choose **Add extension → Install from file (.brxt)**. See [Installing an extension](../extensions/installing-an-extension.md) for configuration and credential handling.
 
 **CLI example (GitHub MCP server):**
 

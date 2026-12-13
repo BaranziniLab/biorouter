@@ -2,13 +2,8 @@
 /**
  * The page band in a narrow `biorouter serve` browser, where the sidebar is a drawer (#575).
  *
- * Under 930px a browser swaps the sidebar for a drawer: a sheet portalled over the page, so no
- * collapsed sidebar sits beside the inset and the reserve rule every band keys on
- * (`[data-slot='sidebar'][data-state='collapsed']`) never matched there. The two floating
- * titlebar controls (sidebar toggle and new window) stay in place at the band's left end, and at
- * a phone's 390px the Skills band's title and count sat under them (#575's live check). The
- * wrapper now says it is a drawer (`data-sidebar-drawer`, set by `SidebarProvider` from the same
- * `isMobile` that picks the drawer), and the band takes the same reserve.
+ * Under 930px the conversations column is a drawer. At 815px the rail takes
+ * over from the titlebar disclosure, so the panel no longer needs a reserve.
  *
  * The real `PageHeader`, `FilterInput` and `Button` are rendered to markup, the whole `main.css`
  * is compiled by Tailwind with the classes that markup uses, and Chromium lays it out inside the
@@ -29,6 +24,7 @@ import { Button } from '../ui/button';
 import { FilterInput } from '../ui/filter-input';
 import { PageHeader, PageHeaderAction } from './PageHeader';
 import { getTitlebarControlReserve } from './TitlebarControls';
+import { SIDEBAR_RAIL_MIN_WIDTH } from './yieldLadder';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const STYLES = resolve(here, '../../styles');
@@ -40,7 +36,7 @@ const RESERVE = getTitlebarControlReserve(false);
  * 360px (the narrowest common phone) to 929px (`useIsMobile` turns false at 930px, so this is
  * the widest drawer), with 390px, #575's own width, among them.
  */
-const WIDTHS = [360, 375, 390, 414, 600, 768, 929];
+const WIDTHS = [360, 375, 390, 414, 600, 768, 814, 815, 929];
 /** The filter's floor in a full drawer band (`main.css`, "THE DRAWER TAKES THE SAME RESERVE"). */
 const FILTER_FLOOR = 56;
 
@@ -141,6 +137,7 @@ describe('the page band in a browser drawer (#575)', () => {
         Object.values(BANDS).map((content) => ({ content, extension: 'html' }))
       )
     );
+    css += readFileSync(resolve(here, 'shell.css'), 'utf8');
   }, 180_000);
 
   afterAll(async () => {
@@ -155,10 +152,11 @@ describe('the page band in a browser drawer (#575)', () => {
    */
   async function open(html: string, width: number, { drawer = true } = {}): Promise<Page> {
     const tab = await browser!.newPage({ viewport: { width, height: 300 } });
+    const rail = width >= SIDEBAR_RAIL_MIN_WIDTH;
     await tab.setContent(
       `<!doctype html><html class="light"><head><style>${css}</style></head><body style="margin:0">
         <div data-slot="sidebar-wrapper" ${drawer ? 'data-sidebar-drawer=""' : ''} style="display:flex">
-          <div style="display:flex;flex:1 1 auto;min-width:0;--biorouter-titlebar-control-reserve:${RESERVE}px">
+          <div class="${drawer ? 'biorouter-shell' : ''}" data-rail="${rail ? 'visible' : 'hidden'}" style="display:flex;flex:1 1 auto;min-width:0;--biorouter-titlebar-control-reserve:${rail ? 0 : RESERVE}px">
             <main data-slot="sidebar-inset" style="flex:1 1 auto;min-width:0;display:flex;flex-direction:column">
               ${html}
             </main>
@@ -221,11 +219,10 @@ describe('the page band in a browser drawer (#575)', () => {
         const tab = await open(html, width);
         try {
           const m = await read(tab);
-          // The reserve is a margin, as beside a collapsed sidebar: the drag rect starts after
-          // it, and so does the title.
-          expect(m.bar.left, `${what}: the reserve is in force`).toBe(RESERVE);
+          const start = width >= SIDEBAR_RAIL_MIN_WIDTH ? 84 : RESERVE;
+          expect(m.bar.left, `${what}: the draggable bar clears the controls`).toBe(start);
           expect(m.title.left, `${what}: the title clears the controls`).toBeGreaterThanOrEqual(
-            RESERVE
+            start
           );
           expectNothingOverlaps(m, what);
           expect(m.filter.width, `${what}: the filter keeps its floor`).toBeGreaterThanOrEqual(
@@ -271,7 +268,7 @@ describe('the page band in a browser drawer (#575)', () => {
     try {
       const m = await read(skills);
       expect(m.title.left).toBeLessThan(RESERVE);
-      expect(m.pieces[1].left, 'the count sat under the controls').toBeLessThan(RESERVE);
+      expect(m.bar.left, 'the draggable region crosses the toggle').toBeLessThan(RESERVE);
       expect((await read(workflows)).pageOverflow).toBeGreaterThan(0);
     } finally {
       await skills.close();

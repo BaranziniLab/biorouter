@@ -338,7 +338,7 @@ export default function ProgressiveMessageList({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isLoading, rememberEnd]);
 
-  // One gap per row (24px between turns, 8px between blocks, 4px between tool
+  // One gap per row (24px between turns, 8px between blocks, 2px between tool
   // rows), and the `.br-enter` entrance only for rows appended live: a history
   // load, a tab switch and a reload draw at rest (spec 3.6).
   //

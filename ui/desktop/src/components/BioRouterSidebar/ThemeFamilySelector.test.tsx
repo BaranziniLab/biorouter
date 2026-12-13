@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ThemeProvider, THEME_FAMILIES } from '../../contexts/ThemeContext';
+import { GENERATED_THEMES } from '../../styles/themes.generated';
 import ThemeFamilySelector from './ThemeFamilySelector';
 
 /**
@@ -40,7 +41,7 @@ describe('ThemeFamilySelector', () => {
     expect(screen.getByTestId('theme-family-roche-limit-button')).toHaveTextContent('Roche Limit');
   });
 
-  // A segment is a radio: clicking the one already selected changes nothing, so each case
+  // A tile is a radio: clicking the one already selected changes nothing, so each case
   // first moves away to another family and then selects the one under test.
   it.each(THEME_FAMILIES)('selecting %s writes data-theme and persists it', (family) => {
     renderSelector();
@@ -55,26 +56,38 @@ describe('ThemeFamilySelector', () => {
     );
   });
 
-  /**
-   * One segmented control (spec 2.6): a radiogroup with one radio per family, so the choice is
-   * one Tab stop and the arrow keys move it. It used to be a grid of toggle buttons whose column
-   * count was a hardcoded class that did not grow with the registry.
-   */
   it('is one radiogroup with a radio per family', () => {
     renderSelector();
     const group = screen.getByRole('radiogroup');
-    expect(group).toHaveAccessibleName('Color palette');
+    expect(group).toHaveAccessibleName('Theme');
     expect(screen.getAllByRole('radio')).toHaveLength(THEME_FAMILIES.length);
   });
 
-  it('shows every family’s own swatch, the selected one included', () => {
-    renderSelector();
-    for (const family of THEME_FAMILIES) {
-      const swatch = screen
-        .getByTestId(`theme-family-${family}-button`)
-        .querySelector<HTMLElement>('.br-swatch-ring');
-      expect(swatch?.style.background, family).not.toBe('');
-      expect(swatch?.style.background, family).not.toContain('currentcolor');
+  it.each(['light', 'dark'] as const)(
+    'shows each family’s own %s swatch, the selected one included',
+    (mode) => {
+      localStorage.setItem('theme', mode);
+      renderSelector();
+      for (const family of THEME_FAMILIES) {
+        const swatch = screen
+          .getByTestId(`theme-family-${family}-button`)
+          .querySelector<HTMLElement>('.br-theme-swatch');
+        const { foreground, accent } = GENERATED_THEMES[family][mode].surface;
+        expect(swatch?.style.getPropertyValue('--tile-ink')).toBe(foreground);
+        expect(swatch?.style.getPropertyValue('--tile-accent')).toBe(accent);
+      }
     }
+  );
+
+  it('moves selection and the only tab stop together, including when tiles stack', () => {
+    renderSelector();
+    const radios = screen.getAllByRole('radio');
+    fireEvent.keyDown(radios[0], { key: 'ArrowUp' });
+    expect(radios[radios.length - 1]).toHaveFocus();
+    expect(radios[radios.length - 1]).toBeChecked();
+    fireEvent.keyDown(radios[radios.length - 1], { key: 'Home' });
+    expect(radios[0]).toHaveFocus();
+    expect(radios[0]).toBeChecked();
+    expect(radios.filter((radio) => radio.tabIndex === 0)).toEqual([radios[0]]);
   });
 });

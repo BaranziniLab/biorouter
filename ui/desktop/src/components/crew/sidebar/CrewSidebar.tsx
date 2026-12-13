@@ -11,6 +11,7 @@ import { YouRow } from './YouRow';
 import './crew-sidebar.css';
 
 export interface CrewSidebarProps {
+  action?: ReactNode;
   /**
    * The Agents section (running tasks and connected chats), owned by the access area and passed
    * in so neither area imports the other. It renders nothing when it has no rows.
@@ -25,11 +26,6 @@ export interface CrewSidebarProps {
  * sidebar ground, with a fixed top — the switcher band and the status row — a middle that scrolls
  * on its own, and the pinned You row.
  *
- * The middle holds, each only when it has something: Invitations, Waiting to join and — for the
- * host — Joined, not in your teams (Q3-52), the team sections with "+ Add team", and the Agents
- * slot. The column's 240px width belongs to the
- * layout (`.crew-sidebar` in `crew-app.css`); this component fills it.
- *
  * The team and channel rows are one roving-focus list, so Tab alone reaches only one of them;
  * the landmark's `aria-description` says how the arrow keys move through it, and that Tab reaches
  * a team's own buttons from its header (T-64, Q2-46).
@@ -40,7 +36,7 @@ export interface CrewSidebarProps {
  * Unmounted until the layout composes it. It reads everything through `useCrew()`, and opens
  * other areas' dialogs and panes through the controller's intents.
  */
-export function CrewSidebar({ agentsSection, renameEnabled = false }: CrewSidebarProps) {
+export function CrewSidebar({ action, agentsSection, renameEnabled = false }: CrewSidebarProps) {
   const crew = useCrew();
   const { host } = usePendingHost(crew);
   const pending = crew.status === 'not-joined' && !crew.snapshot;
@@ -67,6 +63,7 @@ export function CrewSidebar({ agentsSection, renameEnabled = false }: CrewSideba
               <TeamSections renameEnabled={renameEnabled} />
               {agentsSection}
             </div>
+            {action && <div className="crew-sidebar-default">{action}</div>}
             <YouRow />
           </>
         )}

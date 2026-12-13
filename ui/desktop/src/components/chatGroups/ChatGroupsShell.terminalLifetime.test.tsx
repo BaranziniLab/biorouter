@@ -9,7 +9,7 @@ import {
 } from '../../contexts/ChatGroupsContext';
 import { TerminalDockProvider, useTerminalDock } from '../../contexts/TerminalDockContext';
 import { clearSessionListCache } from '../../utils/sessionListCache';
-import { resetSystemMonoFontForTest } from '../../utils/systemMonoFont';
+import { resetCodeFontForTest } from '../../utils/codeFont';
 import {
   resetCloseTerminalPaneRegistry,
   resetNewTerminalPaneRegistry,
@@ -179,7 +179,7 @@ beforeEach(() => {
   sessionStorage.clear();
   resetLiveChatTabsForTests();
   clearSessionListCache();
-  resetSystemMonoFontForTest();
+  resetCodeFontForTest();
   resetCloseTerminalPaneRegistry();
   resetNewTerminalPaneRegistry();
   LayoutObserver.live.clear();

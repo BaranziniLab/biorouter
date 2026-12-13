@@ -72,9 +72,7 @@ function renderFolders(props: Partial<ComponentProps<typeof RecentChats>> = {}) 
         isLoadingMore={false}
         onLoadMore={vi.fn()}
         onOpen={vi.fn()}
-        onViewAll={vi.fn()}
         view={FOLDER_VIEW}
-        onViewChange={vi.fn()}
         homeDir="/Users/x"
         {...props}
       />
@@ -188,9 +186,7 @@ describe('Group by Folder', () => {
       isLoadingMore: false,
       onLoadMore: vi.fn(),
       onOpen: vi.fn(),
-      onViewAll: vi.fn(),
       view: FOLDER_VIEW,
-      onViewChange: vi.fn(),
       homeDir: '/Users/x',
     };
     const { rerender } = render(
@@ -230,9 +226,7 @@ describe('Group by Folder', () => {
       isLoadingMore: false,
       onLoadMore: vi.fn(),
       onOpen: vi.fn(),
-      onViewAll: vi.fn(),
       view: FOLDER_VIEW,
-      onViewChange: vi.fn(),
       homeDir: '/Users/x',
     };
     const { rerender } = render(
@@ -319,9 +313,7 @@ describe('Group by Folder', () => {
       isLoadingMore: false,
       onLoadMore: vi.fn(),
       onOpen: vi.fn(),
-      onViewAll: vi.fn(),
       view: FOLDER_VIEW,
-      onViewChange: vi.fn(),
       homeDir: '/Users/x',
     };
     rerender(

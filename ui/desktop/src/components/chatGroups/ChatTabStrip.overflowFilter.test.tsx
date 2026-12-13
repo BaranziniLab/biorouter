@@ -26,7 +26,7 @@ function stubOverflowing() {
     return this.dataset.testid === 'chat-tab-strip' ? 2000 : 0;
   });
   client.mockImplementation(function (this: HTMLElement) {
-    return this.dataset.testid === 'chat-tab-strip' ? 300 : 0;
+    return this.dataset.testid === 'chat-tab-strip-reserve' ? 300 : 0;
   });
   return () => {
     scroll.mockRestore();
@@ -43,7 +43,6 @@ function renderStrip(tabs: ChatTab[], over: Partial<ChatTabStripProps> = {}) {
     onClose: vi.fn(),
     onReorder: vi.fn(),
     reserveTitlebar: false,
-    isCompactSidebarOverlayOpen: false,
     ...over,
   };
   const utils = render(<ChatTabStrip {...props} />);

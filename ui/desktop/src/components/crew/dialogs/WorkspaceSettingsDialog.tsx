@@ -149,13 +149,29 @@ export function WorkspaceSettingsDialog({
         onValueChange={(value) => setCurrent(value as WorkspaceSettingsTab)}
         className="py-3"
       >
-        <TabsList aria-label={copy.tabsLabel} onKeyDown={leaveTabListBackward}>
-          <TabsTrigger value="general">{copy.tabs.general}</TabsTrigger>
-          <TabsTrigger value="people">{copy.tabs.people}</TabsTrigger>
-          <TabsTrigger value="privacy">{copy.tabs.privacy}</TabsTrigger>
-          {contextOffered ? <TabsTrigger value="context">{contextCopy.tab}</TabsTrigger> : null}
+        <TabsList
+          className="crew-tabs"
+          aria-label={copy.tabsLabel}
+          onKeyDown={leaveTabListBackward}
+        >
+          <TabsTrigger className="crew-tab" value="general">
+            {copy.tabs.general}
+          </TabsTrigger>
+          <TabsTrigger className="crew-tab" value="people">
+            {copy.tabs.people}
+          </TabsTrigger>
+          <TabsTrigger className="crew-tab" value="privacy">
+            {copy.tabs.privacy}
+          </TabsTrigger>
+          {contextOffered ? (
+            <TabsTrigger className="crew-tab" value="context">
+              {contextCopy.tab}
+            </TabsTrigger>
+          ) : null}
           {agentAccess !== undefined ? (
-            <TabsTrigger value="agent-access">{copy.tabs.agentAccess}</TabsTrigger>
+            <TabsTrigger className="crew-tab" value="agent-access">
+              {copy.tabs.agentAccess}
+            </TabsTrigger>
           ) : null}
         </TabsList>
         <div className="crew-settings-panels" aria-busy={isChecking(view) || undefined}>

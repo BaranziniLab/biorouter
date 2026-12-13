@@ -30,6 +30,7 @@ vi.mock('../crewApi', async () => {
 });
 // Stable across renders, as the real context's callbacks are.
 const config = vi.hoisted(() => ({
+  extensionsList: [],
   getProviders: async () => [{ name: 'fixture-provider', is_configured: true }],
   read: async () => '',
   getProviderModels: async () => ['fixture-model'],

@@ -4,8 +4,7 @@ import type { ExtensionConfig } from '../../../api/types.gen';
 /**
  * Built-in capabilities of Biorouter.
  *
- * These ship with Biorouter and are surfaced as first-class "Capabilities" in
- * Settings → Chat instead of being mixed with user-installed extensions.
+ * Their new-chat defaults live in Settings → Advanced or on each feature’s page.
  *
  * Keys are the normalized (whitespace-stripped, lower-cased) extension names,
  * matching `nameToKey(extension.name)`.

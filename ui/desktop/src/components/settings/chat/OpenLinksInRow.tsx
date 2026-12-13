@@ -23,14 +23,17 @@ export function OpenLinksInRow() {
   if (isBrowserSurface()) return null;
   return (
     <SettingRow
+      helpDisplay="hidden"
       data-setting-id="display.open_links_in"
       label={displayCopy.openLinksIn}
       help={displayCopy.openLinksInHelp}
     >
       <SegmentedControl<LinkTarget>
+        fill
         options={displayCopy.openLinksOptions.map((option) => ({
           value: option.key as LinkTarget,
-          label: option.label,
+          label: option.key === 'biorouter' ? 'Biorouter' : option.label,
+          ariaLabel: option.label,
           testId: `open-links-in-${option.key}`,
         }))}
         value={target}

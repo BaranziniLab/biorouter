@@ -1,6 +1,6 @@
 // ui/desktop/src/components/knowledge/graph/useCanvasTheme.ts
 import { useEffect, useRef, useState } from 'react';
-import { useResolvedTheme } from '../../../contexts/ThemeContext';
+import { useResolvedTheme, useThemeFamily } from '../../../contexts/ThemeContext';
 import {
   CANVAS_FONT_FALLBACK,
   CANVAS_INK_FALLBACK,
@@ -8,7 +8,7 @@ import {
   resolveGraphTheme,
 } from './graphStyle';
 import type { GraphTheme, GraphThemeProbes } from './graphStyle';
-import { GRAPH_PALETTE } from '../../../styles/graphPalette';
+import { paletteFor } from '../../../styles/graphPalette';
 
 /**
  * How long after a theme change the canvas keeps re-reading the cascade.
@@ -83,11 +83,13 @@ export function useCanvasTheme(
   probes?: CanvasThemeProbeRefs
 ): CanvasTheme {
   const mode = useResolvedTheme();
+  const family = useThemeFamily();
   const [theme, setTheme] = useState<CanvasTheme>(() => ({
     fontFamily: CANVAS_FONT_FALLBACK,
     monoFamily: CANVAS_MONO_FALLBACK,
     ink: CANVAS_INK_FALLBACK,
-    ground: GRAPH_PALETTE[mode].ground,
+    family,
+    ground: paletteFor(mode, family).ground,
     danger: null,
     muted: CANVAS_INK_FALLBACK,
     border: CANVAS_INK_FALLBACK,
@@ -114,7 +116,7 @@ export function useCanvasTheme(
         muted: p.muted?.current ?? null,
         border: p.border?.current ?? null,
       };
-      const next = resolveGraphTheme(ref.current, snapshot, mode);
+      const next = resolveGraphTheme(ref.current, snapshot, mode, family);
       // Idempotent: a re-read that agrees returns `prev` and renders nothing,
       // which is what makes running the whole window free after it lands.
       setTheme((prev) =>
@@ -125,6 +127,7 @@ export function useCanvasTheme(
         prev.danger === next.danger &&
         prev.muted === next.muted &&
         prev.border === next.border &&
+        prev.family === next.family &&
         prev.mode === next.mode
           ? prev
           : next
@@ -162,7 +165,7 @@ export function useCanvasTheme(
       observer.disconnect();
       cancel();
     };
-  }, [ref, mode]);
+  }, [ref, mode, family]);
 
   return theme;
 }

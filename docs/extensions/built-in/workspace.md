@@ -117,9 +117,9 @@ A tab opens at spawn only when one is asked for or the setting below is on:
 
 - **`visible: true`** asks for a tab.
 - **`placement`** (`tab`, `split` or `window`) asks for a tab in that place, with `visible` left unset.
-- **Settings → App → General → "Open subagent tabs automatically"** opens a tab for every new subagent, as before the side panel. It is stored as `BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS` and is **off** by default.
+- **Settings → Chats → Open tabs automatically → Always** requests a background tab for each new subagent. It is stored as `BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS` and is **off** by default.
 
-"Never open tabs automatically" ([Focus etiquette](#focus-etiquette)) wins over all three: with it on you get a notification instead of a tab. `visible: false` runs a child with no tab and no badge at all. The parent is told when no tab opened, so it never tells you about one that did not. The parent still receives only the child's final summary, which is why it will often follow up with `workspace_read_conversation view:"tool_calls"` to check what the child really did. Full detail in [Subagents](../../agent-loop/subagents.md).
+**Never** under **Open tabs automatically** ([Focus etiquette](#focus-etiquette)) wins over all three: with it on you get a notification instead of a tab. `visible: false` runs a child with no tab and no badge at all. The parent is told when no tab opened, so it never tells you about one that did not. The parent still receives only the child's final summary, which is why it will often follow up with `workspace_read_conversation view:"tool_calls"` to check what the child really did. Full detail in [Subagents](../../agent-loop/subagents.md).
 
 ### `workspace_orchestrate`
 
@@ -171,9 +171,9 @@ Mutations are also announced live: the target tab gets a toast when another agen
 
 ## Focus etiquette
 
-Tabs the agent opens, including a subagent's tab when one opens at spawn, open **in the background**: they never steal the composer you are typing into. A subagent opens no tab at all unless one was asked for or "Open subagent tabs automatically" is on; see [`subagent`](#subagent).
+Tabs the agent opens, including a subagent's tab when one opens at spawn, open **in the background**: they never steal the composer you are typing into. A subagent opens no tab at all unless one was asked for or Open tabs automatically is set to Always; see [`subagent`](#subagent).
 
-If you would rather not have tabs appear at all, turn on **Settings → App → General → "Never open tabs automatically"**. With it on, the daemon downgrades every focus-stealing frame (`open_tab`, `open_window`, `activate_tab`) to a notification naming the conversation, and tells the model no tab was opened so it cannot claim otherwise. The work still runs; open it from the chat's side panel or from History when you want it. It also wins over "Open subagent tabs automatically" and over a spawn's explicit `visible: true` or `placement`. The setting is stored as `WORKSPACE_ANNOUNCE_ONLY` and is **off** by default.
+If you would rather not have tabs appear at all, choose **Settings → Chats → Open tabs automatically → Never**. With it on, the daemon downgrades every focus-stealing frame (`open_tab`, `open_window`, `activate_tab`) to a notification naming the conversation, and tells the model no tab was opened so it cannot claim otherwise. The work still runs; open it from the chat's side panel or from History when you want it. It also overrides a spawn's explicit `visible: true` or `placement`. The setting is stored as `WORKSPACE_ANNOUNCE_ONLY` and is **off** by default.
 
 When subagents do open tabs at spawn, there is a second limit: at most **4** children *running at once* get a tab from the same parent (`BIOROUTER_WORKSPACE_MAX_VISIBLE_CHILD_TABS` to change it). A fan-out of ten spawns with tabs asked for is not a tab storm: the fifth child onward runs in the background, is listed in the chat's side panel and in History under its parent, and is readable with `workspace_read_conversation`. A spawn is never refused for this reason, and the parent is told which children did not get a tab.
 

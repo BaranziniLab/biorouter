@@ -127,7 +127,7 @@ describe('resolveAppearance', () => {
   });
 
   it('checks the last report again, and falls back past a bad one', () => {
-    const bad = { family: 'neon', mode: 'dark', followsSystem: false } as ThemeAppearance;
+    const bad = report({ family: 'neon' }) as ThemeAppearance;
     expect(
       resolveAppearance(bad, { themeFamily: 'alma-mater', windowCanvasMode: 'light' }, true)
     ).toEqual({ family: 'alma-mater', mode: 'light' });
@@ -167,7 +167,6 @@ describe('resolveAppearance', () => {
   });
 
   it('keeps a remembered mode over the system, as a new window is created', () => {
-    // `initialWindowCanvas`'s rule: the mode the app last showed wins over the system's.
     expect(resolveAppearance(null, { windowCanvasMode: 'light' }, true)).toEqual({
       family: 'parchment',
       mode: 'light',

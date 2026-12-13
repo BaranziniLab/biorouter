@@ -10,7 +10,7 @@ afterEach(cleanup);
 
 describe('shared controls follow the font-size spacing preference', () => {
   it.each([
-    ['xs', 'compact'],
+    ['xs', 'sm'],
     ['sm', 'sm'],
     ['default', 'md'],
     ['lg', 'lg'],
@@ -175,8 +175,8 @@ describe('secondary and outline buttons are filled', () => {
   });
 });
 
-describe('the compact button draws a 14px glyph', () => {
-  it('names the rung for main.css, which sizes an unsized svg to 14px', () => {
+describe('the compact button draws a 16px glyph', () => {
+  it('names the rung for main.css, which sizes an unsized svg to 16px', () => {
     const css = readFileSync(resolve(__dirname, '../../styles/main.css'), 'utf8');
     render(
       <Button size="xs" aria-label="Copy">
@@ -185,7 +185,47 @@ describe('the compact button draws a 14px glyph', () => {
     );
     expect(screen.getByRole('button', { name: 'Copy' })).toHaveClass('br-button-xs');
     expect(css).toMatch(
-      /\.br-button-xs svg:not\(\[class\*='size-'\]\) \{\s*inline-size:\s*14px;\s*block-size:\s*14px;/
+      /\.br-button-xs svg:not\(\[class\*='size-'\]\) \{\s*inline-size:\s*16px;\s*block-size:\s*16px;/
     );
+  });
+});
+
+describe('square control geometry', () => {
+  const css = readFileSync(resolve(__dirname, '../../styles/main.css'), 'utf8');
+  it.each([
+    ['inner', 2],
+    ['control', 4],
+    ['block', 6],
+    ['float', 6],
+    ['surface', 10],
+    ['frame', 10],
+  ])('holds the %s radius', (role, size) => {
+    expect(css).toContain(`--shape-${role}: ${size}px;`);
+  });
+
+  it('keeps large buttons on the 32px rung and compact parts at 24px', () => {
+    expect(css).toContain('--control-lg: var(--control-md);');
+    expect(css).toContain('--control-md: 32px;');
+    expect(css).toContain('--control-sm: 28px;');
+    expect(css).toContain('--control-compact: 24px;');
+  });
+
+  it('scales only the primary and critical actions on press', () => {
+    for (const variant of [
+      'default',
+      'critical',
+      'criticalFinal',
+      'secondary',
+      'outline',
+      'ghost',
+      'link',
+      'destructive',
+    ] as const) {
+      const { unmount } = render(<Button variant={variant}>Action</Button>);
+      expect(screen.getByRole('button').classList.contains('active:scale-[0.98]')).toBe(
+        variant === 'default' || variant === 'critical' || variant === 'criticalFinal'
+      );
+      unmount();
+    }
   });
 });

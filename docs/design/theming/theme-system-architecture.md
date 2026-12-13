@@ -1,22 +1,14 @@
 # Theme system architecture
 
-> **What this is.** The architecture of BioRouter's theme system: where a theme actually lives,
+> **What this is.** The architecture of Biorouter's theme system: where a theme actually lives,
 > what is generated from what, the token contract, what varies per family and what does not,
 > and what a fourth family costs.
-> **Status:** Current. Implemented 2026-07-18; §5 is the shipped architecture, and §1–§4 are
-> kept as the diagnosis that motivated it. **§8 (2026-08-08) is the current rule for what a family
-> may vary — read it before changing any colour.** §7 names what is still open.
-> **Audience:** developers adding a theme family, or touching any of the generated regions in
-> `main.css`, `themes.generated.ts` and `index.html`.
+> **Status:** Current. Sections 1–4 document the original migration. Section 8 covers the December 2026 palette and generation rules.
+> **Audience:** Developers working on themes and generated appearance data.
 
-Three families ship — Parchment, Alma Mater and Roche Limit — the team expects more, and themes
-stay baked into the app rather than being user-installable. Sections are numbered and cited by
-number from the per-family token references, so the numbering is a stable reference scheme.
-
-**A family is its ink and its accent.** Every background, grey, border, elevation and scrim is one
-shared set that all three wear identically, in both modes. That is §8, and it postdates most of
-what follows — where an earlier section reasons from three families having three neutral ramps, it
-is describing the system as it was measured, not as it runs.
+Parchment and Roche Limit share warm neutrals. Alma Mater has a separate cool
+ramp, typography and selection color. The generator reads the same semantic
+tokens for each family in light and dark mode.
 
 > §1–§4 below are the diagnosis that motivated the work and are kept as the record of what was
 > measured. **§5 is the shipped architecture.** The staged plan it originally proposed was compressed:
@@ -167,13 +159,12 @@ npm run themes -- --check             CI gate: fails if generated output is stal
 | Artifact | What lands there |
 |---|---|
 | `src/styles/main.css` | the `:root[data-theme=X]` / `.dark[data-theme=X]` token blocks, inside a marker region |
-| `src/styles/themes.generated.ts` | syntax palettes, terminal ANSI palettes, brand-mark inks, family manifest, `THEME_FAMILY_IDS` |
+| `src/styles/themes.generated.ts` | syntax, terminal and graph palettes, native and sandboxed window colors, mark inks, family manifest and `THEME_FAMILY_IDS` |
 | `index.html` | the pre-hydration family list and the per-family boot-splash CSS |
 
 Regions, not whole files: `main.css` and `index.html` carry hand-written reasoning that is not
 derivable from a palette, so the generator owns only a delimited span. Parchment's `:root`/`.dark`
-blocks stay hand-written — it is the base layer and also carries the 17 structural tokens no theme
-may vary.
+blocks stay hand-written and carry the base structural tokens.
 
 ### What is derived, never authored
 
@@ -184,9 +175,10 @@ These are exactly the values that used to be typed in two-to-four places and dri
 | `terminal.background`, `terminal.cursorAccent` | the family's own `terminalGround` token |
 | code ground (`CODE_BG*`) | `--background-code` |
 | boot-splash `--br-bg` | `--background-canvas`, the page's own ground (it was `--background-muted` until 2026-10-11, one step off the page, which flashed grey on a slow launch) |
-| boot-splash `--br-navy`, `--br-coral` | the **base** family's `mark` inks, in every family: the splash draws the wordmark, which does not follow the family |
+| boot-splash `--br-navy`, `--br-coral`, `--br-track` | the chosen family’s `mark` inks and track for the chosen mode |
 | picker label + swatch, family list | the definition's `label` / `swatch` / `id` |
-| `surface.*` in `themes.generated.ts` | `SURFACE_TOKENS` in `scripts/generate-themes.mjs`, resolved per family and mode: `background`, `text`, `muted`, `card` and `border` for the sandboxed notebook and spreadsheet previews, and since 2026-11-26 `accent` (`--background-accent`), `onAccent` (`--text-on-accent`) and `shadow` (`--shadow-default`) for the dictation indicator (DD-99) |
+| `appGround` | the resolved `--background-app` for the native window |
+| `surface.*` | resolved paper and control colors, selection tint and elevation for sandboxed previews and the dictation indicator |
 
 A CSP-sandboxed surface (a `srcdoc` frame or a `data:` page under `default-src 'none'`) cannot reach
 the app stylesheet, so it inlines these literals. The dictation indicator is one: a `data:` page in a
@@ -196,9 +188,9 @@ it follows the system, over `theme:appearance`); main looks the literals up with
 (`utils/dictationIndicator.ts`) and checks them again before it writes one, so no page can paint a
 window with a colour of its own.
 
-`terminalGround` is **per family on purpose**. Parchment dark paints `--background-code`; Alma Mater
-and Roche Limit paint `--background-muted`. Assuming they agreed would silently re-ground two
-terminals under ANSI palettes tuned for a different surface.
+Each family currently declares `--background-muted` as its terminal ground.
+The resolved values vary. Derive the ANSI background and cursor accent from that
+token. The generator checks all text slots against the resolved terminal ground.
 
 ### `--background-canvas` is not `--background-app`
 
@@ -209,40 +201,18 @@ Two page-ish tokens, deliberately:
 | `--background-app` | the **window** ground, behind everything | `body` |
 | `--background-canvas` | the **main panel** — conversation, hub, every top-level view | `MainPanelLayout`, `Hub`, `BaseChat`, `App` root |
 
-The original reason for two tokens was that the families disagreed about the
-ladder: Parchment's canvas carried a warm tint while its window ground was pure
-white, and Parchment dark and Alma Mater dark **inverted** it, putting the canvas
-*above* the cards. §8 ended that disagreement — one ladder, canvas darkest, cards
-a step up — so that is no longer why the tokens are separate.
-
-**They stay separate because they mean different things**, and the app reads them
-in different places: `body` paints one, `MainPanelLayout` / `Hub` / `BaseChat`
-paint the other. Collapsing them would be an irreversible loss of that
-distinction for a saving of one line. In the shared set they happen to hold the
-same value (`#ffffff` light, `#131312` dark) — which is a fact about today's
-palette, not a licence to alias one to the other.
-
-Two bugs this shape has caught, both worth keeping in mind:
-
-- The main panel once painted `--background-muted`, so the whole canvas read grey
-  and the sidebar/canvas two-tone collapsed. `--background-canvas` is in
-  `TEXT_GROUNDS` in `check-contrast.mjs`, so body text is measured against the
-  surface it actually lands on.
-- `--background-canvas` and `--background-muted` were **byte-identical** in three
-  of the six family/mode scopes (parchment light and dark, alma-mater dark), so
-  anything that used `bg-background-muted` to lift itself off the page was
-  invisible there — which is exactly what happened to the composer's chips. Roche
-  Limit was the one family that kept a real step, and adopting its neutrals fixed
-  all three at once. `check-contrast.mjs` now asserts the step in every scope
-  ("background-muted is a step off the canvas"), with a floor set to catch a
-  collapse to zero rather than to pin today's 1.10:1 / 1.18:1.
+Use the generated `appGround` for the native window backdrop and the generated
+canvas color for the boot surface. In Alma Mater light the window is `#f2f3f4`
+and the canvas is white. The inset reading panel uses `--background-default`,
+which becomes navy in dark mode. A family-only change can therefore require a
+new native background and a new palette even when the OS mode stays fixed.
 
 ### The contract
 
-`scripts/lib/theme-contract.mjs` is the written-down answer to "what must a theme define": 62
-semantic tokens × 2 modes, 27 raw-palette remaps, 10 syntax stops, 19 terminal stops, 3 splash
-values. A definition missing any of them **cannot be emitted** — the generator validates first, then
-contrast-checks the result, and refuses to write on failure.
+`scripts/lib/theme-contract.mjs` lists the required semantic, raw, syntax,
+terminal and splash tokens for each family. Section 8 describes the optional
+surface group. The generator validates the definition and measures the resolved
+colors before it writes files.
 
 That refusal is not theoretical: it caught five Parchment light terminal stops sitting below the AA
 floor their own comment claimed they cleared.
@@ -290,149 +260,65 @@ means recovering it from there, with fresh eyes on what it reads.
    works), but themes stay baked in by decision. The obvious implementation is also a trap: injecting
    into `@layer user-theme` loses to the existing tokens at every value, because `main.css`'s token
    blocks are unlayered and unlayered beats every layer.
-2. **Terminal ground: codified, not unified.** Each family declares which token its terminal paints.
-   *Superseded by §8:* it is now codified **and** unified — all three declare `--background-muted`.
-   The declaration stays in the contract, because the point of codifying it was that the choice be
-   written down and measured rather than assumed, and that is still true when the answer agrees.
-3. **Shadows stay raw strings**, outside the contrast set. *Amended by §8:* still raw strings, but
-   no longer per family — elevation is neutral scaffolding and all three share one set.
-4. **Bright ANSI slots hold 3:1, base slots hold 4.5.** On a light ground "bright" (conventionally
-   *lighter*) and AA are mutually exclusive; forcing 4.5 would collapse `brightCyan` into `cyan`.
-5. **`--accent-bar` is deliberately NOT asserted.** On the rail's own ground (`--sidebar-active`)
-   Parchment measures 2.53, Alma Mater 2.23 and Roche 3.19; on `--background-strong` all three fail
-   (2.18 / 2.10 / 2.80). So two of three families have never met 3:1 and the rule has never been
-   enforced — asserting it would fail the default theme on day one, not catch a regression. The rail
-   reinforces a background change the active row already makes, so it is not the sole cue. Roche's
-   doc claimed a guarantee nothing meets; the doc was corrected rather than the themes.
+2. Each family declares its terminal ground. Today all three point to
+   `--background-muted`, whose color depends on both family and mode.
+3. Shadows remain compound strings. Validate the generated shadow before use in an isolated window.
+4. Base ANSI slots keep their 4.5 floor. Bright variants keep 3. The per-slot exceptions and reasons are in `TERMINAL_FLOORS`.
+5. Current-item marks in Alma Mater use the foreground ink. The contrast guard checks them against the selected, strong and strong-fill grounds.
 
-## 7 · Still open
+## 7 · Review appearance changes
 
-- The `index.html` comment claiming tokens "do not exist as runtime custom properties" is wrong
-  (§4). The splash grounds are now generated from `--background-canvas`, so the duplication is gone,
-  but the comment's reasoning should be corrected.
-- `--sidebar-icon` on a navy sidebar, and the scoped `<div data-theme>` live preview for settings,
-  remain unbuilt.
-
----
+Exercise both modes with a real theme change, including transitions between
+families with the same system mode. Inspect boot, resize, graph, previews and
+floating controls. Recheck text scaling and forced colors.
 
 ## 8 · Shared neutrals — one scaffolding, three inks
 
-**The rule.** A theme family varies in exactly two things: its **ink** (the text and syntax
-colours) and its **accent** (one hue, plus the affordances derived from it). Everything else —
-backgrounds, greys, borders, the focus ring and fill, elevation, the scrim, the empty heatmap
-step, the splash ground — is **one shared set**, byte-identical across all three families in both
-light and dark.
+The August 2026 unification gave every family the same neutrals. The December
+redesign keeps that contract for Parchment and Roche Limit. Alma Mater now owns
+its full cool surface ramp. See [Alma Mater theme tokens](alma-mater-theme-tokens.md)
+for the light and dark reference and the reasons for the final color adjustments.
 
-### Why
+### Family surfaces
 
-At N=3 the families had three separate neutral ramps and, of the 35 background / border / sidebar
-keys in the light block, **agreed on four**. Parchment ran a warm cream ramp (`#faf8f3` /
-`#f4f0e6` / `#d4cab6`), Alma Mater a cool blue-grey one (`#f2f3f4` / `#e1e3e5` / `#d1d3d3`), Roche
-Limit a warm neutral one. Three consequences, all of which had already shipped:
+Every family still provides the same semantic roles. `SURFACE_OVERRIDES` in
+[`theme-contract.mjs`](../../../ui/desktop/scripts/lib/theme-contract.mjs)
+groups the control edge, switch track, fills, selection, raised shadow,
+shell ring and badge and critical button opacities. Provide the whole group
+in both modes or inherit the base values. Layout, motion and stacking order
+remain shared. The generated light block must come before the dark block
+because the two selectors have the same specificity.
 
-- **Three ramps is three times the surface for the same bug.** The canvas/muted collapse above was
-  present in three of six scopes and absent in the fourth family that happened to pick different
-  numbers. Nothing structural distinguished the correct case from the broken ones.
-- **Every component that reasons about a surface had to be right three times.** A shared ramp
-  turns "does this read on the sidebar?" from a question with three answers into one with one.
-- **The families were not actually distinguished by their greys.** What a user recognises is the
-  ink and the accent — warm brown and dark orange, UCSF navy and teal, near-black and orange. The
-  greys carried the variation without carrying the identity.
+The Alma Mater light rail can use a dark card. The generator supplies aliases
+from that family's dark mode. [The scoped stylesheet](../../../ui/desktop/src/styles/alma-mater.css)
+recomputes overlay colors on the inverted surfaces because custom properties
+inherited from the root have already resolved their ink. A portal outside the
+column receives that inversion only when it belongs to the navy comparison.
 
-### The reference set
+### Generated consumers
 
-Roche Limit's neutrals were adopted **wholesale, not averaged**: they were the set with a real
-canvas/muted step in both modes, a consistent surface ladder, and a warm-neutral cast that sits
-under a warm accent and a cool one equally. Its definition file is therefore unchanged by this
-work; `parchment.theme.mjs`, `alma-mater.theme.mjs` and the hand-written `:root` / `.dark` blocks
-in `main.css` moved onto it.
+- Use `GENERATED_THEMES[family][mode]` for windows, paper, controls, syntax and
+  terminal palettes. The native window uses `appGround`. A sandboxed notebook
+  inlines resolved `surface.fill` and `surface.selection` alongside its paper and
+  ink. No renderer-provided color or script is needed to change a native
+  window or a sandboxed document.
+- For the Knowledge graph, `GRAPH_PALETTE` supplies the shared type ladders,
+  arc shapes and fallback colors. `paletteFor(mode, family)` reads
+  `GRAPH_PALETTES[family][mode]` for the graph ground and credibility hues.
+  Equal grounds reuse the base palette. The seven hues are solved against
+  `--background-muted` for the active family and mode.
+- The generator measures syntax on code, paper and well backgrounds at 4.5
+  and selected code at 3. The 18% teal selection in Alma Mater leaves the ink
+  unchanged. Other families use 24% orange. Terminal selection is independent.
 
-### What each family still owns
+### Regression guards
 
-| Owned by the family | Shared by all families |
-|---|---|
-| `text-default`, `text-muted`, `text-subtle`, `text-inverse` | `background-app`, `-canvas`, `-default`, `-card`, `-muted`, `-code`, `-well`, `-medium`, `-strong`, `-inverse` |
-| `sidebar-foreground`, `sidebar-accent-foreground` | `border-subtle`, `-strong`, `-input`, `-default` |
-| the 10 syntax stops, the 19 terminal stops | `sidebar`, `-hover`, `-active`, `-accent`, `-border` |
-| `background-accent`, `-accent-hover`, `border-accent`, `text-accent`, `text-on-accent`, `accent-bar`, `sidebar-icon`, `swatch` | `ring`, `sidebar-ring`, `background-focus`, `border-focus` |
-| `heat-1` … `heat-4` (the accent ramp), `mark.navy`, `mark.coral` | `heat-0` (the empty-day fill), `mark.track` |
-| the status hues — see below | `scrim`, the four `shadow-*`, `shadow-raised`, the whole `--color-neutral-*` ramp |
-
-Two entries in that table are worth their reasoning:
-
-- **`background-inverse` is shared**, even though each family used to set it to its own
-  `text-default`. It is the tooltip fill — a *surface* — and surfaces are shared. Each family still
-  places its own `text-inverse` on it.
-- **The status hues stay per family.** `background-danger` / `success` / `info` / `warning` and
-  their `text-` and `border-` twins are neither neutral scaffolding nor the family accent, and the
-  rule above does not reach them. Two reasons to leave them: the user's axes are grounds (shared)
-  versus ink and accent (varied), and status is a third thing that was not in scope; and Alma
-  Mater's are UCSF institutional brand values, not a palette choice. They are re-verified against
-  the shared grounds by the contrast guard like everything else.
-
-### Repairing a family that no longer reads
-
-When a family's ink fails on a shared ground, **retune the ink**. That is the axis the family owns,
-and it is why the axes are split this way. Reintroducing a per-family background to rescue a text
-colour is the failure mode this section exists to prevent — it recreates all three problems above
-to fix one ratio.
-
-This happened once during the migration, and it is the worked example: Parchment's terminal
-`yellow` (`#9b6818`) and `cyan` (`#107e89`) were tuned against its own cream dock ground `#faf8f3`,
-and on the shared `#f4f4f2` they measured 4.35:1 and 4.37:1 — just under AA. They were darkened by
-about 2.5% to `#976517` and `#107a85` (4.55 and 4.60). The generator refuses to emit on a contrast
-failure, so this was caught at build time rather than by eye.
-
-### The preview paper, its well, and a selection no family owns
-
-The artifact panel's text previews (markdown, CSV/TSV, code, logs, notebooks) paint
-`--background-default` — `#ffffff` / `#1b1b19` in every family, which is byte-for-byte the ground
-an Auto Visualiser chart paints (`bg` in `autovisualiser/templates/_common.js`, pinned by
-`artifactPaper.test.ts`). Fenced blocks, inline code and notebook source sit in a new shared neutral,
-**`--background-well`** (`#f5f5f3` light, `#232320` dark: 1.09:1 off the page in both modes). It is
-its own token because `--background-code` cannot do the job — in dark it *is* the page. Like every
-neutral, it is declared in all three theme files and in `main.css`'s hand-authored `:root` / `.dark`
-base block, and the generator emits it per family as `wellGround`.
-
-**Selection is Biorouter orange in every family, and deliberately not a theme token.**
-`--selection-hue` (`#cf6d47` light, `#e8895f` dark) and `--selection-alpha` (`24%` both) live in a
-bare `:root` / `.dark` pair outside every `[data-theme]` block, as literals — Alma Mater re-points
-`--color-coral-*` and the accent tokens to teal, so a selection built on them turned teal there.
-`::selection` sets no `color`, so every ink survives under the tint. `artifactPaper.test.ts` fails
-if any family block re-declares them. Separate documents (a chart, an `.html` file, a PDF or
-spreadsheet page) cannot see the rule; the notebook's sandboxed HTML output restates the tint, and
-the terminal keeps its own per-family `selectionBackground`.
-
-Two syntax stops moved to fit the paper, both along their own hue: Parchment dark `comment`
-`#8d8266` → `#958a6c` (4.14:1 on the well), and Alma Mater light `keyword` `#0f388a` → `#0b67a8`,
-which was navy on the navy ink and separated from an identifier by weight alone.
-
-### What it costs a new family
-
-Strictly less than before. The neutral half of a definition is now copied verbatim from any
-existing family and never thought about; what a fourth family actually has to design is its ink,
-its accent, and the two palettes derived from them. The contract still requires every token to be
-declared — the generator will not infer a shared value — because an explicit restatement is what
-lets the guards resolve a family in isolation.
-
-### Guards
-
-- `npm run themes` refuses to emit if any syntax stop, terminal stop or sandboxed-surface pair
-  falls below its floor on the **shared** grounds. It also refuses a family whose indicator surface
-  breaks what main accepts: `accent` or `onAccent` not a 6-digit hex, a `shadow` that is anything
-  but px lengths and `rgba()` colours, or `onAccent` under 3:1 on `accent` (the bars and dot are
-  graphics; `check-contrast.mjs` already holds the same pair to 4.5:1 for Send's arrow). A family
-  that broke them would otherwise ship a bubble that silently falls back to Parchment. Syntax stops are held to 4.5:1 on
-  `--background-code`, `--background-default` **and** `--background-well`, and to 3:1 under the
-  selection tint composited over the paper and the well.
-- `check-contrast.mjs` asserts 404 pairs across three families × two modes (measured 2026-09-14;
-  re-measure rather than trusting the figure), including the canvas/muted step described in §5,
-  body and muted ink on the well, the well's step off the page, and text-default (4.5:1),
-  text-muted and text-accent (3:1) under the selection tint over three grounds.
-- `boot-splash.test.ts`, `artifactUtils.test.ts` and `NotebookPreview.test.tsx` each used to assert
-  that the families' **grounds** were all distinct. That premise is now inverted, and all three were
-  rewritten rather than deleted: they assert that the **ink** still differs three ways *and* that
-  the ground is shared, which catches both a re-hardcoded preview and a family drifting off the set.
+Run `npm run themes`, `npm run check:themes`, `npm run check:contrast` and
+`npm run test:run` in `ui/desktop`. The guard checks each graph palette
+against its actual ground and tests compare emitted values with the stylesheet.
+`themeNeutrals.test.ts` checks shared equality for Parchment and Roche Limit
+and verifies the complete emitted Alma Mater surface map. Browser tests
+exercise theme changes and the light, card and navy rail comparison states.
 
 ## Related documentation
 

@@ -28,17 +28,24 @@ import type { CatalogBundle, CatalogSkill, CatalogView } from '../../api';
 
 const mocks = vi.hoisted(() => ({
   skillCatalogHandler: vi.fn(),
+  upsert: vi.fn(),
   refreshSkillCatalog: vi.fn(),
   setSessionSkills: vi.fn(),
   removeSkillPackage: vi.fn(),
   loadRegistry: vi.fn(),
+  installSkillPackage: vi.fn(),
+  toastSuccess: vi.fn(),
   overrides: new Map<string, boolean>(),
 }));
+
+vi.mock('../ConfigContext', () => ({ useConfig: () => ({ config: {}, upsert: mocks.upsert }) }));
+vi.mock('../settings/capabilities/CapabilitiesSection', () => ({ CapabilityDefault: () => null }));
 
 vi.mock('../../api', () => ({
   skillCatalogHandler: (...a: unknown[]) => mocks.skillCatalogHandler(...a),
   refreshSkillCatalog: (...a: unknown[]) => mocks.refreshSkillCatalog(...a),
   setSessionSkills: (...a: unknown[]) => mocks.setSessionSkills(...a),
+  installSkillPackage: (...a: unknown[]) => mocks.installSkillPackage(...a),
   removeSkillPackage: (...a: unknown[]) => mocks.removeSkillPackage(...a),
 }));
 
@@ -50,7 +57,11 @@ vi.mock('../../store/skillOverrides', () => ({
   getSkillOverrides: () => mocks.overrides,
 }));
 
-vi.mock('../../toasts', () => ({ toastSuccess: vi.fn(), toastError: vi.fn() }));
+vi.mock('../../toasts', () => ({
+  toastSuccess: mocks.toastSuccess,
+  toastError: vi.fn(),
+  toastInfo: vi.fn(),
+}));
 
 // The one fetch on the path. Everything between the catalog and the badge —
 // SkillsView's installed-name set and BrowseSkillsModal's `isInstalled` — is
@@ -146,20 +157,17 @@ function row(name: string) {
   return row;
 }
 
-/** Wait for the Biorouter group to list `count` entries. */
+/** Wait for the personal section to list `count` entries. */
 async function biorouterGroup(count: number) {
-  await screen.findByRole('heading', {
-    level: 2,
-    name: `${SKILLS_COPY.groups.biorouter} ${count}`,
-  });
+  await waitFor(() => expect(document.querySelectorAll('[data-skill-row]')).toHaveLength(count));
 }
 
-/** Open Browse skills the way a person does: the band's Add menu, then Browse marketplace. */
+/** Open Browse skills the way a person does: the band's Add menu, then Install multiple skills. */
 async function chooseBrowse() {
   await userEvent.click(screen.getByRole('button', { name: SKILLS_COPY.add }));
-  await userEvent.click(await screen.findByRole('menuitem', { name: SKILLS_COPY.browse }));
+  await userEvent.click(await screen.findByRole('menuitem', { name: SKILLS_COPY.bulk }));
   await screen.findByRole('dialog', { name: BROWSE_SKILLS_COPY.title });
-  await screen.findByText(SINGLE_CELL.description);
+  await waitFor(() => expect(row('Single-cell')).toHaveTextContent(SINGLE_CELL.description));
 }
 
 async function openBrowse() {
@@ -174,9 +182,104 @@ beforeEach(() => {
   // @ts-expect-error test shim
   window.electron = { openDirectoryInExplorer: vi.fn(), readFile: vi.fn() };
   mocks.loadRegistry.mockResolvedValue({
-    registry: { version: 1, skills: [SINGLE_CELL, SCIENTIFIC] },
+    registry: { version: 1, extensions: [], skills: [SINGLE_CELL, SCIENTIFIC] },
     live: true,
     fetchedAt: '2026-09-13T00:00:00Z',
+  });
+});
+
+describe('Skills marketplace', () => {
+  it('installs by registry id and reports a replacement from the daemon', async () => {
+    serve({ skills: [] });
+    mocks.installSkillPackage.mockResolvedValue({
+      data: {
+        status: 'installed',
+        installed: [
+          {
+            displayName: 'Scientific Research',
+            kind: 'single',
+            skills: ['scientific-research'],
+            replaced: true,
+          },
+        ],
+      },
+    });
+    mocks.refreshSkillCatalog.mockResolvedValue({
+      data: {
+        generation: 2,
+        roots: [],
+        skills: [installedSkill('scientific-research')],
+        bundles: [],
+      },
+    });
+    render(<SkillsView />);
+    const button = await screen.findByRole('button', { name: 'Install Scientific Research' });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    await waitFor(() =>
+      expect(mocks.installSkillPackage).toHaveBeenCalledWith({
+        body: { registryId: 'scientific-research' },
+        throwOnError: true,
+      })
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Install Scientific Research' })).toBeNull()
+    );
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      expect.objectContaining({ title: '1 skill reinstalled' })
+    );
+  });
+
+  it('distinguishes a local name collision from an install with a BAAM receipt', async () => {
+    serve({ skills: [installedSkill('scientific-research')] });
+    render(<SkillsView />);
+    await biorouterGroup(1);
+    await userEvent.click(await screen.findByRole('button', { name: 'Scientific Research' }));
+    const card = await screen.findByRole('dialog');
+    expect(card).toHaveTextContent('Its source may differ');
+    expect(within(card).queryByRole('button', { name: 'Install' })).toBeNull();
+    await userEvent.click(
+      within(card).getByRole('button', { name: 'Show scientific-research in Yours' })
+    );
+    expect(await screen.findByRole('switch', { name: 'scientific-research' })).toBeInTheDocument();
+    expect(mocks.installSkillPackage).not.toHaveBeenCalled();
+  });
+
+  it('waits for an explicit choice and binds it to the returned plan', async () => {
+    serve({ skills: [] });
+    mocks.installSkillPackage
+      .mockResolvedValueOnce({
+        data: {
+          status: 'needsChoice',
+          planId: 'plan-23',
+          preview: {
+            ambiguity: { reason: 'Choose an installation.' },
+            components: [{ name: 'one' }, { name: 'two' }],
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          status: 'installed',
+          installed: [
+            { displayName: 'Single-cell', kind: 'bundle', skills: ['one', 'two'], replaced: false },
+          ],
+        },
+      });
+    render(<SkillsView />);
+    const button = await screen.findByRole('button', { name: 'Install Single-cell' });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    const card = await screen.findByRole('dialog');
+    expect(card).toHaveTextContent('Choose an installation.');
+    expect(mocks.installSkillPackage).toHaveBeenCalledTimes(1);
+    await userEvent.click(within(card).getByRole('button', { name: 'Install as one bundle' }));
+    await waitFor(() =>
+      expect(mocks.installSkillPackage).toHaveBeenLastCalledWith({
+        body: { planId: 'plan-23', choice: 'bundle' },
+        throwOnError: true,
+      })
+    );
   });
 });
 

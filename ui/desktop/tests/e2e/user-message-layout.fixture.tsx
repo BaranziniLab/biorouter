@@ -57,9 +57,14 @@ const cases: Array<{ id: string; label: string; value: Message }> = [
 
 function Fixture() {
   return (
-    <main data-testid="transcript" className="mx-auto w-[900px] max-w-full px-6 py-8">
+    <main data-testid="transcript" className="w-full px-6 py-8">
       {cases.map(({ id, label, value }) => (
-        <section key={id} data-case={id} aria-label={label} className="mb-8 w-full">
+        <section
+          key={id}
+          data-case={id}
+          aria-label={label}
+          className="mx-auto mb-8 w-full max-w-measure-chat"
+        >
           <UserMessage message={value} onMessageUpdate={() => undefined} />
         </section>
       ))}

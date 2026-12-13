@@ -1,58 +1,64 @@
-/* Chat tabs fit even when a split pane is narrower than the usual tab floor. */
+/* The wrapper stays full width, independent of the number of tabs. Leave
+   unused space after New chat available for window dragging. */
 .br-tabstrip--inline {
   position: relative;
+  flex: none;
+  max-width: 100%;
+  gap: var(--chat-tab-gap, 4px);
+  padding: 0 0 0 var(--chat-tab-start, 8px);
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline-start: 8px;
+  clip-path: inset(0 0 0 8px);
 }
 
-/* A chat tab gets more room for its title than a preview tab (spec 3.16): at
-   the shared 190px cap the title was cut at about 110px in a 1150px band. The
-   cap still yields to the pane, so a narrow split shrinks it.
-
-   Width is the only thing the chat strip says about its tabs. It used to box
-   every tab in a 1px `--border-subtle` over a translucent ground; that outline
-   is gone (R-27, fills before lines), and the chat strip now wears the shared
-   `.br-tab` ladder in main.css: plain text at rest, the ghost hover, and the
-   selected fill with its accent strip, the same tab as the preview panel's and
-   the terminal dock's. */
 .br-tabstrip--inline > .br-tab {
-  min-width: min(var(--tab-min-width), var(--chat-tab-available-width, 240px));
-  max-width: min(240px, var(--chat-tab-available-width, 240px));
+  flex: none;
+  width: var(--chat-tab-width, 240px);
+  min-width: 0;
+  max-width: none;
+  scroll-snap-align: start;
 }
 
-/* The strip's edges (the preview panel's recipe, V2-16): a tab scrolled past an
-   edge fades into it over 32px, a tab's leading glyph and its padding, so a
-   cut-off tab reads as "more this way" instead of a word clipped mid-letter
-   beside the ▾. Only while scrolled: a strip that fits has no mask at all.
-   `useTabStripScrolledEdges` sets the two attributes. */
-.br-tabstrip--inline {
-  --tab-edge-fade: 32px;
+.br-tabstrip--inline > .br-tab > .br-tab__close {
+  position: absolute;
+  inset-block: 0;
+  right: 8px;
+  margin-block: auto;
 }
 
-.br-tabstrip--inline[data-scrolled-start] {
-  mask-image: linear-gradient(to right, transparent, #000 var(--tab-edge-fade));
+.br-tabstrip--inline > .br-tab > .br-tab__dot {
+  position: absolute;
+  top: calc(50% - 3px);
+  right: 15px;
 }
 
-.br-tabstrip--inline[data-scrolled-end] {
-  mask-image: linear-gradient(to left, transparent, #000 var(--tab-edge-fade));
+.br-tabstrip--inline > .br-tab:is(:hover, :focus-within) > .br-tab__dot {
+  animation: none;
+  opacity: 0;
 }
 
-.br-tabstrip--inline[data-scrolled-start][data-scrolled-end] {
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    #000 var(--tab-edge-fade),
-    #000 calc(100% - var(--tab-edge-fade)),
-    transparent
-  );
+.br-tabstrip--inline .br-tab__label {
+  flex: 1 1 auto;
 }
 
-/* The "+" once the strip overflows (vision V1-M2): a fixed slot between the
-   scroll box and the ▾, so it can never be scrolled under the ▾. 4px from the
-   clipped tabs (2px here plus the button's own 2px) and 4px before the ▾. */
+/* Keep the label in place as the close control replaces the running mark. */
+.br-tabstrip--inline > .br-tab:is(:hover, :focus-within, :has(> .br-tab__dot)) .br-tab__label {
+  mask-image: linear-gradient(to left, transparent 22px, #000 34px);
+}
+
+.br-tabstrip-wrap > .br-tabstrip__overflow,
+.br-tabstrip-wrap > .br-tabstrip__end {
+  flex: none;
+  margin-inline: var(--chat-tab-control-gap, 8px) 0;
+}
+
 .br-tabstrip__end {
   display: flex;
-  flex: none;
   align-items: center;
-  margin-inline: 2px 4px;
+}
+
+.br-tabstrip-wrap > .br-tabstrip__overflow + .br-tabstrip__end {
+  margin-inline-start: var(--chat-tab-gap, 4px);
 }
 
 /* Rename in place (P3): the sidebar's editor, sized to the tab's label. It

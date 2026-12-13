@@ -78,7 +78,8 @@ export function nextUiAfterReset(ui: CrewUi, reason: SurfaceResetReason): CrewUi
         ? { ...ui, dialog: null }
         : ui;
     case 'channel-changed': {
-      const pane = ui.pane?.mode === 'details' ? ui.pane : null;
+      const details = ui.pane?.mode === 'details' ? ui.pane : null;
+      const pane = details?.decision ? { mode: 'details' as const, tab: details.tab } : details;
       const dialog = keepDialog(ui.dialog);
       return pane === ui.pane && dialog === ui.dialog ? ui : { dialog, pane };
     }

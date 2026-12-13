@@ -96,7 +96,7 @@ export interface GhostSpec {
 }
 
 /** `.br-tab`'s own `min-width`/`max-width`, so a nonsense measurement cannot make a wall-sized ghost. */
-export const GHOST_MIN_WIDTH = 88;
+export const GHOST_MIN_WIDTH = 136;
 export const GHOST_MAX_WIDTH = 190;
 export const GHOST_MIN_HEIGHT = 16;
 export const GHOST_MAX_HEIGHT = 96;
@@ -134,15 +134,13 @@ export const DEFAULT_GHOST_STYLE: GhostStyle = {
   background: '#ffffff',
   color: '#2a2520',
   accent: '#cf6d47',
-  radius: '8px',
-  // The app's one UI stack, `--font-body` in main.css (spec 2.1; the website's
-  // Arial-first stack). `dragGhostWindow.test.ts` pins the two together.
-  fontFamily:
-    "Arial, 'Helvetica Neue', Helvetica, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-  fontSize: '13px',
+  radius: '4px',
+  // Match --font-body even when the renderer probe fails during a drag.
+  fontFamily: "'Schibsted Grotesk', 'Helvetica Neue', Arial, sans-serif",
+  fontSize: '14px',
   fontWeight: '400',
   shadow: '0 8px 24px rgba(0, 0, 0, 0.18)',
-  paddingX: '11px',
+  paddingX: '10px',
   gap: '8px',
 };
 
@@ -313,8 +311,8 @@ export function escapeHtml(value: string): string {
  */
 const CHAT_BUBBLE_SVG =
   '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"' +
-  ' stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
-  '<path d="M3 8a3.5 3.5 0 0 1 3.5-3.5h11A3.5 3.5 0 0 1 21 8v5.5a3.5 3.5 0 0 1-3.5 3.5H8.4a1.5 1.5 0 0 0-.98.37L4.25 20.1A.75.75 0 0 1 3 19.53Z"/></svg>';
+  ' stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path vector-effect="non-scaling-stroke" d="M3 8a3.5 3.5 0 0 1 3.5-3.5h11A3.5 3.5 0 0 1 21 8v5.5a3.5 3.5 0 0 1-3.5 3.5H8.4a1.5 1.5 0 0 0-.98.37L4.25 20.1A.75.75 0 0 1 3 19.53Z"/></svg>';
 
 /**
  * The ghost window's whole document.

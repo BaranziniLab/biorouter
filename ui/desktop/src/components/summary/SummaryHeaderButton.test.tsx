@@ -129,15 +129,13 @@ describe('the summary button where the rail does not fit', () => {
   });
 });
 
-describe('the progress dot', () => {
+describe('spoken progress without a visual dot', () => {
   it('marks a running step while the rail is folded away, and puts the count in the name', () => {
     const { container } = render(<Harness mode="rail" progress={{ done: 2, total: 5 }} />);
     expect(
       screen.getByRole('button', { name: 'Chat summary, 2 of 5 to do items complete' })
     ).toBeInTheDocument();
-    const dot = container.querySelector('.br-summary-dot');
-    expect(dot).not.toBeNull();
-    expect(dot).toHaveAttribute('aria-hidden', 'true');
+    expect(container.querySelector('.br-summary-dot')).toBeNull();
   });
 
   it('is absent with nothing running', () => {
@@ -151,7 +149,7 @@ describe('the progress dot', () => {
     expect(
       screen.getByRole('button', { name: 'Chat summary, 3 subagents running' })
     ).toBeInTheDocument();
-    expect(container.querySelector('.br-summary-dot')).not.toBeNull();
+    expect(container.querySelector('.br-summary-dot')).toBeNull();
     rerender(<Harness mode="rail" runningSubagents={1} progress={{ done: 2, total: 5 }} />);
     expect(
       screen.getByRole('button', {

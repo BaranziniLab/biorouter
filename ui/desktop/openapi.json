@@ -2717,7 +2717,7 @@
             }
           },
           "403": {
-            "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be changed from Settings > App > Privacy, never removed, and (issue #56, DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, or the `usage` limits section was removed without proof the request came from the user, or removing a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would loosen it without that proof"
+            "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be changed from Settings > Privacy, never removed, and (issue #56, DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, or the `usage` limits section was removed without proof the request came from the user, or removing a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would loosen it without that proof"
           },
           "404": {
             "description": "Configuration key not found"
@@ -2872,7 +2872,7 @@
             "description": "Refused (issue #56, DR-27): `BIOROUTER_PRIVACY_MIXING_POLICY` is one of 'open', 'standard' or 'strict'. Also `BIOROUTER_MAX_TURNS`, which must be a whole number of at least 0 (0 means unlimited). Also `extensions`, when the map carries an extension of the person's own under a key one of Biorouter's own capabilities holds"
           },
           "403": {
-            "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > App > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user, or a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would be loosened without that proof"
+            "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user, or a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would be loosened without that proof"
           },
           "409": {
             "description": "Refused by a privacy boundary (issue #56, DR-16): the key decides what privacy capability new chats start at, so writing it requires proof the request came from the user. Also (DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY`, which is user-only in every mode. Also a key that decides where a provider sends its requests and credentials (a host, an endpoint), when the write would change what it resolves to"
@@ -14495,6 +14495,58 @@
         ]
       }
     },
+    "/skills/updates/check-selected": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Check only the selected automatic updates. A check never approves replacing edits.",
+        "description": "A separate route keeps older daemons from ignoring the selection on a global check.",
+        "operationId": "check_selected_skill_updates",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckSelectedSkillUpdatesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Checked the selection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdateCheckResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Empty selection or invalid update"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          },
+          "403": {
+            "description": "Needs the person at Biorouter (body = plain text)"
+          },
+          "404": {
+            "description": "Not a skill Biorouter tracks from BAAM"
+          },
+          "409": {
+            "description": "Another Biorouter is updating skills"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/skills/updates/history": {
       "get": {
         "tags": [
@@ -17660,6 +17712,23 @@
             "description": "With `live` set: the provider could not be reached, did not answer in\ntime, failed on its own side or is limiting requests, so the check says\nnothing about the credentials. The app offers to save anyway or try\nagain. `false` when the credentials were not rejected, and always without\n`live`."
           }
         }
+      },
+      "CheckSelectedSkillUpdatesRequest": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Nonempty list of install folder names, never registry ids.",
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
       },
       "CheckTarget": {
         "type": "object",
@@ -29487,7 +29556,7 @@
           },
           "settings_title": {
             "type": "string",
-            "description": "Settings > App > Privacy's heading and long form: about non-private\nmodels as a class, never \"this model\" or \"this chat\" (W2-PRV-14). The\npanel shows it whatever model is bound, beside that model's tier."
+            "description": "Settings > Privacy's heading and long form: about non-private\nmodels as a class, never \"this model\" or \"this chat\" (W2-PRV-14). The\npanel shows it whatever model is bound, beside that model's tier."
           },
           "short": {
             "type": "string",

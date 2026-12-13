@@ -28,7 +28,14 @@ const STYLES = resolve(here, '../../styles');
 const MAIN_CSS = readFileSync(resolve(STYLES, 'main.css'), 'utf8');
 const requireFromDesktop = createRequire(resolve(here, '../../../package.json'));
 
-const TOKEN_NAMES = ['--chrome-height', '--control-md', '--radius-full', '--radius-inner'];
+const TOKEN_NAMES = [
+  '--chrome-height',
+  '--control-md',
+  '--shape-inner',
+  '--shape-control',
+  '--radius-full',
+  '--radius-inner',
+];
 
 /** The first declaration of each token in main.css, so a token change reaches this test. */
 function readTokens(): string {
@@ -73,13 +80,14 @@ function tabsCss(): string {
   if (begin < 0 || end < begin) throw new Error('main.css has no tab list rules');
   return `
 :root { --accent-bar: #c4452d; --dur-fast-max: 175ms; --dur-fast: 95ms;
-  --ease-out: cubic-bezier(0.24, 1, 0.4, 1); --control-lg: 36px; }
+  --ease-out: cubic-bezier(0.24, 1, 0.4, 1); --control-lg: var(--control-md); }
 @layer utilities {
   .flex { display: flex; } .flex-col { flex-direction: column; } .inline-flex { display: inline-flex; }
   .items-center { align-items: center; } .gap-5 { gap: 20px; } .relative { position: relative; }
   .h-control-lg { height: var(--control-lg); } .whitespace-nowrap { white-space: nowrap; }
   .border-b-0 { border-bottom-width: 0; }
   .text-label { font-size: 14px; line-height: 20px; font-weight: 500; }
+  .text-band { font-size: 17px; line-height: 24px; font-weight: 600; }
 }
 ${MAIN_CSS.slice(begin, end + 1)}`;
 }
@@ -88,7 +96,7 @@ ${MAIN_CSS.slice(begin, end + 1)}`;
 const PREFLIGHT = `
 *, *::before, *::after { box-sizing: border-box; }
 body { margin: 0; font-family: Arial, sans-serif; font-size: 14px; line-height: 20px; }
-h1 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; }
+h1 { margin: 0; }
 button { margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; }
 svg { display: block; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
@@ -297,11 +305,11 @@ describe('the page band in a real layout engine (spec 3.10, 5.7)', () => {
 
   it('starts the title at the titlebar reserve with the sidebar collapsed', async (ctx) => {
     if (!browser) return ctx.skip();
-    for (const reserve of [undefined, 132]) {
+    for (const reserve of [undefined, 52]) {
       const tab = await open(reserve);
       try {
         const m = await measure(tab, 'collapsed');
-        const expected = reserve ?? 172;
+        const expected = reserve ?? 112;
         near(m.title.x - m.inset.x, expected, `title x with a ${expected}px reserve`);
         // The reserve is a MARGIN: the drag rect starts after it, never under the controls.
         near(m.bar.x - m.inset.x, expected, `drag rect left with a ${expected}px reserve`);
@@ -358,8 +366,7 @@ describe('the page band in a real layout engine (spec 3.10, 5.7)', () => {
       const shell = document.getElementById('tabs')!;
       const header = shell.querySelector('header.biorouter-page-header')!;
       const bar = header.querySelector('.biorouter-page-header-bar')!;
-      // The ink of a text node, not its box: the title and the labels are one face and size, so
-      // the glyph boxes compare like for like.
+      // Measure the ink across the two sizes, independent of the controls’ hit areas.
       const ink = (el: Element) => {
         const range = document.createRange();
         range.selectNodeContents(el);
@@ -422,7 +429,9 @@ describe('the page band in a real layout engine (spec 3.10, 5.7)', () => {
     const stretch = /(\.biorouter-page-header-tabs \{[^}]*?align-items:\s*)stretch/;
     expect(css, 'the trigger rule is in the stylesheet').toMatch(fill);
     expect(css, 'the wrapper stretches its list').toMatch(stretch);
-    const old = css.replace(fill, '').replace(stretch, '$1flex-end');
+    const old =
+      css.replace(fill, '').replace(stretch, '$1flex-end') +
+      ':root { --control-lg: 36px; } .text-band { font-size: 14px; line-height: 20px; font-weight: 500; }';
     const tab = await browser.newPage({ viewport: { width: 1200, height: 1300 } });
     try {
       await tab.setContent(

@@ -196,6 +196,24 @@ describe('InfoTip: hover peeks, click pins, in Chromium', () => {
         height: r.height,
       };
     }, selector);
+  // Sample from the mark itself. The 28px hit target extends 4px beyond it,
+  // and only the two pixels between the mark and the glyph show the fill.
+  const glyphBox = async (tab: Page) => {
+    const selector = '[data-testid="glyph"]';
+    const hit = await box(tab, selector);
+    const mark = await tab.evaluate((s) => {
+      const style = getComputedStyle(document.querySelector(s)!, '::before');
+      return [style.left, style.top, style.width, style.height].map(parseFloat);
+    }, selector);
+    const glyph = await box(tab, selector + ' svg');
+    expect([hit.width, hit.height]).toEqual([28, 28]);
+    expect(mark).toEqual([4, 4, 20, 20]);
+    expect([glyph.width, glyph.height]).toEqual([16, 16]);
+    expect(glyph.left - hit.left).toBeCloseTo(6, 1);
+    expect(glyph.top - hit.top).toBeCloseTo(6, 1);
+    return { ...hit, markLeft: hit.left + mark[0] };
+  };
+
   const tipOpen = (tab: Page) =>
     tab.evaluate(
       () =>
@@ -236,9 +254,8 @@ describe('InfoTip: hover peeks, click pins, in Chromium', () => {
     for (const mode of ['light', 'dark'] as const) {
       const tab = await open(mode);
       try {
-        const g = await box(tab, '[data-testid="glyph"]');
-        // A point on the 20px mark box (2px inside the 24px hit box) clear of the 14px glyph.
-        const mark = () => pixel(tab, g.left + 3, g.top + g.height / 2);
+        const g = await glyphBox(tab);
+        const mark = () => pixel(tab, g.markLeft + 1, g.top + g.height / 2);
         const ground = await paint(tab, 'var(--background-default)');
         const hoverWash = await paint(tab, 'var(--overlay-hover)');
         const kept = await paint(tab, 'var(--background-fill-strong)');
@@ -465,8 +482,8 @@ describe('InfoTip: hover peeks, click pins, in Chromium', () => {
           },
           [selector, pseudo] as const
         );
-      const g = await box(tab, '[data-testid="glyph"]');
-      const edge = () => pixel(tab, g.left + 2, g.top + g.height / 2); // the mark box's outer pixel
+      const g = await glyphBox(tab);
+      const edge = () => pixel(tab, g.markLeft, g.top + g.height / 2);
       const canvas = await edge();
 
       expect(await outlineOf('[data-testid="glyph"]', '::before')).toMatch(/^none /);
@@ -477,6 +494,12 @@ describe('InfoTip: hover peeks, click pins, in Chromium', () => {
       expect(await outlineOf('[data-testid="glyph"]', '::before')).toBe('solid 1px -1px');
       // Painted, not only computed: the edge stands off the forced Canvas.
       expect(ratio(await edge(), canvas), 'the kept edge is visible').toBeGreaterThanOrEqual(3);
+      await tab.keyboard.press('Escape');
+
+      await tab.focus('#before');
+      await tab.keyboard.press('Tab');
+      expect(await outlineOf('[data-testid="glyph"]')).toBe('solid 2px -6px');
+      expect(ratio(await edge(), canvas), 'focus rings the same mark').toBeGreaterThanOrEqual(3);
       await tab.keyboard.press('Escape');
 
       const b = await box(tab, '#badge');

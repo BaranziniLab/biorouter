@@ -3,10 +3,10 @@
  * every composer" in `docs/dictation/surfaces.md`), and the notice row it
  * reports into.
  *
- * A ghost round 28px button left of the composer's send action. Its phase is
+ * A 32px square ghost button left of the composer's send action. Its phase is
  * `data-dictation-phase`, styled in authored CSS (`composer/composer.css`),
  * because a newly written Tailwind class may never generate under
- * `BIOROUTER_NO_HMR`. While recording it becomes a 28px pill with five level
+ * `BIOROUTER_NO_HMR`. While recording it becomes a 32px control with five level
  * bars and the `m:ss` timer (the timer is dropped in a pane narrower than
  * 440px). The bars are driven from the session's level in an animation frame
  * through a CSS custom property, never through React, and stand still under
@@ -289,7 +289,7 @@ export function DictationButton({
     ) : pill ? (
       <span ref={pillRef} className="br-dictation-pill" aria-hidden>
         {phase === 'transcribing' ? (
-          <Spinner size={14} />
+          <Spinner size={16} />
         ) : (
           <span className="br-dictation-bars">
             {Array.from({ length: DICTATION_LEVEL_BARS }, (_, index) => (
@@ -311,7 +311,7 @@ export function DictationButton({
     <Button
       ref={buttonRef}
       type="button"
-      size="sm"
+      size="default"
       shape="round"
       variant="ghost"
       data-testid="dictation-button"

@@ -174,6 +174,7 @@ describe('ToolCallRows', () => {
     expect(row.querySelector('[data-tool-glyph="explored"]')).not.toBeNull();
     // The calls sit on the plain body, not in a well: no box in a box.
     expect(row.querySelector('.br-transcript-row-well')).toBeNull();
+    expect(row.querySelector('.br-transcript-row-body > div')).toHaveClass('gap-0.5');
   });
 
   it('says Exploring and breathes while a call of the run still works', () => {

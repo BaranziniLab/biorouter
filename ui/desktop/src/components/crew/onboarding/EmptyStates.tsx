@@ -22,7 +22,7 @@ import { emptyCopy } from './copy';
 import { useJoinContext } from './joinContext';
 import { attemptTime, brokerStartCommand, sshUsername } from './joinText';
 import { NameSuggestionNote } from './NameSuggestionNote';
-import { SetupCard, SetupScreen, Spinner } from './parts';
+import { SetupCard, SetupScreen, SetupMark } from './parts';
 import { SetupChecklist } from './SetupChecklist';
 
 /**
@@ -117,7 +117,7 @@ export function ConnectingCard() {
         title={<span {...hold}>{emptyCopy.connecting(server)}</span>}
         testId="crew-connecting"
       >
-        <Spinner />
+        <SetupMark />
       </SetupCard>
     </SetupScreen>
   );

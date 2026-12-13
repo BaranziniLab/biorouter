@@ -114,7 +114,7 @@ describe('BaseChat: one left edge for the column, the composer and the subagent 
     // composer 8px wider than the column below an 816px cell.
     expect(bar).not.toMatch(/\bp[xlr]-|\bsm:p[xlr]-/);
     expect(code).toMatch(
-      /import \{\s*CHAT_COLUMN_CHROME,[\s\S]*?\} from '\.\/Layout\/yieldLadder';/
+      /import \{\s*CHAT_COLUMN_CHROME\s*(?:,[^}]*)?\} from '\.\/Layout\/yieldLadder';/
     );
   });
 

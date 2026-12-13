@@ -3,12 +3,8 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { THEME_FAMILY_IDS } from '../styles/themes.generated';
-import {
-  WINDOW_CANVAS,
-  initialWindowCanvas,
-  isWindowCanvasMode,
-  type WindowCanvasMode,
-} from './windowCanvas';
+import { isThemeFamilyId, resolveAppearance, type SavedAppearance } from './themeAppearance';
+import { isWindowCanvasMode, windowCanvas, type WindowCanvasMode } from './windowCanvas';
 
 /**
  * A chat window must never show a colour the app does not paint.
@@ -28,23 +24,33 @@ import {
  * contexts/ThemeContext.windowCanvas.test.tsx.
  */
 
-describe('initialWindowCanvas', () => {
-  it('uses the theme the app last showed, whatever the OS says', () => {
-    expect(initialWindowCanvas('dark', false)).toBe(WINDOW_CANVAS.dark);
-    expect(initialWindowCanvas('light', true)).toBe(WINDOW_CANVAS.light);
+describe('native canvas before the first renderer report', () => {
+  const initialCanvas = (saved: SavedAppearance | undefined, dark: boolean) =>
+    windowCanvas(resolveAppearance(null, saved, dark)).toLowerCase();
+
+  it('uses the last explicit mode and family even when the OS disagrees', () => {
+    const themeFamily = 'alma-mater';
+    expect(initialCanvas({ themeFamily, windowCanvasMode: 'dark' }, false)).toBe('#0a1327');
+    expect(initialCanvas({ themeFamily, windowCanvasMode: 'light' }, true)).toBe('#f2f3f4');
+  });
+
+  it('uses the current OS mode with the saved family when following the system', () => {
+    const saved = { themeFamily: 'alma-mater', themeFollowsSystem: true };
+    expect(initialCanvas({ ...saved, windowCanvasMode: 'dark' }, false)).toBe('#f2f3f4');
+    expect(initialCanvas({ ...saved, windowCanvasMode: 'light' }, true)).toBe('#0a1327');
   });
 
   it('follows the OS on a first launch, like the page does', () => {
-    expect(initialWindowCanvas(undefined, true)).toBe(WINDOW_CANVAS.dark);
-    expect(initialWindowCanvas(undefined, false)).toBe(WINDOW_CANVAS.light);
+    expect(initialCanvas(undefined, true)).toBe('#131312');
+    expect(initialCanvas(undefined, false)).toBe('#ffffff');
   });
 
-  // settings.json is a file on disk: anything can be in it.
   it.each([null, '', 'system', 'DARK', '#131312', 1, {}])(
-    'treats a remembered %j as nothing remembered',
-    (junk) => {
-      expect(initialWindowCanvas(junk, true)).toBe(WINDOW_CANVAS.dark);
-      expect(initialWindowCanvas(junk, false)).toBe(WINDOW_CANVAS.light);
+    'rejects a malformed saved mode %j and unknown family',
+    (windowCanvasMode) => {
+      const saved = { themeFamily: 'constructor', windowCanvasMode } as SavedAppearance;
+      expect(initialCanvas(saved, true)).toBe('#131312');
+      expect(initialCanvas(saved, false)).toBe('#ffffff');
     }
   );
 });
@@ -59,15 +65,7 @@ describe('isWindowCanvasMode', () => {
   });
 });
 
-/**
- * ⚠ The whole fix is "the window's fallback IS the page's canvas". The page's
- * canvas is `--background-app` (the body's background, painted edge to edge),
- * declared once per theme family and mode. A value moved there and not in
- * windowCanvas.ts brings the band back in exactly that theme, with every other
- * test green — so every declaration is resolved and compared, and every family
- * the app ships must be among them.
- */
-describe('WINDOW_CANVAS is the canvas main.css paints', () => {
+describe('native window backgrounds match main.css', () => {
   const css = readFileSync(join(__dirname, '../styles/main.css'), 'utf8').replace(
     /\/\*[\s\S]*?\*\//g,
     ''
@@ -123,10 +121,13 @@ describe('WINDOW_CANVAS is the canvas main.css paints', () => {
     }
   );
 
-  it('resolves every --background-app to the window canvas of its mode', () => {
+  it('resolves every --background-app to the native canvas of its family and mode', () => {
     expect(declarations.length).toBeGreaterThanOrEqual(THEME_FAMILY_IDS.length * 2);
     for (const d of declarations) {
-      expect(d.canvas, `${d.selector} --background-app`).toBe(WINDOW_CANVAS[d.mode]);
+      if (!isThemeFamilyId(d.family)) throw new Error(`Unknown family in ${d.selector}`);
+      const canvas = windowCanvas({ family: d.family, mode: d.mode });
+      expect(canvas).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(d.canvas, `${d.selector} --background-app`).toBe(canvas.toLowerCase());
     }
   });
 });
@@ -254,9 +255,7 @@ describe('the main-process half, read from main.ts and preload.ts', () => {
       (p) => keyOf(p, mainAst) === 'backgroundColor'
     );
     expect(background, 'exactly one top-level backgroundColor').toHaveLength(1);
-    expect(oneline(background[0])).toMatch(
-      /^backgroundColor: initialWindowCanvas\( ?loadSettings\(\)\.windowCanvasMode, nativeTheme\.shouldUseDarkColors ?\)$/
-    );
+    expect(oneline(background[0])).toBe('backgroundColor: windowCanvas(themeAppearanceNow())');
   });
 
   // ⚠ Either of these puts a colour the app never paints back behind the page:
@@ -283,39 +282,56 @@ describe('the main-process half, read from main.ts and preload.ts', () => {
     expect(launcher.indexOf('vibrancy')).toBeGreaterThan(launcher.indexOf('webPreferences'));
   });
 
-  /** The `set-window-canvas` listener, to the balanced end of its call. */
-  const handler = () => {
+  const handler = (channel: string) => {
     const found = collect(
       (node): node is ts.CallExpression =>
         ts.isCallExpression(node) &&
         node.expression.getText(mainAst) === 'ipcMain.on' &&
         ts.isStringLiteral(node.arguments[0]) &&
-        node.arguments[0].text === 'set-window-canvas'
+        node.arguments[0].text === channel
     );
-    expect(found, "exactly one ipcMain.on('set-window-canvas', …)").toHaveLength(1);
+    expect(found, `exactly one ipcMain.on('${channel}', …)`).toHaveLength(1);
     return strip(found[0].getText(mainAst));
   };
 
-  it('lets a renderer set only one of the two canvases, never a colour', () => {
-    const h = handler();
-    expect(h).toMatch(/if \(!isWindowCanvasMode\(mode\)\) return;/);
-    expect(h).toMatch(/setBackgroundColor\(WINDOW_CANVAS\[mode\]\)/);
+  it('uses the validated report for the sender even when other windows already agree', () => {
+    const h = handler('theme:appearance');
+    expect(h).toMatch(/const report = parseThemeAppearance\(raw\);\s*if \(!report\) return;/);
+    expect(h).toContain('setBackgroundColor(windowCanvas(report))');
+    expect(h.indexOf('if (!report) return;')).toBeLessThan(h.indexOf('setBackgroundColor'));
+    expect(h.indexOf('setBackgroundColor')).toBeLessThan(h.indexOf('announceThemeAppearance()'));
+    expect(h).toContain('settings.windowCanvasMode !== report.mode');
+    expect(h).toMatch(/settings\.windowCanvasMode = report\.mode;\s*saveSettings\(settings\);/);
+  });
+
+  it('takes the saved family for a mode-only report and remembers the validated mode', () => {
+    const h = handler('set-window-canvas');
+    expect(h).toContain('!isWindowCanvasMode(mode)) return;');
+    expect(h).toContain('const { family } = resolveAppearance(null, settings,');
+    expect(h).toContain('setBackgroundColor(windowCanvas({ family, mode }))');
     expect(h.indexOf('isWindowCanvasMode(mode)')).toBeLessThan(h.indexOf('setBackgroundColor'));
+    expect(h).toMatch(/settings\.windowCanvasMode = mode;\s*saveSettings\(settings\);/);
   });
 
-  // The launcher runs the same renderer (and so the same ThemeProvider) in a
-  // transparent window; painting it opaque would turn its chip into a rectangle.
-  it('paints chat windows only', () => {
-    const h = handler();
-    expect(h).toMatch(/!windowMap\.has\(win\.id\)\) return;/);
-    expect(h.indexOf('windowMap.has(win.id)')).toBeLessThan(h.indexOf('setBackgroundColor'));
-  });
+  it.each(['theme:appearance', 'set-window-canvas'])(
+    'only allows a chat window’s main frame to paint its own canvas via %s',
+    (channel) => {
+      const h = handler(channel);
+      expect(h).toMatch(/if \(!isDictationSender\(event\).*\) return;/);
+      expect(h).toContain('BrowserWindow.fromWebContents(event.sender)?.setBackgroundColor');
+      expect(h.indexOf('isDictationSender(event)')).toBeLessThan(h.indexOf('setBackgroundColor'));
+      const guard = main.slice(main.indexOf('function isDictationSender(')).split('\n}')[0];
+      expect(guard).toContain('!win.isDestroyed()');
+      expect(guard).toContain('windowMap.has(win.id)');
+      expect(guard).toContain('win.webContents === event.sender');
+      expect(guard).toContain('event.senderFrame === event.sender.mainFrame');
+    }
+  );
 
-  it('remembers the mode so the next window is created with it', () => {
-    expect(handler()).toMatch(/settings\.windowCanvasMode = mode;\s*saveSettings\(settings\);/);
-  });
-
-  it('exposes the report on the preload bridge under the channel main listens on', () => {
+  it('exposes the full report and the legacy mode on the channels main listens on', () => {
+    expect(preload).toMatch(
+      /setThemeAppearance:\s*\(appearance: ThemeAppearanceReport\) => \{\s*ipcRenderer\.send\('theme:appearance', appearance\);/
+    );
     expect(preload).toMatch(
       /setWindowCanvas:\s*\(mode: 'light' \| 'dark'\) => \{\s*ipcRenderer\.send\('set-window-canvas', mode\);/
     );

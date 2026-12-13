@@ -338,23 +338,20 @@ switch providers any time in Settings."), and Local, Institutional and Public on
 catalog draws its tabs into the band's slot (`ProviderCatalog`'s `tabsHost`, a portal; omitted, the list
 sits at the top of the catalog). There is no paragraph under the title.
 
-The first-run page (`ProviderGuard`, what a person sees on a fresh install) is the same page with two
-differences and no others (R-34, first-run vision round 1, FR-R1-2 and FR-S-4). Its band leads with the
-wordmark, the logo (R-29), at the sidebar's 20px scale and at rest (no entrance animation); and its
-trailing edge holds the two ways out, "Explore Biorouter first" and "Open Crew", as ghost `sm` buttons
-in one ink, said once, where the page has Back. The band is the shared band's markup written out in
-`ProviderGuard`, because `PageHeader` has no slot for a leading mark, and the root carries
-`.br-provider-page` so the two rules below hold for it too. It used to be a 235px hero that never
-scrolled (a 36px wordmark, a 24px "Welcome to Biorouter", a two-line paragraph, two arrow links in two
-inks, the skip repeated at the foot) on the recessed grey ground. Its loader (the frame or two while the
-provider is read) is now empty and on the same page ground: it used to draw the boot splash's 84px BR
-monogram on the muted grey, a second logo and a second ground before the wordmark (FR-R1-7, R-29). The
-splash itself (`index.html`) now draws the wordmark at rest on the page canvas, with no mark and no
-entrance (FR-R1-7, round 3; design.md, "The boot splash"), so the frame before this page is the same logo on
-the same ground. On a browser served by `biorouter serve` the page asks the daemon first
+The first-run page (`ProviderGuard`) uses the same band with a compact B1 monogram before the
+title and two ghost `sm` buttons at the trailing edge, "Explore Biorouter first" and "Open Crew".
+The mark is 22 × 20px at standard CSS scale and scales with the app's font setting. It has one
+accessible name, “Biorouter”. The band uses the shared markup directly because `PageHeader` has no
+slot for the mark. Its root carries `.br-provider-page` so both rules below apply.
+
+The splash in `index.html` uses the same outlines at 44 × 40px on the page canvas. Neither mark
+animates in or waits for a font. The brief loader while the provider is read stays empty on that
+canvas so there is only one mark while the splash fades.
+
+On a browser served by `biorouter serve` the page asks the daemon first
 (`GET /config/provider_setup`, through `utils/providerSetupAccess.ts`). When the daemon admits the page
 (SD-18) the browser gets this same page, catalog, Skip and Open Crew included, and continues into the app
-once a provider works. When it refuses, the band is the wordmark and the title over the host-managed panel,
+once a provider works. When it refuses, the band is the mark and the title over the host-managed panel,
 whose one visible line is the daemon's own reason (with `biorouter configure` to copy and the rest in an
 InfoTip).
 
@@ -383,7 +380,7 @@ is not delayed. The notice's copy, props and rule are unchanged; the counting ru
 `privacy/noticeCounts.ts` so the boot can import them without the dialog.
 
 Starting the count at boot made it win the race on a slower launch, and the dialog then opened the moment its
-answer was `show`: over the boot splash's fading wordmark, on the guard's empty loader, with the band and its
+answer was `show`: over the boot splash's fading mark, on the guard's empty loader, with the band and its
 skeleton popping in behind the blur (FR-R5-1, measured at 3x and 4x CPU in light and dark). Due is not the same as
 ready to open. The gate now also asks `privacy/firstRunNoticeHandoff.ts` whether the launch has handed off: the
 boot splash has left (`window.__brBootSplash.isGone()`, see `design.md`) and `ProviderGuard` has drawn its first
@@ -714,7 +711,7 @@ renders normally.
 | `ui/desktop/src/components/onboarding/copy.ts` | The words of first run (tests import them) |
 | `ui/desktop/src/components/onboarding/StatusPill.tsx` | Every first-run status line, on the shared `StatusDot` |
 | `ui/desktop/src/components/settings/models/localModelFacts.ts` | A local model's state word and facts line, for Settings and the Llama Server panel |
-| `ui/desktop/src/components/onboarding/onboarding.css` | The first-run boxes and the band's wordmark |
+| `ui/desktop/src/components/onboarding/onboarding.css` | The first-run boxes and the band's mark |
 | `ui/desktop/src/components/onboarding/codingAgentControls.tsx` | The coding-agent probe, guidance and connect write |
 | `ui/desktop/src/components/composerNoProvider.ts` | The no-model decision and copy |
 | `crates/biorouter/src/providers/base.rs` | `ProviderMetadata::institutions`, `with_institution` |
