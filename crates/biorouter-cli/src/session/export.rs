@@ -112,6 +112,29 @@ fn value_to_markdown(value: &Value, depth: usize, export_full_strings: bool) -> 
     md_string
 }
 
+fn append_remaining_arguments(
+    md: &mut String,
+    arguments: Option<&serde_json::Map<String, Value>>,
+    already_rendered: &[&str],
+    export_all_content: bool,
+) {
+    let Some(arguments) = arguments else {
+        return;
+    };
+    let remaining: serde_json::Map<String, Value> = arguments
+        .iter()
+        .filter(|(key, _)| !already_rendered.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    if !remaining.is_empty() {
+        md.push_str(&value_to_markdown(
+            &Value::Object(remaining),
+            0,
+            export_all_content,
+        ));
+    }
+}
+
 pub fn tool_request_to_markdown(req: &ToolRequest, export_all_content: bool) -> String {
     let mut md = String::new();
     match &req.tool_call {
@@ -142,23 +165,12 @@ pub fn tool_request_to_markdown(req: &ToolRequest, export_all_content: bool) -> 
                             command.trim()
                         ));
                     }
-                    let other_args: serde_json::Map<String, Value> = call
-                        .arguments
-                        .as_ref()
-                        .map(|obj| {
-                            obj.iter()
-                                .filter(|(k, _)| k.as_str() != "command")
-                                .map(|(k, v)| (k.clone(), v.clone()))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if !other_args.is_empty() {
-                        md.push_str(&value_to_markdown(
-                            &Value::Object(other_args),
-                            0,
-                            export_all_content,
-                        ));
-                    }
+                    append_remaining_arguments(
+                        &mut md,
+                        call.arguments.as_ref(),
+                        &["command"],
+                        export_all_content,
+                    );
                 }
                 "developer__text_editor" => {
                     if let Some(Value::String(path)) =
@@ -177,23 +189,12 @@ pub fn tool_request_to_markdown(req: &ToolRequest, export_all_content: bool) -> 
                         ));
                     }
 
-                    let other_args: serde_json::Map<String, Value> = call
-                        .arguments
-                        .as_ref()
-                        .map(|obj| {
-                            obj.iter()
-                                .filter(|(k, _)| k.as_str() != "path" && k.as_str() != "code_edit")
-                                .map(|(k, v)| (k.clone(), v.clone()))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if !other_args.is_empty() {
-                        md.push_str(&value_to_markdown(
-                            &Value::Object(other_args),
-                            0,
-                            export_all_content,
-                        ));
-                    }
+                    append_remaining_arguments(
+                        &mut md,
+                        call.arguments.as_ref(),
+                        &["path", "code_edit"],
+                        export_all_content,
+                    );
                 }
                 _ => {
                     if let Some(args) = &call.arguments {

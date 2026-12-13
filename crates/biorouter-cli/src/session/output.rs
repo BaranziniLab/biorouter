@@ -314,6 +314,44 @@ pub fn render_message(message: &Message, debug: bool) {
     render_message_with_calls(message, debug, &mut super::a2ui::ToolCalls::default());
 }
 
+fn render_action_required(data: &ActionRequiredData) {
+    match data {
+        ActionRequiredData::ToolConfirmation { tool_name, .. } => {
+            println!("action_required(tool_confirmation): {}", tool_name)
+        }
+        ActionRequiredData::Elicitation { message, .. } => {
+            println!("action_required(elicitation): {}", message)
+        }
+        ActionRequiredData::ElicitationResponse { id, .. } => {
+            println!("action_required(elicitation_response): {}", id)
+        }
+        // #107: key names only. A credential card carries no value —
+        // the trusted surface writes them straight to the keyring — and
+        // this line reaches a terminal that may be piped or logged.
+        ActionRequiredData::SecretRequest { prompt, keys, .. } => {
+            println!(
+                "action_required(secret_request): {prompt} [{}]",
+                keys.iter()
+                    .map(|k| k.key.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }
+        // The step's kind only: this line reaches a terminal that may be piped or
+        // logged, and the card is the person's to take in its own window.
+        ActionRequiredData::CrewStep { step, .. } => {
+            println!("action_required(crew_step): {}", step.kind())
+        }
+        ActionRequiredData::ModelStep { step, .. } => {
+            println!(
+                "action_required(model_step): {} {}",
+                step.kind(),
+                step.subject()
+            )
+        }
+    }
+}
+
 pub(super) fn render_message_with_calls(
     message: &Message,
     debug: bool,
@@ -337,41 +375,7 @@ pub(super) fn render_message_with_calls(
     let role = super::a2ui::tool_role(message);
     for content in super::a2ui::content(message) {
         match content.as_ref() {
-            MessageContent::ActionRequired(action) => match &action.data {
-                ActionRequiredData::ToolConfirmation { tool_name, .. } => {
-                    println!("action_required(tool_confirmation): {}", tool_name)
-                }
-                ActionRequiredData::Elicitation { message, .. } => {
-                    println!("action_required(elicitation): {}", message)
-                }
-                ActionRequiredData::ElicitationResponse { id, .. } => {
-                    println!("action_required(elicitation_response): {}", id)
-                }
-                // #107: key names only. A credential card carries no value —
-                // the trusted surface writes them straight to the keyring — and
-                // this line reaches a terminal that may be piped or logged.
-                ActionRequiredData::SecretRequest { prompt, keys, .. } => {
-                    println!(
-                        "action_required(secret_request): {prompt} [{}]",
-                        keys.iter()
-                            .map(|k| k.key.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                }
-                // The step's kind only: this line reaches a terminal that may be piped or
-                // logged, and the card is the person's to take in its own window.
-                ActionRequiredData::CrewStep { step, .. } => {
-                    println!("action_required(crew_step): {}", step.kind())
-                }
-                ActionRequiredData::ModelStep { step, .. } => {
-                    println!(
-                        "action_required(model_step): {} {}",
-                        step.kind(),
-                        step.subject()
-                    )
-                }
-            },
+            MessageContent::ActionRequired(action) => render_action_required(&action.data),
             MessageContent::Text(text) => print_markdown(&text.text, theme),
             MessageContent::ToolRequest(req) => {
                 if views.request(role, req) != super::a2ui::RequestDisplay::Ignore {

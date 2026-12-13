@@ -593,75 +593,7 @@ impl App {
                     }
                 }
                 MessageContent::ToolRequest(req) => self.push_tool_request(role, req),
-                MessageContent::ToolResponse(resp) => {
-                    let matched = self.views.take(role, resp);
-                    let was_spawn_call = crate::session::output::forget_pending_call(
-                        &mut self.pending_spawn_calls,
-                        &resp.id,
-                    );
-                    let was_execute_code_call = crate::session::output::forget_pending_call(
-                        &mut self.pending_execute_code_calls,
-                        &resp.id,
-                    );
-                    if let Err(error) = &resp.tool_result {
-                        self.push_spawn_refusal_hint(was_spawn_call, &error.to_string());
-                    }
-                    if let Ok(result) = &resp.tool_result {
-                        // What the script really ran (issue #525), above its
-                        // output and outside the block the next call collapses.
-                        if was_execute_code_call {
-                            self.push_executed_calls(result, debug);
-                        }
-                        let start = self.scrollback.len();
-                        let mut has_artifact = false;
-                        let failed = result.is_error == Some(true);
-                        for item in a2ui::items(result, matched, |_| true) {
-                            let c = match item {
-                                a2ui::Item::Summary(summary) => {
-                                    has_artifact = true;
-                                    for line in summary.lines() {
-                                        self.push_line(Line::from(Span::styled(
-                                            line.to_owned(),
-                                            DIM,
-                                        )));
-                                    }
-                                    continue;
-                                }
-                                a2ui::Item::Other(c) => c,
-                            };
-                            // The TUI surfaces artifact HTML and launch targets as
-                            // browser URLs instead of attempting an inline panel.
-                            if let Some(note) =
-                                crate::session::output::artifact_note_from_content(c)
-                            {
-                                has_artifact = true;
-                                self.push_artifact_note(&note);
-                                continue;
-                            }
-                            if c.audience().is_some_and(|audience| {
-                                !audience.contains(&rmcp::model::Role::User)
-                            }) {
-                                continue;
-                            }
-                            if let Some(text) = c.as_text() {
-                                let preview = tool_output_preview(&text.text, debug, failed);
-                                for l in preview.lines() {
-                                    self.push_line(Line::from(Span::styled(l.to_string(), DIM)));
-                                }
-                            }
-                        }
-                        let launch_notes = crate::session::output::app_launch_notes(result);
-                        has_artifact |= !launch_notes.is_empty();
-                        for note in launch_notes {
-                            self.push_artifact_note(&note);
-                        }
-                        // Remember this block so the NEXT tool call can collapse it.
-                        // Skip in debug (full output is intentionally kept there).
-                        let count = self.scrollback.len() - start;
-                        self.last_tool_result =
-                            (!debug && !has_artifact && count > 1).then_some((start, count));
-                    }
-                }
+                MessageContent::ToolResponse(resp) => self.push_tool_response(role, resp, debug),
                 MessageContent::SystemNotification(note)
                     if note.notification_type
                         == biorouter::conversation::message::SystemNotificationType::InlineMessage
@@ -685,6 +617,74 @@ impl App {
                 }
                 _ => {}
             }
+        }
+    }
+
+    fn push_tool_response(
+        &mut self,
+        role: Option<&rmcp::model::Role>,
+        resp: &biorouter::conversation::message::ToolResponse,
+        debug: bool,
+    ) {
+        let matched = self.views.take(role, resp);
+        let was_spawn_call =
+            crate::session::output::forget_pending_call(&mut self.pending_spawn_calls, &resp.id);
+        let was_execute_code_call = crate::session::output::forget_pending_call(
+            &mut self.pending_execute_code_calls,
+            &resp.id,
+        );
+        if let Err(error) = &resp.tool_result {
+            self.push_spawn_refusal_hint(was_spawn_call, &error.to_string());
+        }
+        if let Ok(result) = &resp.tool_result {
+            // What the script really ran (issue #525), above its
+            // output and outside the block the next call collapses.
+            if was_execute_code_call {
+                self.push_executed_calls(result, debug);
+            }
+            let start = self.scrollback.len();
+            let mut has_artifact = false;
+            let failed = result.is_error == Some(true);
+            for item in a2ui::items(result, matched, |_| true) {
+                let c = match item {
+                    a2ui::Item::Summary(summary) => {
+                        has_artifact = true;
+                        for line in summary.lines() {
+                            self.push_line(Line::from(Span::styled(line.to_owned(), DIM)));
+                        }
+                        continue;
+                    }
+                    a2ui::Item::Other(c) => c,
+                };
+                // The TUI surfaces artifact HTML and launch targets as
+                // browser URLs instead of attempting an inline panel.
+                if let Some(note) = crate::session::output::artifact_note_from_content(c) {
+                    has_artifact = true;
+                    self.push_artifact_note(&note);
+                    continue;
+                }
+                if c.audience()
+                    .is_some_and(|audience| !audience.contains(&rmcp::model::Role::User))
+                {
+                    continue;
+                }
+                if let Some(text) = c.as_text() {
+                    let preview = tool_output_preview(&text.text, debug, failed);
+                    for l in preview.lines() {
+                        self.push_line(Line::from(Span::styled(l.to_string(), DIM)));
+                    }
+                }
+            }
+            let launch_notes = crate::session::output::app_launch_notes(result);
+            has_artifact |= !launch_notes.is_empty();
+            for note in launch_notes {
+                self.push_artifact_note(&note);
+            }
+            // Remember this block so the NEXT tool call can collapse it.
+            // Skip in debug (full output is intentionally kept there).
+            let count = self.scrollback.len() - start;
+            self.last_tool_result =
+                (!debug && !has_artifact && count > 1).then_some((start, count));
         }
     }
 
