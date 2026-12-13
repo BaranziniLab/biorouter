@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { compareTableCells, type SortDirection } from '../utils/tableSort';
 import { isMissingCell } from './artifacts/artifactUtils';
 import { ArrowDown, ArrowUp, ChevronsDownUp } from './icons/app-icons';
+import { sortedColumnRef } from './tableSortSelection';
 import './TableSort.css';
 
 type Sort = { column: number; direction: SortDirection; source: string[][] };
@@ -50,6 +51,7 @@ export function useTableSort(columns: string[], rows: string[][]) {
         control: (
           <button
             type="button"
+            ref={direction ? sortedColumnRef(name, index + 1, direction) : undefined}
             className="br-table-sort"
             aria-label={action}
             title={action}

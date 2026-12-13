@@ -12,6 +12,9 @@ import {
 } from './ui/context-menu';
 import { sendQuotedText, type QuoteSource } from '../utils/quotedText';
 import { toastError } from '../toasts';
+import { selectionSort, sourceWithSort } from './tableSortSelection';
+
+type SelectionSnapshot = { text: SelectedText; sort?: string };
 
 export function textSelectedInside(root: HTMLElement | null): string {
   const selection = root?.ownerDocument.getSelection();
@@ -36,8 +39,11 @@ export function textSelectedInside(root: HTMLElement | null): string {
   return selection.toString();
 }
 
-export function useTextSelection(root: RefObject<HTMLElement | null>, sourceKey: string) {
-  const [selection, setSelection] = useState<{ key: string; text: SelectedText }>({
+export function useTextSelection(
+  root: RefObject<HTMLElement | null>,
+  sourceKey: string
+): SelectionSnapshot {
+  const [selection, setSelection] = useState<SelectionSnapshot & { key: string }>({
     key: sourceKey,
     text: '',
   });
@@ -45,8 +51,11 @@ export function useTextSelection(root: RefObject<HTMLElement | null>, sourceKey:
     const ownerDocument = root.current?.ownerDocument ?? document;
     const update = () => {
       const text = textSelectedInside(root.current);
+      const sort = text ? selectionSort(root.current) : undefined;
       setSelection((previous) =>
-        previous.key === sourceKey && previous.text === text ? previous : { key: sourceKey, text }
+        previous.key === sourceKey && previous.text === text && previous.sort === sort
+          ? previous
+          : { key: sourceKey, text, sort }
       );
     };
     const receive = (event: MessageEvent) => {
@@ -64,14 +73,18 @@ export function useTextSelection(root: RefObject<HTMLElement | null>, sourceKey:
       ownerDocument.defaultView?.removeEventListener('message', receive);
     };
   }, [root, sourceKey]);
-  return selection.key === sourceKey ? selection.text : '';
+  return selection.key === sourceKey ? selection : { text: '' };
 }
 
-export function attachSelectedText(source: QuoteSource, text: SelectedText, origin?: HTMLElement) {
+export function attachSelectedText(
+  source: QuoteSource,
+  { text, sort }: SelectionSnapshot,
+  origin?: HTMLElement
+) {
   try {
     if (origin && !origin.isConnected) throw new Error('Select text in the current chat.');
     if (typeof text !== 'string') throw new Error(text.error);
-    sendQuotedText({ source, text }, origin);
+    sendQuotedText({ source: sourceWithSort(source, sort), text }, origin);
   } catch (error) {
     toastError({
       title: 'Could not attach selected text',
@@ -97,7 +110,7 @@ export function QuotedTextSelection({
   readOnly = false,
 }: {
   source: QuoteSource;
-  selection: SelectedText;
+  selection: SelectionSnapshot;
   children: ReactElement;
   sourceKey?: string;
   readOnly?: boolean;
@@ -105,7 +118,7 @@ export function QuotedTextSelection({
   const trigger = useRef<HTMLSpanElement>(null);
   const [snapshot, setSnapshot] = useState<{
     source: QuoteSource;
-    text: SelectedText;
+    selection: SelectionSnapshot;
     origin: HTMLElement;
     sourceKey?: string;
   } | null>(null);
@@ -124,11 +137,11 @@ export function QuotedTextSelection({
       onOpenChange={(open) => {
         const origin = trigger.current;
         setSnapshot(
-          open && origin ? { source: { ...source }, text: selection, origin, sourceKey } : null
+          open && origin ? { source: { ...source }, selection, origin, sourceKey } : null
         );
       }}
     >
-      <ContextMenuTrigger asChild ref={trigger} disabled={!hasSelectedText(selection)}>
+      <ContextMenuTrigger asChild ref={trigger} disabled={!hasSelectedText(selection.text)}>
         {children}
       </ContextMenuTrigger>
       <ContextMenuContent onCloseAutoFocus={(event) => event.preventDefault()}>
@@ -136,16 +149,17 @@ export function QuotedTextSelection({
           <ContextMenuItem
             disabled={!current}
             onSelect={() => {
-              if (current) attachSelectedText(current.source, current.text, current.origin);
+              if (current) attachSelectedText(current.source, current.selection, current.origin);
             }}
           >
             Ask about it
           </ContextMenuItem>
         )}
         <ContextMenuItem
-          disabled={!current || typeof current.text !== 'string'}
+          disabled={!current || typeof current.selection.text !== 'string'}
           onSelect={() => {
-            if (current && typeof current.text === 'string') void copySelection(current.text);
+            if (current && typeof current.selection.text === 'string')
+              void copySelection(current.selection.text);
           }}
         >
           Copy

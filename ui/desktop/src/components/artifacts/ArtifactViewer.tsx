@@ -1787,7 +1787,7 @@ export default function ArtifactViewer({
       : PREVIEW_COPY.showInFolder;
   const annotateUnavailable = annotateBrowserReason();
   const quoteReadOnly = readOnly || !isOpen || folded || !(sessionId || quoteScope);
-  const canQuote = !quoteReadOnly && hasSelectedText(quotedSelection);
+  const canQuote = !quoteReadOnly && hasSelectedText(quotedSelection.text);
   const quoteSelectionToChat = () =>
     attachSelectedText(quoteSource, quotedSelection, previewBodyRef.current ?? undefined);
   // A menu of one is the control with a click in front of it. A figure, a report
