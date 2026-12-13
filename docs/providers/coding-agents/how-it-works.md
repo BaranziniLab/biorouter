@@ -27,7 +27,7 @@ compliance boundary is on [the compliance page](compliance.md).
 | Config key naming the executable | `CLAUDE_CODE_COMMAND` | `CODEX_COMMAND` |
 | Surface driven | `claude -p` (headless) | `codex app-server` (JSON-RPC over stdio) |
 | Default model | `claude-opus-5-5`, or the CLI's own default when Claude Code does not offer it | `gpt-6.2-sol`, or the account's own default when Codex does not offer it |
-| Advertised models | Read live from the CLI's answer to the `initialize` control request (see [the live model list](#the-live-model-list)). The built-in fallback, from `claude` 2.1.323 and 2.1.337: `claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`, `claude-haiku-5-5`, 1,000,000 each except `claude-fable-5-2`, which is held at 200,000 until a real turn measures it (see [the context window](#the-context-window-each-model-gets)). A listed model Biorouter has no window for gets 200,000. All accept images. | Read live from the CLI's `model/list` for the signed-in account (see [the live model list](#the-live-model-list)). The built-in fallback, from `codex-cli` 0.174.0: `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-luna`. Each gets 258,400, the window Codex gives a ChatGPT sign-in. All accept images. |
+| Advertised models | Read live from the CLI's answer to the `initialize` control request (see [the live model list](#the-live-model-list)). The built-in fallback, from `claude` 2.1.323 and 2.1.337: `claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`, `claude-haiku-5-5`, 1,000,000 each except `claude-fable-5-2`, which is held at 200,000 until a real turn measures it (see [the context window](#the-context-window-each-model-gets)). A listed model Biorouter has no window for gets 200,000. All accept images. | Read live from the CLI's `model/list` for the signed-in account (see [the live model list](#the-live-model-list)). The built-in fallback from `codex-cli` 0.177.4 includes `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna` and `gpt-5.6-luna`. Biorouter assigns each a 258,400-token window. All list image input. |
 | Unlisted models | Accepted — a user may type an alias such as `sonnet` by hand | Accepted |
 | Vendor documentation | [Claude Code headless mode](https://code.claude.com/docs/en/headless) | [Codex CLI](https://developers.openai.com/codex/cli) |
 | Privacy tier | `Public`, not `runs_locally` | `Public`, not `runs_locally` |
@@ -58,12 +58,13 @@ and [`crates/biorouter/src/providers/codex.rs`](../../../crates/biorouter/src/pr
 Both catalogues track the vendor's current lineup, and the newest models in each need a recent CLI.
 The floors are the vendor's, not BioRouter's:
 
-| Model | Minimum CLI | What an older CLI says |
+| Model | Minimum CLI | Listing or older CLI error |
 | --- | --- | --- |
 | `claude-opus-5-5` (the default) | `claude` **2.1.280** | The `claude_code_version_too_old` 400, naming 2.1.280. Not captured for this model, because the CLI used for the 2026-09-25 probe was signed out; the shape is the one Fable 5.1 produced on 2.1.235: `400 Claude Code 2.1.235 does not support this model; version 2.1.251 or newer is required. Run 'claude update', or update the Claude desktop app, then try again.` |
 | `claude-fable-5-2` | `claude` **2.1.321** | The same 400. |
 | `claude-sonnet-5-5`, `claude-haiku-5-5` | `claude` **2.1.284** and **2.1.293** | The same 400. Both answered on `claude` 2.1.321 (2026-11-12), each with a 1,000,000 window and 128,000 output. |
-| `gpt-6.2-sol` (the default), `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol` | not measured | All four were listed by `codex-cli` 0.174.0 on 2026-12-05. An older CLI that does not list one is fixed by updating the CLI, which the **Update** button does. |
+| `gpt-6.3-astra` | Unverified | Listed as the CLI's default by `codex-cli` 0.177.4 on 2026-12-13. |
+| `gpt-6.2-sol` (Biorouter's preferred Codex model), `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol` | Unverified | All four were listed by `codex-cli` 0.174.0 on 2026-12-05. |
 | `gpt-6-astra` | `codex-cli` **0.153.4** | `The 'gpt-6-astra' model requires a newer version of Codex. Please upgrade to the latest app or CLI and try again.` |
 | `gpt-6-sol`, `gpt-6-luna` | `codex-cli` **0.156.1** | `The 'gpt-6-sol' model is not supported when using Codex with a ChatGPT account.` BioRouter adds the floor and the update command, because this sentence does not say that an update fixes it. |
 
@@ -148,29 +149,32 @@ Four ids left the picker earlier:
   turn on it fails with `400 The 'gpt-5.3-codex-spark' model is not supported when using Codex with
   a ChatGPT account`. It was the only text-only model either catalogue carried, so every advertised
   model now accepts images.
-- `gpt-5.5` **retires from Codex on 2026-10-14**. Both CLIs still list it as a legacy model, with
-  the notice "GPT-5.5 retires on October 14, 2026. Switch to GPT-5.6 Sol to continue working in
-  Codex." Until then it still runs if you type it. Only Codex is retiring it; the OpenAI API
-  provider is unaffected.
+- On 2026-09-25, both Codex CLIs listed `gpt-5.5` as a legacy model and advertised its
+  2026-10-14 Codex retirement, with `gpt-5.6-sol` as its replacement. At the time, the legacy id
+  still ran by name. The OpenAI API provider lists `gpt-5.5` separately.
 - `gpt-5.4` and `gpt-5.4-mini` have **left Codex**, with `gpt-5.6-terra` and `gpt-5.6-luna` as the
   Codex replacements. A turn on one fails with the same
   `not supported when using Codex with a ChatGPT account` 400. Only Codex dropped them; both are
   still active on the OpenAI API provider.
 
-There is no `gpt-6-terra`. The GPT-6 family is Astra, Sol and Luna; Terra exists only as
-`gpt-5.6-terra`, and Codex refuses `gpt-6-terra` with the same 400. Two further models run but are
-hidden from the ordinary `model/list`: `codex-auto-review`, which Codex uses to review approvals, and
-`gpt-reserve`, the metered fallback for a plan whose allowance has run out. Neither is advertised.
+In the 2026-09-25 probe, Codex refused `gpt-6-terra` with the same 400. The later `gpt-6.1-terra`
+is in the current list. Earlier checks recorded two models hidden from the ordinary
+`model/list`. Codex uses `codex-auto-review` to review approvals and `gpt-reserve` as the
+metered fallback for a plan whose allowance has run out.
 
-The Codex fallback list was read on 2026-12-05 from `codex-cli` 0.174.0, asking `model/list` with
-`includeHidden: false` from an isolated `CODEX_HOME` holding only `auth.json`, which is what a turn
-does. The rows and their order are that answer, and
-`crates/biorouter/tests/fixtures/coding_agent/codex/model-list-0.174.0-signed-in.json` is the same
-answer with paths and identity fields removed; a test holds the two together. To refresh it from a
-new release: install the release into a throwaway folder (never over the person's own install), sign
-in a throwaway `CODEX_HOME`, send `initialize`, `initialized` and `model/list` to
-`codex app-server`, strip every account and path field (no `@` may remain), replace the fixture, then
-update `BUNDLED_MODELS` and `CODEX_DEFAULT_MODEL` until the test passes.
+The Codex fallback list comes from a signed-in `codex-cli` 0.177.4 listing on 2026-12-13.
+Codex returned `gpt-6.3-astra` as its own default, followed by the eight models in the same order
+as the 0.174.0 capture. Biorouter still puts `gpt-6.2-sol` first when it is offered and preserves
+explicit selections. The [0.177.4 fixture](../../../crates/biorouter/tests/fixtures/coding_agent/codex/model-list-0.177.4-signed-in.json)
+holds the listing result, and a test checks the bundled rows against it.
+
+To refresh the fallback for a new release, install the release into a throwaway folder. Run
+`codex app-server --strict-config` with an isolated `CODEX_HOME` that links only a signed-in
+`auth.json`. Send `initialize`, `initialized`, `account/read` and `model/list` with
+`includeHidden: false`. Check that the account is signed in and end the capture before starting
+a thread or turn. Save only the `model/list` result in a new versioned fixture, leaving out
+access programs, account, identity and path fields. Update `BUNDLED_MODELS` and the fixture test to match the
+capture. Keep `CODEX_DEFAULT_MODEL` at Biorouter's preferred model unless that preference changes.
 
 The Claude Code fallback list was read on 2026-12-05 from `claude` 2.1.337 signed in and from 2.1.323
 and 2.1.337 signed out, by sending the `initialize` and `list_models` control requests; all three
@@ -193,16 +197,14 @@ model catalogue each binary carries. The earlier round, on 2026-09-08 against `c
 CLI reported back in `modelUsage` then. The current windows were measured on 2026-12-06; see
 [the context window](#the-context-window-each-model-gets).
 
-`model/list` carries no context-window field. OpenAI's published model pages give 1,050,000 tokens
-for every model in the catalogue, but that is the OpenAI API's window. The Codex backend's own model
-catalogue, which `codex-cli` 0.157.0 caches locally, gives a ChatGPT sign-in a smaller working
-window: 272,000 tokens (with a maximum of 872,000), of which it uses 95%, or 258,400. Codex reports
-that same 258,400 on every turn. Since 2026-09-25 the Codex provider advertises 258,400 for every
-model, and compaction sizes against it, so the context gauge and the point where BioRouter compacts
-match what Codex really uses. Before that both read 1,050,000, and a chat past about 258,000 tokens
-sent Codex prompts larger than its window while the gauge read a quarter full. A limit you set with
-`BIOROUTER_CONTEXT_LIMIT` still wins. The shared `MODEL_CONTEXT_WINDOWS` registry keeps 1,050,000,
-because the OpenAI API provider does serve the full window.
+`model/list` carries no context-window field. In the 2026-09-25 checks, the Codex backend's model
+catalogue cached by `codex-cli` 0.157.0 gave a ChatGPT sign-in a working window of 272,000 tokens
+(with a maximum of 872,000). Codex used 95% of the working window and reported 258,400 on the
+tested turns. Biorouter uses that 258,400-token window across Codex models to size compaction and
+display context usage. The 0.177.4 capture measured discovery only. Before the 2026-09-25
+change, Biorouter used the 1,050,000-token API window for Codex, so it could exceed the Codex
+window while the gauge read a quarter full. A limit you set with `BIOROUTER_CONTEXT_LIMIT` still
+wins. The shared `MODEL_CONTEXT_WINDOWS` registry carries the OpenAI API model limits.
 
 ### The context window each model gets
 
@@ -248,8 +250,8 @@ bill usage credits under `-p` without asking), and raise the entry only when it 
 ## The live model list
 
 Codex's picker reads the signed-in account's own `model/list` from `codex app-server`
-(`initialize`, `initialized`, `model/list`). Claude Code's reads the CLI's answer to the
-`initialize` control request on its stream-json input (see
+after `initialize`, `initialized` and the `account/read` subscription check. Claude Code's picker
+reads the CLI's answer to the `initialize` control request on its stream-json input (see
 [how Claude Code lists its models](#how-claude-code-lists-its-models)). Every surface asks the same
 shared catalog
 ([`crates/biorouter/src/providers/coding_agent/catalog.rs`](../../../crates/biorouter/src/providers/coding_agent/catalog.rs)):
@@ -270,7 +272,9 @@ any more.
 - **One process at a time.** Several pickers opening at once share one listing request per
   CLI. A picker waits at most 3 seconds, then shows the list it already has with a note saying the
   CLI is still listing its models; the read finishes in the background (bounded at 15 seconds) and
-  the next open shows it.
+  an open desktop picker updates when the new list arrives. In **Switch models**, choose
+  **Refresh models** beside **Model** to check the selected CLI or profile immediately. Your
+  selected model stays in place while Biorouter checks.
 - **Signed out.** The picker shows the list from the last sign-in, or the built-in list, with one
   line saying which. This also holds when a stored list goes stale and the refresh behind it finds
   the CLI signed out: from then on that list is shown as the last sign-in's, never as the
@@ -709,9 +713,10 @@ falls back silently. A model in no list gets the column as shown.
 Three things follow that are worth knowing before you rely on it.
 
 **Codex's default is the model's own.** The default effort asks Codex for exactly what the model
-would do unprompted: the `defaultReasoningEffort` its `model/list` row carries (`low` on GPT-6.2
-and GPT-6.1, `medium` on the rest, `codex-cli` 0.174.0). This page used to say Codex got `high` at
-the default. That was true only of an old turn template that the runtime row always replaced.
+would do unprompted by using the `defaultReasoningEffort` its `model/list` row carries. In
+`codex-cli` 0.177.4 it is `low` on GPT-6.2 and GPT-6.1, and `medium` on GPT-6.3 Astra and the
+other listed models. An old turn template specified `high`, and the runtime row always
+overrode it.
 
 **Claude Code's default is not silent.** Everywhere else in BioRouter the default effort means "say
 nothing and let the model choose". For Claude Code it emits `high`, so every turn, including from
@@ -720,7 +725,7 @@ deliberate: a coding agent is what you reach for when the work is hard. It also 
 tokens against your own subscription on every turn, which is the trade being made.
 
 **Codex's ladder is per-model, so `deep` lands differently.** Every model on the built-in list
-lists `max` and gets it (`model/list` on `codex-cli` 0.174.0, 2026-12-05). A model in no list gets
+lists `max` and gets it (`model/list` on `codex-cli` 0.177.4, 2026-12-13). A model in no list gets
 nothing: Codex applies its own default. Sending an unadvertised rung is *accepted* rather than
 rejected (measured on `gpt-5.5`, which had no `max`), so the failure mode is a silent clamp or a
 silent ignore, and there is no way to tell which from the outside. A guess could only ever deliver
@@ -728,11 +733,10 @@ less than asked, so BioRouter sends only what the model's row lists.
 
 The hidden review model `codex-auto-review` is in no list Biorouter reads, so it gets nothing.
 
-**`deep` is not `ultra`.** Six Codex models on the built-in list advertise an `ultra` rung above
-`max`: the two GPT-6.2 models, the two GPT-6.1 models, `gpt-6-astra` and `gpt-6-sol`. Claude Code has no such level at all (passing one
-makes the CLI warn and fall back to its default, which is a silent downgrade rather than an error).
-`deep` is the strongest *ordinary* tier; the delegating mode above it is not something
-`/effort deep` should buy without being asked for.
+**`deep` uses the strongest ordinary effort.** Seven bundled Codex models list `ultra` above
+`max`, including GPT-6.3 Astra, both GPT-6.2 models, both GPT-6.1 models, `gpt-6-astra` and
+`gpt-6-sol`. In the 0.177.4 capture GPT-6.3 Astra also lists `persistent`. For these models,
+`/effort deep` selects `max`.
 
 ## Using one for a single task, without rebinding the chat
 

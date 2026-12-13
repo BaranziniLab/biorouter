@@ -482,7 +482,9 @@ The model picker is the list the `claude` CLI itself offers, read from its answe
 
 Provider id `codex`.
 
-The model picker is the signed-in account's own `model/list`, read from the `codex` CLI and shared by every picker. Biorouter's default is `gpt-6.2-sol`; when the account does not list it, Codex's own default comes first. Saved explicit choices stay selected. When the CLI is signed out or does not answer, the picker shows the list from the last sign-in, else the built-in list read from `codex-cli` 0.174.0: `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna` and `gpt-5.6-luna`. Newer models need a newer CLI; the **Update** button on the Codex row runs `codex update` for you. See [the live model list](../providers/coding-agents/how-it-works.md#the-live-model-list).
+The model picker uses the signed-in account's `model/list` from the `codex` CLI. Biorouter puts `gpt-6.2-sol` first when the account offers it and follows Codex's own default otherwise. The account checked on 2026-12-13 with `codex-cli` 0.177.4 reported `gpt-6.3-astra` as the CLI default. Saved explicit choices stay selected, and an open desktop picker updates when a pending discovery request finishes. To check immediately, choose **Refresh models** beside **Model** in **Switch models**.
+
+When the CLI is signed out or discovery fails, the picker can show the last signed-in list, or the built-in fallback if no stored list is available. The 0.177.4 fallback includes `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna` and `gpt-5.6-luna`. The **Update** button on the Codex row runs `codex update` and reads the model list again. See [the live model list](../providers/coding-agents/how-it-works.md#the-live-model-list).
 
 API model availability and context do not establish Codex subscription availability or working context. See [coding-agent performance and limits](../providers/coding-agents/performance-and-limits.md#codex-model-and-reasoning-selection) for runtime default and effort selection.
 
