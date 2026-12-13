@@ -23,6 +23,12 @@ import { toastError } from '../toasts';
 
 type Details = Record<string, unknown>;
 type DetailSource = Details | (() => Details);
+
+export function filterDetails(value: string) {
+  const filter = value.trim();
+  return filter ? { Filter: filter.length <= 256 ? filter : 'Long filter applied' } : {};
+}
+
 type ItemMenu = (event: MouseEvent, text: string, selection?: Details) => void;
 interface ViewContext {
   register: (details: DetailSource) => () => void;

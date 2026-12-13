@@ -116,6 +116,33 @@ describe('Statistical plots', () => {
     expect(onAsk.mock.calls[1][2]).not.toHaveProperty('Figure data');
   });
 
+  it('carries a visible figure filter into Ask without leaking a hidden or oversized search', async () => {
+    const onAsk = vi.fn();
+    const points = ['sample A', 'sample B'].map((label) => ({ ...positions.points[0], label }));
+    render(
+      <ViewInteraction onAsk={onAsk}>
+        <ManhattanPlot component={{ ...positions, points }} ask={vi.fn()} readOnly={false} />
+      </ViewInteraction>
+    );
+    const toggle = screen.getByText('View figure data (2)');
+    fireEvent.click(toggle);
+    const search = screen.getByRole('searchbox', { name: 'Find a label' });
+    const inspect = async () => {
+      fireEvent.contextMenu(document.querySelector('.br-stat-note')!);
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
+      return onAsk.mock.lastCall![2];
+    };
+    fireEvent.change(search, { target: { value: ' sample A ' } });
+    expect(await inspect()).toMatchObject({ 'Figure data': '1–1 of 1', Filter: 'sample A' });
+    fireEvent.change(search, { target: { value: 'a'.repeat(257) } });
+    expect(await inspect()).toMatchObject({
+      'Figure data': 'No matches',
+      Filter: 'Long filter applied',
+    });
+    fireEvent.click(toggle);
+    expect(await inspect()).not.toHaveProperty('Filter');
+  });
+
   it('uses the actual long-pressed location even when a different series is selected', async () => {
     const prefix = 'series'.repeat(30);
     const series = [

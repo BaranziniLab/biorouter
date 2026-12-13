@@ -9,7 +9,7 @@ import {
 } from '../../utils/tableSort';
 import { safeKey } from '../data';
 import type { ScientificProps } from '../protocol';
-import { inspectOnPress, useItemMenu, useViewDetails } from '../viewInteraction';
+import { filterDetails, inspectOnPress, useItemMenu, useViewDetails } from '../viewInteraction';
 import './DataTools.css';
 
 type Sort = { column: number; direction: SortDirection };
@@ -119,9 +119,7 @@ function DataTable({ columns, rows, ask, readOnly }: Frame & ActionProps) {
     Rows: range,
     ...(pages > 1 && { Page: `${page + 1} of ${pages}` }),
     ...(sort && { 'Sorted by': `${labels[sort.column]} (${sort.direction})` }),
-    ...(filter.trim() && {
-      Filter: filter.trim().length <= 256 ? filter.trim() : 'Long filter applied',
-    }),
+    ...filterDetails(filter),
     ...(selected.length > 0 && { 'Selected rows': rowNumbers.join(', ') }),
   });
 

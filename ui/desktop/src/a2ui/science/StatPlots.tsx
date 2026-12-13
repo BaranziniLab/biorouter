@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight } from '../../components/
 import { Button } from '../../components/ui/button';
 import { record } from '../data';
 import type { Component, ScientificProps } from '../protocol';
-import { inspectOnPress, useItemMenu, useViewDetails } from '../viewInteraction';
+import { filterDetails, inspectOnPress, useItemMenu, useViewDetails } from '../viewInteraction';
 import { PlotZoom, revealPlotPoint } from './PlotZoom';
 import './StatPlots.css';
 
@@ -561,7 +561,7 @@ function FigureData({
     disclosure.current?.open
       ? {
           'Figure data': range,
-          ...(filter.trim() && { 'Filtered by': 'Label' }),
+          ...filterDetails(filter),
           ...(sort && { 'Sorted by': `${sort.column} (${sort.direction})` }),
         }
       : {}
