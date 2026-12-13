@@ -178,9 +178,10 @@ export function extensionLibrary(
         ['Type', ext.type],
         ...(inventory ? [['Installed', inventory.version] as [string, string]] : []),
       ],
-      details: ext.available_tools?.length ? (
-        <p>Tools: {ext.available_tools.join(', ')}</p>
-      ) : undefined,
+      details:
+        'available_tools' in ext && ext.available_tools?.length ? (
+          <p>Tools: {ext.available_tools.join(', ')}</p>
+        ) : undefined,
       ...links(entry),
       primary: eligible
         ? { label: 'Update', disabled: updates.busy, onSelect: () => updates.run([eligible.key]) }

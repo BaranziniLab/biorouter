@@ -1593,7 +1593,7 @@ describe('which release the updater installs, and what it checks first', () => {
       expect(requested.slice(2)).toEqual([latest('beta'), download('beta')]);
       expect(updateInputs.map((input) => input.folderName)).toEqual(['beta']);
       expect(updateInputs[0]).not.toHaveProperty('acceptUnpinned');
-      expect(sentEvents.at(-1)).toEqual({ type: 'all-done', updatedCount: 1 });
+      expect(sentEvents[sentEvents.length - 1]).toEqual({ type: 'all-done', updatedCount: 1 });
       await expect(updater.applyExtensionUpdates(host, [rows[1].key])).rejects.toThrow(/changed/);
       expect((await updater.extensionUpdateInventory(host))[0]).toEqual(rows[0]);
     });
@@ -1753,7 +1753,7 @@ describe('which release the updater installs, and what it checks first', () => {
           error: expect.stringMatching(/checksum/),
         })
       );
-      expect(sentEvents.at(-1)).toEqual({ type: 'all-done', updatedCount: 0 });
+      expect(sentEvents[sentEvents.length - 1]).toEqual({ type: 'all-done', updatedCount: 0 });
     });
 
     it('queues startup checks behind page reads without merging them into a read', async () => {
