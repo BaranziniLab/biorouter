@@ -98,9 +98,22 @@ it('reveals more of a wide sandboxed report in a narrow panel and keeps its cont
     expect(await outerScroll()).toEqual([0, 0]);
     const bounds = (await viewport.boundingBox())!;
     expect(await page.locator('iframe').boundingBox()).toEqual(bounds);
-    // The field was beyond both edges at 100%. Click its painted center without auto-scroll.
-    await page.mouse.click(bounds.x + 264, bounds.y + 204);
-    expect(await field.isChecked()).toBe(true);
+    // Chrome can report the new frame size before its compositor routes pointer events
+    // through the updated transform. Probe the painted center without scrolling or clicking.
+    const x = bounds.x + 264;
+    const y = bounds.y + 204;
+    await expect
+      .poll(
+        async () => {
+          await page.mouse.move(x - 1, y);
+          await page.mouse.move(x, y);
+          return field.evaluate((input) => input.matches(':hover'));
+        },
+        { timeout: 5_000 }
+      )
+      .toBe(true);
+    await page.mouse.click(x, y);
+    await expect.poll(() => field.isChecked()).toBe(true);
     expect(await field.evaluate(() => [window.scrollX, window.scrollY])).toEqual([0, 0]);
     await zoom(PREVIEW_COPY.resetZoom);
     await zoom(PREVIEW_COPY.zoomIn);
