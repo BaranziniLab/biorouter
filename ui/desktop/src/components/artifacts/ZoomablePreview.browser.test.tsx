@@ -44,6 +44,7 @@ async function launch(): Promise<Browser | undefined> {
       // Try the next installed browser.
     }
   }
+  return undefined;
 }
 
 it('reveals more of a wide sandboxed report in a narrow panel and keeps its controls live', async (ctx) => {
