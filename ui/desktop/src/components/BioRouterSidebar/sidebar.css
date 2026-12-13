@@ -493,7 +493,8 @@
   transition: opacity var(--dur-fast) var(--ease-out);
 }
 
-.br-chat-row-more:is(:hover, [aria-expanded='true']) {
+/* While open, the shared .br-surface-trigger keeps the strong fill (H4). */
+.br-chat-row-more:hover:not([aria-expanded='true']) {
   background: var(--shell-hover);
   color: var(--text-default);
 }

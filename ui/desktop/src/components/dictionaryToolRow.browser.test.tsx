@@ -235,6 +235,7 @@ type Reading = {
   actions: Box | null;
   pairs: Array<{ term: Box | null; buttons: Box[]; termClipped: boolean }>;
   review: Box | null;
+  reviewClipped: boolean;
 };
 
 describe('the dictionary__add_terms row in the 760px column', () => {
@@ -313,6 +314,10 @@ describe('the dictionary__add_terms row in the 760px column', () => {
               };
             }),
             review: box(review ?? null),
+            reviewClipped:
+              !!review &&
+              (review.scrollWidth > review.clientWidth ||
+                review.scrollHeight > review.clientHeight),
           };
         }
         return out as Record<string, Reading>;
@@ -352,13 +357,15 @@ describe('the dictionary__add_terms row in the 760px column', () => {
         expect(pair.termClipped, name).toBe(false);
         const middle = (b: Box) => (b.top + b.bottom) / 2;
         for (const button of pair.buttons) {
+          expect(button.height, name).toBe(28);
           expect(Math.abs(middle(button) - middle(pair.term!)), name).toBeLessThanOrEqual(1);
           expect(button.left, name).toBeGreaterThanOrEqual(pair.term!.right);
         }
       }
-      // One line of text in a 24px control, on the line the last term's buttons sit on.
+      // The same 28px control rung as the last term's actions, on the same line.
       expect(c.review, name).not.toBeNull();
-      expect(c.review!.height, name).toBe(24);
+      expect(c.review!.height, name).toBe(28);
+      expect(c.reviewClipped, name).toBe(false);
       const last = c.pairs[c.pairs.length - 1].buttons[0];
       expect(Math.abs(c.review!.top - last.top), name).toBeLessThanOrEqual(1);
     }

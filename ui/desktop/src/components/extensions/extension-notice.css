@@ -55,3 +55,34 @@
 .br-ext-notice-swap > [aria-hidden='true'] {
   visibility: hidden;
 }
+
+/* At the window floor a title, three actions and a toast can exceed the
+   entire viewport. Keep the grid itself full width so its available space
+   is stable as text wraps. The ordinary single-line action row stays put
+   wherever it can clear both the toast and the title. */
+.br-ext-notice-name,
+.br-ext-notice-error {
+  max-inline-size: var(--toast-aside-available, 100%);
+}
+
+.br-ext-notice-body[data-toast-stacked] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.br-ext-notice-body[data-toast-stacked] .br-ext-notice-actions {
+  grid-area: 2 / 1;
+  justify-self: start;
+  inline-size: max-content;
+  max-inline-size: var(--toast-aside-available);
+  flex-wrap: wrap;
+  margin-block: 4px 0;
+}
+
+.br-ext-notice-body[data-toast-stacked] .br-ext-notice-error {
+  grid-area: 3 / 1;
+}
+
+/* Keep up to two wrapped button rows clear of the Note's bottom fade. */
+[role='alert']:has(.br-ext-notice-body[data-toast-stacked]) {
+  --note-max-height: 132px;
+}

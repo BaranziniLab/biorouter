@@ -13,7 +13,7 @@ import { TOOLTIP_SURFACE_CLASS_NAME, isFocusFromTabKey } from './Tooltip';
  * InfoTip: the one help affordance (spec 2.6, principle 2 "say it once, then hide the
  * explanation").
  *
- * A visible 14px info glyph in subtle ink sits 4px after a label. It follows the app's one rule
+ * A visible 16px info glyph in subtle ink sits 4px after a label. It follows the app's one rule
  * for a disclosure trigger, "hover peeks, click pins" (docs/desktop-ui/shared-controls.md):
  *   - a PREVIEW opens on pointer hover after 200ms, or at once when the Tab key moves focus onto
  *     it (Tooltip's gate, so a focus a program restores never opens it). It closes on pointer
@@ -331,7 +331,7 @@ export const InfoTip = React.forwardRef<HTMLElement, InfoTipProps>(function Info
           onClick={onClick}
           onKeyDown={asChild ? onKeyDown : undefined}
         >
-          {asChild ? children : <Info aria-hidden="true" focusable="false" size={14} />}
+          {asChild ? children : <Info aria-hidden="true" focusable="false" size={16} />}
         </Trigger>
       </PopoverPrimitive.Anchor>
       {text ? (

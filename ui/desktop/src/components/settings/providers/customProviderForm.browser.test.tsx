@@ -3,8 +3,8 @@
  * The Add provider form and dialog, laid out by a real engine.
  *
  * - Vision V4-R4-5: the two checkbox squares ("This is a local model", "Provider supports streaming
- *   responses") started 4px inside the form's left edge, because the Checkbox centres its 16px
- *   square in a 24px hit target. Each row now moves back 4px (`.br-provider-check-row`), so the
+ *   responses") would sit 6px inside the form's left edge, because the Checkbox centres its 16px
+ *   square in a 28px hit target. Each row moves back 6px (`.br-provider-check-row`), so the
  *   squares share the edge the labels, the fields and the Select trigger start on.
  * - Vision FR-R3-2: the dialog has the Configure dialog's anatomy. Cancel and "Create provider" sit
  *   in ModalShell's footer under its rule and stay put while the fields scroll (they used to scroll
@@ -15,7 +15,7 @@
  *
  * jsdom computes no layout, so the real `CustomProviderForm` is bundled with esbuild, `main.css` is
  * compiled by Tailwind with the classes the bundle uses, `providers.css` is appended as authored,
- * and Chromium measures it. An instrument case removes the row's shift and reads the old 4px, so
+ * and Chromium measures it. An instrument case removes the row's shift and reads the full 6px, so
  * the measurement is shown able to fail. Set `WS_SCREENSHOT_DIR` to also save PNGs.
  */
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -361,12 +361,12 @@ describe('the Add provider form (V4-R4-5)', () => {
     }
   });
 
-  it('instrument: without the row shift the squares sit 4px inside the edge', async (ctx) => {
+  it('instrument: without the row shift the squares sit 6px inside the edge', async (ctx) => {
     if (!browser) return ctx.skip();
     const tab = await open('light', '.br-provider-check-row { margin-inline-start: 0 }');
     try {
       const at = await edges(tab);
-      for (const x of at.squares) expect(x - at.labels[0]).toBeCloseTo(4, 1);
+      for (const x of at.squares) expect(x - at.labels[0]).toBeCloseTo(6, 1);
     } finally {
       await tab.close();
     }

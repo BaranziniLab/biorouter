@@ -170,11 +170,30 @@ describe('Max turns', () => {
     await user.click(field());
     fireEvent.change(field(), { target: { value: '125' } });
     await user.click(trigger());
+    await pause();
+    expect(onChange).not.toHaveBeenCalled();
     await user.click(screen.getByRole('menuitemradio', { name: 'Unlimited' }));
     await pause();
     expect(onChange).toHaveBeenCalledExactlyOnceWith(0);
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false');
+    // Shared dropdowns return focus after keyboard picks only. A pointer pick
+    // must not put a keyboard focus ring on the trigger.
+    expect(trigger()).not.toHaveFocus();
+  });
+
+  it('keeps the pending finite draft when the menu is dismissed without a choice', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<MaxTurnsRow maxTurns={100} onMaxTurnsChange={onChange} />);
+    await user.click(field());
+    fireEvent.change(field(), { target: { value: '125' } });
+    await user.click(trigger());
+    await user.keyboard('{Escape}');
     await waitFor(() => expect(trigger()).toHaveFocus());
+    await pause();
+    expect(field()).toHaveValue(125);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(125);
   });
 
   it('recovers the last positive draft when a limit is enabled again', () => {

@@ -4,9 +4,8 @@
  *
  * jsdom computes no colour and no box, so `ChatKindIcon.test.tsx` can only
  * assert that the rules exist. This file checks what they do: the lock badge
- * of a private glyph paints in the family accent while the body keeps the
- * row's muted ink (spec 3.3: "body muted, badge --text-accent, on every row
- * including the active one"), and the glyph takes the 16px row slot even when
+ * of a private glyph uses its body's ink, an ACP chat retains its distinct
+ * plug with and without that badge, and the glyph takes the 16px row slot even when
  * a caller still passes a 14px size class. A second test paints the document
  * tab strip: the active tab's glyph follows the tab's ink (and the unfocused
  * group's muted ink), and a tier nobody has read is dimmed while a private
@@ -153,6 +152,8 @@ interface Paint {
     height: number;
     body: string;
     badge: string | null;
+    plug: boolean;
+    label: string | null;
   }>;
 }
 
@@ -176,6 +177,8 @@ const paint = (page: Page): Promise<Paint> =>
           height: rect.height,
           body: body ? getComputedStyle(body).stroke : '',
           badge: badge ? getComputedStyle(badge).stroke : null,
+          plug: !!body?.closest('svg.lucide-plug'),
+          label: svg.getAttribute('aria-label'),
         };
       }),
     };
@@ -221,8 +224,19 @@ describe('chat glyphs in a real engine', () => {
           const style = getComputedStyle(document.querySelector(selector)!);
           return [style.strokeWidth, style.vectorEffect];
         };
+        // The nested SVG is a viewport in the mask's 24-unit coordinate
+        // system. Only the outer SVGs are boxes in the document's CSS layout.
+        const base = document.querySelector<SVGSVGElement>('g[mask] svg')!;
+        const transform = base.getScreenCTM()!;
         return {
-          widths: [...document.querySelectorAll('svg')].map((svg) => getComputedStyle(svg).width),
+          sizes: [...document.querySelectorAll('svg')]
+            .filter((svg) => !svg.ownerSVGElement)
+            .map((svg) => {
+              const { width, height } = svg.getBoundingClientRect();
+              return [width, height];
+            }),
+          viewport: [base.width.baseVal.value, base.height.baseVal.value],
+          drawn: [base.width.baseVal.value * transform.a, base.height.baseVal.value * transform.d],
           strokes: [
             '.br-icon-info rect',
             '.lucide-clock circle',
@@ -234,7 +248,9 @@ describe('chat glyphs in a real engine', () => {
           chart: read('#data'),
         };
       });
-      expect(marks.widths).toEqual(['16px', '18px', '20px', '16px', '24px', '24px']);
+      expect(marks.sizes).toEqual([16, 18, 20, 16, 24].map((size) => [size, size]));
+      expect(marks.viewport).toEqual([24, 24]);
+      for (const extent of marks.drawn) expect(extent).toBeCloseTo(16, 3);
       for (const stroke of marks.strokes) expect(stroke).toEqual(['1.25px', 'non-scaling-stroke']);
       expect(marks.mask).toEqual(['1.5px', 'none']);
       expect(marks.chart).toEqual(['2px', 'none']);
@@ -260,6 +276,13 @@ describe('chat glyphs in a real engine', () => {
           expect(result.accent).not.toBe(result.muted);
           for (const glyph of result.glyphs) {
             expect([glyph.width, glyph.height], glyph.id).toEqual([16, 16]);
+            const acp = glyph.id.startsWith('ACP chat-');
+            expect(glyph.plug, glyph.id).toBe(acp);
+            if (acp) {
+              expect(glyph.label, glyph.id).toBe(
+                glyph.id.endsWith('-private') ? 'ACP chat, private' : 'ACP chat'
+              );
+            }
             const active = glyph.id.startsWith('Chat-');
             expect(glyph.body, glyph.id).toBe(active ? result.ink : result.muted);
             if (glyph.id.endsWith('-private')) {

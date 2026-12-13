@@ -271,11 +271,11 @@ describe('the Decisions section in the summary card, in a real layout engine', (
     }
     // No probability bar anywhere in the section.
     expect(measured.bars).toBe(0);
-    // The heading is one 28px line at 280px: the toggle, then the 24px Monitors button,
+    // The heading is one 28px line at 280px: the toggle, then the 28px Monitors button,
     // inside the card.
     expect(measured.heading.height).toBe(28);
-    expect(measured.heading.buttonHeight).toBe(24);
-    expect(measured.heading.buttonWidth).toBe(24);
+    expect(measured.heading.buttonHeight).toBe(28);
+    expect(measured.heading.buttonWidth).toBe(28);
     expect(measured.heading.toggleRight).toBeLessThanOrEqual(measured.heading.buttonLeft + 0.5);
     expect(measured.heading.buttonRight).toBeLessThanOrEqual(measured.card.right);
     // The long names were long enough to overflow, and were cut rather than widening anything.

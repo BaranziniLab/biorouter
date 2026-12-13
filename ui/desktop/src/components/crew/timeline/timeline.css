@@ -102,11 +102,8 @@
    that the scroller's top fade may take (`.biorouter-scroll-fade-top`), so the
    28px that carries the name is never faded. It does not move by itself.
 
-   The ground is `--background-default`, the one `.crew-app` paints under the
-   conversation (`crew-app.css`) and nothing between repaints. Not
-   `--background-default`: the two are equal in light, but in dark default is a
-   step lighter (neutral-900 on neutral-950, #1b1b19 on #131312), which drew
-   the band as a lighter 760px stripe instead of the page it stands for.
+   The band and the conversation share the opaque ground of .crew-app
+   (crew-app.css), so the band blends into the page in every theme.
 
    It takes the pointer. It hides what scrolls under it, so a click on it must
    land on it and never on a link, a card's Save or "Your agent · {chat title}"

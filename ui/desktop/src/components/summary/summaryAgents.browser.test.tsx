@@ -397,7 +397,7 @@ describe('the subagents in the summary card, in a real layout engine', () => {
     try {
       expect(measured.dense).toEqual([]);
       expect(measured.comfortable).toHaveLength(3);
-      // An 18px name line over a 16px setup line, inside 5px of padding each side.
+      // A 20px name line over a 16px setup line, inside 4px of padding each side.
       for (const height of measured.comfortable) expect(height).toBe(44);
       expect(measured.body.scrollWidth).toBeLessThanOrEqual(measured.body.clientWidth);
       expect(measured.rightmost).toBeLessThanOrEqual(measured.card.right);
@@ -410,7 +410,7 @@ describe('the subagents in the summary card, in a real layout engine', () => {
     if (!browser) return ctx.skip();
     const { tab, measured } = await mount({ agents: 3 });
     try {
-      // An 18px name over one 16px line; no setup counts on the row (F-2).
+      // A 20px name over one 16px line; no setup counts on the row (F-2).
       for (const height of measured.comfortable) expect(height).toBe(44);
       expect(measured.counts).toEqual([]);
       expect(measured.lines).toHaveLength(3);
@@ -505,7 +505,7 @@ describe('the subagents in the summary card, in a real layout engine', () => {
       expect(phase.text).toBe('4 of 4');
       // The count never wraps, and the long title gives way on its one line, cut with an
       // ellipsis (vision review, 2026-11-12: a title on two lines pushed the count and the
-      // gate down): one 18px line inside the row's 5px padding.
+      // gate down): one 20px line inside the row's 4px padding.
       expect(phase.lines).toBe(1);
       expect(phase.height).toBe(28);
     } finally {

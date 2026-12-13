@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import * as themeTokens from '../../scripts/lib/theme-tokens.mjs';
+import * as tokens from '../../scripts/lib/theme-tokens.mjs';
 
 /**
  * Two focus defects from the Crew live QA round (2026-09-24), asserted at the
@@ -322,6 +322,19 @@ describe('the default focus indicator is an edge, not only a fill (T-16)', () =>
     expect(accent.body.replace(/\s+/g, ' ')).toContain('inset 0 0 0 2px var(--text-on-accent)');
   });
 
+  it('keeps the final reset label and its inset focus edge on the checked solid hover fill', () => {
+    const focus = onlyRule(
+      ".biorouter-focus-surface.bg-background-critical:not(:disabled, [aria-disabled='true']):focus-visible"
+    );
+    expect(focus.context).toEqual([]);
+    const body = focus.body.replace(/\s+/g, ' ');
+    expect(body).toContain(
+      'background-color: color-mix(in srgb, var(--background-critical), var(--text-default) 12%)'
+    );
+    expect(body).toContain('inset 0 0 0 2px var(--background-default)');
+    expect(body).not.toContain('outline');
+  });
+
   /**
    * The selected tab is always the focused tab (activation follows focus), and
    * its bar is already painted — the audit's two captures were pixel-identical.
@@ -531,20 +544,6 @@ describe('painted shapes survive forced colours, and a radio shows focus (Q2-11,
   });
 });
 
-/**
- * The token maths `check-contrast.mjs` runs, over the same scopes it discovers: the stylesheet's
- * families × light/dark, resolved through their `var()` chains. One implementation, two
- * consumers; `buildScopes` / `resolveHex` are not in the module's `.d.mts`, so they are typed
- * here, where they are used.
- */
-type Scope = { decls: Record<string, string>; theme: Record<string, string> };
-const tokens = themeTokens as unknown as {
-  buildScopes(css: string): Record<string, Scope>;
-  resolveHex(name: string, scope: Scope): string | null;
-  contrast(a: string, b: string): number;
-  blend(fillHex: string, alpha: number, groundHex: string): string;
-  hexToLab(hex: string): [number, number, number];
-};
 const SCOPES = tokens.buildScopes(CSS);
 
 /**
@@ -641,7 +640,7 @@ describe('a radio’s ring and a link-style button hold their edges (Q3-58, Q3-5
   // `Button` writes no variant attribute, so the rule keys on the link variant's own class token.
   // If another variant gained it, that variant would lose its edge; if the link variant lost it,
   // the edge would cut the text again.
-  it('keys on a class token only the link variant carries', () => {
+  it('keeps link and final reset focus hooks exclusive to their variants', () => {
     const button = readFileSync(join(HERE, '..', 'components', 'ui', 'button.tsx'), 'utf8');
     const variants = button.slice(button.indexOf('variant: {'), button.indexOf('size: {'));
     const entries = [...variants.matchAll(/^\s+(\w+):\s*\n?\s*'([^']*)'/gm)].map((m) => ({
@@ -652,6 +651,7 @@ describe('a radio’s ring and a link-style button hold their edges (Q3-58, Q3-5
       'default',
       'destructive',
       'critical',
+      'criticalFinal',
       'outline',
       'secondary',
       'ghost',
@@ -659,6 +659,11 @@ describe('a radio’s ring and a link-style button hold their edges (Q3-58, Q3-5
     ]);
     for (const entry of entries) {
       expect(entry.classes.includes('underline-offset-4'), entry.name).toBe(entry.name === 'link');
+      expect(entry.classes.includes('bg-background-critical'), entry.name).toBe(
+        entry.name === 'criticalFinal'
+      );
+      if (entry.name === 'criticalFinal')
+        expect(entry.classes).toContain('biorouter-focus-surface');
     }
   });
 });
@@ -666,26 +671,54 @@ describe('a radio’s ring and a link-style button hold their edges (Q3-58, Q3-5
 /**
  * Q3-61 (live QA round 3). In dark, avatar hues 2 (orange) and 3 (amber) were the two loudest
  * fills in the set — CIELAB chroma 38 and 37 against 22–33 for the other six — and read as brown
- * and olive beside the calm indigo, teal and plum. They now sit inside the others' range, in all
- * three families. (`check-contrast.mjs` separately holds every ink to 4.5:1 and every two fills
- * ΔE00 8 apart.)
+ * and olive beside the calm indigo, teal and plum. Parchment and Roche Limit share those hues.
+ * Alma Mater uses its own eight cool pairs. Slot 3 is cobalt and deliberately more saturated
+ * than the surrounding slate tiles to keep those tiles distinguishable.
  */
-describe('the dark avatar hues are equally calm (Q3-61)', () => {
+describe('the dark avatar hues follow each family’s palette (Q3-61)', () => {
   const chroma = (hex: string) => {
     const [, a, b] = tokens.hexToLab(hex);
     return Math.hypot(a, b);
   };
 
-  it('keeps orange and amber within the chroma of the other six, in every dark scope', () => {
-    const dark = Object.entries(SCOPES).filter(([name]) => name.endsWith(':dark'));
-    expect(dark).toHaveLength(3);
-    for (const [name, scope] of dark) {
+  it('keeps orange and amber within the chroma of the other six wherever the warm palette is used', () => {
+    const warm = ['parchment:dark', 'roche-limit:dark'];
+    const dark = Object.keys(SCOPES).filter((name) => name.endsWith(':dark'));
+    expect(dark.sort()).toEqual([...warm, 'alma-mater:dark'].sort());
+    for (const name of warm) {
+      const scope = SCOPES[name];
       const fill = (n: number) => tokens.resolveHex(`--avatar-hue-${n}-bg`, scope)!;
       const others = [1, 4, 5, 6, 7, 8].map((n) => chroma(fill(n)));
       const ceiling = Math.max(...others);
       for (const n of [2, 3]) {
         expect(chroma(fill(n)), `${name}: hue ${n} (${fill(n)})`).toBeLessThanOrEqual(ceiling);
       }
+    }
+  });
+
+  it('keeps the eight approved Alma Mater tiles distinct with readable initials', () => {
+    const scope = SCOPES['alma-mater:dark'];
+    const fills: string[] = [];
+    const pairs = [
+      ['#1f2f5d', '#e6e9ed'],
+      ['#3d4b7a', '#ffffff'],
+      ['#103691', '#e2f4fc'],
+      ['#0071ad', '#ffffff'],
+      ['#0e5258', '#b4e2e8'],
+      ['#14828c', '#ffffff'],
+      ['#22405d', '#a2d1ea'],
+      ['#506380', '#ffffff'],
+    ];
+    for (const [index, pair] of pairs.entries()) {
+      const slot = `--avatar-hue-${index + 1}`;
+      const fill = tokens.resolveHex(`${slot}-bg`, scope)!;
+      const ink = tokens.resolveHex(`${slot}-fg`, scope)!;
+      expect([fill, ink], slot).toEqual(pair);
+      expect(tokens.contrast(ink, fill), slot).toBeGreaterThanOrEqual(4.5);
+      for (const other of fills) {
+        expect(tokens.deltaE00(fill, other), `${slot} vs ${other}`).toBeGreaterThanOrEqual(8);
+      }
+      fills.push(fill);
     }
   });
 });

@@ -15,9 +15,13 @@ const requireFromDesktop = createRequire(resolve(here, '../../../../package.json
 const ENTRY = `
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
-import { ModeSection } from './ModeSection';
+import { ModeSection, ModeSettingsProvider } from './ModeSection';
 createRoot(document.getElementById('root')!).render(
-  <main className="br-settings-page" style={{ padding: 16 }}><ModeSection /></main>
+  <main className="br-settings-page" style={{ padding: 16 }}>
+    <ModeSettingsProvider>
+      <ModeSection advanced />
+    </ModeSettingsProvider>
+  </main>
 );
 `;
 const fixtureConfig: Plugin = {
@@ -36,7 +40,7 @@ const fixtureConfig: Plugin = {
         path === 'permissions'
           ? 'export default () => null;'
           : `
-        const values = { BIOROUTER_MODE: 'auto', BIOROUTER_MAX_TURNS: Number(new URLSearchParams(location.search).get('turns') || 0) };
+        const values = { BIOROUTER_MODE: 'auto', BIOROUTER_MAX_TURNS: 0 };
         const api = {
           read: async (key) => values[key],
           upsert: async (key, value) => { values[key] = value; },
@@ -99,13 +103,29 @@ describe('Max turns in the production settings layout', () => {
   });
 
   async function open(width: number, zoom: number): Promise<Page> {
-    const page = await browser!.newPage({ viewport: { width, height: 900 } });
-    await page.setContent(
-      `<!doctype html><html style="zoom:${zoom}"><head><style>${css}</style></head><body style="margin:0;background:var(--background-default)"><div id="root"></div></body></html>`
-    );
-    await page.addScriptTag({ content: script });
-    await page.getByRole('button', { name: 'Max turns Unlimited', exact: true }).waitFor();
-    return page;
+    // Browser zoom reduces the CSS viewport and increases the pixel ratio. CSS
+    // zoom on <html> can move a fixed-position portal out of pointer range.
+    const page = await browser!.newPage({
+      viewport: { width: width / zoom, height: 900 / zoom },
+      deviceScaleFactor: zoom,
+    });
+    page.setDefaultTimeout(5000);
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    try {
+      await page.setContent(
+        `<!doctype html><html><head><style>${css}</style></head><body style="margin:0;background:var(--background-default)"><div id="root"></div></body></html>`
+      );
+      await page.addScriptTag({ content: script });
+      await page.getByTestId('max-turns-trigger').filter({ hasText: 'Unlimited' }).waitFor();
+      const trigger = page.getByRole('button', { name: 'Max turns Unlimited', exact: true });
+      expect(await trigger.count()).toBe(1);
+      return page;
+    } catch (error) {
+      await page.close();
+      if (errors.length) throw new Error([String(error), ...errors].join('\n'));
+      throw error;
+    }
   }
 
   async function geometry(page: Page) {

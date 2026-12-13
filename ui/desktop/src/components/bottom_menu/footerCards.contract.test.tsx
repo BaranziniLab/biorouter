@@ -207,7 +207,19 @@ const folderChip = () => screen.getByTestId(FOLDER.trigger);
 const folderCard = () => document.querySelector<HTMLElement>(`[data-testid="${FOLDER.card}"]`);
 const folderOpen = () => folderCard()?.getAttribute('data-state') === 'open';
 
+/** Readouts in tab order, between the folder chip and the optional model picker. */
 const ITEMS: Item[] = [
+  {
+    name: 'cost',
+    trigger: 'chat-cost',
+    triggerName: FOOTER_COPY.cost('$0.42', false),
+    card: 'cost-card',
+    cardName: COST_CARD_COPY.cardLabel,
+    align: 'end',
+    firstControl: null,
+    pressTargets: [LABEL, { name: 'its total', get: (card) => within(card).getByText('$0.42') }],
+    withoutControls: () => {},
+  },
   {
     name: 'context',
     trigger: 'context-window-indicator',
@@ -230,18 +242,8 @@ const ITEMS: Item[] = [
     // The marker is always there.
     withoutControls: null,
   },
-  {
-    name: 'cost',
-    trigger: 'chat-cost',
-    triggerName: FOOTER_COPY.cost('$0.42', false),
-    card: 'cost-card',
-    cardName: COST_CARD_COPY.cardLabel,
-    align: 'end',
-    firstControl: null,
-    pressTargets: [LABEL, { name: 'its total', get: (card) => within(card).getByText('$0.42') }],
-    withoutControls: () => {},
-  },
 ];
+const [COST, CONTEXT] = ITEMS;
 
 /** Every ordered pair of different items, for the one-at-a-time rule. */
 const PAIRS = ITEMS.flatMap((first) =>
@@ -1114,20 +1116,19 @@ describe('7. one card at a time on the line', () => {
     const user = userEvent.setup();
     render(<Composer props={{ ...PROPS, modelCostRows: undefined }} after={false} />);
     await flush();
-    const [context] = ITEMS;
     act(() => folderChip().focus());
     await user.tab();
     expect(openCards(), 'a Tab previews the ring’s card').toEqual(['context']);
-    expect(marks(context)).toEqual(UNMARKED);
+    expect(marks(CONTEXT)).toEqual(UNMARKED);
     // The pointer comes to rest on the folder chip while the ring's card is only a preview. Its
     // hover shows only its label tooltip, and must not disturb the ring's card either.
     fireEvent.pointerEnter(folderChip(), { pointerType: 'mouse' });
     await wait(FOOTER_CARD_OPEN_DELAY_MS / 3);
     // Then the Tab into the ring's card: focus entering it keeps it.
     await user.tab();
-    const slider = context.firstControl!();
+    const slider = CONTEXT.firstControl!();
     expect(slider).toHaveFocus();
-    expect(marks(context)).toEqual(MARKED);
+    expect(marks(CONTEXT)).toEqual(MARKED);
     await wait(FOOTER_CARD_OPEN_DELAY_MS * 2);
     expect(openCards(), 'the waiting hover opened nothing').toEqual(['context']);
     expect(folderOpen()).toBe(false);
@@ -1335,22 +1336,13 @@ describe('10. the folder chip’s mark while its chooser is open (#50)', () => {
 describe('3. a Tab past the last item on the line, into its card', () => {
   const LAST = [
     {
-      name: 'context',
-      // A chat with no cost to show: the ring ends the line.
-      props: { ...PROPS, modelCostRows: undefined },
-      before: () => screen.getByTestId('dir-switcher-locked'),
-      trigger: 'context-window-indicator',
-      card: 'context-card',
-      firstControl: () => screen.getByRole('slider', { name: CONTEXT_CARD_COPY.thresholdLabel }),
-    },
-    {
-      name: 'cost',
+      ...CONTEXT,
+      name: 'context after cost',
       props: PROPS,
-      before: () => screen.getByTestId('context-window-indicator'),
-      trigger: 'chat-cost',
-      card: 'cost-card',
-      firstControl: null,
+      before: () => trigger(COST),
     },
+    { ...CONTEXT, props: { ...PROPS, modelCostRows: undefined }, before: folderChip },
+    { ...COST, props: { ...PROPS, showContext: false }, before: folderChip },
   ];
 
   it.each(LAST)(
@@ -1501,17 +1493,20 @@ describe('12. the folder card among the line’s cards', () => {
     }
   );
 
-  it('is replaced by a preview when a Tab moves from the chip onto the ring beside it', async () => {
+  it.each([
+    { item: COST, props: PROPS },
+    { item: CONTEXT, props: { ...PROPS, modelCostRows: undefined } },
+  ])('a Tab from the folder chip previews $item.name in its place', async ({ item, props }) => {
     const user = userEvent.setup();
-    await renderLine();
+    render(<Composer props={props} />);
+    await flush();
     await user.click(folderChip());
     expect(folderOpen()).toBe(true);
     act(() => folderChip().focus());
     await user.tab();
-    const [context] = ITEMS;
-    expect(trigger(context)).toHaveFocus();
-    expect(openCards()).toEqual(['context']);
-    expect(marks(context)).toEqual(UNMARKED);
+    expect(trigger(item)).toHaveFocus();
+    expect(openCards()).toEqual([item.name]);
+    expect(marks(item)).toEqual(UNMARKED);
     expect(folderOpen()).toBe(false);
     await flush();
   });

@@ -4142,6 +4142,13 @@ body:has(.biorouter-modal-surface [data-slot='select-content'][data-state='open'
   background-color: var(--br-badge-ground);
 }
 
+/* On Alma's white page a 5% navy wash leaves a page-ground badge less distinct
+   than its resting strong fill. Keep the badge a full fill step off the row. */
+:root[data-theme='alma-mater']:not(.dark)
+  :is(.biorouter-list-row, .biorouter-settings-row):has(.br-badge-neutral) {
+  --overlay-hover: color-mix(in oklab, var(--text-default) 5.5%, transparent);
+}
+
 .biorouter-list-row:hover,
 .biorouter-list-row:has(:focus-visible) {
   background-color: var(--overlay-hover);
@@ -5254,12 +5261,12 @@ body:has(.biorouter-modal-surface [data-slot='select-content'][data-state='open'
 }
 
 /* The OS-requested ring (the block at the end of this file) is a 2px outline 2px OUTSIDE the hit
-   box, which covered the label's last two letters. Here it is drawn 2 to 4px inside the hit box,
+   box, which covered the label's last two letters. Here it is drawn 4 to 6px inside the hit box,
    on the same 20px edge as the quiet mark. `button.` outranks that block's selector, which ties
    with `.br-info-tip:focus-visible` and comes later. */
 @media (prefers-contrast: more), (forced-colors: active) {
   button.br-info-tip:focus-visible {
-    outline-offset: -4px !important;
+    outline-offset: -6px !important;
   }
 }
 
@@ -5274,7 +5281,7 @@ body:has(.biorouter-modal-surface [data-slot='select-content'][data-state='open'
    the strong fill, where the glyph's kept fill would change nothing), so no state repaints them.
    Each state is an ink wash laid OVER the target and 2px past it instead: the inset shadow paints
    above the target's own fill and under its words, the spread carries the plate 2px out, as the
-   glyph's mark box sits 3px round its glyph, and both follow the corner. The hover wash under the
+   glyph's mark box sits 2px round its glyph, and both follow the corner. The hover wash under the
    pointer; KEPT (`data-pinned`) and a press take the pressed wash, which off the page ground is
    the step the strong fill takes (1.21:1 in light, 1.31:1 in dark, measured in
    `ui/infoTip.browser.test.tsx`), so a kept badge reads as held down. Keyboard focus (below)
@@ -5308,7 +5315,7 @@ body:has(.biorouter-modal-surface [data-slot='select-content'][data-state='open'
 
 /* Forced colours repaint every fill as Canvas and drop shadows, so the kept fill and the plate
    vanish there. A kept trigger draws a 1px CanvasText edge instead: on the glyph's 20px mark box,
-   inside it, where the OS focus ring (2 to 4px inside the hit box, above) covers it when focus is
+   inside it, where the OS focus ring (4 to 6px inside the hit box, above) covers it when focus is
    there too; round an `asChild` target, 1px out, where its plate reached, because a target with
    no padding of its own (the 12px padlock) would lose a pixel of its glyph to an inside edge. The
    OS ring on a focused target is `!important`, so focus still wins. */
@@ -8523,6 +8530,16 @@ code [class~='token'] {
   background-color: var(--background-accent-hover);
   box-shadow:
     inset 0 0 0 2px var(--text-on-accent),
+    var(--tw-shadow, 0 0 #0000);
+}
+
+/* The final reset confirmation has an inverse label. Keep its solid hover
+   ground on keyboard focus, with an inset edge in the same high-contrast ink.
+   The translucent review button retains the ordinary focus treatment. */
+.biorouter-focus-surface.bg-background-critical:not(:disabled, [aria-disabled='true']):focus-visible {
+  background-color: color-mix(in srgb, var(--background-critical), var(--text-default) 12%);
+  box-shadow:
+    inset 0 0 0 2px var(--background-default),
     var(--tw-shadow, 0 0 #0000);
 }
 

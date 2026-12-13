@@ -54,13 +54,13 @@ h3 { margin: 0; font: inherit; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
   clip: rect(0, 0, 0, 0); white-space: nowrap; border-width: 0; }`;
 
-/** The InfoTip glyph's own box (24px, the margins that set it after a label), cut from `main.css`. */
+/** The shared InfoTip target, its label margins and the glyph it centers. */
 function infoTipCss(): string {
   const main = readFileSync(resolve(here, '../../styles/main.css'), 'utf8');
   const begin = main.indexOf('\n.br-info-tip {');
-  const end = main.indexOf('}', begin);
-  if (begin < 0 || end < begin) throw new Error('.br-info-tip rule not found in main.css');
-  return main.slice(begin, end + 1);
+  const end = main.indexOf('\n.br-info-tip::before', begin);
+  if (begin < 0 || end < begin) throw new Error('.br-info-tip rules not found in main.css');
+  return main.slice(begin, end);
 }
 
 const CREDIT: ItemCredit = {
@@ -111,7 +111,13 @@ function page(css: string, { rows = 3, height }: { rows?: number; height?: numbe
       />
       <MarketplaceRow
         as="label"
-        leading={<input type="checkbox" aria-label="Credited" style={{ width: 24, height: 24 }} />}
+        leading={
+          <input
+            type="checkbox"
+            aria-label="Credited"
+            style={{ width: 28, height: 28, margin: 0 }}
+          />
+        }
         title="Credited"
         meta="5 skills · auto-applied"
         description="A skill with a short description"
@@ -264,8 +270,7 @@ describe('Marketplace dialog list in a real layout engine', () => {
     }
   });
 
-  // The credit glyph reads as part of the name's line, as on Settings' rows (a 14px glyph after a
-  // label, `ui/info-tip.tsx`), never as a control at the row's far edge.
+  // The credit glyph follows the name and metadata on the same line, as on Settings rows.
   it("sits the credit glyph on the name's line, just after the meta, whole", async (ctx) => {
     if (!browser) return ctx.skip();
     const tab = await open();
@@ -276,15 +281,19 @@ describe('Marketplace dialog list in a real layout engine', () => {
       const tips = await boxes(tab, '.br-info-tip');
       expect(tips).toHaveLength(2);
       const [short, long] = tips;
-      // Rows 3 to 6 carry a meta, so the fifth row's is the third. The gap after it (8px)
-      // less the glyph box's 1px start margin.
-      expect(short.left - metas[2].right).toBe(7);
+      // The 8px flex gap and −2px start margin leave 6px before the target.
+      // Its centered glyph begins another 6px in on both short and truncated rows.
+      const glyphs = await boxes(tab, '.br-info-tip > svg');
+      expect(glyphs).toHaveLength(2);
+      for (const [i, tip] of tips.entries()) {
+        expect([tip.width, tip.height]).toEqual([28, 28]);
+        expect(tip.left - metas[i + 2].right).toBe(6);
+        expect([glyphs[i].width, glyphs[i].height]).toEqual([16, 16]);
+        expect(glyphs[i].left - metas[i + 2].right).toBe(12);
+      }
       expect(short.top + short.height / 2).toBe(titles[4].top + titles[4].height / 2);
       expect(rows[4].right - short.right).toBeGreaterThan(100);
-      // Row 6: the name and the meta give way; the glyph keeps its 24px box, before the action.
-      expect(long.width).toBe(24);
       expect(titles[5].overflows).toBe(true);
-      expect(long.left - metas[3].right).toBe(7);
       const [action] = await boxes(tab, '#credited-action');
       expect(action.left).toBeGreaterThan(long.right);
       expect(rows[5].height).toBe(53);

@@ -16,7 +16,7 @@
  *    LAST line as the text grows. The card is 8px all round; the `+` glyph sits
  *    on the stack's 16px edge, the text 4px past the `+`, and Send ends the row
  *    at the card's inner right edge, with the 32px microphone immediately left
- *    of it (DD-60) and its recording pill 28px high in the same place. With no
+ *    of it (DD-60) and its recording pill 32px high in the same place. With no
  *    `+` (a decision chat) the text itself starts on the stack's edge;
  *  - a queue row is 28px, reads `↳ text` at rest, and its actions (and its
  *    grip, in place of the arrow) appear on hover and on keyboard focus;
@@ -85,7 +85,7 @@ p { margin: 0; }`;
 const CARD = `position: relative; display: flex; flex-direction: column; width: 640px;
   border: 1px solid #ddd; border-radius: var(--shape-block);`;
 const CARD_CLASS = 'br-composer-chat-card biorouter-composer-card';
-/** A ghost round `sm` button (28px) and the round default one (32px), with a 16px glyph. */
+/** Square icon buttons, centered around a 16px glyph. */
 const BUTTON = (size: number) =>
   `display: inline-flex; align-items: center; justify-content: center; width: ${size}px; height: ${size}px; flex: none;`;
 const GLYPH = 'display: block; width: 16px; height: 16px; background: #000;';
@@ -105,7 +105,7 @@ const MIC =
   `<span class="br-composer-row__slot"><span class="br-dictation-slot">` +
   `<button id="mic" class="br-dictation-button" data-dictation-phase="idle" style="${BUTTON(32)}"><i id="mic-glyph" style="${GLYPH}"></i></button>` +
   '</span></span>';
-/** Send, always the row's last child: the tooltip trigger's span, then the 32px round button. */
+/** Send, always the row's last child: the tooltip trigger's span, then the 32px square button. */
 const SEND = (id: string) =>
   `<span class="br-composer-row__slot"><span style="flex-shrink: 0">` +
   `<button id="${id}" class="br-composer-send" style="${BUTTON(32)}"><span class="br-composer-send__glyph"><i style="${GLYPH}"></i></span></button>` +
@@ -360,9 +360,7 @@ describe('the composer recipes in a real layout engine', () => {
     const lastLineCentre = text.y + text.height - 16;
     for (const control of ['#plus', '#mic', '#send']) {
       const rect = await box(control);
-      expect(rect.y + rect.height, `${control} keeps to the bottom`).toBe(
-        control === '#mic' ? text.y + text.height - 2 : text.y + text.height
-      );
+      expect(rect.y + rect.height, `${control} keeps to the bottom`).toBe(text.y + text.height);
       expect(centre(rect), `${control} on the last line`).toBe(lastLineCentre);
     }
     await page.fill('#text', '');
@@ -385,6 +383,7 @@ describe('the composer recipes in a real layout engine', () => {
 
   it('puts the 32px microphone immediately left of Send, and keeps its pill there', async (ctx) => {
     if (!page) return ctx.skip();
+    await page.fill('#text', '');
     const mic = await box('#mic');
     const send = await box('#send');
     expect([mic.width, mic.height]).toEqual([32, 32]);

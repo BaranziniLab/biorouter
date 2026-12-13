@@ -1283,13 +1283,25 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
       try {
         await scrollLongList(tab, 0);
         expect(await current()).toBe('chat:s2');
-        const other = (await tab.locator(row('s8')).boundingBox())!;
+        // The end-aligned ⋯ menu covers most of the 260px column. Aim below
+        // both menus, so the pointer tests the list's dismissal behaviour.
+        const otherRow = row('s16');
+        const other = (await tab.locator(otherRow).boundingBox())!;
         const onOther = { x: other.x + 40, y: other.y + other.height / 2 };
 
         for (const opener of ['right-click', '⋯'] as const) {
           await openMenu(opener);
           const rowBefore = await tab.locator(row('s4')).boundingBox();
           const menuBefore = await tab.getByRole('menu').boundingBox();
+
+          expect(
+            await tab.evaluate(
+              ({ x, y, list }) =>
+                document.querySelector(list)?.contains(document.elementFromPoint(x, y)),
+              { ...onOther, list }
+            ),
+            `${opener}: the pointer is over the list, clear of the menu`
+          ).toBe(true);
 
           // The wheel over the list scrolls nothing: the menu stays beside its row.
           await tab.mouse.move(onOther.x, onOther.y);
@@ -1308,7 +1320,7 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
 
           // Another row under the pointer neither lights nor opens its card (past its 700ms).
           await tab.waitForTimeout(1_000);
-          expect(await ground(tab, row('s8')), `${opener}: the other row rests`).toBe(
+          expect(await ground(tab, otherRow), `${opener}: the other row rests`).toBe(
             'rgba(0, 0, 0, 0)'
           );
           expect(await cards(), `${opener}: no hover card`).toBe(0);
@@ -1335,11 +1347,11 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
         // scrolls, and a click opens the chat.
         await tab.mouse.move(onOther.x, onOther.y + 1);
         await settle(tab);
-        expect(await ground(tab, row('s8')), 'the row lights again').toBe(
+        expect(await ground(tab, otherRow), 'the row lights again').toBe(
           await paint(tab, 'var(--shell-hover)')
         );
         await tab.mouse.click(onOther.x, onOther.y);
-        await expect.poll(current, { timeout: 2_000 }).toBe('chat:s8');
+        await expect.poll(current, { timeout: 2_000 }).toBe('chat:s16');
         await tab.mouse.wheel(0, 300);
         await expect.poll(scrollTop, { timeout: 2_000 }).toBeGreaterThan(0);
       } finally {

@@ -96,7 +96,7 @@ export interface GhostSpec {
 }
 
 /** `.br-tab`'s own `min-width`/`max-width`, so a nonsense measurement cannot make a wall-sized ghost. */
-export const GHOST_MIN_WIDTH = 88;
+export const GHOST_MIN_WIDTH = 136;
 export const GHOST_MAX_WIDTH = 190;
 export const GHOST_MIN_HEIGHT = 16;
 export const GHOST_MAX_HEIGHT = 96;
@@ -134,15 +134,13 @@ export const DEFAULT_GHOST_STYLE: GhostStyle = {
   background: '#ffffff',
   color: '#2a2520',
   accent: '#cf6d47',
-  radius: '8px',
-  // The app's one UI stack, `--font-body` in main.css (spec 2.1; the website's
-  // Arial-first stack). `dragGhostWindow.test.ts` pins the two together.
-  fontFamily:
-    "Arial, 'Helvetica Neue', Helvetica, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-  fontSize: '13px',
+  radius: '4px',
+  // Match --font-body even when the renderer probe fails during a drag.
+  fontFamily: "'Schibsted Grotesk', 'Helvetica Neue', Arial, sans-serif",
+  fontSize: '14px',
   fontWeight: '400',
   shadow: '0 8px 24px rgba(0, 0, 0, 0.18)',
-  paddingX: '11px',
+  paddingX: '10px',
   gap: '8px',
 };
 

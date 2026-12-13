@@ -948,8 +948,10 @@ describe('SkillsView, where each item came from (provenance plan, step 3)', () =
     expect(
       await screen.findByRole('button', { name: `About ${CREDITS_COPY.tipLabel('single-cell')}` })
     ).toHaveAccessibleDescription(`${FROM} ${CURATED}`);
-    // The credit is the row's glyph, as on a skill row; the open area does not say it again.
-    expect(await rowOf('single-cell')).not.toHaveTextContent(FROM);
+    // The glyph's accessible description is the only copy of the credit on the row.
+    const row = within(await rowOf('single-cell'));
+    expect(row.getByText(FROM, { exact: false })).toHaveClass('sr-only');
+    expect(row.getByRole('button', { name: 'single-cell' })).not.toHaveTextContent(FROM);
 
     const { user } = await openRowMenu('single-cell');
     await user.click(screen.getByRole('menuitem', { name: CREDITS_COPY.showProvenance }));

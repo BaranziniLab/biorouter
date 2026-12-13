@@ -237,7 +237,7 @@ describe('the indicator wears the armed Send button’s colours (DD-99)', () => 
       const palette = indicatorPalette(family, mode);
       const html = indicatorPageHtml(palette);
       expect(html).toContain(
-        `:root{--br-fill:${palette.fill};--br-ink:${palette.ink};--br-shadow:${palette.shadow}}`
+        `:root{--br-fill:${palette.fill};--br-ink:${palette.ink};--br-shadow:${palette.shadow};--br-ease:cubic-bezier(.24,1,.4,1)}`
       );
       const rest = html
         .replace(`--br-fill:${palette.fill}`, '')

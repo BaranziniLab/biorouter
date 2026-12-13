@@ -177,7 +177,7 @@ function PageSwitch({ meta, entry, onToggle }: CapabilityItemProps) {
   }, [requested, loaded]);
   const help = `${meta.label} for new chats. ${meta.description}`;
   return (
-    <div data-setting-id={id} className="flex shrink-0 items-center gap-1 text-sm">
+    <div data-setting-id={id} className="flex shrink-0 items-center gap-1 text-label">
       <label htmlFor={controlId}>New chats</label>
       <InfoTip id={helpId} label={`${meta.label} for new chats`} help={help} side="bottom" />
       <Switch

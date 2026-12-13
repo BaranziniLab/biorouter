@@ -534,12 +534,9 @@
   width: var(--composer-popover-width);
 }
 
-/* Four segments that keep their whole words at that width. Each is its label
-   plus at least 4px a side, and the track's leftover room is shared out
-   equally, so the gaps between the four labels are equal and the whole track
-   answers a click. Equal columns would leave "Knowledge" (64px in the body face
-   at 13px) 59px. So the control runs in `fit` mode, which measures the chosen
-   segment for its thumb; the thumb and the spring are the primitive's. */
+/* Keep each label at its natural width, then divide the rest of the track
+   equally. Fixed side padding scales with Text size and squeezes Knowledge
+   at Large. The whole segment remains clickable and the thumb follows it. */
 .br-plus-popover .br-segmented {
   display: flex;
   inline-size: 100%;
@@ -547,7 +544,7 @@
 
 .br-plus-popover .br-segmented-item {
   flex: 1 1 auto;
-  padding-inline: 4px;
+  padding-inline: 0;
 }
 
 /* The Add list: the menu recipe's rows (32px, 13/18, a muted hint on the right)

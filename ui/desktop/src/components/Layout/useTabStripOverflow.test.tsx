@@ -236,6 +236,13 @@ describe('tabRevealScrollLeft', () => {
       scrollLeft,
     });
 
+  it('clamps a stale scroll after a resize even when the active tab is already clear', () => {
+    const max = STRIP.scrollWidth - STRIP.clientWidth;
+    expect(at(14, max + 60, { fade: 0 })).toBe(max);
+    expect(at(14, max, { fade: 0 })).toBeNull();
+    expect(at(0, -20, { fade: 0 })).toBe(0);
+  });
+
   it('stops a tab straddling the end 32px short of it, outside the fade', () => {
     // Tab 5 is 728..864: the end is at 728.
     const left = at(5, 0)!;

@@ -70,11 +70,11 @@ function property(body: string, name: string): string | null {
 }
 
 /** Brace depth at an offset: 0 is a top-level, unlayered rule. */
-function depthAt(index: number): number {
+function depthAt(index: number, css = RAIL_CODE): number {
   let depth = 0;
   for (let i = 0; i < index; i += 1) {
-    if (RAIL_CODE[i] === '{') depth += 1;
-    else if (RAIL_CODE[i] === '}') depth -= 1;
+    if (css[i] === '{') depth += 1;
+    else if (css[i] === '}') depth -= 1;
   }
   return depth;
 }
@@ -256,7 +256,7 @@ describe('rung 0: BaseChat mounts one rail, statically', () => {
   });
 });
 
-describe('the summary’s type: two sizes only, 13 and 12', () => {
+describe('the summary’s type: two sizes only, 14 and 12', () => {
   const CONTENT_CSS = readFileSync(
     join(__dirname, '../components/summary/chatSummary.css'),
     'utf8'
@@ -265,7 +265,7 @@ describe('the summary’s type: two sizes only, 13 and 12', () => {
     readFileSync(join(__dirname, '../components/ChatSummary.tsx'), 'utf8')
   );
 
-  it('declares only the secondary (13) and supporting (12) roles', () => {
+  it('declares only the secondary (14) and supporting (12) roles', () => {
     const sizes = [...CONTENT_CSS.matchAll(/font-size:\s*([^;]+);/g)].map((match) =>
       match[1].trim()
     );
@@ -303,7 +303,12 @@ describe('the clear summary is separated into sections with hairlines', () => {
     const pattern = /([^{}]+)\{([^{}]*)\}/g;
     const found: string[] = [];
     for (let match = pattern.exec(CONTENT_CODE); match; match = pattern.exec(CONTENT_CODE)) {
-      if (match[1].replace(/\s+/g, ' ').trim() === wanted) found.push(match[2]);
+      if (
+        match[1].replace(/\s+/g, ' ').trim() === wanted &&
+        depthAt(match.index, CONTENT_CODE) === 0
+      ) {
+        found.push(match[2]);
+      }
     }
     if (found.length !== 1)
       throw new Error(`expected one rule for ${selector}, got ${found.length}`);
@@ -367,6 +372,9 @@ describe('the clear summary is separated into sections with hairlines', () => {
     expect(property(square, 'width')).toBe('6px');
     expect(property(square, 'height')).toBe('6px');
     expect(property(square, 'border')).toBe('1.5px solid currentColor');
+    expect(CONTENT_CODE).toMatch(
+      /@media \(forced-colors: active\)\s*\{\s*\.br-summary__todo\[data-status='in_progress'\] \.br-summary__square\s*\{\s*border-width: 3px;/
+    );
     expect(
       property(
         contentRule(".br-summary__todo[data-status='in_progress'] .br-summary__square"),
@@ -457,7 +465,7 @@ describe('the subagents keep the summary’s rules', () => {
     return found[0];
   }
 
-  it('declares only the secondary (13) and supporting (12) sizes', () => {
+  it('declares only the secondary (14) and supporting (12) sizes', () => {
     const sizes = [...AGENTS_CSS.matchAll(/font-size:\s*([^;]+);/g)].map((match) =>
       match[1].trim()
     );
@@ -474,7 +482,6 @@ describe('the subagents keep the summary’s rules', () => {
     const lines = borders.filter(([, value]) => !['0', 'none'].includes(value.trim()));
     expect(lines.map(([declaration]) => declaration)).toEqual([
       'border-top: 1px solid var(--border-subtle);',
-      'border: 1.5px solid currentColor;',
     ]);
     expect(property(agentsRule('.br-agents__phase + .br-agents__phase'), 'border-top')).toBe(
       '1px solid var(--border-subtle)'

@@ -453,7 +453,7 @@ describe('the agent grid in the summary card, in a real layout engine', () => {
       // A few agents read larger than a grid's 10px squares: the to-do list's 14px glyph.
       expect(measured.rowMarks[0].width).toBe(14);
       expect(measured.rowMarks[0].height).toBe(14);
-      // The comfortable row: an 18px name line over a 16px second line.
+      // The comfortable row: a 20px name line over a 16px second line.
       expect(measured.rows[0].height).toBe(44);
     } finally {
       await tab.close();
@@ -742,7 +742,7 @@ describe('the agent grid in the summary card, in a real layout engine', () => {
         const word = line.querySelector('.br-summary__count')!.getBoundingClientRect();
         const title = line.querySelector('.br-agents__phase-title')!.getBoundingClientRect();
         return {
-          edge: card.right - 13,
+          edge: card.right - 12,
           wordRight: word.right,
           wordTop: word.top,
           titleTop: title.top,
@@ -753,7 +753,7 @@ describe('the agent grid in the summary card, in a real layout engine', () => {
       expect(pending.text).toBe('Pending');
       expect(Math.abs(pending.wordRight - pending.edge)).toBeLessThanOrEqual(1);
       expect(Math.abs(pending.wordTop - pending.titleTop)).toBeLessThanOrEqual(2);
-      expect(pending.titleHeight).toBeLessThanOrEqual(18);
+      expect(pending.titleHeight).toBe(20);
       // Every phase title is one line, cut with an ellipsis, with its count and its gate on
       // that same line (vision review, 2026-11-12: "Draft the dosing tables" wrapped and pushed
       // them down). The whole title is the title's tooltip.
@@ -783,7 +783,7 @@ describe('the agent grid in the summary card, in a real layout engine', () => {
       // The instrument: at the rail's narrowest the long title really is cut.
       expect(lines.find((line) => line.text === 'Draft the dosing tables')!.cut).toBe(true);
       for (const line of lines) {
-        expect(line.height, line.text!).toBe(18);
+        expect(line.height, line.text!).toBe(20);
         expect(line.tooltip).toBe(line.text);
         expect(Math.abs(line.countTop), line.text!).toBeLessThanOrEqual(2);
         expect(Math.abs(line.gateMiddle), line.text!).toBeLessThanOrEqual(1);

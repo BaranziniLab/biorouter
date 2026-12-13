@@ -405,6 +405,15 @@ describe('the footer cards under a real pointer', () => {
 
   const centre = (b: Box) => ({ x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2 });
 
+  /** Enter the line, then its readout. At rest the line receives the first hit
+   * because its readouts reserve space but have pointer-events: none. */
+  async function approachTrigger(tab: Page, trigger: Box, steps = 1) {
+    const point = centre(trigger);
+    await tab.mouse.move(point.x, trigger.top + 1, { steps });
+    await tab.mouse.move(point.x, point.y);
+    return point;
+  }
+
   async function clickTrigger(tab: Page, item: Item) {
     const point = centre(await box(tab, item.trigger));
     await tab.mouse.move(point.x, point.y);
@@ -436,8 +445,7 @@ describe('the footer cards under a real pointer', () => {
 
   async function hoverOpen(tab: Page, item: Item) {
     const trigger = await box(tab, item.trigger);
-    const onTrigger = centre(trigger);
-    await tab.mouse.move(onTrigger.x, onTrigger.y);
+    const onTrigger = await approachTrigger(tab, trigger);
     await waitOpen(tab, item);
     return {
       trigger,
@@ -492,6 +500,10 @@ describe('the footer cards under a real pointer', () => {
       const visible = ['1', 'auto'];
       const before = await box(tab, CONTEXT.trigger);
       expect(await visibility()).toEqual([hidden, hidden]);
+      const ring = centre(before);
+      await tab.mouse.move(ring.x, ring.y);
+      expect(await visibility()).toEqual([visible, visible]);
+      await tab.mouse.move(AWAY.x, AWAY.y);
       await tab.locator(FOLDER.trigger).hover();
       expect(await visibility()).toEqual([visible, visible]);
       await tab.mouse.move(AWAY.x, AWAY.y);
@@ -1619,8 +1631,7 @@ describe('the footer cards under a real pointer', () => {
       for (const item of READOUTS) {
         await tab.mouse.move(AWAY.x, AWAY.y);
         const rest = await paint(tab, item);
-        const onTrigger = centre(await box(tab, item.trigger));
-        await tab.mouse.move(onTrigger.x, onTrigger.y);
+        const onTrigger = await approachTrigger(tab, await box(tab, item.trigger));
         const pointerOn = await paint(tab, item);
         await waitOpen(tab, item);
         const pointerOnOpen = await paint(tab, item);
@@ -1690,8 +1701,7 @@ describe('the footer cards under a real pointer', () => {
       const ladder = async (item: Item) => {
         await tab.mouse.move(AWAY.x, AWAY.y);
         const rest = await paint(tab, item);
-        const onTrigger = centre(await box(tab, item.trigger));
-        await tab.mouse.move(onTrigger.x, onTrigger.y);
+        const onTrigger = await approachTrigger(tab, await box(tab, item.trigger));
         const pointerOn = await paint(tab, item);
         await tab.mouse.click(onTrigger.x, onTrigger.y);
         await waitOpen(tab, item);
@@ -1780,8 +1790,7 @@ describe('the footer cards under a real pointer', () => {
         await tab.mouse.move(AWAY.x, AWAY.y);
         expect((await edge(item)).style, `${item.name} at rest`).toBe('none');
         if (item.hover) {
-          const onTrigger = centre(await box(tab, item.trigger));
-          await tab.mouse.move(onTrigger.x, onTrigger.y);
+          await approachTrigger(tab, await box(tab, item.trigger));
           await waitOpen(tab, item);
           expect((await edge(item)).style, `${item.name} previewing`).toBe('none');
           await tab.mouse.move(AWAY.x, AWAY.y, { steps: 6 });
@@ -1901,7 +1910,7 @@ describe('the footer cards under a real pointer', () => {
       await waitClosed(tab, COST);
       // Then a hover preview of the ring, and the pointer on to the folder chip: the ring's
       // preview goes as the pointer leaves it, and the chip's hover opens no card of its own.
-      await tab.mouse.move(ring.x, ring.y, { steps: 4 });
+      await approachTrigger(tab, await box(tab, CONTEXT.trigger), 4);
       await waitOpen(tab, CONTEXT);
       const folder = centre(await box(tab, FOLDER.trigger));
       await tab.mouse.move(folder.x, folder.y, { steps: 4 });

@@ -4,7 +4,7 @@
  * is being resized (spec principle 9, checklist 12; vision V1-R4-1).
  *
  * jsdom has no layout engine, no CSS transitions and no `resize` dispatch order, and all three
- * are the subject. So the real `AppLayout` (its provider, sidebar, inset, titlebar toggle and
+ * are the subject. So the real `AppLayout` (its provider, sidebar, inset, rail toggle and
  * width watcher) is bundled with esbuild, the app's own `styles/main.css` is compiled by
  * Tailwind, and Chromium resizes its viewport step by step, the way a window dragged or set to
  * a size by a script does: one resize event per step, the steps further apart than the 180ms
@@ -79,15 +79,23 @@ createRoot(document.getElementById('root')!).render(
 /** The heavy children `AppLayout` renders are not under test; each has its own suite. */
 const STUBS: Record<string, string> = {
   AppSidebar: `
-    import { Sidebar, SidebarTrigger, useSidebar } from '../ui/sidebar';
+    import { Sidebar, useSidebar } from '../ui/sidebar';
+    import { ShellRail } from '../BioRouterSidebar/ShellRail';
+    const settings = {
+      path: '/settings', label: 'Settings', accessibleLabel: 'Settings', testId: 'settings',
+      icon: () => null, active: false, unread: 0, onSelect: () => {},
+    };
     export default function AppSidebar() {
       const { showRail } = useSidebar();
       return <>
-        {showRail && <div style={{position:"absolute"}}><SidebarTrigger /></div>}
+        {showRail && <ShellRail primary={[]} components={[]} settings={settings} />}
         <Sidebar variant="inset" id="conversations-column"><nav>sidebar</nav></Sidebar>
       </>;
     }
   `,
+  BioRouterMark: 'export const BioRouterMark = () => null;',
+  EnvironmentBadge: 'export default () => null;',
+  crewAttention: 'export const attentionBadgeText = String;',
   DependencySetupModal: 'export default () => null;',
   ExtensionUpdateReporter: 'export default () => null;',
   useNavigation: 'export const useNavigation = () => () => {};',
@@ -99,7 +107,8 @@ function stubsPlugin(mutate?: (source: string) => string): Plugin {
     setup(b) {
       b.onResolve(
         {
-          filter: /(AppSidebar|DependencySetupModal|ExtensionUpdateReporter|hooks\/useNavigation)$/,
+          filter:
+            /(AppSidebar|BioRouterMark|EnvironmentBadge|crewAttention|DependencySetupModal|ExtensionUpdateReporter|hooks\/useNavigation)$/,
         },
         (args) => ({
           path: args.path,
@@ -179,7 +188,10 @@ describe('the automatic collapse at the 1170 rung stays still while the window m
     });
     css =
       compiler.build(new Scanner({}).scanFiles([{ content: script, extension: 'js' }])) +
-      readFileSync(resolve(here, 'shell.css'), 'utf8');
+      readFileSync(resolve(here, 'shell.css'), 'utf8') +
+      // At 1100px the trigger lives in the rail gutter. An unpositioned
+      // stand-in lands under the route when the sidebar gap closes.
+      readFileSync(resolve(here, '../BioRouterSidebar/rail.css'), 'utf8');
   }, 180_000);
 
   afterAll(async () => {
@@ -309,12 +321,30 @@ describe('the automatic collapse at the 1170 rung stays still while the window m
       await step(tab, 1100);
       expect(await holdingStill(tab)).toBe(false);
       await clearRuns(tab);
-      await tab.click('[data-sidebar="trigger"]');
+      const trigger = tab.getByRole('button', { name: 'Conversations', exact: true });
+      expect(await trigger.getAttribute('aria-expanded')).toBe('false');
+      await trigger.click();
       await tab.waitForTimeout(120);
       expect(await sidebarState(tab)).toBe('expanded');
+      expect(await trigger.getAttribute('aria-expanded')).toBe('true');
       const slid = moved(await runs(tab));
       expect(slid.map((run) => `${run.slot}:${run.property}`)).toContain(
         'sidebar-container:translate'
+      );
+      // A translated but clipped column also emits transitionrun. Check
+      // that the overlay ends up painted above the chat and accepts input.
+      await tab.waitForFunction(
+        () => {
+          const panel = document.getElementById('conversations-column')!;
+          const inset = document.querySelector('[data-slot="sidebar-inset"]')!;
+          const { x, y, width, height } = panel.getBoundingClientRect();
+          return (
+            Math.abs(x - inset.getBoundingClientRect().x) < 1 &&
+            panel.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+          );
+        },
+        undefined,
+        { timeout: 3000 }
       );
     } finally {
       await tab.close();

@@ -362,7 +362,7 @@ export default function ResetPanel({ onReset }: ResetPanelProps) {
         }
       >
         {/* The dialog body's content edge is the rows' own edge, and the checkbox's box sits 16px
-            inside it (12px of row padding, 4px of air in the 24px target), so the two lines of
+            inside it (10px of row padding, 6px of air in the 28px target), so the two lines of
             text that frame the list take the box's edge as theirs (`pl-4`): the count, the
             checkboxes and the permanence line share one left edge (measured in Chromium: all
             three at 16px from the content edge). The rows carry no hairline (`br-rows-flat`,

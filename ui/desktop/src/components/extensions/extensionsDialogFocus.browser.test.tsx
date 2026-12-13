@@ -143,11 +143,11 @@ describe('keyboard focus returns to Add after a dialog closes (V3-R3-2)', () => 
 
   async function open(script: string): Promise<Page> {
     const tab = await browser!.newPage({ viewport: { width: 1100, height: 760 } });
-    // Just enough stylesheet for a press to land where a person's would: a scrim over the window
-    // and a dialog box on top of it. Nothing here is under test, only where things sit.
+    // ModalShell supplies the top anchor's inline translate. A second translateX here
+    // would move the dialog's first footer action outside the viewport.
     await tab.setContent(`<!doctype html><html><head><style>
       [data-slot="dialog-overlay"] { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, 0.3); }
-      [role="dialog"] { position: fixed; top: 120px; left: 50%; z-index: 50; width: 640px; transform: translateX(-50%); background: #fff; }
+      [role="dialog"] { position: fixed; top: 120px; left: 50%; z-index: 50; width: 640px; translate: -50% 0; background: #fff; }
       .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
     </style></head><body><div id="root"></div></body></html>`);
     await tab.evaluate((registry) => {
@@ -267,7 +267,15 @@ describe('keyboard focus returns to Add after a dialog closes (V3-R3-2)', () => 
     const tab = await open(fixed);
     try {
       await pickByKeyboard(tab, EXTENSIONS_COPY.fromFile);
-      await tab.getByRole('button', { name: 'Cancel' }).click();
+      const cancel = tab.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true });
+      expect(
+        await cancel.evaluate((button) => {
+          const rect = button.getBoundingClientRect();
+          return rect.left >= 0 && rect.right <= innerWidth;
+        }),
+        'Cancel must be fully inside the viewport for a pointer dismissal'
+      ).toBe(true);
+      await cancel.click();
       await tab.getByRole('dialog').waitFor({ state: 'detached' });
       await tab.waitForTimeout(150);
       expect((await focused(tab)).tag).toBe('BODY');

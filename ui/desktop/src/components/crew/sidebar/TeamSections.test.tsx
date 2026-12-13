@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -106,7 +108,14 @@ describe('team sections', () => {
     expect(raw).toHaveAttribute('data-unread', 'true');
     const badge = raw.querySelector('[aria-hidden="true"].tabular-nums') as HTMLElement;
     expect(badge).toHaveTextContent('3');
-    expect(badge.className).toContain('br-badge-neutral');
+    expect(badge).toHaveClass('crew-sidebar-row-count');
+    const css = readFileSync(join(__dirname, 'crew-sidebar.css'), 'utf8');
+    const row = css.match(/\.crew-sidebar-row\[data-unread='true'\] \{([^}]*)\}/)?.[1];
+    const count = css.match(/\.crew-sidebar-row-count \{([^}]*)\}/)?.[1];
+    expect(row).toContain('font-weight: 600;');
+    expect(row).toContain('color: var(--text-default);');
+    expect(count).toContain('font-weight: 600;');
+    expect(count).not.toMatch(/color:|background:/);
     expect(badge.className).not.toMatch(/accent|danger|warning|success|info/);
     // A read channel is plain.
     expect(channelRow('general')).not.toHaveAttribute('data-unread');

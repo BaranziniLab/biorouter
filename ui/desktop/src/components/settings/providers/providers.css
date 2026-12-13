@@ -137,14 +137,12 @@ body:has(.br-provider-page) .titlebar-drag-region {
   padding-inline: 12px;
 }
 
-/* A checkbox row in a provider form (Add provider's "This is a local model" and "Provider supports
-   streaming responses"). The Checkbox draws its 16px square centred in a 24px hit target, so the
-   square sat 4px inside the labels and fields above it (vision V4-R4-5); the row moves back 4px so
-   the square starts on their edge, as Switch models' `.br-model-check-row` does. */
+/* Move the visible 16px checkbox square onto the field edge without
+   shrinking the 28px target around it (V4-R4-5). */
 .br-provider-check-row {
   display: flex;
   align-items: center;
-  margin-inline-start: -4px;
+  margin-inline-start: -6px;
 }
 
 /*
