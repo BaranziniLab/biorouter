@@ -15,8 +15,8 @@ Open **Models** on the navigation rail, or under **Components** when the window 
 `components/models/ModelsView.tsx` sits on `MainPanelLayout` and `PageHeader`, like Skills and
 Knowledge. The 44px band holds:
 
-- **Check all**, the one primary button, which becomes **Stop** while any check the page started
-  runs, and Stop stops every one of them;
+- **Check all**, a small neutral button that opens a review before sending any requests.
+  During a check it becomes **Stop**, which stops all checks started from this page.
 - a `⋯` menu with **Add custom provider…** (the catalog's own dialog) and **Open provider
   documentation**.
 

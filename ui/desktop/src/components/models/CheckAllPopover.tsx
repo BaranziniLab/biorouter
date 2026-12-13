@@ -66,7 +66,13 @@ export function CheckAllPopover({ rows, onCheck, disabled = false }: CheckAllPop
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
-        <Button type="button" disabled={disabled} data-testid="models-check-all">
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={disabled}
+          data-testid="models-check-all"
+        >
           {modelsPageCopy.checkAll}
         </Button>
       </PopoverTrigger>
