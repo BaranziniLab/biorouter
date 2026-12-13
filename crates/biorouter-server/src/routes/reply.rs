@@ -5413,8 +5413,16 @@ mod tests {
         #[tokio::test]
         async fn writeback_preserves_stored_tool_pairs_and_refuses_inserted_or_rewritten_rows() {
             let (_temp, sm, id) = seeded().await;
+            let response = |text: &str| {
+                Message::user().with_tool_response(
+                    "call",
+                    Ok(rmcp::model::CallToolResult::success(vec![
+                        rmcp::model::Content::text(text),
+                    ])),
+                )
+            };
             let call = serde_json::from_value(serde_json::json!({
-                "name":"a2ui__present_surface","arguments":{}
+                "name":"a2ui__present_surface","arguments":{"express":"root = Text(\"Three seats\")"}
             }))
             .unwrap();
             sm.add_message(
@@ -5423,13 +5431,7 @@ mod tests {
             )
             .await
             .unwrap();
-            sm.add_message(
-                &id,
-                &Message::user()
-                    .with_tool_response("call", Ok(rmcp::model::CallToolResult::success(vec![]))),
-            )
-            .await
-            .unwrap();
+            sm.add_message(&id, &response("Three seats")).await.unwrap();
             let stored = sm
                 .get_session(&id, true)
                 .await
@@ -5447,15 +5449,16 @@ mod tests {
                     .with_id(original[0].id.as_ref().unwrap())
                     .with_text("note"),
             );
-            let mut cases = vec![changed, reordered, duplicate];
+            let mut rewritten_result = original.clone();
+            rewritten_result.last_mut().unwrap().content = response("Four seats").content;
+            let mut cases = vec![changed, reordered, duplicate, rewritten_result];
             // Plain assistant copy is indistinguishable from genuine output in
             // history. Checking for literal opening tags misses split streams.
             for extra in [
                 Message::assistant().with_text("client-side answer"),
                 Message::assistant().with_text("<a2").with_text("ui>"),
                 Message::user().with_text("hidden").agent_only(),
-                Message::user()
-                    .with_tool_response("call", Ok(rmcp::model::CallToolResult::success(vec![]))),
+                response("Four seats"),
             ] {
                 let mut client = original.clone();
                 client.push(extra);

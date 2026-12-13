@@ -1,3 +1,6 @@
+#[path = "support/path_sandbox.rs"]
+mod path_sandbox;
+
 use biorouter_mcp::{
     a2ui::{compile_express, parse_messages, project_text, summarize, CATALOG_JSON},
     autovisualiser::{FigureKind, RenderFigureParams},
