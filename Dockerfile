@@ -78,6 +78,9 @@ FROM node:24-bookworm AS web-builder
 COPY --from=builder /build/rust.ready /tmp/rust.ready
 WORKDIR /build/ui/desktop
 COPY ui/desktop/ ./
+COPY crates/biorouter-mcp/src/a2ui/catalog.json /build/crates/biorouter-mcp/src/a2ui/catalog.json
+COPY crates/biorouter-mcp/src/autovisualiser/templates/ /build/crates/biorouter-mcp/src/autovisualiser/templates/
+COPY crates/biorouter-mcp/src/autovisualiser/legacy-leaflet.json /build/crates/biorouter-mcp/src/autovisualiser/legacy-leaflet.json
 RUN npm ci && npm run build:web
 
 # Runtime stage - minimal Debian

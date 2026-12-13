@@ -1,0 +1,166 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '../components/ui/context-menu';
+import { textSelectedInside } from '../components/QuotedTextSelection';
+import { toastError } from '../toasts';
+
+type Details = Record<string, unknown>;
+type ItemMenu = (event: MouseEvent, text: string, selection?: Details) => void;
+interface ViewContext {
+  register: (details: Details) => () => void;
+  read: () => Details;
+  item: ItemMenu;
+}
+
+const Context = createContext<ViewContext | null>(null);
+const noMenu: ItemMenu = () => undefined;
+const empty = () => ({});
+
+// Inspecting a chart stays local. Read the small set of visible values only
+// on a deliberate action; pointer movement never sends data or updates a chat.
+export function useViewDetails(details: Details) {
+  const context = useContext(Context);
+  useLayoutEffect(() => context?.register(details), [context, details]);
+}
+
+export function useViewState() {
+  return useContext(Context)?.read ?? empty;
+}
+
+export function useItemMenu() {
+  return useContext(Context)?.item ?? noMenu;
+}
+
+type Snapshot = { text: string; selection: Details; state: Details };
+type Item = { native: Event; text: string; selection: Details };
+
+interface InteractionProps {
+  children: ReactNode;
+  title?: string;
+  onAsk?: (text: string, selection: Details, viewState: Details) => void;
+}
+
+async function copy(text: string) {
+  try {
+    if (window.electron?.copySelectedText) await window.electron.copySelectedText(text);
+    else await navigator.clipboard.writeText(text);
+  } catch {
+    toastError({ title: 'Could not copy text', msg: 'Please try copying again.' });
+  }
+}
+
+export function ViewInteraction({ children, title = '', onAsk }: InteractionProps) {
+  const current = useRef<Item | null>(null);
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const context = useMemo<ViewContext>(() => {
+    const details = new Map<symbol, Details>();
+    return {
+      register(value) {
+        const key = Symbol();
+        details.set(key, value);
+        return () => {
+          details.delete(key);
+        };
+      },
+      read: () => Object.fromEntries(Array.from(details.values()).flatMap(Object.entries)),
+      item(event, text, selection) {
+        // A descendant knows the exact point under the pointer. Associate it
+        // with this event only, before it reaches the enclosing Radix trigger.
+        current.current = {
+          native: event.nativeEvent,
+          text,
+          selection: selection ?? { excerpt: text },
+        };
+      },
+    };
+  }, []);
+
+  const capture = useCallback(
+    (event: MouseEvent<HTMLElement>) => {
+      event.stopPropagation();
+      const target = event.target;
+      const excerpt = textSelectedInside(event.currentTarget);
+      const caption =
+        target instanceof Element
+          ? target.closest('figcaption')?.querySelector('span')?.textContent
+          : '';
+      const hit = current.current?.native === event.nativeEvent ? current.current : null;
+      current.current = null;
+      const text = excerpt || hit?.text || caption || title;
+      const selection = excerpt ? { excerpt } : (hit?.selection ?? { excerpt: text });
+      setSnapshot({ text, selection, state: context.read() });
+    },
+    [context, title]
+  );
+
+  return (
+    <Context.Provider value={context}>
+      <ContextMenu
+        onOpenChange={(open) => {
+          if (!open) setSnapshot(null);
+        }}
+      >
+        <ContextMenuTrigger
+          asChild
+          onContextMenu={capture}
+          onPointerDown={(event) => {
+            if (event.pointerType === 'touch' || event.pointerType === 'pen') {
+              event.stopPropagation();
+              const excerpt = textSelectedInside(event.currentTarget);
+              const text = excerpt || title;
+              setSnapshot({ text, selection: { excerpt: text }, state: context.read() });
+            }
+          }}
+        >
+          <div
+            className="br-a2ui-inspect"
+            onContextMenuCapture={(event) => {
+              if (
+                event.target instanceof Element &&
+                event.target.closest(
+                  'input, textarea:not(.br-data-tools__preview[readonly]), select, [contenteditable=true]'
+                )
+              ) {
+                event.stopPropagation();
+              }
+            }}
+          >
+            {children}
+          </div>
+        </ContextMenuTrigger>
+        <ContextMenuContent onCloseAutoFocus={(event) => event.preventDefault()}>
+          {onAsk && (
+            <ContextMenuItem
+              disabled={!snapshot?.text}
+              onSelect={() => snapshot && onAsk(snapshot.text, snapshot.selection, snapshot.state)}
+            >
+              Ask about it
+            </ContextMenuItem>
+          )}
+          <ContextMenuItem
+            disabled={!snapshot?.text}
+            onSelect={() => {
+              if (snapshot?.text) void copy(snapshot.text);
+            }}
+          >
+            Copy
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
+    </Context.Provider>
+  );
+}

@@ -1,0 +1,197 @@
+.br-data-tools {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  color: var(--text-default);
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+  overflow-wrap: anywhere;
+}
+
+.br-data-tools p {
+  margin: 0;
+}
+
+.br-data-tools__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.br-data-tools__bar input[type='search'] {
+  min-width: 0;
+  flex: 1 1 160px;
+}
+
+.br-data-tools__bar [data-slot='button'] {
+  max-width: 100%;
+  min-height: var(--control-sm);
+  height: auto;
+  white-space: normal;
+}
+
+.br-data-tools__bar label,
+.br-data-tools__scroll label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-default);
+}
+
+.br-data-tools__scroll {
+  overflow: auto;
+  max-height: min(400px, 55vh);
+  overscroll-behavior-inline: contain;
+  scrollbar-gutter: stable;
+  font-variant-numeric: tabular-nums;
+}
+
+.br-data-tools__scroll table {
+  width: 100%;
+  border-spacing: 0;
+  border-collapse: separate;
+  text-align: start;
+}
+
+.br-data-tools__scroll :is(td, th) {
+  min-width: 7em;
+  max-width: 28em;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border-subtle);
+  text-align: start;
+  vertical-align: middle;
+}
+
+.br-data-tools__scroll th {
+  color: var(--text-muted);
+  font-weight: var(--text-label--font-weight);
+}
+
+.br-data-tools__scroll th:first-child {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.br-data-tools__scroll thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--background-default);
+}
+
+.br-data-tools__scroll th button {
+  display: block;
+  width: 100%;
+  padding-block: 4px;
+  text-align: inherit;
+  cursor: pointer;
+  border-radius: var(--radius-element);
+  color: inherit;
+}
+
+.br-data-tools__scroll th[aria-sort] button,
+.br-data-tools__scroll th button:hover {
+  color: var(--text-default);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.br-data-tools__scroll [data-number='true'] {
+  text-align: end;
+}
+
+.br-data-tools__scroll tbody tr:hover {
+  background: var(--background-fill);
+}
+
+.br-data-tools__scroll tr[data-selected='true'] {
+  background: var(--background-focus);
+}
+
+.br-data-tools__field {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: 6px 16px;
+}
+
+.br-data-tools__field label {
+  display: block;
+  font-weight: var(--text-label--font-weight);
+}
+
+.br-data-tools__field code,
+.br-data-tools__range {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+}
+
+.br-data-tools__field :is(select, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-md);
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-element);
+  font: inherit;
+  color: var(--text-default);
+  vertical-align: middle;
+  resize: vertical;
+}
+
+.br-data-tools__field [role='alert'] {
+  display: block;
+  color: var(--text-danger);
+  margin-top: 4px;
+}
+
+.br-data-tools__field option {
+  background: var(--background-default);
+  color: var(--text-default);
+}
+
+.br-data-tools__preview {
+  resize: vertical;
+  width: 100%;
+  padding: 12px;
+  color: var(--text-default);
+  background: var(--background-code);
+  border-radius: var(--radius-element);
+  font-family: var(--font-code);
+  font-size: var(--text-code);
+  line-height: var(--text-code--line-height);
+  tab-size: 2;
+}
+
+@container (max-width: 380px) {
+  .br-data-tools__field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (forced-colors: active) {
+  .br-data-tools :is(select, textarea),
+  .br-data-tools__scroll tr[data-selected='true'] {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+}
+
+.br-data-tools__scroll td {
+  scroll-margin-block-start: calc(2 * var(--control-md));
+  user-select: text;
+}
+
+.br-data-tools__scroll td:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
