@@ -325,12 +325,20 @@ LINUX_DESKTOP_SMOKE="$ROOT/scripts/smoke-linux-desktop.sh"
 # its ceiling and biorouterd 7.8 MiB (Linux) and 8.6 MiB (macOS). They keep their 32 MiB of
 # slack, but one more release growing like this one would bring the Linux daemon within
 # 1 MiB of its line.
+#
+# On 2026-12-14 the signed 1.96.0 arm64 DMG (5f094b4e2) failed this check. Its CLI
+# measured 202,641,728 B [M], 6,245,760 B above 1.95.0 and 5,197,184 B over the limit.
+# This release adds ACP session handling, interactive answers and text rendering for
+# the CLI and TUI. In the two pre-signing builds, Mach-O __text alone grew 4,407,176 B.
+# Both the embedded-model source scan and its negative control passed. The signed
+# daemon shrank to 195,322,848 B. Update only the arm64 CLI measurement over 1.94.1
+# (+38,251,968 B), keeping its 1 MiB allowance and every other limit unchanged.
 dictation_size_ceiling() { # <platform> <binary>
   local slack=1048576 inferred=$((32 << 20)) more_cli=13079876 more_daemon=12565784
   case "$1/$2" in
     linux-x64/biorouter) echo $((187413248 + 2170000 + more_cli + inferred)) ;;
     linux-x64/biorouterd) echo $((176920720 + 2170000 + more_daemon + inferred)) ;;
-    darwin-arm64/biorouter) echo $((164389760 + 32006208 + slack)) ;;
+    darwin-arm64/biorouter) echo $((164389760 + 38251968 + slack)) ;;
     darwin-arm64/biorouterd) echo $((154775664 + 40658688 + slack)) ;;
     darwin-x64/biorouter) echo $((176538336 + 1690000 + more_cli + inferred)) ;;
     darwin-x64/biorouterd) echo $((166285184 + 1690000 + more_daemon + inferred)) ;;
