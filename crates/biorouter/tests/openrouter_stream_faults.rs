@@ -72,10 +72,52 @@ async fn issue_542_fatal_metadata_wins_over_a_server_status_and_error_finish() {
 }
 
 #[tokio::test]
-async fn issue_542_explicit_invalid_request_and_fatal_statuses_do_not_become_transient() {
-    for code in [400, 401, 402, 403, 500, 503] {
+async fn explicit_stream_validation_is_repaired_only_at_the_agent_boundary() {
+    for code in [400, 415, 422, 500, 503] {
+        let error = error_from_frame(json!({"code":code,"type":"invalid_request_error","message":"PRIVATE_PROVIDER_PAYLOAD"})).await;
+        assert!(is_recoverable(&error));
+        assert!(!error.kind().is_transient());
+        assert!(!error.to_string().contains("PRIVATE_PROVIDER_PAYLOAD"));
+    }
+}
+
+#[tokio::test]
+async fn issue_542_hard_statuses_take_precedence_over_input_repair() {
+    for code in [401, 402, 403, 404] {
         let error = error_from_frame(json!({"code":code,"type":"invalid_request_error","message":"PRIVATE_PROVIDER_PAYLOAD"})).await;
         assert!(!is_recoverable(&error), "{code}: {error:?}");
+    }
+}
+
+#[tokio::test]
+async fn unfamiliar_generation_failures_get_bounded_agent_recovery() {
+    for frame in [
+        json!({"code":"new_error","message":"PRIVATE_PROVIDER_PAYLOAD"}),
+        json!({"type":"new_error","code":422,"message":"PRIVATE_PROVIDER_PAYLOAD"}),
+        json!({"metadata":{"error_type":"new_error"},"message":"PRIVATE_PROVIDER_PAYLOAD"}),
+    ] {
+        let error = error_from_frame(frame).await;
+        assert!(is_recoverable(&error), "{error:?}");
+        assert!(!error.kind().is_transient());
+        assert!(!error.to_string().contains("PRIVATE_PROVIDER_PAYLOAD"));
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_is_terminal_even_alongside_a_repairable_error_or_normal_stop() {
+    for frame in [
+        json!({"error":{"code":400,"type":"invalid_request_error","message":"blocked by safety policy PRIVATE"}}),
+        json!({"error":{"code":500},"choices":[{"index":0,"finish_reason":"content_filter"}]}),
+        json!({"choices":[{"index":0,"delta":{"refusal":"PRIVATE"},"finish_reason":"stop"}]}),
+        json!({"choices":[{"index":0,"message":{"refusal":"PRIVATE"},"finish_reason":"stop"}]}),
+    ] {
+        let error = error_from_chunk(frame).await;
+        assert_eq!(
+            error.kind(),
+            biorouter::providers::errors::ProviderErrorKind::Policy
+        );
+        assert!(!is_recoverable(&error));
+        assert!(!error.to_string().contains("PRIVATE"));
     }
 }
 

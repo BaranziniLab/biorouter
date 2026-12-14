@@ -6,7 +6,7 @@ use crate::providers::formats::audience;
 use crate::providers::formats::google as gemini_schema;
 use crate::providers::formats::openai as openai_format;
 use crate::providers::utils::{
-    convert_image, detect_image_path, is_valid_function_name, load_image_file, safely_parse_json,
+    convert_image, implicit_image_path, is_valid_function_name, load_image_file, safely_parse_json,
     sanitize_function_name, ImageFormat,
 };
 use anyhow::{anyhow, Error};
@@ -28,9 +28,13 @@ struct DatabricksMessage {
     tool_call_id: Option<String>,
 }
 
-fn format_text_content(text: &str, image_format: &ImageFormat) -> (Vec<Value>, bool) {
+fn format_text_content(
+    message: &Message,
+    text: &str,
+    image_format: &ImageFormat,
+) -> (Vec<Value>, bool) {
     let mut items = vec![json!({"type": "text", "text": text})];
-    let has_image = if let Some(path) = detect_image_path(text) {
+    let has_image = if let Some(path) = implicit_image_path(message, text) {
         if let Ok(image) = load_image_file(path) {
             items.push(convert_image(&image, image_format));
         }
@@ -142,7 +146,7 @@ fn format_messages(messages: &[Message], image_format: &ImageFormat) -> Vec<Data
             match content {
                 MessageContent::Text(text) => {
                     if !text.text.is_empty() {
-                        let (items, multi) = format_text_content(&text.text, image_format);
+                        let (items, multi) = format_text_content(message, &text.text, image_format);
                         content_array.extend(items);
                         has_multiple_content |= multi;
                     }

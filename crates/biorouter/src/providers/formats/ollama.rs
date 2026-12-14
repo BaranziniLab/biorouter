@@ -53,7 +53,7 @@ use crate::providers::formats::openai::{
     format_tools, validate_tool_schemas, THINKING_FLUSH_CHARS, THINKING_FLUSH_INTERVAL,
 };
 use crate::providers::utils::{
-    detect_image_path, is_valid_function_name, load_image_file, safely_parse_json,
+    implicit_image_path, is_valid_function_name, load_image_file, safely_parse_json,
     sanitize_function_name,
 };
 use anyhow::anyhow;
@@ -563,7 +563,7 @@ pub fn format_messages(messages: &[Message], vision: bool, calls_without_text: b
                         MessageContent::Text(text) if !text.text.is_empty() => {
                             texts.push(text.text.clone());
                             if vision {
-                                if let Some(path) = detect_image_path(&text.text) {
+                                if let Some(path) = implicit_image_path(message, &text.text) {
                                     if let Ok(image) = load_image_file(path) {
                                         images.push(image.data.clone());
                                     }

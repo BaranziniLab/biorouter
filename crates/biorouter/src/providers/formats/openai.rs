@@ -4,7 +4,7 @@ use crate::providers::base::{ProviderUsage, Usage};
 use crate::providers::errors::ProviderError;
 use crate::providers::formats::{anthropic, audience};
 use crate::providers::utils::{
-    convert_image, detect_image_path, is_valid_function_name, load_image_file, safely_parse_json,
+    convert_image, implicit_image_path, is_valid_function_name, load_image_file, safely_parse_json,
     sanitize_function_name, ImageFormat,
 };
 use anyhow::{anyhow, Error};
@@ -320,29 +320,6 @@ fn in_stream_labels(error: &Value) -> Vec<&str> {
     [code, kind, error_type].into_iter().flatten().collect()
 }
 
-/// Labels that say the request itself cannot succeed as sent. Each one wins
-/// over a server status, a `server_error` type and an error finish (#542).
-const IN_STREAM_AUTH_LABELS: &[&str] = &[
-    "authentication",
-    "authentication_error",
-    "permission_denied",
-    "permission_error",
-    "unauthorized",
-    "invalid_api_key",
-];
-const IN_STREAM_QUOTA_LABELS: &[&str] = &[
-    "payment_required",
-    "insufficient_quota",
-    "quota_exceeded",
-    "billing_hard_limit",
-    "insufficient_credits",
-];
-const IN_STREAM_POLICY_LABELS: &[&str] = &[
-    "content_filter",
-    "content_policy_violation",
-    "policy_violation",
-    "refusal",
-];
 const IN_STREAM_CONTEXT_LABELS: &[&str] = &[
     "context_length_exceeded",
     "context_length_error",
@@ -364,24 +341,20 @@ const IN_STREAM_TRANSIENT_LABELS: &[&str] = &[
     "api_error",
 ];
 
-/// One in-stream error frame, classified from its structured fields only
+/// One in-stream error frame, classified from its structured fields
 /// (#542). `finish_error` says a choice in the same chunk ended with
 /// `finish_reason: "error"`.
 ///
-/// The order is the contract: llama-server's overflow (which carries its two
-/// numbers), then the failures a retry cannot fix (credentials, quota,
-/// content policy), then the context window (so compaction runs), then
-/// anything the frame calls invalid, and only then the transient faults. A
-/// frame that is none of these stays the fatal [`UNRECOGNISED_IN_STREAM_ERROR`].
+/// Credentials, quota and policy take precedence over context overflow.
+/// An explicit input rejection can be repaired by the agent without
+/// reissuing an identical request through transport backoff. Provider
+/// prose can veto recovery for safety, never authorize it.
 fn in_stream_error(error: &Value, finish_error: bool) -> ProviderError {
-    if let Some(overflow) = in_stream_context_overflow(error) {
-        return overflow;
-    }
     let status = in_stream_status(error);
     let labels = in_stream_labels(error);
     let says = |set: &[&str]| labels.iter().any(|label| set.contains(label));
 
-    if matches!(status, Some(401 | 403)) || says(IN_STREAM_AUTH_LABELS) {
+    if matches!(status, Some(401 | 403)) {
         let code = status
             .map(|code| format!(" (code {code})"))
             .unwrap_or_default();
@@ -390,15 +363,25 @@ fn in_stream_error(error: &Value, finish_error: bool) -> ProviderError {
              through its reply. Check the API key and the account's access, then try again."
         ));
     }
-    if status == Some(402) || says(IN_STREAM_QUOTA_LABELS) {
+    if status == Some(402) {
         return ProviderError::RequestFailed(
             "The provider stopped this reply because the account has no credit left (payment \
              required). Check the account's billing, then try again."
                 .into(),
         );
     }
-    if says(IN_STREAM_POLICY_LABELS) {
+    if crate::providers::errors::policy_payload(error)
+        || error
+            .as_str()
+            .is_some_and(crate::providers::errors::policy_rejection)
+    {
         return content_filter_stopped_reply();
+    }
+    if let Some(failure) = crate::providers::errors::account_error(error) {
+        return failure;
+    }
+    if let Some(overflow) = in_stream_context_overflow(error) {
+        return overflow;
     }
     if says(IN_STREAM_CONTEXT_LABELS) {
         return ProviderError::ContextLengthExceeded(
@@ -411,14 +394,21 @@ fn in_stream_error(error: &Value, finish_error: bool) -> ProviderError {
         .get("metadata")
         .and_then(|metadata| metadata.get("error_type"))
         .and_then(Value::as_str);
-    // A `type` other than a transient one is the frame calling itself
-    // something a retry cannot fix (`invalid_request_error`), whatever its
-    // status, and so is a 4xx other than 408 and 429.
-    let fatal_type = kind.is_some_and(|kind| !IN_STREAM_TRANSIENT_LABELS.contains(&kind));
+    if status == Some(404) || says(&["model_not_found", "not_found_error", "invalid_model"]) {
+        return ProviderError::RequestFailed("Model not found. Check the selected model.".into());
+    }
+    if matches!(status, Some(400 | 415 | 422))
+        || says(&["invalid_request_error", "invalid_prompt", "invalid_value"])
+    {
+        return ProviderError::RequestFailed("Invalid request rejected during generation.".into());
+    }
     let fatal_status =
         status.is_some_and(|code| (400..500).contains(&code) && code != 408 && code != 429);
-    if fatal_type || fatal_status {
+    if fatal_status {
         return ProviderError::RequestFailed(UNRECOGNISED_IN_STREAM_ERROR.into());
+    }
+    if kind.is_some_and(|kind| !IN_STREAM_TRANSIENT_LABELS.contains(&kind)) {
+        return ProviderError::generation_failed();
     }
     // llama-server's code-500 frame keeps its own two sentences.
     if let Some(fault) = in_stream_server_fault(error) {
@@ -429,16 +419,14 @@ fn in_stream_error(error: &Value, finish_error: bool) -> ProviderError {
     let transient_label = error_type
         .is_some_and(|label| IN_STREAM_TRANSIENT_LABELS.contains(&label))
         || kind.is_some_and(|label| IN_STREAM_TRANSIENT_LABELS.contains(&label));
-    // An error finish with nothing above to say the request is at fault:
-    // OpenRouter's frames recorded in the benchmark carried no string code and
-    // no type. A code that is a word we do not know, or an `error_type` we do
-    // not know, keeps it fatal.
+    // Only a recognised transient failure gets transport backoff. An
+    // unfamiliar error still gives the agent a chance to continue.
     let unexplained_error_finish =
         finish_error && error.get("code").is_none_or(Value::is_number) && error_type.is_none();
     if transient_status || transient_label || unexplained_error_finish {
         return in_stream_transient_fault(status);
     }
-    ProviderError::RequestFailed(UNRECOGNISED_IN_STREAM_ERROR.into())
+    ProviderError::generation_failed()
 }
 
 /// An error object's `code` or `type`, when it is a short plain identifier
@@ -779,7 +767,16 @@ fn content_filter_block_in_choice(choice: &Value) -> Option<ProviderError> {
             }
         }
     }
-    if choice.get("finish_reason").and_then(Value::as_str) != Some("content_filter") {
+    let refused = ["message", "delta"].iter().any(|field| {
+        choice[*field]["refusal"]
+            .as_str()
+            .is_some_and(|text| !text.trim().is_empty())
+    });
+    if !refused
+        && !choice["finish_reason"]
+            .as_str()
+            .is_some_and(crate::providers::errors::policy_finish)
+    {
         return None;
     }
     let owner = if CONTENT_FILTER_RESULT_KEYS
@@ -870,6 +867,12 @@ fn parse_streaming_chunk_noting(
                 .any(|choice| choice.get("finish_reason").and_then(Value::as_str) == Some("error"))
         });
     if let Some(error) = value.get("error").filter(|error| !error.is_null()) {
+        if let Some(block) = value["choices"]
+            .as_array()
+            .and_then(|choices| choices.iter().find_map(content_filter_block_in_choice))
+        {
+            return Err(block.into());
+        }
         let mapped = in_stream_error(error, finish_error);
         log_in_stream_error(error, &mapped);
         return Err(mapped.into());
@@ -949,7 +952,7 @@ pub fn format_messages(messages: &[Message], image_format: &ImageFormat) -> Vec<
                     if !text.text.is_empty() {
                         text_array.push(text.text.clone());
                         content_array.push(json!({"type": "text", "text": text.text}));
-                        if let Some(image_path) = detect_image_path(&text.text) {
+                        if let Some(image_path) = implicit_image_path(message, &text.text) {
                             if let Ok(image) = load_image_file(image_path) {
                                 content_array.push(convert_image(&image, image_format));
                                 has_image_content = true;
@@ -2990,7 +2993,7 @@ data: [DONE]
         ));
         assert!(!error.to_string().contains("SECRET_PROVIDER_PAYLOAD"));
 
-        // Not a code-500 server error: withheld and fatal, as before.
+        // No other frame can trigger the local compute failure handler.
         for payload in [
             json!({"code": 400, "type": "server_error", "message": "Compute error."}),
             json!({"code": 500, "type": "invalid_request_error", "message": "Compute error."}),
@@ -2998,14 +3001,13 @@ data: [DONE]
         ] {
             let lines = format!("data: {}", json!({"error": payload}));
             let error = decode_lines(&lines, false).await.unwrap_err();
-            assert!(
-                matches!(
-                    error.downcast_ref::<ProviderError>(),
-                    Some(ProviderError::RequestFailed(message))
-                        if message == UNRECOGNISED_IN_STREAM_ERROR
-                ),
-                "{payload}"
-            );
+            let error = error.downcast_ref::<ProviderError>().unwrap();
+            assert!(crate::agents::mistakes::is_recoverable(error), "{payload}");
+            assert!(!crate::providers::retry::should_retry(error));
+            assert!(!error.to_string().contains("Compute error."));
+            assert!(!error
+                .to_string()
+                .contains("Context size has been exceeded."));
             assert!(!error.to_string().contains("SECRET_PROVIDER_PAYLOAD"));
         }
 
@@ -3100,14 +3102,13 @@ data: [DONE]
         ] {
             let lines = format!("data: {}", json!({"error": payload}));
             let error = decode_lines(&lines, false).await.unwrap_err();
-            assert!(
-                matches!(
-                    error.downcast_ref::<ProviderError>(),
-                    Some(ProviderError::RequestFailed(message))
-                        if message == UNRECOGNISED_IN_STREAM_ERROR
-                ),
-                "{payload}"
-            );
+            let error = error.downcast_ref::<ProviderError>().unwrap();
+            assert!(crate::agents::mistakes::is_recoverable(error), "{payload}");
+            assert!(!crate::providers::retry::should_retry(error));
+            assert!(!error.to_string().contains("Compute error."));
+            assert!(!error
+                .to_string()
+                .contains("Context size has been exceeded."));
             assert!(!error.to_string().contains("SECRET_PROVIDER_PAYLOAD"));
         }
     }
@@ -3170,22 +3171,19 @@ data: [DONE]
         assert!(error.to_string().contains("code 502"));
         assert!(!error.to_string().contains("SECRET_PROVIDER_PAYLOAD"));
 
-        // An error object we do not recognise, with no error finish, stays
-        // the fatal, withheld frame it was.
+        // Unfamiliar codes get agent recovery, never a blind transport retry.
         let lines = format!("data: {}", json!({"error":{"code":"weird_thing"}}));
         let error = decode_lines(&lines, false).await.unwrap_err();
-        assert!(matches!(
-            error.downcast_ref::<ProviderError>(),
-            Some(ProviderError::RequestFailed(message)) if message == UNRECOGNISED_IN_STREAM_ERROR
-        ));
-        // …and with an error finish, a word we do not know as its code keeps
-        // it fatal too; only a numeric or absent code is read as a fault.
+        let error = error.downcast_ref::<ProviderError>().unwrap();
+        assert!(crate::agents::mistakes::is_recoverable(error));
+        assert!(!crate::providers::retry::should_retry(error));
+        assert!(!error.to_string().contains("weird_thing"));
         let lines = format!(
             "data: {}",
             json!({"error":{"code":"weird_thing"},"choices":[{"index":0,"delta":{},"finish_reason":"error"}]})
         );
         let error = decode_lines(&lines, false).await.unwrap_err();
-        assert!(!crate::agents::mistakes::is_recoverable(
+        assert!(crate::agents::mistakes::is_recoverable(
             error.downcast_ref::<ProviderError>().unwrap()
         ));
         let lines = format!(
@@ -3867,7 +3865,11 @@ data: [DONE]
 
         // Create message with image path
         let message = Message::user().with_text(format!("Here is an image: {}", png_path_str));
-        let spec = format_messages(&[message], &ImageFormat::OpenAi);
+        let spec = format_messages(std::slice::from_ref(&message), &ImageFormat::OpenAi);
+        let record = message
+            .with_harness_provenance(crate::conversation::message::ProvenanceKind::HarnessRecovery);
+        let recovered = format_messages(&[record], &ImageFormat::OpenAi);
+        assert!(!recovered[0].to_string().contains("image_url"));
 
         assert_eq!(spec.len(), 1);
         assert_eq!(spec[0]["role"], "user");

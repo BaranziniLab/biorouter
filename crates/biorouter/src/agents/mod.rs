@@ -54,6 +54,7 @@ pub mod loop_phase;
 pub mod mcp_client;
 pub mod mcp_pool;
 pub mod mistakes;
+mod provider_recovery;
 // The `models` capability (Model setup).
 pub mod models_extension;
 pub mod moim;
