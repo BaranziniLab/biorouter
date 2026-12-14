@@ -131,9 +131,37 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         self.reply(200, completion(body["model"], label, tool), "text/event-stream")
 
 
+def fixture_root(test):
+    temp = Path(test.enterContext(tempfile.TemporaryDirectory(prefix="acp-check-"))).resolve()
+    if os.name != "nt":
+        return temp
+
+    # CPython's Windows temp ACL can grant OWNER RIGHTS. Session storage checks
+    # the actual account SID, as used by the installed-app smoke profile.
+    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command", r"""
+        $ErrorActionPreference = 'Stop'
+        $acl = [Security.AccessControl.DirectorySecurity]::new()
+        $acl.SetAccessRuleProtection($true, $false)
+        foreach ($sid in @([Security.Principal.WindowsIdentity]::GetCurrent().User,
+                [Security.Principal.SecurityIdentifier]::new('S-1-5-18'),
+                [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))) {
+            $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                $sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+        }
+        $parent = [Environment]::CurrentDirectory
+        if ([IO.Directory]::GetFileSystemEntries($parent).Length) {
+            throw 'Expected an empty ACP fixture directory'
+        }
+        $profilePath = [IO.Path]::Combine($parent, 'profile')
+        [IO.Directory]::CreateDirectory($profilePath, $acl) | Out-Null
+    """], cwd=temp, check=True, timeout=30)
+    return temp / "profile"
+
+
 class Acp(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="acp-check-"))).resolve()
+        self.root = fixture_root(self)
         self.http = self.enterContext(http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture))
         self.http.work = self.root
         self.http.turns = {}

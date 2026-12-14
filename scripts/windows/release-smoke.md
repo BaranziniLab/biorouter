@@ -53,6 +53,14 @@ contributes to guarded development-only automation; it does not itself select
 the per-window fallback. The existing Playwright installer check and this
 normal startup check are separate evidence.
 
+The ACP compatibility tests run the packaged CLI against a fresh, disposable
+profile for each test. On Windows they use Windows PowerShell to create that
+profile with inheritable access for the current user, SYSTEM and Administrators,
+as the desktop smoke tests do. Python's private temporary folder can pass
+the special OWNER RIGHTS identity to descendants. The session store expects
+the actual user's security identifier. The CLI checks the resulting directory
+with the same storage rules it applies to a real profile.
+
 The workflow can run before draft upload by passing `windows_package_run` and
 `package_source_sha`. This route accepts only a successful completed
 `windows-gui-packages.yml` run at that exact source, the one unexpired
