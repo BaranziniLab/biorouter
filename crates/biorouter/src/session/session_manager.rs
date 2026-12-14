@@ -7396,6 +7396,8 @@ impl SessionStorage {
         let name = name.trim();
         anyhow::ensure!(!name.is_empty(), "Title cannot be blank");
         // Check the manual flag in the write: a rename can race a suggestion.
+        // SQLite can yield RETURNING before the implicit commit. Drain the
+        // single-row update so callers see the committed title or its error.
         Ok(sqlx::query_scalar(
             "UPDATE sessions SET name = ?1, user_set_name = ?2,
                 updated_at = CASE WHEN ?2 THEN datetime('now') ELSE updated_at END
@@ -7405,8 +7407,9 @@ impl SessionStorage {
         .bind(name)
         .bind(explicit)
         .bind(id)
-        .fetch_optional(self.pool().await?)
-        .await?)
+        .fetch_all(self.pool().await?)
+        .await?
+        .pop())
     }
 
     async fn create_session_with_origin(
@@ -23774,6 +23777,50 @@ mod opening_is_not_activity_tests {
         backdate(&sm, id, OLDEST).await;
         assert!(sm.suggest_acp_title(id, "Late").await?.is_none());
         assert_eq!(stored_updated_at(&sm, id).await, OLDEST);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn acp_titles_report_commit_failures_before_acknowledging_a_change() -> Result<()> {
+        let (dir, sm) = store().await;
+        let origin = AcpOrigin {
+            client: "Editor".into(),
+            project_id: None,
+            project_name: None,
+        };
+        let session = sm
+            .create_acp_session(dir.path().into(), "Editor".into(), origin)
+            .await?;
+        let pool = sm.storage().pool().await?;
+        // SQLite can yield a RETURNING row before it checks a deferred foreign key.
+        // Force that last step to fail without depending on worker scheduling.
+        sqlx::query(
+            "CREATE TABLE title_commit_check (
+                session_id TEXT REFERENCES sessions(id) DEFERRABLE INITIALLY DEFERRED
+             )",
+        )
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "CREATE TRIGGER reject_title AFTER UPDATE OF name ON sessions
+             BEGIN INSERT INTO title_commit_check VALUES ('missing'); END",
+        )
+        .execute(pool)
+        .await?;
+
+        let id = &session.id;
+        for error in [
+            sm.suggest_acp_title(id, "Topic").await.unwrap_err(),
+            sm.set_acp_title(id, "Renamed").await.unwrap_err(),
+        ] {
+            assert!(error
+                .downcast_ref::<sqlx::Error>()
+                .and_then(sqlx::Error::as_database_error)
+                .is_some_and(|db| db.is_foreign_key_violation()));
+        }
+        let unchanged = sm.get_session(id, false).await?;
+        assert_eq!(unchanged.name, session.name);
+        assert!(!unchanged.user_set_name);
         Ok(())
     }
 
