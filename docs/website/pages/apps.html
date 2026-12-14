@@ -4,7 +4,7 @@
 
 <h2 id="apps-what">What an application is</h2>
 <p>An application is a TypeScript front end (<code>index.html</code> and <code>src/main.ts</code>) with a <code>manifest.json</code> that sets its agent: instructions, model, extensions, skills, knowledge bases and what the application may do. Applications live in <code>~/.config/biorouter/agent_drafter/&lt;id&gt;/</code>. Biorouter's background service serves each one at <code>/apps/&lt;id&gt;/</code> and connects the page to its agent over a WebSocket.</p>
-<p>Build one when a task needs a working surface rather than a transcript: a cohort reviewer, a variant workbench, a knowledge graph explorer, a dashboard for one lab. To see every application you have, open the sidebar's Components group and choose <strong>Applications</strong>.</p>
+<p>Build one when a task needs a working surface rather than a transcript: a cohort reviewer, a variant workbench, a knowledge graph explorer, a dashboard for one lab. To see every application you have, choose <strong>Applications</strong> on the left or under <strong>Components</strong>.</p>
 
 <h2 id="apps-drive">How the agent drives the application</h2>
 <p>Each application's agent gets a set of tools that act on the page. A call becomes a message on the application's socket and the page's SDK applies it. What you do in the page, such as answering a form or selecting a row, comes back over the same socket.</p>

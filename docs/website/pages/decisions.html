@@ -72,7 +72,7 @@
 <p>The chat summary's <strong>Decisions</strong> section has a row for each monitor, one for the agent's checks and one for a decision chat's answers. Choose a row to open its decision history. Individual decisions are not listed in the transcript. A monitor that fires, cannot be checked or reaches its limit leaves one short notice there, which begins, for example, “Monitor 'Form submitted' fired (P 0.91, threshold 0.80), so the turn stops here. Send a message to carry on.”</p>
 
 <h2 id="decisions-decide">The <code>decide</code> tool</h2>
-<p>The <strong>Decisions</strong> capability gives the agent the <code>decide</code> tool. It is on by default; turn it off in <strong>Settings → Chat → Capabilities</strong>. In one call the agent asks up to 16 questions about up to 200 pieces of text, such as one clinical note each. Every question about a piece is asked in one request, and a piece that fails never fails the others.</p>
+<p>The <strong>Decisions</strong> capability gives the agent the <code>decide</code> tool. It is on by default; turn it off in <strong>Settings → Advanced → New chats start with</strong>. In one call the agent asks up to 16 questions about up to 200 pieces of text, such as one clinical note each. Every question about a piece is asked in one request, and a piece that fails never fails the others.</p>
 <p>The result counts the answers and lists the pieces whose answer is uncertain. It also lists every piece whose top answer is under 0.8, so the agent can ask a second, larger model about just those, or read them itself. The tool tells the agent to read the uncertain pieces before it reports them.</p>
 
 <h2 id="decisions-gates">Phase gates</h2>
@@ -107,7 +107,7 @@
 </table></div>
 <p>Output is free, and an answer is about one token per question. Screening 600 notes of about 2,000 tokens each costs about $0.012 on joey-1 and $0.12 on mammoth-1. Notes that long do not fit <code>tev1:0.8b</code>; see <a href="#decisions-get">Get a decision model</a>.</p>
 <ul>
-  <li>Decision calls count in the chat's cost under the composer, in Home, and in <strong>Settings → App → Usage</strong>, on their own line, Decision models.</li>
+  <li>Decision calls count in the chat's cost under the composer, in Home, and in <strong>Settings → Advanced → Usage</strong>, on their own line, Decision models.</li>
   <li>They count toward usage limits, but a limit never stops them, because a check cut off part way would leave a monitor's verdict unknown.</li>
   <li>A remote decision may take 10 seconds (<code class="code-token">BIOROUTER_DECISION_TIMEOUT</code>). The first call to a local model gets at least 30 seconds, because it includes loading the model.</li>
 </ul>

@@ -17,7 +17,7 @@
 
 <h2 id="knowledge-create">Create a base</h2>
 <ol class="steps">
-  <li><strong>Open Knowledge</strong> Open the sidebar's Components group and choose Knowledge.</li>
+  <li><strong>Open Knowledge</strong> Choose Knowledge on the left or under <strong>Components</strong>.</li>
   <li><strong>Start a new base</strong> Choose the base's name at the top of the view. In the menu that opens, choose <strong>Create knowledge base…</strong></li>
   <li><strong>Name it and pick a format</strong> The format decides how pages are written and checked. Then choose <strong>Create knowledge base</strong>.</li>
 </ol>
@@ -125,7 +125,7 @@
 <p><strong>Soul</strong> (id <code>soul</code>) ships with Biorouter and starts empty. It collects lasting facts about you: how you approach research questions, the tools and commands you use, and the name, role and preferences you mention.</p>
 <p>A schedule named <strong>Daily Meditation</strong> keeps it current. Every day at 3:00 AM, while Biorouter's background service is running, it runs the Meditation workflow, which uses the <code style="white-space: nowrap">update-soul</code> skill to read up to three recent chats and add what matters. It skips scheduled runs and small talk, and makes no change when there is nothing new. You can see and pause it in Scheduler.</p>
 <p>When using Ollama, Meditation checks the server before creating its chat. A failed run records the error and keeps the last successful run's discovery date. After you fix the problem, choose <strong>Run now</strong> or wait for the next scheduled run. That new run starts a new chat and searches from the last successful date.</p>
-<p>The agent cannot delete Soul, and if you delete it Biorouter creates it again. <strong>Settings → App → Danger zone → Reset data → Knowledge &amp; memory</strong> deletes every base, creates an empty Soul and clears saved memory.</p>
+<p>The agent cannot delete Soul, and if you delete it Biorouter creates it again. <strong>Settings → Reset → Reset data → Knowledge &amp; memory</strong> deletes every base, creates an empty Soul and clears saved memory.</p>
 
 <h2 id="knowledge-privacy">Private and public bases</h2>
 <p>A new base is public. It becomes private the first time a private chat writes to it, and it stays private until you make it public. A private base shows a padlock and the word Private beside its name. A public model that tries to read it is refused, and a public chat's list of bases leaves it out.</p>

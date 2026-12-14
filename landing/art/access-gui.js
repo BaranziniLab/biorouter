@@ -5,7 +5,8 @@
    is the one-line card (ChatInput.structure.test.tsx: +, the text, Send),
    with "Ask Biorouter anything…" in an empty chat and "Ask a follow-up" after
    (composer/copy.ts).
-   A question is typed and sent. The agent calls Auto Visualiser: its row reads
+   This tile shows the full figure preview from A2UI’s render_figure tool.
+   A question is typed and sent. The tool row reads
    "Rendering chart", then "Rendered chart" (FIGURE_COPY and toolRowLabel in
    toolCallCopy.ts), and the figure arrives as a click-to-open card under the
    row, titled from its ui://bar/chart address ("Bar Chart") with the kind word

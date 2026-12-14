@@ -60,7 +60,7 @@
 </ul>
 
 <h2 id="vaulting-modes">Permission modes</h2>
-<p>The permission mode sets how much the agent does without asking. Choose it in <strong>Settings → Chat → Approvals</strong>, with <code>/mode</code> at the classic terminal prompt, or in the settings menu of <code>biorouter configure</code>. It is stored as <code class="code-token">BIOROUTER_MODE</code>.</p>
+<p>The permission mode sets how much the agent does without asking. Choose it in <strong>Settings → Chats → Approval mode</strong>, with <code>/mode</code> at the classic terminal prompt, or in the settings menu of <code>biorouter configure</code>. It is stored as <code class="code-token">BIOROUTER_MODE</code>.</p>
 <div class="doc-table-scroll"><table>
   <thead><tr><th>Mode</th><th>Value</th><th>What the agent does</th></tr></thead>
   <tbody>
@@ -93,7 +93,7 @@
 <p>If you stop the turn while a card is waiting, the card turns into a line reading <strong>Approval canceled</strong>.</p>
 
 <h3 id="vaulting-copilot">Biorouter Copilot asks for each task</h3>
-<p>Turning on Biorouter Copilot in <strong>Settings → Chat → Capabilities</strong> does not give it your desktop. Before its first capture or action for a request, Biorouter asks for approval that names the model and provider, where their data goes, and the computer to control. With a public model, the approval says that screenshots and application text can be sent to that provider. You choose <strong>Allow</strong>, which lets it look and control, or <strong>Only let it look</strong>, which lets it see your apps and change nothing. The approval covers that one request and ends when the reply finishes, when you stop it, or when the model changes. It never reaches Biorouter's own windows, password fields or system security prompts. Chat only refuses every Biorouter Copilot tool.</p>
+<p>Turning on Biorouter Copilot in <strong>Settings → Advanced → New chats start with</strong> does not give it your desktop. Before its first capture or action for a request, Biorouter asks for approval that names the model and provider, where their data goes, and the computer to control. With a public model, the approval says that screenshots and application text can be sent to that provider. You choose <strong>Allow</strong>, which lets it look and control, or <strong>Only let it look</strong>, which lets it see your apps and change nothing. The approval covers that one request and ends when the reply finishes, when you stop it, or when the model changes. It never reaches Biorouter's own windows, password fields or system security prompts. Chat only refuses every Biorouter Copilot tool.</p>
 <p>On macOS, Accessibility and Screen Recording belong to an app named Biorouter Copilot inside Biorouter, never to Biorouter itself, so a command the agent runs in a shell cannot use them. <strong>Request access</strong> in Biorouter Copilot's setup has macOS ask for both.</p>
 
 <h2 id="vaulting-folder-access">Folders outside the working folder</h2>

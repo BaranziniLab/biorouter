@@ -96,7 +96,7 @@
       <p>The extension connects Biorouter to the <a href="https://broccolito.github.io/gptr/">gptr R package</a> running in your session. The agent can inspect, analyse, plot and fix objects in memory without reloading your data, and every call goes through gptr's own permission settings. It comes with a skill, gptr-live-r, that tells the agent how to use its tools.</p>
       <ul>
         <li><strong>What you need.</strong> R with the gptr package, version 1.0 or later (plan mode needs 1.2 or later), and uv.</li>
-        <li><strong>How to install it.</strong> In Extensions, choose Add → Browse marketplace, then Add beside gptr. If the page already has a Marketplace section, open gptr there and choose Install. Review the details and choose Install extension.</li>
+        <li><strong>How to install it.</strong> In Extensions, open gptr under Marketplace and choose Install. Review the details and choose Install extension.</li>
         <li><strong>Its privacy tier.</strong> gptr is a Public extension, so any model can use it. When your R session holds private data, use a <a href="local-models.html">local model</a> or an institutional one; <a href="docs.html#privacy">Private and public</a> in the docs explains the tiers.</li>
       </ul>
       <p>The package and the extension are developed in the <a href="https://github.com/Broccolito/gptr">gptr repository on GitHub</a>.</p>
@@ -108,6 +108,7 @@
         <li><strong>Ask in plain language</strong> For example: “Read counts.csv, fit a linear model of expression on age in R, and save the plot as a PNG.” The chat shows each tool the agent runs as one line.</li>
         <li><strong>Check the results</strong> Files the agent writes open in the side panel: a CSV or TSV file as a table, R Markdown and Quarto files as formatted text, scripts as highlighted code, and images as pictures.</li>
       </ol>
+      <p>For an interactive result, ask for a plot or table in the answer. With <a href="docs.html#extensions-built-in">A2UI</a>, you can zoom in on the plot or sort the table, then right-click a point or cell and choose <strong>Ask about it</strong>. Review the selected values before sending your question.</p>
       <p>Commands run with your own account's access, so they use the R and Python installations and the packages you already have. When the app starts, it checks for Git, Python, uv and npm, and offers to install any that are missing. The terminal icon at the top right of a chat opens a terminal in the same working folder, for the commands you would rather type yourself.</p>
 
       <h2 id="jupyter">Use Biorouter inside JupyterLab</h2>
@@ -145,7 +146,7 @@ uv pip install --python ~/biorouter-jupyter/.venv/bin/python \
           </tbody>
         </table>
       </div>
-      <p>BAAM also lists R Package Development and Scientific Python Development for building and releasing packages. Download them from <a href="baam.html">BAAM</a> or open Skills in the app and choose Add → Browse marketplace. If the page already has a Marketplace section, open a skill there and choose Install. To pick one yourself, type <code>/skill:</code> in the composer. The <a href="docs.html#skills">skills section of the docs</a> explains how they load.</p>
+      <p>BAAM also lists R Package Development and Scientific Python Development for building and releasing packages. Download them from <a href="baam.html">BAAM</a> or go to Skills in the app, open a skill under Marketplace and choose Install. To pick one yourself, type <code>/skill:</code> in the composer. The <a href="docs.html#skills">skills section of the docs</a> explains how they load.</p>
 
       <h2 id="notes">Keep project notes in a knowledge base</h2>
       <p>A knowledge base is a folder of linked pages that the agent writes from your papers, files and notes, so methods, decisions and references carry over from one chat to the next.</p>

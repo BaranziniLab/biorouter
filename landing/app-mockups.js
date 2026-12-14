@@ -490,7 +490,7 @@
       crow('Developer', 'Read, write and run code, and run shell commands.') +
       crow('Biorouter Copilot', 'View and control desktop apps for an approved task. You allow each task from its chat, and Stop stays above the composer.') +
       crow('Web &amp; Documents', 'Read web pages and work with spreadsheets, documents, and PDFs.') +
-      crow('Auto Visualiser', 'Interactive charts, diagrams, networks, maps and scientific plots, shown in the side panel.') +
+      crow('A2UI', 'Show interactive answers, scientific charts, and figures in chat.') +
       crow('Memory', 'Teach Biorouter your preferences so it remembers them as you go.') +
       crow('Knowledge', 'Personal knowledge bases Biorouter builds and maintains for you, stored as markdown with full history.') +
       crow('Application Drafter', 'Build static pages or interactive applications with an embedded Biorouter agent, and export them as standalone projects.') +

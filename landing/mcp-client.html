@@ -104,7 +104,7 @@
               <tr><td>Biorouter Copilot</td><td>Looks at and operates the apps on your desktop. It asks first for each request, to look and control or only to look.</td></tr>
               <tr><td>Web and Documents</td><td>Reads web pages and works with spreadsheets, Word documents and PDFs.</td></tr>
               <tr><td>Memory</td><td>Remembers preferences and conventions you teach it, for one project or for all of them.</td></tr>
-              <tr><td>Auto Visualiser</td><td>Draws interactive figures from data, such as volcano, Manhattan, Kaplan-Meier and forest plots, and opens each in the side panel.</td></tr>
+              <tr><td>A2UI</td><td>Shows interactive plots, tables and forms in chat. Zoom in on a figure or sort a table, then choose <strong>Ask about it</strong> on a point or cell to draft a question.</td></tr>
               <tr><td>Knowledge</td><td>Builds, reads and searches your <a href="knowledge-bases.html">knowledge bases</a> from a chat.</td></tr>
               <tr><td>Application Drafter</td><td>Builds applications that have their own agent and exports them as projects that run on their own.</td></tr>
               <tr><td>Workspace Control</td><td>Opens, reads and steers your other chats, and runs subagents.</td></tr>
@@ -117,8 +117,8 @@
         <h2 id="baam">Install extensions from BAAM</h2>
         <p>BAAM, the Biorouter AI Agent Marketplace, publishes curated extensions, each as a <code>.brxt</code> bundle, alongside skills and workflows. The extensions on <a href="baam.html">BAAM</a> cover biomedical data, lab systems, literature and everyday research tools.</p>
         <ol class="steps">
-          <li><strong>Open the marketplace</strong> Choose Extensions in the sidebar, then Add → Browse marketplace. If the page already has a Marketplace section, find the extension there.</li>
-          <li><strong>Review the extension</strong> Choose Add beside the extension or Install in its Marketplace listing. Biorouter downloads the bundle and shows its name, publisher, version, privacy tier and contents. Nothing is installed yet.</li>
+          <li><strong>Open the marketplace</strong> Choose Extensions in the sidebar and find the extension under Marketplace.</li>
+          <li><strong>Review the extension</strong> Open the listing and choose Install. Biorouter downloads the bundle and shows its name, publisher, version, privacy tier and contents. Nothing is installed yet.</li>
           <li><strong>Enter credentials, then install</strong> If the extension needs a key, passcode or login, the next step asks for it and keeps secret values in your operating system's credential store. Choose Install extension to finish.</li>
         </ol>
         <div class="note"><p>Never paste a credential into a chat. It cannot set anything up from there, and every model that reads the chat would see it.</p></div>
@@ -139,7 +139,7 @@ biorouter session --with-streamable-http-extension https://mcp.example.org/mcp</
 
         <h2 id="skills">Skills add methods, not tools</h2>
         <p>A skill gives the agent written instructions for one kind of task, while an extension gives it tools to call. A skill is a folder holding a <code>SKILL.md</code> file: a short header with a name and a description, then plain instructions, such as a quality control checklist or a lab's plotting style.</p>
-        <p>The agent reads each skill's description and loads the whole skill when a request matches it; to pick one yourself, type <code>/skill:</code> in the composer. On the Skills page, choose Add → Browse marketplace or find the skill under Marketplace. You can also install from a repository or <code>.zip</code>, write your own skill or use <code>biorouter skill install</code>. Because skills are plain text, a lab can share a skills folder to keep its analyses consistent without sharing any data. The <a href="docs.html#skills">skills section of the docs</a> lists the folders Biorouter reads them from.</p>
+        <p>The agent reads each skill's description and loads the whole skill when a request matches it; to pick one yourself, type <code>/skill:</code> in the composer. On the Skills page, open the skill under Marketplace and choose Install. You can also install from a repository or <code>.zip</code>, write your own skill or use <code>biorouter skill install</code>. Because skills are plain text, a lab can share a skills folder to keep its analyses consistent without sharing any data. The <a href="docs.html#skills">skills section of the docs</a> lists the folders Biorouter reads them from.</p>
 
         <h2 id="permissions-and-privacy">Permission modes and privacy tiers apply to every tool call</h2>
         <p>Every tool call, built-in or installed, passes two checks: the permission mode decides whether Biorouter asks you first, and the privacy tier decides whether the chat may use the tool at all.</p>
@@ -154,7 +154,7 @@ biorouter session --with-streamable-http-extension https://mcp.example.org/mcp</
             </tbody>
           </table>
         </div>
-        <p>Choose the mode in Settings → Chat → Approvals or in <code>biorouter configure</code>; the <a href="docs.html#vaulting-modes">permission modes section</a> has the details. Some actions ask in every mode, such as controlling the desktop with Biorouter Copilot, and the secret guard refuses calls that read credential files such as <code>.env</code> or SSH private keys in every chat.</p>
+        <p>Choose the mode in Settings → Chats → Approval mode or in <code>biorouter configure</code>. See <a href="docs.html#vaulting-modes">permission modes</a> for details. Some actions ask in every mode, such as controlling the desktop with Biorouter Copilot, and the secret guard refuses calls that read credential files such as <code>.env</code> or SSH private keys in every chat.</p>
         <p>Each extension is Private or Public, and the tier comes from the BAAM registry, not from the extension. The first time a private extension answers in a chat, the chat becomes private and stays private, and a chat on a public model cannot use a private extension's tools. These privacy tiers prevent mistakes, such as private data reaching a model hosted outside your institution. They are not a certification, and they do not stop a determined person or an agent following injected instructions; a public chat with a shell can still read ordinary files on the computer. The <a href="docs.html#privacy">privacy docs</a> explain what makes a chat private.</p>
         <p>The Claude Code and Codex providers are Public. A consumer plan for either carries no Business Associate Agreement, so protected health information must never reach them. Built-in extensions reach those agents over one MCP relay, each only through its own bridge policy: Knowledge, Workspace Control and Extension Manager offer an audited part of their tools, and Code Execution is withheld. Tools from other publishers' extensions are admitted case by case. Either way the tools run on Biorouter's side, behind the same checks.</p>
 

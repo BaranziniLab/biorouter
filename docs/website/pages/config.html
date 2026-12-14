@@ -11,7 +11,7 @@ BIOROUTER_MODE: smart_approve
 BIOROUTER_MAX_TURNS: 0
 BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
 <p>Credentials are kept elsewhere; see <a href="#vaulting-secrets">Security</a>. <code>biorouter info -v</code> prints the values stored in <code>config.yaml</code>.</p>
-<p>The <code>usage</code> section holds the spending limits that pause chats once they are reached. <strong>Settings&nbsp;→&nbsp;App&nbsp;→&nbsp;Usage</strong> writes the same section. A missing, zero or negative value means unlimited.</p>
+<p>The <code>usage</code> section holds the spending limits that pause chats once they are reached. <strong>Settings&nbsp;→&nbsp;Advanced&nbsp;→&nbsp;Usage</strong> writes the same section. A missing, zero or negative value means unlimited.</p>
 <pre>
 <code>usage:
   monthly_token_limit: 66000000
@@ -42,7 +42,7 @@ BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
     <tr><td><strong>Logs</strong></td><td><code>~/.local/state/biorouter/logs/</code>, with the request logs; see <a href="#providers-request-log">Request logs</a>.</td></tr>
   </tbody>
 </table></div>
-<p>Speech models are installed from <strong>Settings&nbsp;→&nbsp;Models&nbsp;→&nbsp;Speech models</strong> or with <code>biorouter dictation install</code>, and Settings shows the model folder. Managed policy can turn dictation off or narrow it with its <code>dictation</code> block. An administrator's policy file sits outside your profile; see <a href="#vaulting-managed-policy">Managed policy</a>. <code class="code-token">BIOROUTER_PATH_ROOT</code> moves everything above under one folder, in <code>config/</code>, <code>data/</code> and <code>state/</code>.</p>
+<p>Speech models are installed from <strong>Models&nbsp;→&nbsp;Speech models</strong> or with <code>biorouter dictation install</code>, and the Models page shows the model folder. Managed policy can turn dictation off or narrow it with its <code>dictation</code> block. An administrator's policy file sits outside your profile; see <a href="#vaulting-managed-policy">Managed policy</a>. <code class="code-token">BIOROUTER_PATH_ROOT</code> moves everything above under one folder, in <code>config/</code>, <code>data/</code> and <code>state/</code>.</p>
 
 <h2 id="config-precedence">Which setting wins</h2>
 <p>When the same setting comes from several places, the first of these wins:</p>
@@ -70,7 +70,7 @@ BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
   <tbody>
     <tr><td><code class="code-token">BIOROUTER_PROVIDER</code></td><td>The provider, for example <code>llamacpp</code>. Names are on <a href="#providers">Models and providers</a>.</td></tr>
     <tr><td><code class="code-token">BIOROUTER_MODEL</code></td><td>The model, for example <code>qwen3.8-27b</code>.</td></tr>
-    <tr><td><code class="code-token">BIOROUTER_WORKER_PROVIDER</code></td><td>The provider of the default worker model, the model subagents run on when the agent names none. <code class="code-token">BIOROUTER_WORKER_MODEL</code> is its model; set both, or neither applies. Unset by default, so subagents run on the chat's model. Settings&nbsp;→&nbsp;Models writes both.</td></tr>
+    <tr><td><code class="code-token">BIOROUTER_WORKER_PROVIDER</code></td><td>The provider of the default worker model, the model subagents run on when the agent names none. <code class="code-token">BIOROUTER_WORKER_MODEL</code> is its model; set both, or neither applies. Unset by default, so subagents run on the chat's model. Models writes both.</td></tr>
     <tr><td><code class="code-token">BIOROUTER_DECISION_PROVIDER</code></td><td>With <code class="code-token">BIOROUTER_DECISION_MODEL</code>, the default decision model for monitors, phase gates and <code>decide</code>. The model can also be written <code>provider/model</code> on its own. Without them, the first decision model the chat may use, local first.</td></tr>
     <tr><td><code class="code-token">BIOROUTER_MODE</code></td><td>The permission mode: <code>auto</code> (the default), <code>approve</code>, <code>smart_approve</code> or <code>chat</code>. See <a href="#vaulting-modes">Permission modes</a>.</td></tr>
     <tr><td><code class="code-token">BIOROUTER_MAX_TURNS</code></td><td>Turns the agent may take without you. Default <code>0</code> means Unlimited; a positive value sets a limit.</td></tr>
