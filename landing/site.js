@@ -21,6 +21,23 @@
   BR.art = function (name, mount) { registry[name] = mount; mountAll(); };
   BR.sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
 
+  // Schibsted's tabular figures also widen periods and commas. Keep separators
+  // proportional so decimal values and version numbers read as a unit.
+  BR.setNumber = function (node, value) {
+    node.classList.add('num');
+    node.replaceChildren();
+    String(value).split(/([.,])/).forEach(function (part) {
+      if (part === '.' || part === ',') {
+        var separator = document.createElement('span');
+        separator.className = 'punctuation';
+        separator.textContent = part;
+        node.appendChild(separator);
+      } else if (part) {
+        node.append(part);
+      }
+    });
+  };
+
   function mountAll() {
     var nodes = document.querySelectorAll('[data-art]');
     for (var i = 0; i < nodes.length; i++) {
@@ -104,7 +121,12 @@
         var old = b.getAttribute('data-label') || b.textContent;
         b.setAttribute('data-label', old);
         b.textContent = 'Copied';
-        setTimeout(function () { b.textContent = old; }, 1600);
+        b.setAttribute('data-tl-copied', '');
+        clearTimeout(b.copyTimer);
+        b.copyTimer = setTimeout(function () {
+          b.textContent = old;
+          b.removeAttribute('data-tl-copied');
+        }, 1600);
       };
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.trim()).then(done, function () {});
     });
@@ -118,12 +140,13 @@
     // arrived.
     var slots = document.querySelectorAll('[data-version="v"], [data-version=""]');
     if (slots.length) {
+      slots.forEach(function (s) { BR.setNumber(s, s.textContent); });
       fetch('https://api.github.com/repos/BaranziniLab/biorouter/releases/latest', { headers: { Accept: 'application/vnd.github+json' } })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (rel) {
           if (!rel || !rel.tag_name) return;
           var v = String(rel.tag_name).replace(/^v/, '');
-          slots.forEach(function (s) { s.textContent = s.getAttribute('data-version') === 'v' ? 'v' + v : v; });
+          slots.forEach(function (s) { BR.setNumber(s, s.getAttribute('data-version') === 'v' ? 'v' + v : v); });
           document.dispatchEvent(new CustomEvent('br:version', { detail: { version: v, release: rel } }));
         })
         .catch(function () {});

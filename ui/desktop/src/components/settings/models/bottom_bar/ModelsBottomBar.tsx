@@ -701,7 +701,14 @@ export default function ModelsBottomBar({
                   surface at the top of the chat. The affiliation is in the
                   tooltip and the menu: this chip has room for one mark. */}
               {boundTier && (
-                <span className="br-picker-chip__badge">
+                <span
+                  className="br-picker-chip__badge"
+                  data-both-private={
+                    sessionId && privacyTier === 'private' && boundTier === 'private'
+                      ? 'true'
+                      : undefined
+                  }
+                >
                   <PrivacyBadge tier={boundTier} dense subject="model" />
                 </span>
               )}

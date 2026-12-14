@@ -241,8 +241,8 @@ export function avatarTextLimit(size: number): 1 | 2 {
 }
 
 /**
- * The one identity tile, on `@radix-ui/react-avatar`: 20, 24 or 32px, a circle
- * for people and a square for agents and objects. A person with a username
+ * The one identity tile, on `@radix-ui/react-avatar`: 20, 24 or 32px, a softly squared tile.
+ * The legacy shape prop distinguishes people from agents and objects. A person with a username
  * wears their hue pair (`data-hue`, {@link avatarHue}); anything else keeps the
  * neutral `--background-medium` ground with `--text-muted` ink. Geometry,
  * ground, hue, ring and type are authored CSS (`.biorouter-avatar` in

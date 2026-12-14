@@ -30,7 +30,7 @@ export interface Settings {
   spellcheckEnabled: boolean;
   externalBiorouterd?: ExternalBiorouterdConfig;
   /**
-   * The theme the app last showed, as reported by a renderer over
+   * The mode the app last showed, from `theme:appearance` or the older mode-only
    * `set-window-canvas`. A new chat window is created with that theme's canvas
    * as its native background, so a frame that arrives late never exposes a
    * colour the app does not paint (see utils/windowCanvas.ts). Absent on a first

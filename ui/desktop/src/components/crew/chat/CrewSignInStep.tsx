@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
+import { RuntimeButton } from '../../../a2ui/RuntimePrompt';
 import type { CrewStepRequest } from '../../../api';
 import { isBrowserSurface } from '../../../utils/surface';
-import { Button } from '../../ui/button';
 import { Disclosure } from '../../ui/disclosure';
 import { SignInDialog } from '../auth/SignInDialog';
 import type { CrewSignInTarget } from '../CrewAuthentication';
@@ -118,25 +118,27 @@ export default function CrewSignInStep({
       {acting ? (
         <div className="flex flex-wrap items-center gap-2">
           {signInHere ? (
-            <Button
+            <RuntimeButton
+              action="signIn"
               type="button"
               size="sm"
               aria-label={crewSignInStepCopy.signInLabel(login, server)}
               disabled={seen === 'dismissing'}
-              onClick={() => setOpen(true)}
+              onPress={() => setOpen(true)}
             >
               {crewSignInStepCopy.signIn}
-            </Button>
+            </RuntimeButton>
           ) : null}
-          <Button
+          <RuntimeButton
+            action="dismiss"
             type="button"
             variant="secondary"
             size="sm"
             disabled={seen === 'dismissing'}
-            onClick={() => void dismiss()}
+            onPress={() => void dismiss()}
           >
             {crewSignInStepCopy.dismiss}
-          </Button>
+          </RuntimeButton>
         </div>
       ) : null}
       {said ? (

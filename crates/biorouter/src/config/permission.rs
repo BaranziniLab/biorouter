@@ -444,6 +444,42 @@ mod tests {
     }
 
     #[test]
+    fn a2ui_keeps_legacy_restrictions_without_transferring_grants() {
+        let (manager, _temp) = create_test_permission_manager();
+        fs::write(
+            manager.get_config_path(),
+            r#"
+user:
+  always_allow: [autovisualiser__render_figure]
+  ask_before: [autovisualiser__render_dashboard]
+  never_allow: [autovisualiser, autovisualizer__describe_figure]
+smart_approve:
+  always_allow: []
+  ask_before: []
+  never_allow: [autovisualiser__render_figure]
+"#,
+        )
+        .unwrap();
+        assert_eq!(manager.get_user_permission("a2ui__render_figure"), None);
+        assert_eq!(
+            manager.get_user_permission("a2ui__render_dashboard"),
+            Some(PermissionLevel::AskBefore)
+        );
+        assert_eq!(
+            manager.get_user_permission("a2ui__describe_figure"),
+            Some(PermissionLevel::NeverAllow)
+        );
+        assert_eq!(
+            manager.get_user_permission("a2ui"),
+            Some(PermissionLevel::NeverAllow)
+        );
+        assert_eq!(
+            manager.get_smart_approve_permission("a2ui__render_figure"),
+            Some(PermissionLevel::NeverAllow)
+        );
+    }
+
+    #[test]
     fn test_get_permission_names_empty() {
         let (manager, _temp_dir) = create_test_permission_manager();
 

@@ -869,7 +869,7 @@ link, which opens the history on that one call.
 
 ## Decision models in the Usage panel
 
-Settings > Usage counts decision-model usage in its totals and shows it on its own line
+Settings > Advanced > Usage counts decision-model usage in its totals and shows it on its own line
 (`components/settings/usage/UsagePanel.tsx`):
 
 - **A Decision models line** under the month's totals, with an InfoTip: "620 requests, 1.2M

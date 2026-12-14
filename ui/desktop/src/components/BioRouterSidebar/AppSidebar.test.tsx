@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -11,10 +9,10 @@ import type { ChatType } from '../../types/chat';
 import { BROWSER_SURFACE_MARKER } from '../../utils/surface';
 import {
   SIDEBAR_OVERLAY_BODY_CLASS,
-  Sidebar,
   SidebarInset,
   SidebarProvider,
   SidebarTrigger,
+  useSidebar,
 } from '../ui/sidebar';
 
 const mocks = vi.hoisted(() => ({
@@ -71,11 +69,20 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  vi.stubGlobal('innerWidth', 800);
   mocks.listSessions.mockResolvedValue({ data: { sessions: [session] } });
   mocks.listSidebarSessions.mockResolvedValue({
     data: { sessions: [session], has_more: false, next_cursor: null },
   });
 });
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+function DrawerToggle() {
+  return useSidebar().isMobile ? <SidebarTrigger /> : null;
+}
 
 function SidebarHarness() {
   const location = useLocation();
@@ -89,6 +96,7 @@ function SidebarHarness() {
   return (
     <ChatProvider chat={chat} setChat={setChat}>
       <SidebarProvider>
+        <DrawerToggle />
         <AppSidebar currentPath={location.pathname} onSelectSession={vi.fn()} />
       </SidebarProvider>
       <output data-testid="location-state">{`${location.pathname}${location.search}`}</output>
@@ -106,50 +114,27 @@ describe('AppSidebar chat navigation', () => {
       </MemoryRouter>
     );
 
-    expect(screen.queryByTestId('sidebar-history-button')).toBeNull();
+    expect(screen.getByTestId('sidebar-history-button')).toHaveAccessibleName('History');
     const newSessionButton = screen.getByTestId('sidebar-new-chat-button');
     const homeButton = screen.getByTestId('sidebar-home-button');
     const settingsButton = screen.getByTestId('sidebar-settings-button');
-    const wordmark = screen.getByTestId('sidebar-biorouter-wordmark');
-    const sidebarContent = document.querySelector('[data-sidebar="content"]');
+    expect(screen.queryByTestId('sidebar-biorouter-wordmark')).toBeNull();
+    expect(screen.getByRole('img', { name: 'Biorouter' })).toHaveClass('sr-only');
     const footer = document.querySelector('[data-sidebar="footer"]');
     const primaryMenu = homeButton.closest('[data-sidebar="menu"]');
 
     expect(newSessionButton).toHaveTextContent('New chat');
-    // One authored row recipe for every destination (`.br-nav-row` in
-    // `sidebar.css`): 28px, 13px, muted at rest, the accent rail on the current
-    // row. jsdom runs no CSS, so the class contract is pinned here and the
-    // measured geometry in `sidebarGeometry.browser.test.ts`.
     expect(newSessionButton).toHaveClass('br-nav-row');
-    expect(newSessionButton).not.toHaveClass('h-control-md', 'text-sm', 'px-3');
-    // The brand row is the wordmark SVG (D-39): "Bio" + "Router" live as the
-    // SVG's own text nodes, so the accessible name is there without a <span>.
-    expect(wordmark).toHaveTextContent('BioRouter');
-    expect(wordmark).toHaveClass('br-sidebar-brand-row');
-    expect(sidebarContent).not.toHaveClass('pt-10');
-    const titlebarBand = screen.getByTestId('sidebar-titlebar-band');
-    // `h-chrome`, not a literal: this band, BaseChat's header and the artifact
-    // strip all read `--chrome-height` (44px) so they can never drift apart at
-    // the seam they share. The container has no padding now, so the band starts
-    // at y=0 with no `-mt-2` to cancel one.
-    expect(titlebarBand).toHaveClass('h-chrome', 'border-b', 'border-border-subtle');
-    expect(titlebarBand).not.toHaveClass('-mt-2');
-    expect(titlebarBand.compareDocumentPosition(wordmark)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-
-    // The brand sits in its own 44px block (8 above, 32px row, 4 below), its
-    // mark 20px tall at the icon column.
-    expect(wordmark.parentElement).toHaveClass('br-sidebar-brand');
-    const brandMark = screen.getByTestId('sidebar-biorouter-mark');
-    expect(brandMark.tagName.toLowerCase()).toBe('svg');
-    expect(brandMark).toHaveAttribute('aria-label', 'BioRouter');
-    expect(brandMark).toHaveClass('br-sidebar-wordmark');
+    const band = screen.getByTestId('sidebar-titlebar-band');
+    expect(band).toHaveClass('br-sidebar-brand');
+    expect(band).toContainElement(screen.getByTestId('sidebar-view-options'));
     expect(homeButton.closest('[data-sidebar="group"]')).toHaveClass('br-nav-group');
     expect(homeButton.querySelector('svg')).toHaveClass('br-nav-row-icon');
 
     // Astryx §4.1.3 REVERSED THIS PAIR. Home is first because it is where the
     // rail returns you; New chat is beneath it because it is the one thing
     // the rail does.
-    expect(wordmark.compareDocumentPosition(homeButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(band.compareDocumentPosition(homeButton)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(homeButton.compareDocumentPosition(newSessionButton)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING
     );
@@ -165,18 +150,15 @@ describe('AppSidebar chat navigation', () => {
     expect(newSessionButton.closest('[data-slot="tooltip-trigger"]')).toBeNull();
     expect(footer).toContainElement(settingsButton);
     expect(settingsButton).toHaveClass('br-nav-row');
-    expect(screen.getByTestId('sidebar-biorouter-mark')).toBeInTheDocument();
     expect(screen.queryByTestId('sidebar-nav-divider')).toBeNull();
-    // The footer's rule is a full-bleed hairline on the footer itself (Crew's
-    // `.crew-sidebar-you`), not an inset `mx-3.5 my-1` divider element.
     expect(screen.queryByTestId('sidebar-footer-divider')).toBeNull();
     expect(footer).toHaveClass('br-sidebar-footer');
     // §4.1.2 — no "MENU" header. 32px labelling something self-evident.
     expect(screen.queryByText('Menu')).toBeNull();
     expect(screen.queryByTestId('sidebar-menu-label')).toBeNull();
-    expect(screen.getByText('Chats')).toBeInTheDocument();
+    expect(screen.queryByText('Chats')).toBeNull();
     expect(screen.queryByText('Recents')).toBeNull();
-    expect(screen.getByTestId('view-all-chat-history')).toBeInTheDocument();
+    expect(screen.queryByTestId('view-all-chat-history')).toBeNull();
     expect(await screen.findByTestId('recent-chat-session-1')).toBeInTheDocument();
 
     fireEvent.click(newSessionButton);
@@ -190,7 +172,7 @@ describe('AppSidebar chat navigation', () => {
     );
     expect(screen.getByTestId('route-state')).toHaveTextContent('"userSetName":true');
 
-    fireEvent.click(screen.getByTestId('view-all-chat-history'));
+    fireEvent.click(screen.getByTestId('sidebar-history-button'));
     expect(screen.getByTestId('location-state')).toHaveTextContent('/sessions');
 
     fireEvent.click(settingsButton);
@@ -198,15 +180,6 @@ describe('AppSidebar chat navigation', () => {
   });
 });
 
-/**
- * ASTRYX §4.1.3 — the rail carries one destination and one action, and the other
- * seven live behind one disclosure.
- *
- * This is where the 240px comes from: nine 32px nav rows become three. jsdom
- * cannot measure that, so what is pinned here is the STRUCTURE that produces it
- * — how many rows exist, which of them are children, and whether the group
- * remembers what the user chose.
- */
 describe('AppSidebar — the Components disclosure', () => {
   const renderSidebar = (path = '/pair') =>
     render(
@@ -219,12 +192,11 @@ describe('AppSidebar — the Components disclosure', () => {
     window.localStorage.clear();
   });
 
-  it('collapses by default, so the rail opens with three rows and not nine', () => {
+  it('collapses by default below the rail threshold', () => {
     renderSidebar();
     expect(screen.getByTestId('sidebar-home-button')).toBeInTheDocument();
     expect(screen.getByTestId('sidebar-new-chat-button')).toBeInTheDocument();
     expect(screen.getByTestId('sidebar-components-disclosure')).toBeInTheDocument();
-    // The seven destinations are reachable, not resident.
     expect(screen.queryByTestId('sidebar-components-group')).toBeNull();
     expect(screen.queryByTestId('sidebar-workflows-button')).toBeNull();
     expect(screen.queryByTestId('sidebar-knowledge-button')).toBeNull();
@@ -395,9 +367,7 @@ function OverlayHarness() {
     <ChatProvider chat={chat} setChat={setChat}>
       <SidebarProvider defaultOpen={false}>
         <SidebarTrigger />
-        <Sidebar variant="inset" collapsible="offcanvas">
-          <AppSidebar currentPath={location.pathname} onSelectSession={vi.fn()} />
-        </Sidebar>
+        <AppSidebar currentPath={location.pathname} onSelectSession={vi.fn()} />
         <SidebarInset>
           <main>
             <p>{`Page ${location.pathname}`}</p>
@@ -460,6 +430,8 @@ describe('AppSidebar in the overlay, by keyboard', () => {
     await openOverlayFromToggle(user);
 
     await user.tab();
+    expect(screen.getByTestId('sidebar-view-options')).toHaveFocus();
+    await user.tab();
     await user.tab();
     await user.tab();
     expect(screen.getByTestId('sidebar-crew-button')).toHaveFocus();
@@ -469,25 +441,6 @@ describe('AppSidebar in the overlay, by keyboard', () => {
     expect(sidebarState()).toBe('collapsed');
     expect(screen.getByRole('main')).toHaveFocus();
     expect(toggle()).not.toHaveFocus();
-  });
-});
-
-/**
- * Vision V1-L8. The sidebar's band and the chat header meet at x=288 on one line at y=44, and
- * each drew its hairline in a different token (`--sidebar-border` and `--border-subtle`), so the
- * edge stepped in colour at the seam in both modes. Both name the chat header's token now. Read
- * at the source: jsdom resolves no colour, and the header lives in `BaseChat.tsx`.
- */
-describe('the band and the chat header draw one hairline', () => {
-  it('uses the chat header’s border token for the band', () => {
-    const baseChat = readFileSync(join(__dirname, '../BaseChat.tsx'), 'utf8');
-    const header = baseChat.split('\n').find((line) => line.includes('flex h-chrome'));
-    expect(header, 'BaseChat’s h-chrome header line').toBeDefined();
-    const token = header!.match(/border-b (border-[a-z-]+)/)?.[1];
-    expect(token).toBe('border-border-subtle');
-
-    const sidebar = readFileSync(join(__dirname, 'AppSidebar.tsx'), 'utf8');
-    expect(sidebar).toContain(`className="h-chrome shrink-0 border-b ${token}"`);
   });
 });
 
@@ -511,12 +464,22 @@ describe('New chat’s shortcut hint', () => {
       </MemoryRouter>
     );
 
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle sidebar' }));
     const newChat = screen.getByTestId('sidebar-new-chat-button');
     expect(newChat).toHaveTextContent(/^New chat$/);
     expect(newChat.querySelector('.br-nav-row-hint')).toBeNull();
     expect(screen.queryByText('Ctrl+T')).toBeNull();
     expect(screen.queryByText('⌘T')).toBeNull();
+    expect(screen.getByRole('dialog')).toHaveAttribute('id', 'conversations-column');
+    const disclosure = screen.getByTestId('sidebar-components-disclosure');
+    const before = disclosure.getAttribute('aria-expanded');
+    fireEvent.click(disclosure);
+    expect(disclosure.getAttribute('aria-expanded')).not.toBe(before);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(await screen.findByTestId('recent-chat-session-1')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('sidebar-history-button'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByTestId('location-state')).toHaveTextContent('/sessions');
   });
 
   it('is drawn in the desktop app, where the menu accelerator opens a chat', async () => {
@@ -619,6 +582,7 @@ describe('AppSidebar: Dictionary', () => {
     window.localStorage.setItem('biorouter:sidebar-components-expanded', 'true');
     document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
     const browser = renderSidebar();
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle sidebar' }));
     expect(componentLabels()).toContain('Dictionary');
     browser.unmount();
     delete document.documentElement.dataset.biorouterSurface;

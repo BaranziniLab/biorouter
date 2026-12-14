@@ -274,16 +274,8 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     return window.electron.on?.('theme-changed', handleThemeChanged);
   }, []);
 
-  // Apply theme to document whenever resolvedTheme changes — and to the native
-  // window behind it. That background is what shows wherever a late frame does
-  // not reach during a resize; left at Electron's default it was a white band
-  // across a dark app (utils/windowCanvas.ts). On mount too, not only on a
-  // change: the window was created with the theme the app last showed, which is
-  // not this one when the OS flipped while the app was closed. Optional-called,
-  // because a browser surface's bridge has no window to paint.
   useEffect(() => {
     applyThemeToDocument(resolvedTheme);
-    window.electron?.setWindowCanvas?.(resolvedTheme);
   }, [resolvedTheme]);
 
   // Apply the theme family (data-theme) whenever it changes. The pre-hydration
@@ -292,13 +284,14 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     applyFamilyToDocument(themeFamily);
   }, [themeFamily]);
 
-  // Tell main the appearance as words (DD-99): on mount and on every change of mode, family or
-  // preference, so the dictation indicator, which has no stylesheet of its own, wears this
-  // family's accent in this mode, and keeps it while no chat window is open (main persists it).
-  // A family id, a mode and a boolean, never a colour (utils/themeAppearance.ts). Optional-called
-  // on the method, like `setWindowCanvas`: a `biorouter serve` browser's bridge has none.
+  // Report family and mode together. An earlier mode-only message would briefly paint the
+  // native window with the previous family when both change at once in another window.
   useEffect(() => {
-    window.electron?.setThemeAppearance?.({
+    if (!window.electron?.setThemeAppearance) {
+      window.electron?.setWindowCanvas?.(resolvedTheme);
+      return;
+    }
+    window.electron.setThemeAppearance({
       family: themeFamily,
       mode: resolvedTheme,
       followsSystem: userThemePreference === 'system',

@@ -1,0 +1,155 @@
+import { createRef, useMemo } from 'react';
+import { flushSync } from 'react-dom';
+import { toastWarning } from '../toasts';
+import type { Prompt, RendererAction } from './protocol';
+
+export interface AnswerEditor {
+  sessionId: string | null;
+  sessionIncarnation?: string;
+  append: (text: string) => boolean;
+  canSubmitAlone: (expected: string) => boolean;
+  requestSubmit: (expected: string) => boolean;
+}
+
+// References are parsed by the composer and legacy tokens by the daemon.
+// Keep selected text legible without turning a label into a command or a chip.
+export function literal(value: string) {
+  return value
+    .replace(/\r\n?/g, '\n')
+    .replace(/\p{Cc}/gu, (char) => (char === '\n' || char === '\t' ? char : ''))
+    .replace(/[\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, '')
+    .replace(/<(\/?(?:biorouter-|tool-output|info-msg|a2ui))/gi, '‹$1')
+    .replace(/\/(skill|ext|kb):/gi, '∕$1:')
+    .trim()
+    .replace(/^\//, '∕');
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function describeValue(value: unknown): string {
+  if (value == null) return 'missing';
+  if (value === '') return '(empty)';
+  if (Array.isArray(value)) return value.map(describeValue).join(', ');
+  if (record(value)) return describeValues(value);
+  return String(value);
+}
+
+function describeValues(values: Record<string, unknown>, included?: Set<string>): string {
+  return Object.entries(values)
+    .map(([key, value]) => key + ' = ' + describeValue(value))
+    .filter((entry) => !included?.has(entry))
+    .join(', ');
+}
+
+function selectionText(values: Record<string, unknown>) {
+  const { columns, rows, rowNumbers, parameters, excerpt } = values;
+  if (Array.isArray(columns) && Array.isArray(rows))
+    return [
+      'Row | ' + columns.join(' | '),
+      ...rows
+        .filter(record)
+        .map(({ row, values }) =>
+          [row, ...(Array.isArray(values) ? values : [])].map(describeValue).join(' | ')
+        ),
+    ].join('\n');
+  if (Array.isArray(rowNumbers)) return 'Rows ' + rowNumbers.join(', ');
+  if (record(parameters)) return describeValues(parameters);
+  if (typeof excerpt === 'string') return '“' + excerpt + '”';
+  return describeValues(values);
+}
+
+export function followUpText(message: string, event: RendererAction): string {
+  const { name, context } = event.action;
+  const { question, label, fields, title, view, selection, caption, viewState } = context;
+  const lines = [message];
+  if (name === 'choose' && typeof question === 'string' && label === message) {
+    lines[0] = 'For “' + question + '” I choose “' + message + '”.';
+  } else if (name === 'reply' && Array.isArray(fields)) {
+    for (const field of fields.filter(record))
+      lines.push(field.label + ' = ' + describeValue(field.value));
+  } else if (
+    (name === 'ask' || name === 'askCaption') &&
+    typeof title === 'string' &&
+    typeof view === 'string' &&
+    (record(selection) ||
+      record(viewState) ||
+      typeof caption === 'string' ||
+      message.includes('“' + title + '”'))
+  ) {
+    if (!message.includes('“' + title + '”')) lines.unshift('In “' + title + '”');
+    if (record(selection)) lines.push(selectionText(selection));
+    if (typeof caption === 'string' && caption !== (record(selection) && selection.excerpt))
+      lines.push(caption);
+    if (record(viewState)) {
+      const visible = Object.entries(viewState).filter(
+        ([, value]) =>
+          typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number'
+      );
+      lines.push(describeValues(Object.fromEntries(visible)));
+    }
+  } else {
+    lines.push(describeValues(context, new Set(message.split('\n'))));
+  }
+  return literal(lines.filter(Boolean).join('\n'));
+}
+
+/** Each pane owns its editor. An old answer can't address a new chat in the same pane. */
+export function useAnswerDraft(
+  sessionId: string | null,
+  sessionIncarnation: string | undefined,
+  enabled: boolean
+) {
+  return useMemo(() => {
+    // React clears the previous ref on detachment. A callback retained by an
+    // old menu can never address a new binding, even on a round trip A → B → A.
+    const editor = createRef<AnswerEditor>();
+    if (!enabled) return { editor, prompt: undefined };
+    const prompt: Prompt = (message, event, mode) => {
+      const current = editor.current;
+      if (
+        !current ||
+        current.sessionId !== sessionId ||
+        current.sessionIncarnation !== sessionIncarnation
+      )
+        return false;
+      const text = mode === undefined ? followUpText(message, event) : message;
+      if (!text || text !== literal(text)) {
+        toastWarning({
+          title: 'Check the follow-up',
+          msg: 'Use plain text without commands or reference tags.',
+        });
+        return false;
+      }
+      if (new TextEncoder().encode(text).length > 8192) {
+        toastWarning({
+          title: 'Follow-up too long',
+          msg: 'Choose a smaller selection or shorten the field values.',
+        });
+        return false;
+      }
+
+      // Only a user pressing Send in the host editor can take this path.
+      // Commit the reviewed text in that click, then ask the newly rendered
+      // composer for its own enabled Send button. Never defer to an effect.
+      const submit = mode === 'submit' && current.canSubmitAlone('');
+      const added = submit ? flushSync(() => current.append(text)) : current.append(text);
+      if (!added) {
+        toastWarning({
+          title: 'Follow-up not added',
+          msg: 'Use an available message field without a slash command, then try again.',
+        });
+        return false;
+      }
+      if (mode === 'submit' && !(submit && editor.current?.requestSubmit(text))) {
+        toastWarning({
+          title: 'Added to your draft',
+          msg: 'Review the message in the composer and send it when ready.',
+        });
+      }
+      return true;
+    };
+    return { editor, prompt };
+  }, [enabled, sessionId, sessionIncarnation]);
+}

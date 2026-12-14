@@ -3,7 +3,7 @@
  * Keyboard focus comes back to the Add button after a dialog it opened is closed with the keyboard,
  * in a real browser (vision round 3, V3-R3-1).
  *
- * The Skills band's Add menu opens Browse marketplace, "From a repository or .zip…" and "Write a
+ * The Skills band's Add menu opens "Install multiple skills…", "From a repository or .zip…" and "Write a
  * skill…". After Add, Enter, a pick, Enter and Escape, `document.activeElement` was `<body>` for
  * all three, while the same keyboard path on Extensions > "Install from file (.brxt)" came back to
  * Add. The cause was not the mount (`{open && <Modal open />}` is what Extensions does too) but a
@@ -12,8 +12,8 @@
  * content, so the announcement never came, `useReturnFocusToOpener` never recorded the control
  * that was pressed, and Escape had nothing to return to. jsdom cannot see this (it runs no focus
  * scope against real focus), so the real `SkillsView` is bundled with esbuild, styled with the
- * whole stylesheet and driven with real key presses in Chromium. Only the daemon edge is stubbed
- * (the generated API module, toasts, the per-machine overrides store).
+ * whole stylesheet and driven with real key presses in Chromium. The daemon and unrelated views
+ * are isolated. The Add button, menu, dialogs and fields are the production components.
  *
  * Since WS-PRIMITIVES took the primitive side (218cfe015, WS-PRIMITIVES-3), `DialogContent` reads
  * the opener when its content mounts with focus already inside, so the old shape works too. The
@@ -66,8 +66,11 @@ const API_NAMES = [
   .map((match) => match[1])
   .filter((name) => !SKILL_CALLS.includes(name));
 
-/** Modules the view reaches the daemon through, replaced by answers that need no daemon. */
 const STUBS: Array<[string, string]> = [
+  // The Add flow never opens a provenance preview or runs cross-library searches.
+  // Leave their Vite-only font imports and unrelated settings clients out of this bundle.
+  ['components/artifacts/ArtifactViewer', 'export default () => null;'],
+  ['components/library/CrossMatches', 'export const CrossMatches = () => null;'],
   [
     'api',
     `
@@ -105,6 +108,14 @@ const STUBS: Array<[string, string]> = [
     export const isSkillEnabled = () => true;
     export const getSkillOverrides = () => new Map();
   `,
+  ],
+  [
+    'components/ConfigContext',
+    'export const useConfig=()=>({config:{}, upsert:async()=>{}}); export const usePrivacyTiersEnabled=()=>false; export const usePrivacyTiersRecord=()=>null; export const useExtensionsListIfProvided=()=>[]; export const ConfigProvider=()=>null; export class MalformedConfigError extends Error{} export const CONFIG_READ_REUSE_MS=2000;',
+  ],
+  [
+    'components/settings/capabilities/CapabilitiesSection',
+    'export const CapabilityDefault=()=>null;',
   ],
   ['utils/userAction', `export const userActionHeaders = async () => ({});`],
 ];
@@ -182,7 +193,7 @@ const launchChromium = async (): Promise<Browser | null> => {
 
 /** The three dialogs, by the menu row that opens them and the field that should take first focus. */
 const DIALOGS = [
-  { item: SKILLS_COPY.browse, field: 'input[type="text"]', title: 'Browse skills' },
+  { item: SKILLS_COPY.bulk, field: 'input[type="text"]', title: 'Browse skills' },
   { item: SKILLS_COPY.fromSource, field: '#skill-source-url', title: 'Add skill' },
   { item: SKILLS_COPY.write, field: 'textarea', title: 'Write a skill' },
 ] as const;
@@ -205,7 +216,7 @@ describe(
       fixed = await bundle(false);
       old = await bundle(true);
       // The whole stylesheet, so the dialog sits where a person sees it and a pointer can press
-      // its buttons: Tailwind compiled for the classes this bundle uses, plus the two authored
+      // its buttons: Tailwind compiled for the classes this bundle uses, plus the authored
       // sheets the bundle's `.css` loader drops.
       const { compile } = await import(requireFromDesktop.resolve('@tailwindcss/node'));
       const { Scanner } = requireFromDesktop('@tailwindcss/oxide');
@@ -214,6 +225,7 @@ describe(
         onDependency() {},
       });
       css = compiler.build(new Scanner({}).scanFiles([{ content: fixed, extension: 'js' }]));
+      css += readFileSync(resolve(here, '../library/library.css'), 'utf8');
       css += readFileSync(resolve(here, 'skills.css'), 'utf8');
       css += readFileSync(resolve(here, '../baam/marketplace.css'), 'utf8');
     }, 180_000);

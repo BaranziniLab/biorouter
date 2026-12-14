@@ -1,17 +1,8 @@
-import { act, screen } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CrewScreen } from '../state/crewStatus';
 import { makeController, renderWithController } from '../timeline/timelineTestUtils';
-import { CREW_SKELETON_DELAY_MS } from './CrewSkeleton';
 import { MainScreen } from './MainScreen';
-
-/**
- * Q2-59: the main area stood blank white for about two seconds while Crew connected, with only
- * "Checking connection" in the small status line to say anything was happening. Every screen that
- * only waits (`loading`, `connecting`, `checking`) now shows something: the setup card, or the
- * message skeleton 150ms into the wait — counted once per wait, so a hand-off from one waiting
- * screen to the next never starts a fresh blank.
- */
 
 afterEach(() => {
   vi.useRealTimers();
@@ -45,16 +36,16 @@ function renderScreen(screenName: CrewScreen) {
 
 describe('the main area while Crew connects or checks (Q2-59)', () => {
   it.each<CrewScreen>(['loading', 'checking'])(
-    '%s shows the message skeleton 150ms in, with its wait named at once',
+    '%s names the wait immediately and stays still',
     (screenName) => {
       vi.useFakeTimers();
       renderScreen(screenName);
-      // Named for a screen reader at once; drawn once the wait is long enough to be seen.
-      expect(screen.getByRole('status')).not.toBeEmptyDOMElement();
+      expect(within(body()).getByRole('status')).not.toBeEmptyDOMElement();
       act(() => {
-        vi.advanceTimersByTime(CREW_SKELETON_DELAY_MS);
+        vi.advanceTimersByTime(150);
       });
-      expect(bones()).toBe(4);
+      expect(bones()).toBe(0);
+      expect(within(body()).getByRole('status')).toBeVisible();
       expect(body().textContent?.trim()).not.toBe('');
     }
   );
@@ -71,25 +62,26 @@ describe('the main area while Crew connects or checks (Q2-59)', () => {
     act(() => {
       vi.advanceTimersByTime(2000);
     });
-    // The connect lands: the skeleton that takes over draws at once, not 150ms later.
     view.moveTo('checking');
-    expect(bones()).toBe(4);
+    expect(bones()).toBe(0);
+    expect(within(body()).getByRole('status')).toBeVisible();
   });
 
-  it('starts the count over for a new wait', () => {
+  it('shows a new status immediately on a second wait', () => {
     vi.useFakeTimers();
     const view = renderScreen('checking');
     act(() => {
-      vi.advanceTimersByTime(CREW_SKELETON_DELAY_MS);
+      vi.advanceTimersByTime(150);
     });
-    expect(bones()).toBe(4);
+    expect(bones()).toBe(0);
+    expect(within(body()).getByRole('status')).toBeVisible();
     view.moveTo('offline');
     view.moveTo('checking');
-    // A fresh wait: nothing flashes for a check that is over quickly.
     expect(bones()).toBe(0);
     act(() => {
-      vi.advanceTimersByTime(CREW_SKELETON_DELAY_MS);
+      vi.advanceTimersByTime(150);
     });
-    expect(bones()).toBe(4);
+    expect(bones()).toBe(0);
+    expect(within(body()).getByRole('status')).toBeVisible();
   });
 });

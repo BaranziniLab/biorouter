@@ -1,38 +1,13 @@
-//! The contract between what the Auto Visualiser emits in CDN mode and what the
-//! desktop app is able to turn back into a runnable figure.
-//!
-//! Own test binary because `use_cdn()` reads a process-wide environment
-//! variable, which would race every other figure test running in parallel.
-//!
-//! ## The regression this exists for
-//!
-//! Every artifact is displayed under `ARTIFACT_BROWSER_CSP`
-//! (`default-src 'none'`), so a figure can never fetch anything itself. CDN mode
-//! is nevertheless the desktop *default* (`BIOROUTER_AUTOVIS_CDN=1`, set in
-//! `ui/desktop/src/biorouterd.ts`) because it is the stored blob that matters —
-//! a few KB instead of megabytes. What makes that work is the Electron main
-//! process pre-fetching each CDN URL and splicing the source in as an inline
-//! `<script>` before the CSP is applied
-//! (`ui/desktop/src/utils/artifactCdnAssets.ts`).
-//!
-//! Mermaid shipped outside that mechanism twice over: its URL was absent from
-//! the desktop asset list, and it was emitted as
-//! `<script type="module">import mermaid from '…/+esm'</script>`, a shape the
-//! rewriter's `<script src=…>` pattern can never match. Every Rust test passed;
-//! every standalone Mermaid figure in the packaged app said "Mermaid library
-//! failed to load."
-//!
-//! So this asserts both halves, for every asset, against the real desktop
-//! source: the URL is in the list, and the tag matches the pattern that list is
-//! consumed with.
+//! New figures inline all assets even under a legacy desktop environment.
+//! Historical fixtures still have to work with both local rewriters.
 
 #[path = "support/path_sandbox.rs"]
 mod path_sandbox;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use biorouter_mcp::autovisualiser::{
-    AutoVisualiserRouter, RenderMapParams, RenderMermaidParams, RenderNetworkParams,
-    RenderSankeyParams, ShowChartParams,
+    inline_pinned_cdn_assets, AutoVisualiserRouter, RenderMapParams, RenderMermaidParams,
+    RenderNetworkParams, RenderSankeyParams, ShowChartParams,
 };
 use regex::Regex;
 use rmcp::handler::server::wrapper::Parameters;
@@ -90,13 +65,7 @@ fn desktop_asset_urls(module: &str) -> Vec<String> {
 /// The interpolation is replaced with the URL, escaped, and the literal's
 /// doubled backslashes are unescaped.
 ///
-/// ⚠ The renderer's own interpolation leaves the version segment of a jsdelivr
-/// URL free, so a figure stored under an older pin is still recognised. This
-/// substitutes the whole URL instead, which is deliberate: every document here
-/// was rendered moments ago with today's pin, so the exact URL is the one to
-/// demand, and it keeps the question this test asks about the *tag shape* the
-/// tools emit. Version tolerance is a property of the stored blob and is tested
-/// where it lives, in `artifactCdnAssets.test.ts`.
+/// The desktop suite checks version tolerance separately.
 fn rewriter_pattern(module: &str, function: &str, url: &str) -> Regex {
     let template = module
         .split_once(&format!("export const {function} = "))
@@ -167,10 +136,9 @@ fn assert_reachable_from_the_desktop(figure: &str, html: &str, module: &str) {
 }
 
 #[tokio::test]
-async fn cdn_figures_are_reachable_from_the_desktop_rewriter() {
+async fn even_legacy_cdn_settings_generate_fully_local_figures() {
     std::env::set_var("BIOROUTER_AUTOVIS_CDN", "1");
     let router = AutoVisualiserRouter::new();
-    let module = read_repo_file(DESKTOP_ASSET_MODULE);
 
     // One figure per library, so every asset arm of `asset_html` is exercised.
     let mermaid = html_of(
@@ -232,42 +200,59 @@ async fn cdn_figures_are_reachable_from_the_desktop_rewriter() {
     );
     std::env::remove_var("BIOROUTER_AUTOVIS_CDN");
 
-    assert_reachable_from_the_desktop("render_mermaid", &mermaid, &module);
-    assert_reachable_from_the_desktop("show_chart", &chart, &module);
-    assert_reachable_from_the_desktop("render_network", &network, &module);
-    assert_reachable_from_the_desktop("render_sankey", &sankey, &module);
-    assert_reachable_from_the_desktop("render_map", &map, &module);
-
-    // Together these five cover every `Asset` variant. If one is ever dropped
-    // from the list above, this notices before the coverage claim goes stale.
-    let mut covered = cdn_urls_in(&mermaid);
-    for html in [&chart, &network, &sankey, &map] {
-        covered.extend(cdn_urls_in(html));
+    for html in [&chart, &network, &sankey, &map, &mermaid] {
+        assert!(html.contains("default-src 'none'"));
+        assert!(html.contains("connect-src 'none'"));
+        assert!(cdn_urls_in(html).is_empty());
+        assert!(!html.contains("<script src="));
+        assert!(!html.contains("<link rel=\"stylesheet\""));
+        assert!(!html.contains("url(images/"));
     }
-    covered.sort();
-    covered.dedup();
+    assert!(chart.contains("Chart.js v4.5.0"));
+    assert!(network.contains("d3js.org"));
+    assert!(sankey.contains("d3-sankey"));
+    assert!(mermaid.contains(include_str!(
+        "../src/autovisualiser/templates/assets/mermaid.min.js"
+    )));
+    assert!(map.contains("offlineMap().setView"));
+    assert!(map.contains("const offlineLand = {"));
+    assert!(!map.contains("L.tileLayer("));
+    assert!(!map.contains("tile.openstreetmap.org"));
+    assert!(!map.contains("arcgisonline.com"));
+    assert!(!map.contains("opentopomap.org"));
+    assert!(!map.contains("marker.bindPopup(point.popup)"));
+}
+
+#[test]
+fn historical_pins_remain_readable_by_the_desktop_and_rust() {
+    let module = read_repo_file(DESKTOP_ASSET_MODULE);
     let mut known = desktop_asset_urls(&module);
     known.sort();
-    assert_eq!(
-        covered, known,
-        "ARTIFACT_CDN_ASSETS and the URLs the Auto Visualiser actually emits have diverged. \
-         An entry the tools never emit is dead weight; one they do emit is a broken figure."
-    );
-
-    // The browser-level replay in `artifactCdnAssets.browser.test.ts` runs
-    // against a real CDN-mode document rather than a hand-written one. Keep it
-    // honest: regenerate with UPDATE_AUTOVIS_FIXTURES=1.
-    let fixture_path = repo_root().join(BROWSER_FIXTURE);
-    if std::env::var("UPDATE_AUTOVIS_FIXTURES").is_ok() {
-        std::fs::create_dir_all(fixture_path.parent().unwrap()).unwrap();
-        std::fs::write(&fixture_path, &mermaid).unwrap();
-    } else {
-        assert_eq!(
-            read_repo_file(BROWSER_FIXTURE),
-            mermaid,
-            "{BROWSER_FIXTURE} is stale. Regenerate it with \
-             `UPDATE_AUTOVIS_FIXTURES=1 cargo test -p biorouter-mcp \
-             --test autovis_cdn_desktop_contract`."
-        );
+    let pins = include_str!("../src/autovisualiser/common.rs")
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap();
+    let urls = cdn_urls_in(pins);
+    assert_eq!(urls, known);
+    let mut legacy = String::from("<html><head>");
+    for url in urls {
+        if url.ends_with(".css") {
+            legacy.push_str(&format!("<link rel=\"stylesheet\" href=\"{url}\"/>\n"));
+        } else {
+            legacy.push_str(&format!(
+                "<script src=\"{url}\" crossorigin=\"anonymous\"></script>\n"
+            ));
+        }
+    }
+    legacy.push_str("</head><body></body></html>");
+    for html in [legacy, read_repo_file(BROWSER_FIXTURE)] {
+        assert_reachable_from_the_desktop("historical figure", &html, &module);
+        let hydrated = inline_pinned_cdn_assets(&html);
+        assert!(hydrated.contains("default-src 'none'"));
+        assert!(cdn_urls_in(&hydrated).is_empty());
+        assert!(!hydrated.contains("<script src="));
+        assert!(hydrated.contains(include_str!(
+            "../src/autovisualiser/templates/assets/mermaid.min.js"
+        )));
     }
 }

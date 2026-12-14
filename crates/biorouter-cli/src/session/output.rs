@@ -311,6 +311,55 @@ fn note_line_ended() {
 }
 
 pub fn render_message(message: &Message, debug: bool) {
+    render_message_with_calls(message, debug, &mut super::a2ui::ToolCalls::default());
+}
+
+fn render_action_required(data: &ActionRequiredData) {
+    match data {
+        ActionRequiredData::ToolConfirmation { tool_name, .. } => {
+            println!("action_required(tool_confirmation): {}", tool_name)
+        }
+        ActionRequiredData::Elicitation { message, .. } => {
+            println!("action_required(elicitation): {}", message)
+        }
+        ActionRequiredData::ElicitationResponse { id, .. } => {
+            println!("action_required(elicitation_response): {}", id)
+        }
+        // #107: key names only. A credential card carries no value —
+        // the trusted surface writes them straight to the keyring — and
+        // this line reaches a terminal that may be piped or logged.
+        ActionRequiredData::SecretRequest { prompt, keys, .. } => {
+            println!(
+                "action_required(secret_request): {prompt} [{}]",
+                keys.iter()
+                    .map(|k| k.key.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }
+        // The step's kind only: this line reaches a terminal that may be piped or
+        // logged, and the card is the person's to take in its own window.
+        ActionRequiredData::CrewStep { step, .. } => {
+            println!("action_required(crew_step): {}", step.kind())
+        }
+        ActionRequiredData::ModelStep { step, .. } => {
+            println!(
+                "action_required(model_step): {} {}",
+                step.kind(),
+                step.subject()
+            )
+        }
+    }
+}
+
+pub(super) fn render_message_with_calls(
+    message: &Message,
+    debug: bool,
+    views: &mut super::a2ui::ToolCalls,
+) {
+    if !message.is_user_visible() {
+        return;
+    }
     let theme = get_theme();
 
     // A marker's notice text says the same thing in a sentence; only the
@@ -323,46 +372,19 @@ pub fn render_message(message: &Message, debug: bool) {
         return;
     }
 
-    for content in &message.content {
-        match content {
-            MessageContent::ActionRequired(action) => match &action.data {
-                ActionRequiredData::ToolConfirmation { tool_name, .. } => {
-                    println!("action_required(tool_confirmation): {}", tool_name)
-                }
-                ActionRequiredData::Elicitation { message, .. } => {
-                    println!("action_required(elicitation): {}", message)
-                }
-                ActionRequiredData::ElicitationResponse { id, .. } => {
-                    println!("action_required(elicitation_response): {}", id)
-                }
-                // #107: key names only. A credential card carries no value —
-                // the trusted surface writes them straight to the keyring — and
-                // this line reaches a terminal that may be piped or logged.
-                ActionRequiredData::SecretRequest { prompt, keys, .. } => {
-                    println!(
-                        "action_required(secret_request): {prompt} [{}]",
-                        keys.iter()
-                            .map(|k| k.key.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    )
-                }
-                // The step's kind only: this line reaches a terminal that may be piped or
-                // logged, and the card is the person's to take in its own window.
-                ActionRequiredData::CrewStep { step, .. } => {
-                    println!("action_required(crew_step): {}", step.kind())
-                }
-                ActionRequiredData::ModelStep { step, .. } => {
-                    println!(
-                        "action_required(model_step): {} {}",
-                        step.kind(),
-                        step.subject()
-                    )
-                }
-            },
+    let role = super::a2ui::tool_role(message);
+    for content in super::a2ui::content(message) {
+        match content.as_ref() {
+            MessageContent::ActionRequired(action) => render_action_required(&action.data),
             MessageContent::Text(text) => print_markdown(&text.text, theme),
-            MessageContent::ToolRequest(req) => render_tool_request(req, theme, debug),
-            MessageContent::ToolResponse(resp) => render_tool_response(resp, theme, debug),
+            MessageContent::ToolRequest(req) => {
+                if views.request(role, req) != super::a2ui::RequestDisplay::Ignore {
+                    render_tool_request(req, theme, debug)
+                }
+            }
+            MessageContent::ToolResponse(resp) => {
+                render_tool_response(resp, theme, debug, views.take(role, resp))
+            }
             MessageContent::Image(image) => {
                 // Show a compact placeholder, not the full base64 blob (which can
                 // be megabytes and floods the terminal). `data` is base64, so the
@@ -409,7 +431,7 @@ pub fn render_message(message: &Message, debug: bool) {
         }
         // Text notes where it left the cursor itself; a thinking spinner
         // prints nothing; every other branch ends its output with a newline.
-        let printed_a_line = match content {
+        let printed_a_line = match content.as_ref() {
             MessageContent::Text(_) | MessageContent::Thinking(_) => false,
             MessageContent::SystemNotification(notification) => !matches!(
                 notification.notification_type,
@@ -493,6 +515,7 @@ fn render_tool_request(req: &ToolRequest, theme: Theme, debug: bool) {
                 render_subagent_request(call, debug)
             }
             "todo__write" => render_todo_request(call, debug),
+            name if super::a2ui::is_tool(name) => print_tool_header(call),
             _ => render_default_request(call, debug),
         },
         Err(e) => print_markdown_source(&e.to_string(), theme),
@@ -533,7 +556,7 @@ fn content_clears_priority_gate(priority: Option<f32>, min_priority: f32, debug:
     }
 }
 
-fn render_tool_response(resp: &ToolResponse, theme: Theme, debug: bool) {
+fn render_tool_response(resp: &ToolResponse, theme: Theme, debug: bool, matched: bool) {
     let config = Config::global();
     let was_spawn_call = take_spawn_call(&resp.id);
     let was_execute_code_call = take_execute_code_call(&resp.id);
@@ -548,7 +571,21 @@ fn render_tool_response(resp: &ToolResponse, theme: Theme, debug: bool) {
                     print_display_lines(&executed_calls::display_lines(&calls, full));
                 }
             }
-            for content in &result.content {
+            let min_priority = config
+                .get_param::<f32>("BIOROUTER_CLI_MIN_PRIORITY")
+                .ok()
+                .unwrap_or(DEFAULT_CLI_MIN_PRIORITY);
+
+            for item in super::a2ui::items(result, matched, |p| {
+                content_clears_priority_gate(p, min_priority, debug)
+            }) {
+                let content = match item {
+                    super::a2ui::Item::Summary(summary) => {
+                        println!("{summary}");
+                        continue;
+                    }
+                    super::a2ui::Item::Other(content) => content,
+                };
                 // A terminal can't render inline artifact HTML, so surface a
                 // browser-safe target before the normal text priority filter.
                 if let Some(note) = artifact_note_from_content(content) {
@@ -561,11 +598,6 @@ fn render_tool_response(resp: &ToolResponse, theme: Theme, debug: bool) {
                         continue;
                     }
                 }
-
-                let min_priority = config
-                    .get_param::<f32>("BIOROUTER_CLI_MIN_PRIORITY")
-                    .ok()
-                    .unwrap_or(DEFAULT_CLI_MIN_PRIORITY);
 
                 if !content_clears_priority_gate(content.priority(), min_priority, debug) {
                     continue;
@@ -903,6 +935,24 @@ pub struct ArtifactNote {
     pub browser_url: Option<String>,
 }
 
+/// Text-only clients can name an older figure without decoding or writing its HTML.
+pub(super) fn legacy_title(content: &rmcp::model::Content) -> Option<String> {
+    if content
+        .audience()
+        .is_some_and(|roles| !roles.contains(&rmcp::model::Role::User))
+    {
+        return None;
+    }
+    let (uri, mime_type) = match &content.as_resource()?.resource {
+        ResourceContents::TextResourceContents { uri, mime_type, .. }
+        | ResourceContents::BlobResourceContents { uri, mime_type, .. } => (uri, mime_type),
+    };
+    if !is_html_mime(mime_type.as_deref()?) {
+        return None;
+    }
+    Some(sanitize_artifact_title(&title_from_ui_uri(uri)?))
+}
+
 /// Extract an [`ArtifactNote`] from a `ui://` resource or browser-safe resource
 /// link. Shared by the classic renderer and TUI so both surface artifacts
 /// identically.
@@ -1216,12 +1266,18 @@ fn save_artifact_html(_uri: &str, html: &str) -> Option<std::path::PathBuf> {
     if html.len() > MAX_ARTIFACT_HTML_BYTES {
         return None;
     }
+    // Older charts reference pinned libraries by CDN URL. Substitute vendored
+    // bytes before sandboxing, without granting the frame network access.
+    let offline = biorouter_mcp::autovisualiser::inline_pinned_cdn_assets(html);
+    if offline.len() > MAX_ARTIFACT_HTML_BYTES {
+        return None;
+    }
     let mut file = tempfile::Builder::new()
         .prefix("biorouter-artifact-")
         .suffix(".html")
         .tempfile()
         .ok()?;
-    let html = wrap_artifact_for_browser(html);
+    let html = wrap_artifact_for_browser(&offline);
     file.write_all(html.as_bytes()).ok()?;
     let (_file, path) = file.keep().ok()?;
     Some(path)
@@ -2319,6 +2375,7 @@ mod tests {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", child, "--nocapture", "--test-threads=1"])
             .env(case_var, case)
+            .env("BIOROUTER_CLI_MIN_PRIORITY", "0")
             .env("BIOROUTER_DISABLE_KEYRING", "true")
             .env("NO_COLOR", "1")
             .env("TERM", "dumb")
@@ -2336,6 +2393,35 @@ mod tests {
             "child did not run exactly one helper: {stdout}"
         );
         console::strip_ansi_codes(&stdout).into_owned()
+    }
+
+    #[test]
+    fn classic_a2ui_capture_child() {
+        let Ok(case) = std::env::var("BIOROUTER_A2UI_RENDER_CASE") else {
+            return;
+        };
+        let (request, response) = crate::session::a2ui::fixtures::tool_pair();
+        let prose = Message::assistant().with_text(crate::session::a2ui::fixtures::fenced());
+        let mut views = crate::session::a2ui::ToolCalls::default();
+        let forged = crate::session::a2ui::fixtures::forged_pair();
+        for message in [prose, forged, request, response] {
+            render_message_with_calls(&message, case == "debug", &mut views);
+        }
+    }
+
+    #[test]
+    fn classic_a2ui_portions_are_readable_when_piped_even_in_debug() {
+        for case in ["text", "debug"] {
+            let shown = capture_renderer_child(
+                "session::output::tests::classic_a2ui_capture_child",
+                "BIOROUTER_A2UI_RENDER_CASE",
+                case,
+            );
+            assert_eq!(shown.matches("Which fruit?").count(), 2, "{shown}");
+            assert!(shown.contains("Literal user text"));
+            assert!(shown.contains("Express result"));
+            assert!(!shown.contains("createSurface") && !shown.contains("root = Text"));
+        }
     }
 
     #[test]
@@ -2367,7 +2453,7 @@ mod tests {
             super::executed_calls::producer::run_execute_code("producer-525").await;
         let debug = case == "debug";
         render_tool_request(&request, Theme::Ansi, debug);
-        render_tool_response(&response, Theme::Ansi, debug);
+        render_tool_response(&response, Theme::Ansi, debug, false);
     }
 
     #[test]
@@ -2471,10 +2557,10 @@ mod tests {
             metadata: None,
         };
         let before = response.tool_result.as_ref().unwrap().meta.clone();
-        render_tool_response(&response, Theme::Ansi, debug);
+        render_tool_response(&response, Theme::Ansi, debug, false);
         assert_eq!(response.tool_result.as_ref().unwrap().meta, before);
         if case == "repeated-response" {
-            render_tool_response(&response, Theme::Ansi, debug);
+            render_tool_response(&response, Theme::Ansi, debug, false);
         }
     }
 
@@ -2859,6 +2945,26 @@ mod tests {
         // Not a ui:// URI, or empty → None.
         assert_eq!(title_from_ui_uri("file:///tmp/x.html"), None);
         assert_eq!(title_from_ui_uri("ui://"), None);
+    }
+
+    #[test]
+    fn historical_figure_uses_the_local_library_in_a_sandbox() {
+        let html = concat!(
+            "<html><head><script src=\"https://cdn.jsdelivr.net/npm/chart.js@4.5.0/dist/chart.umd.min.js\" ",
+            "crossorigin=\"anonymous\"></script>\n</head><body></body></html>"
+        );
+        let content = embedded_html("ui://line/chart", "text/html", html);
+        assert_eq!(legacy_title(&content).as_deref(), Some("Line Chart"));
+        let path = artifact_note_from_content(&content)
+            .unwrap()
+            .saved_path
+            .unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(saved.len() > 100_000);
+        assert!(!saved.contains("cdn.jsdelivr.net/npm/chart.js@4.5.0"));
+        assert!(saved.contains("connect-src 'none'"));
+        assert!(saved.contains("sandbox=\"allow-scripts allow-downloads\""));
     }
 
     #[test]

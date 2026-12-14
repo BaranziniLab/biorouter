@@ -151,6 +151,22 @@ describe('ExtensionUpdateReporter', () => {
     expect(toastError).not.toHaveBeenCalled();
   });
 
+  it('shows the updater error once when accepting a held release fails', async () => {
+    acceptUnpinned.mockImplementation(async () => {
+      emit({ type: 'update-error', ext: 'x', error: 'Setup failed' });
+      return { error: 'Setup failed', reported: true };
+    });
+    render(<ExtensionUpdateReporter />);
+    emit({ type: 'update-held', ext: 'x', to: '2.0.0', heldId: 'review' });
+    await toastWarning.mock.calls[0][0].action.onClick();
+    expect(toastError).toHaveBeenCalledTimes(1);
+    expect(toastError.mock.calls[0][0]).toMatchObject({
+      msg: 'Setup failed',
+      debugFailure: { kind: 'extension' },
+    });
+    expect(success).not.toHaveBeenCalled();
+  });
+
   it('reports an acceptance that could not be sent', async () => {
     acceptUnpinned.mockResolvedValue({ error: 'This update is no longer waiting.' });
     render(<ExtensionUpdateReporter />);

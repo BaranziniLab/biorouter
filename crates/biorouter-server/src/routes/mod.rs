@@ -996,6 +996,7 @@ mod origin_tests {
     }
 }
 
+pub mod a2ui;
 pub mod action_required;
 pub mod active_work;
 pub mod agent;
@@ -1060,6 +1061,7 @@ use axum::Router;
 pub fn configure(state: Arc<crate::state::AppState>, secret_key: String) -> Router {
     Router::new()
         .merge(status::routes(state.clone()))
+        .merge(a2ui::routes())
         .merge(active_work::routes(state.clone()))
         .merge(reply::routes(state.clone()))
         .merge(reset::routes(state.clone()))

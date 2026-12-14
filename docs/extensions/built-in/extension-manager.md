@@ -87,7 +87,7 @@ Clearing saved chat lists leaves their last-activity dates and ordering unchange
 
 **Your credentials are deliberately left alone.** An API key can be shared between extensions — one UCSF credential can unlock more than one connector — so removing an extension never revokes, deletes or overwrites a stored secret. Remove a key you no longer want in Settings, where you can see what else uses it.
 
-Built-in capabilities are not removable by either tool. They are not extensions you installed, they own no package directory, and they are managed in Settings → Chat → Capabilities.
+Built-in capabilities are not removable by either tool. They are not extensions you installed, they own no package directory, and they are managed in Settings → Advanced → New chats start with.
 
 ## Updating a coding agent's CLI
 
@@ -108,7 +108,7 @@ users can configure extensions directly in the app.
 If an installed public extension was deliberately disabled, the manager can ask
 for explicit approval to attach its unchanged configuration to this chat. That
 approval does not authorize a private extension or override a later configuration
-change. Built-in capabilities are managed separately in Settings → Chat → Capabilities.
+change. Built-in capabilities are managed separately in Settings → Advanced → New chats start with.
 
 ## Malware scanning when an extension is enabled
 

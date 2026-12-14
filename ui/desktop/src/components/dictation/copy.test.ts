@@ -360,7 +360,7 @@ describe('dictation copy', () => {
     expect(
       dictationMessage('MSG-REMOTE-OLD', { "this app's version": '1.95.0', host: 'srv' })
     ).toBe(
-      'The Biorouter service on srv is a version without local dictation. Update it to 1.95.0 or later, or turn off Use external server in Settings > App.'
+      'The Biorouter service on srv is a version without local dictation. Update it to 1.95.0 or later, or turn off Use external server in the desktop app under Settings > Advanced.'
     );
   });
 

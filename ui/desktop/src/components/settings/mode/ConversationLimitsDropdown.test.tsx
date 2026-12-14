@@ -13,8 +13,11 @@ vi.mock('../../ConfigContext', () => ({
 }));
 
 const field = () => screen.getByRole('spinbutton', { name: 'Turns' });
-const unlimited = () => screen.getByRole('radio', { name: 'Unlimited' });
-const limited = () => screen.getByRole('radio', { name: 'Set a limit' });
+const trigger = () => screen.getByTestId('max-turns-trigger');
+function choose(name: string) {
+  fireEvent.keyDown(trigger(), { key: 'Enter' });
+  fireEvent.click(screen.getByRole('menuitemradio', { name }));
+}
 const pause = () =>
   act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 500));
@@ -43,9 +46,9 @@ describe('Max turns', () => {
     );
     render(<MaxTurnsRow maxTurns={null} onMaxTurnsChange={vi.fn()} />);
     expect(
-      screen.getByRole('radiogroup', { name: approvalsCopy.maxTurns })
+      screen.getByRole('button', { name: approvalsCopy.maxTurns + ' Unlimited' })
     ).toHaveAccessibleDescription(approvalsCopy.maxTurnsHelp);
-    expect(unlimited()).toBeChecked();
+    expect(trigger()).toHaveTextContent('Unlimited');
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
   });
 
@@ -62,7 +65,7 @@ describe('Max turns', () => {
   it.each([null, 0])('shows saved %s as Unlimited without rewriting it', (value) => {
     const onChange = vi.fn();
     render(<MaxTurnsRow maxTurns={value} onMaxTurnsChange={onChange} />);
-    expect(unlimited()).toBeChecked();
+    expect(trigger()).toHaveTextContent('Unlimited');
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
@@ -72,21 +75,41 @@ describe('Max turns', () => {
     const { rerender } = render(
       <MaxTurnsRow maxTurns={null} loaded={false} onMaxTurnsChange={vi.fn()} />
     );
-    expect(unlimited()).toBeDisabled();
-    expect(limited()).toBeDisabled();
-    expect(unlimited()).not.toBeChecked();
-    expect(limited()).not.toBeChecked();
+    expect(trigger()).toBeDisabled();
+    expect(trigger()).not.toHaveTextContent('Unlimited');
+    expect(trigger()).not.toHaveTextContent('Custom…');
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
     rerender(<MaxTurnsRow maxTurns={25} loaded onMaxTurnsChange={vi.fn()} />);
-    expect(limited()).toBeChecked();
-    expect(field()).toHaveValue(25);
+    expect(trigger()).toHaveTextContent('25');
+    expect(screen.queryByRole('spinbutton')).toBeNull();
+  });
+
+  it('saves presets immediately including explicit zero', () => {
+    const save = vi.fn();
+    render(<MaxTurnsRow maxTurns={null} onMaxTurnsChange={save} />);
+    for (const name of ['10', '25', '50', 'Unlimited']) {
+      choose(name);
+      expect(trigger()).toHaveTextContent(name);
+      expect(screen.queryByRole('spinbutton')).toBeNull();
+    }
+    expect(save.mock.calls).toEqual([[10], [25], [50], [0]]);
+  });
+
+  it('shows a rejected preset and clears the error after a retry', async () => {
+    const save = vi.fn().mockRejectedValueOnce(new Error('refused')).mockResolvedValue(undefined);
+    render(<MaxTurnsRow maxTurns={null} onMaxTurnsChange={save} />);
+    choose('25');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save Max turns');
+    choose('25');
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(save.mock.calls).toEqual([[25], [25]]);
   });
 
   it('requires a chosen positive limit rather than inventing one', async () => {
     const onChange = vi.fn();
     render(<MaxTurnsRow maxTurns={null} onMaxTurnsChange={onChange} />);
-    fireEvent.click(limited());
-    expect(limited()).toBeChecked();
+    choose('Custom…');
+    expect(trigger()).toHaveTextContent('Custom…');
     expect(field()).toHaveValue(null);
     expect(field()).toHaveAttribute('aria-invalid', 'true');
     expect(field()).toHaveAccessibleDescription(
@@ -107,7 +130,7 @@ describe('Max turns', () => {
       expect(screen.getByRole('alert')).toHaveTextContent(
         'Enter a whole number from 1 to 4,294,967,295.'
       );
-      expect(limited()).toBeChecked();
+      expect(trigger()).toHaveTextContent('Custom…');
       await pause();
       expect(onChange).not.toHaveBeenCalled();
     }
@@ -124,7 +147,7 @@ describe('Max turns', () => {
 
   it('keeps invalid saved numbers visible for correction', () => {
     render(<MaxTurnsRow maxTurns={-5} onMaxTurnsChange={vi.fn()} />);
-    expect(limited()).toBeChecked();
+    expect(trigger()).toHaveTextContent('Custom…');
     expect(field()).toHaveValue(-5);
     expect(screen.getByRole('alert')).toHaveTextContent(
       'The saved value, -5, is not a positive whole number. Enter a new value.'
@@ -146,11 +169,31 @@ describe('Max turns', () => {
     render(<MaxTurnsRow maxTurns={100} onMaxTurnsChange={onChange} />);
     await user.click(field());
     fireEvent.change(field(), { target: { value: '125' } });
-    await user.click(unlimited());
+    await user.click(trigger());
+    await pause();
+    expect(onChange).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('menuitemradio', { name: 'Unlimited' }));
     await pause();
     expect(onChange).toHaveBeenCalledExactlyOnceWith(0);
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
-    expect(unlimited()).toHaveFocus();
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false');
+    // Shared dropdowns return focus after keyboard picks only. A pointer pick
+    // must not put a keyboard focus ring on the trigger.
+    expect(trigger()).not.toHaveFocus();
+  });
+
+  it('keeps the pending finite draft when the menu is dismissed without a choice', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<MaxTurnsRow maxTurns={100} onMaxTurnsChange={onChange} />);
+    await user.click(field());
+    fireEvent.change(field(), { target: { value: '125' } });
+    await user.click(trigger());
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(trigger()).toHaveFocus());
+    await pause();
+    expect(field()).toHaveValue(125);
+    expect(onChange).toHaveBeenCalledExactlyOnceWith(125);
   });
 
   it('recovers the last positive draft when a limit is enabled again', () => {
@@ -158,8 +201,8 @@ describe('Max turns', () => {
     render(<MaxTurnsRow maxTurns={40} onMaxTurnsChange={onChange} />);
     fireEvent.change(field(), { target: { value: '55' } });
     fireEvent.change(field(), { target: { value: '' } });
-    fireEvent.click(unlimited());
-    fireEvent.click(limited());
+    choose('Unlimited');
+    choose('Custom…');
     expect(field()).toHaveValue(55);
     fireEvent.blur(field());
     expect(onChange.mock.calls).toEqual([[0], [55]]);
@@ -170,10 +213,10 @@ describe('Max turns', () => {
     const { rerender } = render(<MaxTurnsRow maxTurns={100} onMaxTurnsChange={onChange} />);
     fireEvent.change(field(), { target: { value: '40' } });
     fireEvent.blur(field());
-    fireEvent.click(unlimited());
+    choose('Unlimited');
     expect(onChange.mock.calls).toEqual([[40], [0]]);
     rerender(<MaxTurnsRow maxTurns={40} onMaxTurnsChange={onChange} />);
-    expect(unlimited()).toBeChecked();
+    expect(trigger()).toHaveTextContent('Unlimited');
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
     rerender(<MaxTurnsRow maxTurns={0} onMaxTurnsChange={onChange} />);
     await pause();
@@ -187,12 +230,12 @@ describe('Max turns', () => {
       fireEvent.change(field(), { target: { value } });
       fireEvent.blur(field());
     }
-    fireEvent.click(unlimited());
+    choose('Unlimited');
     expect(onChange.mock.calls).toEqual([[40], [60], [0]]);
     rerender(<MaxTurnsRow maxTurns={0} onMaxTurnsChange={onChange} />);
-    expect(unlimited()).toBeChecked();
+    expect(trigger()).toHaveTextContent('Unlimited');
     rerender(<MaxTurnsRow maxTurns={40} onMaxTurnsChange={onChange} />);
-    expect(limited()).toBeChecked();
+    expect(trigger()).toHaveTextContent('Custom…');
     expect(field()).toHaveValue(40);
     expect(onChange).toHaveBeenCalledTimes(3);
   });
@@ -229,15 +272,15 @@ describe('Max turns', () => {
   it('retires coalesced successful echoes when the final value was already shown', async () => {
     const onChange = vi.fn(async () => {});
     const { rerender } = render(<MaxTurnsRow maxTurns={0} onMaxTurnsChange={onChange} />);
-    fireEvent.click(limited());
+    choose('Custom…');
     fireEvent.change(field(), { target: { value: '40' } });
     fireEvent.blur(field());
-    fireEvent.click(unlimited());
+    choose('Unlimited');
     await act(async () => {});
     expect(onChange.mock.calls).toHaveLength(2);
-    expect(unlimited()).toBeChecked();
+    expect(trigger()).toHaveTextContent('Unlimited');
     rerender(<MaxTurnsRow maxTurns={40} onMaxTurnsChange={onChange} />);
-    expect(limited()).toBeChecked();
+    expect(trigger()).toHaveTextContent('Custom…');
     expect(field()).toHaveValue(40);
   });
 
@@ -253,7 +296,7 @@ describe('Max turns', () => {
     rerender(<MaxTurnsRow maxTurns={40} onMaxTurnsChange={onChange} />);
     expect(field()).toHaveValue(null);
     rerender(<MaxTurnsRow maxTurns={50} onMaxTurnsChange={onChange} />);
-    expect(field()).toHaveValue(50);
+    expect(trigger()).toHaveTextContent('50');
   });
 
   it('keeps a later duplicate save pending when an earlier matching save is acknowledged', async () => {
@@ -278,7 +321,7 @@ describe('Max turns', () => {
       expect(field()).toHaveValue(null);
     }
     rerender(<MaxTurnsRow maxTurns={50} onMaxTurnsChange={onChange} />);
-    expect(field()).toHaveValue(50);
+    expect(trigger()).toHaveTextContent('50');
   });
 
   it('keeps newer typing when its own finite save returns', () => {
@@ -301,7 +344,7 @@ describe('Max turns', () => {
     await pause();
     expect(onChange).not.toHaveBeenCalled();
     rerender(<MaxTurnsRow maxTurns={0} onMaxTurnsChange={onChange} />);
-    expect(unlimited()).toBeChecked();
+    expect(trigger()).toHaveTextContent('Unlimited');
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
   });
 
@@ -328,16 +371,26 @@ describe('Max turns', () => {
   it('supports one named keyboard choice followed by its conditional input', async () => {
     const user = userEvent.setup();
     render(<MaxTurnsRow maxTurns={0} onMaxTurnsChange={vi.fn()} />);
-    act(() => unlimited().focus());
-    await user.keyboard('{ArrowRight}');
-    await waitFor(() => expect(limited()).toBeChecked());
-    expect(limited()).toHaveFocus();
+    act(() => trigger().focus());
+    await user.keyboard('{Enter}');
+    await user.keyboard('{End}');
+    await waitFor(() =>
+      expect(screen.getByRole('menuitemradio', { name: 'Custom…' })).toHaveFocus()
+    );
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(trigger()).toHaveTextContent('Custom…'));
+    await waitFor(() => expect(trigger()).toHaveFocus());
     await user.tab();
     expect(field()).toHaveFocus();
     await user.tab({ shift: true });
-    await user.keyboard('{ArrowLeft}');
-    await waitFor(() => expect(unlimited()).toBeChecked());
-    expect(unlimited()).toHaveFocus();
+    await user.keyboard('{Enter}');
+    await user.keyboard('{Home}');
+    await waitFor(() =>
+      expect(screen.getByRole('menuitemradio', { name: 'Unlimited' })).toHaveFocus()
+    );
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(trigger()).toHaveTextContent('Unlimited'));
+    await waitFor(() => expect(trigger()).toHaveFocus());
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
   });
 
@@ -369,7 +422,7 @@ describe('Max turns', () => {
     fireEvent.change(field(), { target: { value: '40' } });
     fireEvent.blur(field());
     await waitFor(() => expect(config.upsert).toHaveBeenCalledTimes(1));
-    fireEvent.click(unlimited());
+    choose('Unlimited');
     expect(config.upsert).toHaveBeenCalledTimes(1);
     visit.unmount();
     render(<ModeSection />);
@@ -385,7 +438,7 @@ describe('Max turns', () => {
     await act(async () => {
       settles[1]();
     });
-    await waitFor(() => expect(unlimited()).toBeChecked());
+    await waitFor(() => expect(trigger()).toHaveTextContent('Unlimited'));
     expect(saved).toBe(0);
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
   });
@@ -424,37 +477,36 @@ describe('Max turns', () => {
         fireEvent.change(field(), { target: { value: '40' } });
         fireEvent.blur(field());
         await waitFor(() => expect(config.upsert).toHaveBeenCalledTimes(1));
-        fireEvent.click(unlimited());
+        choose('Unlimited');
         first.unmount();
 
         revalidating = true;
         render(<ModeSection />);
-        expect(unlimited()).toBeDisabled();
-        expect(limited()).toBeDisabled();
-        expect(unlimited()).not.toBeChecked();
-        expect(limited()).not.toBeChecked();
-        expect(screen.getByRole('radiogroup').parentElement).toHaveAttribute('aria-busy', 'true');
-        fireEvent.click(limited());
+        expect(trigger()).toBeDisabled();
+        expect(trigger()).not.toHaveTextContent('Unlimited');
+        expect(trigger()).not.toHaveTextContent('Custom…');
+        expect(trigger().parentElement).toHaveAttribute('aria-busy', 'true');
+        fireEvent.click(trigger());
         expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
 
         await act(async () => settles[0]());
         await waitFor(() => expect(config.upsert).toHaveBeenCalledTimes(2));
-        expect(limited()).toBeDisabled();
+        expect(trigger()).toBeDisabled();
         await act(async () => settles[1]());
         await waitFor(() => expect(readStarted).toHaveBeenCalledOnce());
         expect(saved).toBe(0);
-        expect(unlimited()).toBeDisabled();
+        expect(trigger()).toBeDisabled();
         expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
 
         await act(async () => releaseRead());
-        await waitFor(() => expect(unlimited()).toBeEnabled());
-        expect(unlimited()).toBeChecked();
-        expect(screen.getByRole('radiogroup').parentElement).not.toHaveAttribute('aria-busy');
-        fireEvent.click(limited());
+        await waitFor(() => expect(trigger()).toBeEnabled());
+        expect(trigger()).toHaveTextContent('Unlimited');
+        expect(trigger().parentElement).not.toHaveAttribute('aria-busy');
+        choose('Custom…');
         fireEvent.change(field(), { target: { value: '50' } });
         fireEvent.blur(field());
         await waitFor(() => expect(saved).toBe(50));
-        expect(limited()).toBeChecked();
+        expect(trigger()).toHaveTextContent('Custom…');
         expect(field()).toHaveValue(50);
         expect(config.upsert.mock.calls).toEqual([
           ['BIOROUTER_MAX_TURNS', 40, false],
@@ -481,24 +533,24 @@ describe('Max turns', () => {
         })
     );
     render(<ModeSection />);
-    await waitFor(() => expect(unlimited()).toBeChecked());
-    fireEvent.click(limited());
+    await waitFor(() => expect(trigger()).toHaveTextContent('Unlimited'));
+    choose('Custom…');
     fireEvent.change(field(), { target: { value: '40' } });
     fireEvent.blur(field());
     await waitFor(() => expect(config.upsert).toHaveBeenCalledTimes(1));
-    fireEvent.click(unlimited());
-    fireEvent.click(limited());
+    choose('Unlimited');
+    choose('Custom…');
     fireEvent.change(field(), { target: { value: '' } });
     await act(async () => {
       settles[0]();
     });
     await waitFor(() => expect(config.upsert).toHaveBeenCalledTimes(2));
-    expect(limited()).toBeChecked();
+    expect(trigger()).toHaveTextContent('Custom…');
     expect(field()).toHaveValue(null);
     await act(async () => {
       settles[1]();
     });
-    expect(limited()).toBeChecked();
+    expect(trigger()).toHaveTextContent('Custom…');
     expect(field()).toHaveValue(null);
     expect(screen.getByRole('alert')).toBeInTheDocument();
     expect(config.upsert.mock.calls).toEqual([
@@ -529,13 +581,13 @@ describe('Max turns', () => {
     });
     render(<ModeSection />);
     await act(async () => {});
-    fireEvent.click(unlimited());
+    choose('Unlimited');
     await waitFor(() => expect(saved).toBe(0));
     await act(async () => {
       releaseRead();
     });
     await waitFor(() => expect(reads).toBe(2));
-    expect(unlimited()).toBeChecked();
+    expect(trigger()).toHaveTextContent('Unlimited');
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
   });
 
@@ -544,7 +596,7 @@ describe('Max turns', () => {
     async (initial) => {
       stored(initial);
       const first = render(<ModeSection />);
-      if (initial === 0) await waitFor(() => expect(unlimited()).toBeChecked());
+      if (initial === 0) await waitFor(() => expect(trigger()).toHaveTextContent('Unlimited'));
       else await waitFor(() => expect(field()).toHaveValue(initial));
       first.unmount();
 
@@ -568,21 +620,21 @@ describe('Max turns', () => {
       try {
         render(<ModeSection />);
         await act(async () => {});
-        if (initial === 0) fireEvent.click(limited());
+        if (initial === 0) choose('Custom…');
         fireEvent.change(field(), { target: { value: '40' } });
         fireEvent.blur(field());
         await waitFor(() => expect(logged).toHaveBeenCalledTimes(1));
-        fireEvent.click(unlimited());
+        choose('Unlimited');
         await waitFor(() => expect(config.upsert).toHaveBeenCalledTimes(2));
         await waitFor(() => expect(saved).toBe(0));
-        expect(unlimited()).toBeChecked();
+        expect(trigger()).toHaveTextContent('Unlimited');
 
         saved = 40;
         await act(async () => {
           releaseRead();
         });
         await waitFor(() => expect(reads).toBe(2));
-        expect(limited()).toBeChecked();
+        expect(trigger()).toHaveTextContent('Custom…');
         expect(field()).toHaveValue(40);
         expect(config.upsert.mock.calls).toEqual([
           ['BIOROUTER_MAX_TURNS', 40, false],

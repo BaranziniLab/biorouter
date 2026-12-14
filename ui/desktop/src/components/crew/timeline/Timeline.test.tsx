@@ -12,7 +12,6 @@ import { HISTORY_PAGE_SIZE } from './groupMessages';
 import { PENDING_POST_TIMEOUT_MS, Timeline } from './Timeline';
 import type { AttachmentSlotState } from './TimelineContext';
 import { TimelineCopyProvider, useTimelineCopy } from './TimelineCopy';
-import { SKELETON_DELAY_MS } from './TimelineSkeleton';
 import {
   ID,
   MACHINE_STRING,
@@ -266,7 +265,7 @@ describe('the channel’s start', () => {
     expect(screen.queryByRole('button', { name: /ask my agent/i })).toBeNull();
   });
 
-  it('shows a delayed skeleton, not the empty welcome, while messages load', () => {
+  it('shows still status text until messages load', () => {
     vi.useFakeTimers();
     renderWithController(<Timeline />, makeController({ messagesLoaded: false }));
     const log = screen.getByRole('log', { name: 'general messages' });
@@ -274,9 +273,9 @@ describe('the channel’s start', () => {
     expect(screen.queryByText('Welcome to #general')).toBeNull();
     expect(document.querySelector('.crew-skeleton-row')).toBeNull();
     act(() => {
-      vi.advanceTimersByTime(SKELETON_DELAY_MS);
+      vi.advanceTimersByTime(150);
     });
-    expect(document.querySelectorAll('.crew-skeleton-row').length).toBeGreaterThan(0);
+    expect(document.querySelector('.crew-skeleton-row')).toBeNull();
     expect(within(log).getByText(timelineCopy.loadingMessages)).toBeInTheDocument();
   });
 
@@ -2651,10 +2650,10 @@ describe('the stylesheet (what jsdom cannot lay out)', () => {
     /\/\*[\s\S]*?\*\//g,
     ''
   );
-  const rule = (selector: string) => {
-    const at = css.indexOf(`${selector} {`);
+  const rule = (selector: string, sheet = css) => {
+    const at = sheet.indexOf(`${selector} {`);
     if (at < 0) throw new Error(`no rule for ${selector}`);
-    return css.slice(at, css.indexOf('}', at));
+    return sheet.slice(at, sheet.indexOf('}', at));
   };
 
   it('keeps the hover toolbar off the New label and off the day band above it (T-56)', () => {
@@ -2676,10 +2675,13 @@ describe('the stylesheet (what jsdom cannot lay out)', () => {
     expect(band).toMatch(/height: var\(--crew-day-band-line\);/);
     // The column's own 16px gutters too, so no word is cut at the band's edge.
     expect(band).toMatch(/margin: 10px -16px 4px;/);
-    // The canvas `.crew-app` paints, not the default ground: in dark the two
-    // differ and the band read as a lighter stripe.
-    expect(band).toMatch(/background-color: var\(--background-canvas\);/);
-    expect(band).not.toMatch(/--background-default/);
+    // The sticky band must paint the same opaque surface as the conversation in every theme.
+    const app = readFileSync(join(__dirname, '..', 'crew-app.css'), 'utf8');
+    expect(rule('.crew-app', app)).toContain('background-color: var(--background-default);');
+    expect(band.match(/background(?:-color)?:[^;]+;/g)).toEqual([
+      'background-color: var(--background-default);',
+    ]);
+    expect(band).not.toMatch(/opacity:/);
     // It takes the pointer, so a click on it never reaches a control hidden under it.
     expect(band).not.toMatch(/pointer-events/);
     expect(band).toMatch(/border-bottom: 1px solid var\(--border-subtle\);/);

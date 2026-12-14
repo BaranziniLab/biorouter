@@ -18,39 +18,39 @@ function rule(selector: string): string {
 }
 
 describe('Switch geometry and colour (authored in main.css)', () => {
-  it('is a 32×20 round track: off on --control-track-off, on on the accent', () => {
+  it('is a 36×20 squared track: off on --control-track-off, on on the accent', () => {
     const track = rule('.br-switch');
-    expect(track).toMatch(/inline-size: 32px;/);
+    expect(track).toMatch(/inline-size: 36px;/);
     expect(track).toMatch(/block-size: 20px;/);
-    expect(track).toMatch(/border-radius: var\(--radius-full\);/);
+    expect(track).toMatch(/border-radius: var\(--shape-control\);/);
     expect(track).toMatch(/background-color: var\(--control-track-off\);/);
     expect(rule(".br-switch[data-state='checked']")).toMatch(
       /background-color: var\(--background-accent\);/
     );
   });
 
-  it('has a 24px hit target', () => {
-    expect(rule('.br-switch::after')).toMatch(/inset: -2px 0;/);
+  it('has a 28px hit target', () => {
+    expect(rule('.br-switch::after')).toMatch(/inset: -4px 0;/);
   });
 
-  it('has a 16px knob inset 2px in both states that never changes size', () => {
+  it('has a 14px knob inset 3px in both states that never changes size', () => {
     const knob = rule('.br-switch-thumb');
-    expect(knob).toMatch(/inline-size: 16px;/);
-    expect(knob).toMatch(/block-size: 16px;/);
-    expect(knob).toMatch(/transform: translateX\(2px\);/);
+    expect(knob).toMatch(/inline-size: 14px;/);
+    expect(knob).toMatch(/block-size: 14px;/);
+    expect(knob).toMatch(/transform: translateX\(3px\);/);
     const on = rule(".br-switch-thumb[data-state='checked']");
-    expect(on).toMatch(/transform: translateX\(14px\);/);
+    expect(on).toMatch(/transform: translateX\(19px\);/);
     expect(on).not.toMatch(/size|width|height/);
   });
 
-  it('fills the off knob with the page ground ringed by --border-control, the same in dark', () => {
+  it('uses a flat muted square off and on-accent ink on', () => {
     const knob = rule('.br-switch-thumb');
-    expect(knob).toMatch(/background-color: var\(--background-default\);/);
-    expect(knob).toMatch(/0 0 0 1px var\(--border-control\)/);
-    // Coordinator ruling 8: a lighter dark knob (`--text-muted`) read as the brighter, "on"
-    // state, so no dark rule restates the knob's fill; the accent track alone carries "on".
-    const blanked = css.replace(/\/\*[\s\S]*?\*\//g, '');
-    expect(blanked).not.toMatch(/\.dark[^{,]*\.br-switch-thumb/);
+    expect(knob).toMatch(/background-color: var\(--text-muted\);/);
+    expect(knob).toMatch(/border-radius: var\(--shape-inner\);/);
+    expect(knob).not.toContain('box-shadow');
+    expect(rule(".br-switch-thumb[data-state='checked']")).toContain(
+      'background-color: var(--text-on-accent);'
+    );
   });
 
   it('moves the knob and the track over --dur-fast with --ease-out, and lands at rest when still', () => {
@@ -58,8 +58,9 @@ describe('Switch geometry and colour (authored in main.css)', () => {
       /transition: background-color var\(--dur-fast\) var\(--ease-out\);/
     );
     expect(rule('.br-switch-thumb')).toMatch(/transform var\(--dur-fast\) var\(--ease-out\)/);
-    // Only the knob's transform moves: its fill and ring snap (principle 9, V4-18).
-    expect(rule('.br-switch-thumb')).not.toMatch(/box-shadow var\(|background-color var\(--dur/);
+    expect(rule('.br-switch-thumb')).toMatch(
+      /background-color var\(--dur-fast\) var\(--ease-out\)/
+    );
     expect(
       rule('.br-switch[data-motion-still],\n.br-switch[data-motion-still] > .br-switch-thumb')
     ).toMatch(/transition-duration: 0ms;/);

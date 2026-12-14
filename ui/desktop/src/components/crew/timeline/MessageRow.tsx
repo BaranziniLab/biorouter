@@ -11,7 +11,7 @@ import {
   DropdownMenuTrigger,
 } from '../../ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/Tooltip';
-import { Bot, Loader2, MoreHorizontal } from '../../icons/app-icons';
+import { Bot, MoreHorizontal } from '../../icons/app-icons';
 import { identityCopy, PersonName, personLabel } from '../identity';
 import type { CrewMessage } from '../crewApi';
 import { timelineCopy } from './copy';
@@ -488,12 +488,7 @@ export function PendingPostRow({ post, head }: { post: PendingPost; head: boolea
     post.attachments.length > 0
       ? renderAttachments?.(standIn, { active: false, sending: true, fileNames })
       : null;
-  const status = (
-    <>
-      <Loader2 aria-hidden className="crew-pending-spinner animate-spin" />
-      {timelineCopy.sending}
-    </>
-  );
+  const status = <>{timelineCopy.sending}</>;
   return (
     <div
       className="crew-message-row crew-pending-row"

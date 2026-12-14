@@ -155,7 +155,7 @@ These variables control how biorouter manages conversation sessions and context.
 | `BIOROUTER_TOOL_RESULT_ELISION_MIN_CHARS` | Shortest tool result that may be replaced | A whole number of characters | 1500 |
 | `BIOROUTER_MONITOR_STOP_SETTLE_SECS` | How long a turn a [decision-model monitor](../agent-loop/decision-models.md#a-stop-stops-the-chats-subagents) stopped waits for the subagents that stop stopped, so their work can be collected | A whole number of seconds | 30 |
 
-Ordinary chats have no turn or tool-call limit by default. Existing positive limits remain in effect until you change them; select **Unlimited** in Settings > Chat > Approvals or set the value to `0`. Stop, explicit reply budgets, and loop recovery remain active. See [Long-running tasks](../agent-loop/long-running-tasks.md).
+Ordinary chats have no turn or tool-call limit by default. Existing positive limits remain in effect until you change them; select **Unlimited** in Settings > Advanced > Max turns or set the value to `0`. Stop, explicit reply budgets, and loop recovery remain active. See [Long-running tasks](../agent-loop/long-running-tasks.md).
 
 The lost example block for this section covered these scenarios:
 
@@ -194,8 +194,8 @@ These variables control how biorouter handles [tool execution](../security/permi
 | `BIOROUTER_CLI_TOOL_PARAMS_TRUNCATION_MAX_LENGTH` | Maximum length for tool parameter values before truncation in CLI output (not in debug mode) | Integer | 40 |
 | `BIOROUTER_DEBUG` | Enables debug mode to show full tool parameters without truncation | `"1"`, `"true"` (case insensitive) to enable | false |
 | `BIOROUTER_SEARCH_PATHS` | Additional directories to search for executables when running extensions | JSON array of paths (e.g. `["/usr/local/bin", "~/custom/bin"]`) | System `PATH` only |
-| `BIOROUTER_AUTOVIS_CDN` | Makes [Auto Visualiser](../extensions/built-in/README.md) figures reference pinned CDN libraries instead of inlining them, so a stored figure is a few KB rather than megabytes. The desktop app sets it to `1`; a figure still never fetches anything at display time, because the Electron main process inlines the source before the artifact CSP applies — see [how a figure's libraries reach the renderer](../desktop-ui/artifact-cdn-assets.md). | `"1"`, `"true"`, `"yes"` to enable | off outside the desktop app; `1` inside it |
-| `BIOROUTER_AUTOVIS_DEBUG` | Dumps each generated figure's HTML to `<cache>/autovisualiser/<name>-<pid>.html` | `"1"`, `"true"` to enable | on in debug builds, otherwise off |
+| `BIOROUTER_AUTOVIS_CDN` | Retired. New [A2UI](../extensions/built-in/auto-visualiser.md) figures and reports always use [local libraries](../desktop-ui/artifact-cdn-assets.md). | ignored | offline |
+| `BIOROUTER_AUTOVIS_DEBUG` | Save generated HTML to `<cache>/autovisualiser/<name>-<pid>.html` for diagnostics. Files can include the underlying data. Enable only with non-sensitive test inputs. | `"1"`, `"true"` to enable | off |
 
 These paths are prepended to the system `PATH` when extensions execute commands, so your custom tools are found without modifying your global `PATH`.
 

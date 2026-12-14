@@ -21,8 +21,8 @@
  * space and asserts them byte-identical. If you edit one, edit both — the test
  * will tell you if you did not.
  */
-import { GRAPH_PALETTE } from './themes.generated';
-import type { GraphPalette } from './themes.generated';
+import { GRAPH_PALETTE, GRAPH_PALETTES } from './themes.generated';
+import type { GraphPalette, ThemeFamilyId } from './themes.generated';
 
 export type GraphMode = 'light' | 'dark';
 
@@ -220,8 +220,9 @@ export function familyOfType(type: string, mode: GraphMode): string | null {
   return index.get(type) ?? null;
 }
 
-/** The palette for a mode. */
-export const paletteFor = (mode: GraphMode): GraphPalette => GRAPH_PALETTE[mode];
+/** Credibility hues are solved against the active family’s graph ground. */
+export const paletteFor = (mode: GraphMode, family: ThemeFamilyId): GraphPalette =>
+  GRAPH_PALETTES[family][mode];
 
 /**
  * Test seam. The memo is process-global and keyed by `type|mode`, which is

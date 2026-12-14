@@ -41,6 +41,8 @@ import {
   contrast as ratioOf,
   deltaE00,
 } from './lib/theme-tokens.mjs';
+import { buildGraphPalette } from './lib/graph-palette.mjs';
+import * as graphSpec from '../themes/graph.mjs';
 import { AVATAR_HUE_COUNT } from './lib/theme-contract.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -51,6 +53,12 @@ const PICKERS_PATH = join(here, '..', 'src', 'components', 'bottom_menu', 'picke
 const pickersCss = await readFile(PICKERS_PATH, 'utf8');
 const SCOPES = buildScopes(css);
 const FAMILIES = discoverFamilies(css);
+
+function controlAlpha(scope, key) {
+  const value = resolveRaw(key, scope) ?? '22%';
+  if (!/^[1-9]\d?%$/.test(value)) throw new Error(`Invalid ${key}: ${value}`);
+  return parseFloat(value) / 100;
+}
 
 const resolve = (name, scope) => resolveHex(name, scope);
 const ratio = ratioOf;
@@ -155,8 +163,18 @@ function assertOffTrackOnRows(at, scope) {
     1.08,
     scope
   );
-  const label = `${at}: switch off track is a step off the highlighted row`;
-  const overlay = resolveRaw('--overlay-hover', scope);
+  assertOverOverlay(
+    `${at}: switch off track is a step off the highlighted row`,
+    '--control-track-off',
+    '--overlay-hover',
+    '--background-default',
+    1.08,
+    scope
+  );
+}
+
+function assertOverOverlay(label, ink, token, ground, min, scope) {
+  const overlay = resolveRaw(token, scope);
   const parts =
     overlay &&
     /^color-mix\(in \w+,\s*var\((--[\w-]+)\)\s+([\d.]+)%,\s*transparent\)$/.exec(overlay);
@@ -166,19 +184,11 @@ function assertOffTrackOnRows(at, scope) {
       'UNRESOLVED',
       '',
       label,
-      `--overlay-hover is ${JSON.stringify(overlay)}, not color-mix(in <space>, var(--ink) N%, transparent)`,
+      `${token} is ${JSON.stringify(overlay)}, not color-mix(in <space>, var(--ink) N%, transparent)`,
     ]);
     return;
   }
-  assertOverTint(
-    label,
-    '--control-track-off',
-    parts[1],
-    Number(parts[2]) / 100,
-    '--background-default',
-    1.08,
-    scope
-  );
+  assertOverTint(label, ink, parts[1], Number(parts[2]) / 100, ground, min, scope);
 }
 
 /**
@@ -499,7 +509,7 @@ for (const [theme, scope] of Object.entries(SCOPES)) {
     scope
   );
 
-  // Selection (main.css, `::selection`). A translucent Biorouter-orange tint
+  // Selection (main.css, `::selection`). A translucent family tint
   // that deliberately leaves the ink alone, so what the eye reads is each ink
   // on the tint composited over its ground. Selected body text owes 4.5:1;
   // muted runs (a caption, a table note) owe 3:1 — selection is a transient,
@@ -653,21 +663,38 @@ for (const [theme, scope] of Object.entries(SCOPES)) {
     }
   }
 
-  // The danger-zone button (Button `critical`, design.md 9.14): the one control
-  // still drawn in the family red. Its label is `--text-critical` on
-  // `--background-critical` at 22% over whatever ground the row sits on, the
-  // tint the destructive button wore before red became rare.
+  // The danger-zone button (Button `critical`, design.md 9.14) wears `--text-critical` on
+  // `--background-critical` at the family's own opacity over the row ground.
   for (const g of TEXT_GROUNDS) {
     assertOverTint(
       `${theme}: danger-zone button ink on its tint over ${g}`,
       '--text-critical',
       '--background-critical',
-      0.22,
+      controlAlpha(scope, '--critical-alpha'),
       g,
       4.5,
       scope
     );
   }
+
+  // The final reset confirmation uses a 12% ink overlay on hover and focus.
+  // Its inset focus edge uses the label ink, so both checks cover the edge too.
+  assert(
+    `${theme}: final critical action`,
+    '--background-default',
+    '--background-critical',
+    4.5,
+    scope
+  );
+  assertOverTint(
+    `${theme}: final critical action hover`,
+    '--background-default',
+    '--text-default',
+    0.12,
+    '--background-critical',
+    4.5,
+    scope
+  );
 
   // Nav icons are graphical objects, not text: WCAG SC 1.4.11 asks 3:1, and it
   // asks it against every row the icon can sit on — the resting sidebar, the
@@ -789,12 +816,33 @@ for (const [theme, scope] of Object.entries(SCOPES)) {
     theme.endsWith(':dark') ? 1.2 : 1.1,
     scope
   );
-  // The lock badge on a private chat's glyph is the family accent
-  // (`.br-icon-lock-badge`, ink `--text-accent`) and it carries the privacy
-  // state, so it owes 3:1 on every row it can sit on: the resting sidebar, the
-  // active row and the page (a tab, a header, a History row).
-  for (const g of ['--sidebar', '--sidebar-active', '--background-default']) {
-    assert(`${theme}: private lock badge (text-accent) on ${g}`, '--text-accent', g, 3.0, scope);
+  // The private lock inherits its glyph's ink. Check both resting and
+  // selected states on the solid rows and the actual translucent tab fills.
+  for (const ink of ['--text-muted', '--text-default']) {
+    for (const g of [
+      '--sidebar',
+      '--sidebar-hover',
+      '--sidebar-active',
+      '--background-default',
+      '--background-card',
+      '--background-canvas',
+      '--background-fill',
+      '--background-fill-strong',
+    ]) {
+      assert(`${theme}: private lock badge (${ink}) on ${g}`, ink, g, 3.0, scope);
+    }
+    for (const g of ['--background-default', '--sidebar']) {
+      for (const overlay of ['--overlay-hover', '--overlay-pressed']) {
+        assertOverOverlay(
+          `${theme}: private lock badge (${ink}) over ${overlay} on ${g}`,
+          ink,
+          overlay,
+          g,
+          3.0,
+          scope
+        );
+      }
+    }
   }
 
   // Fills before lines (owner message 13, R-27). A card, button, chip, strip
@@ -982,84 +1030,56 @@ for (const [theme, scope] of Object.entries(SCOPES)) {
     assertFooterCardTrack(`${theme} popover`, scope);
   }
 
-  // NOT ASSERTED: --accent-bar. It is tempting to hold the active-nav rail to
-  // SC 1.4.11's 3:1, and Roche Limit's design doc used to guarantee it. The
-  // measured picture, per family, light mode:
-  //
-  //                    on --sidebar-active   on --background-strong
-  //   parchment  #cf6d47        2.53                  2.18
-  //   alma-mater #16a0ac        2.23                  2.10
-  //   roche      #d95b08        3.19                  2.80
-  //
-  // The rail's own ground is --sidebar-active (the active row paints it), where
-  // Parchment and Alma Mater fail and Roche passes; on --background-strong all
-  // three fail. So this is not one theme regressing — two of three have never
-  // met the bar, and the rule has never been enforced. The rail reinforces a
-  // background change the active row already makes, so it is not the sole cue
-  // and 1.4.11 does not bite. Asserting it here would fail the default theme on
-  // day one. Revisit if the rail ever becomes the only affordance.
-  //
-  // (An earlier draft of this comment quoted "2.80 / 2.23 / 2.18 on
-  // --sidebar-active" — three numbers taken from two different grounds. The
-  // table above is recomputed; do not reintroduce a figure without a ground.)
-}
-
-/**
- * THE SIX-SCOPE `--background-muted` IDENTITY — the CSS fact the knowledge-graph
- * palette rests on.
- *
- * The graph pane paints `--background-muted`, and all 35 of its hexes are
- * contrast ratios solved against it. `GRAPH_PALETTE` is therefore emitted ONCE,
- * at module scope in `themes.generated.ts`, rather than per family — and that is
- * only legitimate while the three families genuinely share the token in each
- * mode.
- *
- * Nothing else in the repo enforces the shared neutral set. Every assertion
- * above audits a family AGAINST ITSELF, so a diverged neutral passes all of
- * them while silently invalidating the palette for two families out of three.
- * That is the same class of hole the canvas/muted collapse was: no check had
- * ever compared two families' resolutions of the same token to each other.
- *
- * The generator asserts this too, from the definitions it is about to write.
- * This one asserts it from the STYLESHEET — including the hand-authored
- * `:root` / `.dark` base block, which the generator never emits and which is
- * exactly where a well-meaning neutral tweak would land.
- */
-{
-  const byMode = { light: new Map(), dark: new Map() };
-  for (const id of ['parchment', ...FAMILIES]) {
-    for (const mode of ['light', 'dark']) {
-      const scope = SCOPES[`${id}:${mode}`];
-      const hex = scope ? resolve('--background-muted', scope) : null;
-      if (!hex) {
-        rows.push([
-          'UNRESOLVED',
-          '',
-          'graph ground',
-          `--background-muted does not resolve to a hex in ${id}:${mode}`,
-        ]);
-        failures++;
-        continue;
-      }
-      byMode[mode].set(hex, [...(byMode[mode].get(hex) ?? []), id]);
+  // Alma Mater uses ink marks rather than the chromatic, supplementary
+  // accent strokes. Its badge and critical action have distinct opacities.
+  if (theme.startsWith('alma-mater:')) {
+    for (const bg of ['--sidebar-active', '--background-strong', '--background-fill-strong']) {
+      assert(`${theme}: active mark on ${bg}`, '--accent-bar', bg, 3, scope);
+    }
+    for (const bg of [...TEXT_GROUNDS, '--background-medium']) {
+      assertOverTint(
+        `${theme}: accent badge on ${bg}`,
+        '--text-accent',
+        '--background-accent',
+        controlAlpha(scope, '--badge-accent-alpha'),
+        bg,
+        4.5,
+        scope
+      );
     }
   }
-  rows.push(['', '', '── graph ground (--background-muted) ──', '']);
+}
+
+// Compare every derived credibility color with the graph surface it will
+// actually meet. graphPalette.test.ts checks the emitted TS against the CSS.
+for (const id of ['parchment', ...FAMILIES]) {
   for (const mode of ['light', 'dark']) {
-    const shared = byMode[mode].size === 1;
-    checks++;
-    if (!shared) failures++;
-    rows.push([
-      shared ? 'pass' : 'FAIL',
-      '',
-      `${mode}: every family shares --background-muted`,
-      shared
-        ? `all families resolve ${[...byMode[mode].keys()][0]}`
-        : `graph palette is emitted once because the three families share ` +
-          `--background-muted; they no longer do — move GRAPH_PALETTE per-family ` +
-          `or re-derive it. Resolved: ` +
-          [...byMode[mode]].map(([hex, ids]) => `${hex} (${ids.join(', ')})`).join('; '),
-    ]);
+    const theme = `${id}:${mode}`;
+    const scope = SCOPES[theme];
+    const ground = resolve('--background-muted', scope);
+    if (!ground) throw new Error(`${theme}: unresolved graph ground`);
+    const graph = buildGraphPalette(graphSpec, ground, mode);
+    for (const { tier, rung } of graphSpec.CREDIBILITY) {
+      const field = `--graph-${tier}`;
+      const graphScope = {
+        ...scope,
+        decls: { ...scope.decls, [field]: graph.credibility[tier] },
+      };
+      // The solver rounds to the nearest sRGB step on the dark or light
+      // side of the target. Keep the 3:1 floor independent of that direction.
+      assert(`${theme}: graph ${tier}`, field, '--background-muted', 3, graphScope);
+      if (mode === 'light') {
+        assert(`${theme}: graph ${tier} light rung`, field, '--background-muted', rung, graphScope);
+      } else {
+        assertAtMost(
+          `${theme}: graph ${tier} dark rung`,
+          field,
+          '--background-muted',
+          rung,
+          graphScope
+        );
+      }
+    }
   }
 }
 

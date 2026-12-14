@@ -17,7 +17,7 @@ The card holds, from the top: the message queue, any notice (no model, a usage l
 | Microphone | Dictation, when it is available. |
 | Send or Stop | Always the row's last child. |
 
-The controls keep to the text's last line, so a long draft never moves them. The row is `.br-composer-row` in `composer/composer.css`; each control sits in a 32px slot, centred, so the 28px microphone and the 32px buttons share one centre line with a single line of text.
+The controls keep to the text's last line, so a long draft never moves them. The row is `.br-composer-row` in `composer/composer.css`; each control sits in a 32px slot, centred, so the 32px microphone and the other buttons share one centre line with a single line of text.
 
 Under the card, the footer line (`bottom_menu/ComposerFooter.tsx`): the working folder on the left; the model, the context ring and the chat's cost (where its usage limit is set) on the right. On Home only the folder and the model show. The model chip opens its menu above the card, never over the draft (`ModelsBottomBar`'s `menuClearOf`). It names the model by its display name, the one name every surface uses ("Claude Haiku 5.5" for `us.anthropic.claude-haiku-5-5`, from `modelDisplayName` in `bottom_menu/modelLabel.ts`, which `bottom_menu/modelNameSurfaces.test.ts` holds every surface to); the raw id is in the chip's tooltip and in an InfoTip beside the name in its menu. The ring and the cost open footer cards: a hover peeks, a click pins ([shared controls](shared-controls.md), "Hover and click"). The folder is a control like the model chip: a hover shows its tooltip ("Working folder: ~/…" and whether a click can change it), and a click opens the folder chooser while the chat is empty, or the chat's folder access card once it has messages ([shared controls](shared-controls.md), "The folder chip").
 
@@ -38,7 +38,7 @@ A `/` at the start of the text or after a space opens the command list, and an `
 
 ## Built-in capabilities and contexts, per chat
 
-The shipped capabilities (Developer, Biorouter Copilot, Web & Documents, Auto Visualiser, Memory, Knowledge, Application Drafter and the rest of Settings > Chat > Capabilities) and the shipped Contexts (Word, PowerPoint, Excel, PDF, Biorouter overview, the Develop Biorouter guides, Knowledge) follow Settings for every new chat. Each one can also be switched for one chat:
+The shipped capabilities (Developer, Biorouter Copilot, Web & Documents, A2UI, Memory, Knowledge, Application Drafter and the other defaults in Settings → Advanced → New chats start with and its linked pages) and the shipped Contexts (Word, PowerPoint, Excel, PDF, Biorouter overview, the Develop Biorouter guides, Knowledge) follow Settings for every new chat. Each one can also be switched for one chat:
 
 - The Extensions list ends with a folded **Built-in capabilities** group. A switch there adds or removes that capability for this chat only, through the same per-chat path as an installed extension, and the change is saved with the chat.
 - The Skills list ends with a folded **Built-in contexts** group. A switch there writes the chat's own skill override (`workspace_skills/v1`).

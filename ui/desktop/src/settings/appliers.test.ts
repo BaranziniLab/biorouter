@@ -132,7 +132,7 @@ describe('applyWindowDeltas', () => {
     expect(answers).toEqual({ applied: [], skipped: [] });
     expect(report).not.toHaveBeenCalled();
     expect(owner.writes).toEqual([]);
-    expect(readStoredSidebarWidth()).toBe(288);
+    expect(readStoredSidebarWidth()).toBe(260);
   });
 
   it('drops a delta past its expiry by the daemon clock', async () => {
@@ -296,7 +296,7 @@ describe('applyWindowDeltas', () => {
     const { answers } = await apply([
       delta('layout.sidebar_width', 320),
       delta('layout.home_usage_range', '7d'),
-      delta('layout.summary_panel', false),
+      delta('layout.summary_panel', true),
       delta('display.open_links_in', 'default'),
       delta('display.show_costs', false),
       delta('appearance.text_size', 'large'),
@@ -307,7 +307,7 @@ describe('applyWindowDeltas', () => {
     expect(answers.applied).toHaveLength(8);
     expect(width).toBe(320);
     expect(localStorage.getItem('biorouter-home-usage-range')).toBe('7d');
-    expect(localStorage.getItem('biorouter:summary-rail')).toBe('closed');
+    expect(localStorage.getItem('biorouter:summary-rail')).toBe('open');
     expect(localStorage.getItem('biorouter:open-links-in')).toBe('default');
     expect(localStorage.getItem('show_pricing')).toBe('false');
     expect(localStorage.getItem('biorouter:text-size')).toBe('large');

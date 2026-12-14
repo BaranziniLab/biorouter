@@ -151,15 +151,24 @@ export function usesLiveCatalogue(provider: ProviderDetails): boolean {
 }
 
 /** `codex` and `codex@work` both run the Codex CLI. */
-function isCodingAgentProvider(providerName: string): boolean {
-  const base = providerName.split('@', 1)[0];
-  return Object.prototype.hasOwnProperty.call(AGENT_COMMAND_CONFIG, base);
+export function usesCodingAgentCatalog(provider: ProviderDetails): boolean {
+  const base = provider.name.split('@', 1)[0];
+  return (
+    usesLiveCatalogue(provider) && Object.prototype.hasOwnProperty.call(AGENT_COMMAND_CONFIG, base)
+  );
 }
 
 /** A coding agent's list with where it came from: the daemon's shared catalog. */
-export async function readCodingAgentCatalog(providerName: string): Promise<CatalogRead> {
+export async function readCodingAgentCatalog(
+  providerName: string,
+  signal?: AbortSignal,
+  refresh = false
+): Promise<CatalogRead> {
+  const timeout = AbortSignal.timeout(10_000);
   const { data } = await codingAgentCatalog({
     path: { provider: providerName },
+    query: refresh ? { refresh: true } : undefined,
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     throwOnError: true,
   });
   return data as CatalogRead;
@@ -175,7 +184,7 @@ export function codingAgentCatalogNote(
   displayModel: (id: string) => string = (id) => id
 ): string | null {
   const whose =
-    read.source === 'previous'
+    read.source === 'previous' || (read.source === 'cached' && read.reason === 'did_not_answer')
       ? agentCopy.catalogLastSignIn
       : read.source === 'bundled'
         ? agentCopy.catalogBuiltIn
@@ -229,7 +238,7 @@ export async function listModelsForProvider(
   const declaredModels = declaredModelsOf(p);
   const live = usesLiveCatalogue(p);
 
-  if (live && isCodingAgentProvider(providerName)) {
+  if (usesCodingAgentCatalog(p)) {
     try {
       const read = await readCatalog(providerName);
       const models = (read.models ?? []).map((row) => row.id).filter(Boolean);
@@ -278,11 +287,53 @@ export async function listModelsForProvider(
  * {@link listModelsForProvider}.
  */
 export async function fetchModelsForProviders(
-  activeProviders: ProviderDetails[],
+  activeProviders: readonly ProviderDetails[],
   getProviderModelsFunc: (providerName: string) => Promise<string[]>,
   readCatalog: (providerName: string) => Promise<CatalogRead> = readCodingAgentCatalog
 ): Promise<ProviderModelsResult[]> {
   return await Promise.all(
     activeProviders.map((p) => listModelsForProvider(p, getProviderModelsFunc, readCatalog))
   );
+}
+
+// The daemon returns a usable list while its single CLI request finishes (up to 15 s).
+// Only the initial, user-initiated read may force a refresh. Follow-ups join that request.
+export async function* providerModelUpdates(
+  providers: readonly ProviderDetails[],
+  getProviderModels: (name: string) => Promise<string[]>,
+  signal: AbortSignal,
+  refresh = false
+): AsyncGenerator<ProviderModelsResult[]> {
+  if (signal.aborted) return;
+  let results = await fetchModelsForProviders(providers, getProviderModels, (name) =>
+    readCodingAgentCatalog(name, signal, refresh)
+  );
+  if (signal.aborted) return;
+  yield results;
+
+  for (const delay of [500, 1000, 2000, 4000, 4000, 4000]) {
+    if (signal.aborted || !results.some((r) => r.catalog?.refreshing)) return;
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, delay);
+      signal.addEventListener('abort', finish, { once: true });
+    });
+    if (signal.aborted) return;
+    results = await Promise.all(
+      results.map(async (current) => {
+        if (!current.catalog?.refreshing) return current;
+        const next = await listModelsForProvider(current.provider, getProviderModels, (name) =>
+          readCodingAgentCatalog(name, signal)
+        );
+        // A transport failure must not replace a usable account list with the static fallback.
+        return next.catalog ? next : current;
+      })
+    );
+    if (signal.aborted) return;
+    yield results;
+  }
 }

@@ -21,11 +21,11 @@ first and then [Headless Linux deployment](headless-linux.md).
 
 ## Quickstart
 
-Start serving, then choose a provider and model in the browser. When none is configured yet, the
-first page is the same provider list the desktop application shows on first run (Local,
-Institutional and Public). Either kind works: a commercial model, or a private one your
-institution hosts or that runs on the machine, which is the choice to make for patient data.
-`biorouter configure` at the terminal still works too, before or after you start.
+Start Biorouter and choose a provider and model in the browser. With no provider configured,
+you'll see the desktop provider catalog if the host allows setup. The Local, Institutional and
+Public tabs help you choose where your data goes. If the host manages providers, the first page
+explains why and gives you the command to run on the serving machine.
+See [Choosing the provider and model](#choosing-the-provider-and-model).
 
 ```bash
 biorouter serve --open
@@ -145,6 +145,8 @@ carries a credential instead.
 - **Opening the address without the token** returns a short page saying the link needs its access
   token. Open the full address, `?t=` included: the one the terminal showed, or the one
   `biorouter serve url` prints.
+
+If **Opening Biorouter** does not advance automatically, choose **continue here**. If Biorouter accepts the token but says the address differs, open the host and path it names with the token from the full launch address. Retrieve that address privately on the host with `biorouter serve url` as the account that started the server. Pass `--port` for another port. Keep the address out of chat, logs and screenshots.
 
 To keep one address working across restarts — a bookmark, or a service that restarts — pass the
 same token each time with `--token <t>`, or set `BIOROUTER_BROWSER_TOKEN` in the environment `serve`
@@ -423,11 +425,11 @@ differs:
 | Stopping a response, Stop and send | Work in an ordinary chat ([SD-11](serve-decisions.md#sd-11--stop-works-on-a-daemon-with-no-key-steering-does-not-and-a-subagents-tab-stays-the-persons)). |
 | Steering a response while it runs | **Not available.** Injecting text into a turn that is already running needs proof that a person acted, which only the desktop application holds. What you type is queued instead and sent when the turn ends, so nothing is lost — it simply does not redirect the answer in flight. |
 | A delegated subagent's own tab | **Read-only, and it says so before you try.** The tab shows the subagent's conversation and follows it while it works, but has no composer and no Stop button: sending to a subagent, steering it and stopping it need proof that a person acted, which only the desktop application holds. A note takes the composer's place, and one line takes the Stop button's ([SD-8](serve-decisions.md#sd-8--a-control-that-can-never-work-here-says-so-rather-than-failing-on-click)). |
-| Resetting app data (Settings → App → Danger zone → Reset data) | **Not available, and it says so before you try.** A reset deletes chats, knowledge bases and the rest for good, private ones included, so the daemon performs one only for a request that proves a person asked, which only the desktop application can send. The Reset data button is disabled, with a note under it saying why. On the machine running `biorouter serve`, reset from Settings in the Biorouter app there, or remove items from a terminal there with `biorouter session remove`, `schedule remove`, `skill remove` and `extension remove` ([SD-8](serve-decisions.md#sd-8--a-control-that-can-never-work-here-says-so-rather-than-failing-on-click)). |
+| Resetting app data (Settings → Reset → Reset data) | **Not available, and it says so before you try.** A reset deletes chats, knowledge bases and the rest for good, private ones included, so the daemon performs one only for a request that proves a person asked, which only the desktop application can send. The Reset data button is disabled, with a note under it saying why. On the machine running `biorouter serve`, reset from Settings in the Biorouter app there, or remove items from a terminal there with `biorouter session remove`, `schedule remove`, `skill remove` and `extension remove` ([SD-8](serve-decisions.md#sd-8--a-control-that-can-never-work-here-says-so-rather-than-failing-on-click)). |
 | Model and provider selection | **Works**, for the host's providers and its default model, from the page `serve` printed over a secure address. An open chat keeps its model. See [Choosing the provider and model](#choosing-the-provider-and-model). |
 | Dictation and Dictionary | The browser records from its own microphone and sends audio to the host running `serve`; that host transcribes it. **Models > Speech models** installs on that host unless the operator uses `--no-dictation-install`, `BIOROUTER_DICTATION_BROWSER_INSTALL=false`, or managed policy. The Dictionary page allows adding, editing, accepting and deleting terms. Publicize, privatize, and settings that raise agent writes or turn chat learning on are done on the host with `biorouter dictionary`. A private add needs private standing. **Show in Finder** is unavailable because the model folder belongs to the host. |
 | Crew | **Not available, and it says so before you try.** Opening **Crew** in the browser shows "Crew needs the Biorouter desktop app", and nothing on that page asks the daemon for Crew data. A chat shows no Crew bar. Every Crew action, even listing saved workspaces, needs proof that a person is at this computer, which the desktop application and `biorouter crew` supply themselves; the daemon `biorouter serve` starts never holds it. A Crew request that reaches it anyway is refused with `crew_human_authority_unavailable` and the sentence "Crew isn't available in a browser opened with biorouter serve…", and no setting in the browser changes that. Use Crew in the desktop application, or with `biorouter crew` in a terminal, on your own computer. See the [Crew user manual](../crew/README.md) and [SD-8](serve-decisions.md#sd-8--a-control-that-can-never-work-here-says-so-rather-than-failing-on-click). |
-| Browsing the marketplace (Browse extensions, Browse skills) | Works. The page reads the live catalogue from `https://biorouter.ucsf.edu/registry.json` itself, so the browser, not the serving machine, has to reach that site. When it cannot, the catalogue bundled with Biorouter is shown, and the dialog says *showing bundled catalog (offline)*. Installs download through the serving machine. |
+| Marketplace on Extensions, Skills and Workflows | The browser reads the public registry at `https://biorouter.ucsf.edu/registry.json`. When offline, an available saved or bundled catalog is labelled. Package installation runs on the host. [Selected skill updates](../extensions/skill-updates.md#checking-selected-folders) use the existing person gate and preserve local edits. |
 | File and folder pickers | No native dialog. You type a path, and it is a path **on the machine running the daemon**, not on the machine holding the browser. |
 | Artifacts and diagnostics bundles | The artifact side panel works as usual. Opening an artifact outside the panel opens a new tab; a diagnostics bundle downloads as a file. |
 | Sending a region of the preview to the chat, and the agent's screenshot of the panel | **Not available, and it says so before you try.** Both are a picture taken by the desktop application's window, the only thing that can see into the sandboxed frames most previews draw in, and a browser page has no such window. The camera button in the panel's header is disabled and its tooltip says why; an agent that asks for a screenshot is told to read the panel's text instead, which works ([SD-8](serve-decisions.md#sd-8--a-control-that-can-never-work-here-says-so-rather-than-failing-on-click)). |
@@ -479,7 +481,7 @@ replacing each other's cookie; the browser still sends both cookies to either po
 ## Updating from the page
 
 When a new release is out, an **Update to 1.95.0** row appears at the lower left of the page (and
-Settings › App › About › Version says so). Biorouter has already downloaded it in the background
+Settings › Advanced › About › Version says so). Biorouter has already downloaded it in the background
 and checked it against the SHA-256 the release publishes. Click the row, then **Restart &
 update**: Biorouter installs it, restarts on the same address, and the page reloads by itself on
 the new version. Open pages in other tabs or browsers reload too. The address and its token do not
@@ -532,15 +534,17 @@ OPENAI_API_KEY* means the default model has no credential on the serving machine
 `serve` and open the new address it prints). **Copy error** on the
 notice copies the daemon's own words, for a bug report.
 
-**The tab says the link needs its access token.** The `?t=` part was dropped — from a copy-paste, a
-chat client shortening the link, or a bookmark saved after the address changed to `/`. Use the full address as
-printed. If the launch has since restarted, the token has changed; read the new one from the
-terminal.
+**The tab says the link needs its access token.** Open the full launch address, including the
+`?t=` part. A bookmark made after the browser opened the app may omit it. If you no longer have
+that address or the terminal left the token out, run `biorouter serve url` on the host as the
+account that started Biorouter. For another port, use `biorouter serve url --port PORT` with
+the actual port number. Keep the resulting address private. A restart can change it.
 
 **The tab says this is not the address Biorouter was started with.** The token is valid, but
 `serve` was started with `--public-url` naming another address, and the access cookie works only
-under that address's path. Open the address the page names, with the `?t=` part `serve` printed.
-To use the address you are on instead, restart `serve` with `--public-url` set to it.
+under that address's path. Use the full address from `biorouter serve url`, including the path
+and the `?t=` part. To use the address you are on instead, restart `serve` with
+`--public-url` set to it.
 
 **The page loads but nothing connects.** Check that you are on the address `serve` printed. The
 live views are WebSockets, and the daemon admits one only from the scheme, host and port the

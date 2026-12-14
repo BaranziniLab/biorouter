@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import ForceGraph2D, { ForceGraphMethods } from 'react-force-graph-2d';
 import { forceX, forceY } from 'd3-force';
 import type { Graph, GraphEdge, GraphNode } from '../../../api/types.gen';
-import { familyOfType, GRAPH_PALETTE } from '../../../styles/graphPalette';
+import { familyOfType, paletteFor } from '../../../styles/graphPalette';
 import type { GraphCredibilityKey } from '../../../styles/graphPalette';
 import { withAlpha } from './graphStyle';
 import { useCanvasTheme } from './useCanvasTheme';
@@ -310,7 +310,12 @@ export function ForceGraphCanvas({
    */
   const widthCache = useRef(new Map<string, number>());
   useEffect(() => {
-    widthCache.current.clear();
+    const widths = widthCache.current;
+    widths.clear();
+    // A cold font swap changes measured labels even when the CSS stack is unchanged.
+    const reset = () => widths.clear();
+    document.fonts?.addEventListener?.('loadingdone', reset);
+    return () => document.fonts?.removeEventListener?.('loadingdone', reset);
   }, [graph, theme.fontFamily]);
 
   const themeRef = useRef<CanvasTheme>(theme);
@@ -540,7 +545,7 @@ export function ForceGraphCanvas({
       const br = Math.max(3 / globalScale, r * 0.45);
       ctx.beginPath();
       ctx.arc(bx, by, br, 0, Math.PI * 2);
-      ctx.fillStyle = GRAPH_PALETTE[t.mode].credibility.retracted;
+      ctx.fillStyle = paletteFor(t.mode, t.family).credibility.retracted;
       ctx.fill();
       ctx.fillStyle = t.ground;
       ctx.font = `700 ${br * 1.2}px ${t.fontFamily}`;
@@ -614,7 +619,7 @@ export function ForceGraphCanvas({
     for (const c of candidates) {
       const bold = c.pr >= 4 || c.m.hub;
       const weight = bold ? 600 : 450;
-      const fs = c.m.hub ? 12 : 11.5;
+      const fs = 12;
       const key = `${weight}|${c.m.display}`;
       let w100 = widthCache.current.get(key);
       if (w100 === undefined) {
@@ -1069,7 +1074,7 @@ function paintCredibilityRing(
   key: GraphCredibilityKey,
   theme: CanvasTheme
 ): void {
-  const palette = GRAPH_PALETTE[theme.mode];
+  const palette = paletteFor(theme.mode, theme.family);
   const ringR = r + RING_GAP_PX / globalScale;
   const treatment = palette.ringArcs[key];
 
@@ -1142,7 +1147,7 @@ function paintEdgeLabel(
   const text = readablePredicate(edge);
 
   ctx.save();
-  ctx.font = `500 ${11 / globalScale}px ${theme.monoFamily}`;
+  ctx.font = `500 ${12 / globalScale}px ${theme.monoFamily}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = colour;

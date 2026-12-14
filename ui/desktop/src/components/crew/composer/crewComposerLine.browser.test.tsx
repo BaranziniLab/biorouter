@@ -144,7 +144,7 @@ function ChatCard() {
       <div id="chat-card" className={composerCardClassName({ isDraggingOver: false })}>
         <div id="chat-row" className="br-composer-row">
           <span className="br-composer-row__slot">
-            <ComposerPlusMenu sessionId="chat-1" onAttachFiles={() => {}} onInsertTrigger={() => {}} />
+            <ComposerPlusMenu sessionId="chat-1" onAttachFiles={() => {}} onQuoteFile={() => {}} onInsertTrigger={() => {}} />
           </span>
           <form className="br-composer-row__field">
             <textarea
@@ -432,7 +432,7 @@ describe('Crew’s message box is the chat composer’s one-line card', () => {
     near(g.card.right - g.send.right, g.border + g.padding[1], `${where}: Send to the inner edge`);
     expect([g.send.width, g.send.height], `${where}: Send`).toEqual([32, 32]);
     expect([g.plus.width, g.plus.height], `${where}: +`).toEqual([32, 32]);
-    expect([g.mic.width, g.mic.height], `${where}: microphone`).toEqual([28, 28]);
+    expect([g.mic.width, g.mic.height], `${where}: microphone`).toEqual([32, 32]);
     expect(g.send.left - g.mic.right, `${where}: microphone beside Send`).toBe(4);
   }
 

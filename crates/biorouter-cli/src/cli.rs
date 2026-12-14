@@ -2,15 +2,13 @@ use anyhow::Result;
 use biorouter::config::Config;
 use biorouter::workflow::Workflow;
 use biorouter_mcp::mcp_server_runner::{serve, McpCommand};
-use biorouter_mcp::{
-    AutoVisualiserRouter, ComputerControllerServer, DeveloperServer, MemoryServer,
-};
+use biorouter_mcp::{A2uiRouter, ComputerControllerServer, DeveloperServer, MemoryServer};
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use clap_complete::{generate, Shell as ClapShell};
 
 use crate::commands::apps::{handle_apps_list, handle_apps_open, handle_apps_serve};
 use crate::commands::bench::agent_generator;
-use crate::commands::configure::{handle_configure, handle_configure_command};
+use crate::commands::configure::{handle_configure, handle_configure_command, needs_initial_setup};
 use crate::commands::info::handle_info;
 use crate::commands::models::{
     handle_models_current, handle_models_list, handle_models_providers, handle_models_set,
@@ -3186,7 +3184,7 @@ async fn handle_mcp_command(server: McpCommand) -> Result<()> {
     // The developer server's sandbox and shell settings live in config.yaml too.
     biorouter::config::install_sandbox_settings();
     match server {
-        McpCommand::AutoVisualiser => serve(AutoVisualiserRouter::new()).await?,
+        McpCommand::A2ui => serve(A2uiRouter::new()).await?,
         McpCommand::ComputerController => serve(ComputerControllerServer::new()).await?,
         McpCommand::WebDocuments => serve(biorouter_mcp::WebDocumentsServer::new()).await?,
         McpCommand::Memory => serve(MemoryServer::new()).await?,
@@ -3872,11 +3870,9 @@ async fn handle_interactive_session(chat: SessionChat) -> Result<()> {
     })
     .await;
 
-    if resume && history {
-        session.render_message_history();
-    }
-
-    let result = session.interactive(None).await;
+    let result = session
+        .interactive_with_history(None, resume && history)
+        .await;
     log_session_completion(&session, session_start, session_type, result.is_ok()).await;
     result
 }
@@ -4631,7 +4627,9 @@ async fn handle_doctor_fix(dep: String) -> Result<()> {
 }
 
 async fn handle_default_session() -> Result<()> {
-    if !Config::global().exists() {
+    let config = Config::global();
+    // An environment-selected provider can start a session without saved settings.
+    if config.get_biorouter_provider().is_err() && needs_initial_setup(config)? {
         return handle_configure().await;
     }
     // `biorouter` alone is a new `biorouter session`, and runs where that would (D4).
@@ -4991,7 +4989,7 @@ mod cli_tests {
     #[test]
     fn mcp_help_names_the_five_servers() {
         const SERVERS: [&str; 5] = [
-            "autovisualiser",
+            "a2ui",
             "computercontroller",
             "webdocuments",
             "developer",

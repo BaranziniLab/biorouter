@@ -34,6 +34,7 @@ import {
   Image as ImageIcon,
   Play,
 } from './icons/app-icons';
+import { useTableSort } from './TableSort';
 import { TranscriptIconButton } from './transcript/TranscriptIconButton';
 import { Button } from './ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip';
@@ -264,12 +265,6 @@ const CodeBlock = memo(function CodeBlock({
         : codeCopy.runTip;
 
   return (
-    // Crew's code block (`.br-md-code*`, main.css), filled (R-27): the well as
-    // a solid fill with no frame, a head row on the same ground with no rule
-    // under it, and a 10px 12px mono body that fades at its right edge while it
-    // scrolls. The syntax palettes are measured against the well
-    // (`themes/*.theme.mjs`).
-    //
     // `not-prose` is a correction, not decoration. The typography plugin's
     // inline-code rules target every `<code>` under `.prose`, and the
     // highlighter's own `<code>` is one; its element variants skip `.not-prose`
@@ -395,8 +390,7 @@ const ARTIFACT_LINK_BASE_CLASS = 'inline break-all rounded-inner text-left';
 // A path it named in a sentence is where a file lives, so it keeps the
 // sentence's own face and size (design.md D-42), as the unlinkable prose path
 // below already does; only real code is set in mono.
-const ARTIFACT_LINK_CODE_CLASS =
-  'font-mono text-code biorouter-inline-code bg-background-medium px-1 py-0.5';
+const ARTIFACT_LINK_CODE_CLASS = 'font-mono text-code biorouter-inline-code';
 
 function ArtifactLinkButton({
   artifact,
@@ -478,7 +472,7 @@ function BrokenImage({ alt }: { alt?: string }) {
       title={alt?.trim() ? codeCopy.imageUnavailableNamed(alt) : codeCopy.imageUnavailable}
       // A chip: filled, no outline (R-27). The border stays, transparent, so
       // forced colours still draw the chip's edge.
-      className="inline-flex items-center gap-1 rounded-inner border border-transparent bg-background-medium px-1.5 py-0.5 align-middle text-supporting text-text-muted"
+      className="inline-flex items-center gap-1 rounded-inner border border-transparent bg-background-fill px-1.5 py-0.5 align-middle text-supporting text-text-muted"
     >
       <ImageIcon className="size-3.5 shrink-0" aria-hidden="true" />
       {label}
@@ -493,7 +487,7 @@ function LoadingImage({ alt }: { alt?: string }) {
   return (
     <span
       role="status"
-      className="inline-block h-4 w-24 rounded-inner bg-background-medium align-middle"
+      className="inline-block h-4 w-24 rounded-inner bg-background-fill align-middle"
     >
       <span className="sr-only">
         {name ? codeCopy.loadingImageNamed(name) : codeCopy.loadingImage}
@@ -609,7 +603,7 @@ const RemoteMarkdownImage = memo(function RemoteMarkdownImage({
     return (
       // The unavailable chip's recipe, so an image that has not loaded reads the
       // same inside a link and out of one.
-      <span className="inline-flex max-w-full items-center gap-1 rounded-inner border border-transparent bg-background-medium px-1.5 py-0.5 align-middle text-supporting text-text-muted">
+      <span className="inline-flex max-w-full items-center gap-1 rounded-inner border border-transparent bg-background-fill px-1.5 py-0.5 align-middle text-supporting text-text-muted">
         <ImageIcon className="size-3.5 shrink-0" aria-hidden="true" />
         <span className="truncate">
           {name ? codeCopy.imageFromNamed(target.host, name) : codeCopy.imageFrom(target.host)}
@@ -1146,24 +1140,106 @@ function MarkdownListItem({ children, node: _node, ...props }: SlotProps<'li'>) 
   );
 }
 
+function tableElements(children: React.ReactNode) {
+  const nodes = React.Children.toArray(children).filter(
+    (child) => typeof child !== 'string' || child.trim() !== ''
+  );
+  return nodes.every((node) =>
+    React.isValidElement<React.ThHTMLAttributes<HTMLTableCellElement>>(node)
+  )
+    ? nodes
+    : [];
+}
+
+function tableText(children: React.ReactNode, depth = 0): string | undefined {
+  if (depth > 8) return;
+  let text = '';
+  for (const value of React.Children.toArray(children)) {
+    if (typeof value === 'string') text += value;
+    else if (
+      React.isValidElement<{ children?: React.ReactNode }>(value) &&
+      (value.type === 'strong' || value.type === 'em')
+    ) {
+      const nested = tableText(value.props.children, depth + 1);
+      if (nested === undefined) return;
+      text += nested;
+    } else return;
+  }
+  return text;
+}
+
+// Reorder the original keyed React rows only for a regular GFM grid. Don't
+// flatten links, images, math or custom renderers into misleading sort keys.
+function markdownGrid(children: React.ReactNode) {
+  const sections = tableElements(children);
+  if (sections.length !== 2 || sections[0].type !== 'thead' || sections[1].type !== 'tbody') return;
+  const [head, body] = sections;
+  const headers = tableElements(head.props.children);
+  if (headers.length !== 1 || headers[0].type !== 'tr') return;
+  const header = headers[0];
+  const cells = tableElements(header.props.children);
+  const records = tableElements(body.props.children);
+  if (!cells.length || records.length < 2) return;
+
+  const rows: string[][] = [];
+  for (const row of [header, ...records]) {
+    if (row.type !== 'tr') return;
+    const expected = row === header ? MarkdownTableHeader : MarkdownTableCell;
+    const fields = row === header ? cells : tableElements(row.props.children);
+    if (fields.length !== cells.length) return;
+    const values = [];
+    for (const field of fields) {
+      if (field.type !== expected || field.props.rowSpan || field.props.colSpan) return;
+      const text = tableText(field.props.children);
+      if (text === undefined) return;
+      values.push(text);
+    }
+    rows.push(values);
+  }
+  const [columns, ...data] = rows;
+  return { head, header, cells, body, records, columns, data };
+}
+
 /**
- * Crew's table (`.br-md-table`, main.css), filled (R-27): a solid fill at
- * radius 8 with no frame, rules between rows only, a muted 12px header, 13px
- * tabular cells. The scroll box is a
- * region a keyboard can reach only while the table is wider than the column,
+ * The scroll box is a region a keyboard can reach only while the table
+ * is wider than the column,
  * and fades at its right edge while there is more to see, the fade no wider
  * than what is still past the edge (`--br-overflow-fade`), so a table that
  * nearly fits keeps its last column readable.
  */
-function MarkdownTable({ node: _node, className, ...props }: SlotProps<'table'>) {
+function MarkdownTable({ node: _node, className, children, ...props }: SlotProps<'table'>) {
   const [measure, overflow] = useOverflowsSideways<HTMLDivElement>();
+  const grid = useMemo(() => markdownGrid(children), [children]);
+  const { order, headings } = useTableSort(grid?.columns ?? [], grid?.data ?? []);
+  let content = children;
+  if (grid) {
+    const cells = grid.cells.map((cell, index) =>
+      React.cloneElement(
+        cell,
+        { scope: 'col', ...headings[index].props },
+        cell.props.children,
+        headings[index].control
+      )
+    );
+    const header = React.cloneElement(grid.header, {}, cells);
+    content = [
+      React.cloneElement(grid.head, {}, header),
+      React.cloneElement(
+        grid.body,
+        {},
+        order.map((index) => grid.records[index])
+      ),
+    ];
+  }
   return (
     <div
       ref={measure}
       className="br-md-table-scroll biorouter-md-table-scroll"
       {...scrollRegionProps(overflow, codeCopy.tableRegion)}
     >
-      <table {...props} className={['br-md-table', className].filter(Boolean).join(' ')} />
+      <table {...props} className={['br-md-table', className].filter(Boolean).join(' ')}>
+        {content}
+      </table>
     </div>
   );
 }

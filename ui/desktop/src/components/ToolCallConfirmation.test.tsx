@@ -3,8 +3,9 @@
  * something wants permission.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import ToolConfirmation from './ToolCallConfirmation';
+import { noteCardEnded, resetStreamedCrewStepsForTests } from './crew/chat/streamedCrewSteps';
 import { CREW_READ_CONSENT_EVENT } from './toolCallCopy';
 import type { ActionRequired, ToolPreview, ToolRisk } from '../api';
 
@@ -63,8 +64,98 @@ function renderCard(overrides: Parameters<typeof actionRequired>[0] = {}) {
 }
 
 beforeEach(() => {
+  resetStreamedCrewStepsForTests();
   mocks.confirmToolAction.mockReset().mockResolvedValue({ data: { status: 'delivered' } });
   mocks.userActionHeaders.mockReset().mockResolvedValue({ 'X-User-Action': 'proof-of-user' });
+});
+
+describe('streamed approval endings', () => {
+  function card(content: ReturnType<typeof actionRequired>, stopped = false) {
+    return (
+      <ToolConfirmation
+        sessionId="s1"
+        isCancelledMessage={stopped}
+        isClicked={false}
+        actionRequiredContent={content}
+      />
+    );
+  }
+
+  it('retires only the observed session and card, without guessing or sending a decision', () => {
+    const content = actionRequired({ sessionApprovalToken: 'session-token' });
+    const { id } = content.data;
+    render(card(content));
+    act(() => {
+      noteCardEnded('another-session', id, 'answered');
+      noteCardEnded('s1', 'session-token', 'answered');
+    });
+    expect(screen.getByRole('button', { name: 'Allow once' })).toBeEnabled();
+    act(() => noteCardEnded('s1', id, 'answered'));
+    expect(screen.getByText('Shell is already answered')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByText(/allowed|denied|session-token/)).toBeNull();
+    expect(mocks.userActionHeaders).not.toHaveBeenCalled();
+    expect(mocks.confirmToolAction).not.toHaveBeenCalled();
+  });
+
+  it('does not submit a stale choice if the card ends while proof is pending', async () => {
+    let finish!: (value: unknown) => void;
+    mocks.userActionHeaders.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        })
+    );
+    const content = actionRequired({});
+    render(card(content));
+    fireEvent.click(screen.getByRole('button', { name: 'Allow once' }));
+    act(() => noteCardEnded('s1', content.data.id, 'answered'));
+    finish({ 'X-User-Action': 'proof-of-user' });
+    expect(await screen.findByText('Shell is already answered')).toBeInTheDocument();
+    expect(mocks.confirmToolAction).not.toHaveBeenCalled();
+  });
+
+  it('respects a timeout before mount and keeps Stop authoritative for a withdrawn card', () => {
+    const expired = actionRequired({});
+    noteCardEnded('s1', expired.data.id, 'timed_out');
+    const first = render(card(expired));
+    expect(screen.getByText('Expired: ask again')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+    first.unmount();
+
+    const stopped = actionRequired({});
+    noteCardEnded('s1', stopped.data.id, 'withdrawn');
+    render(card(stopped, true));
+    expect(screen.getByText('Approval canceled')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it.each([
+    ['Allow once', 'Shell is allowed once'],
+    ['Deny', 'Shell is denied'],
+  ])(
+    'waits for the local %s acknowledgement if the ending arrives first',
+    async (choice, outcome) => {
+      let finish!: (value: unknown) => void;
+      mocks.confirmToolAction.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      const content = actionRequired({});
+      render(card(content));
+      fireEvent.click(screen.getByRole('button', { name: choice }));
+      await waitFor(() => expect(mocks.confirmToolAction).toHaveBeenCalledTimes(1));
+      act(() => noteCardEnded('s1', content.data.id, 'answered'));
+      expect(screen.getByRole('button', { name: choice })).toBeDisabled();
+      expect(screen.queryByText(outcome)).toBeNull();
+      finish({ data: { status: 'delivered' } });
+      expect(await screen.findByText(outcome)).toBeInTheDocument();
+      expect(screen.queryByText(/already answered/)).toBeNull();
+      expect(mocks.confirmToolAction).toHaveBeenCalledTimes(1);
+    }
+  );
 });
 
 describe('Crew’s person-tool cards (AO-12)', () => {
@@ -175,6 +266,8 @@ describe('ToolCallConfirmation (BR-63)', () => {
     expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
     const allowForSession = screen.getByRole('button', { name: 'Allow for this session' });
     expect(allowForSession).toBeEnabled();
+    expect(allowForSession).toHaveAttribute('data-a2ui-component', 'Button');
+    expect(screen.getByRole('group', { name: 'Tool approval' })).toContainElement(allowForSession);
     expect(screen.queryByRole('button', { name: 'Always allow' })).not.toBeInTheDocument();
     fireEvent.click(allowForSession);
     await waitFor(() =>

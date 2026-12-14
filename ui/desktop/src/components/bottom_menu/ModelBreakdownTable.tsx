@@ -86,7 +86,7 @@ export function ModelBreakdownTable({ rows, currency = '$' }: ModelBreakdownTabl
 
   return (
     <table
-      className="w-full border-collapse text-left text-supporting"
+      className="br-model-breakdown w-full border-collapse text-left text-supporting"
       data-testid="model-breakdown-table"
     >
       <thead>

@@ -55,9 +55,7 @@
             const missingColor = BioRouterViz.dark ? '#454541' : '#e4e4e0';
             function color(v) { return Number.isFinite(v) ? BioRouterViz.sequential(span ? (v - vmin) / span : 0.5) : missingColor; }
 
-            const map = L.map('map');
-            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap', maxZoom: 18 }).addTo(map);
-
+            const map = offlineMap();
             const info = L.control();
             info.onAdd = function () { this._div = L.DomUtil.create('div', 'info-box'); this.update(); return this._div; };
             info.update = function (props, v) {
@@ -66,6 +64,7 @@
             info.addTo(map);
 
             const layer = L.geoJSON(choroplethData.geojson, {
+                pointToLayer: (_, latlng) => L.circleMarker(latlng, { radius: 5 }),
                 style: function (f) {
                     return { fillColor: color(featureValue(f)), weight: 1, color: BioRouterViz.colors.bg, fillOpacity: 0.8 };
                 },

@@ -31,6 +31,35 @@ async fn counter() -> crate::token_counter::TokenCounter {
 }
 
 #[test]
+fn a2ui_legacy_setting_ids_resolve_to_one_new_chat_default() {
+    let registry = registry();
+    for id in [
+        "capabilities.autovisualiser",
+        "capabilities.autovisualizer",
+        "capabilities.a2ui",
+    ] {
+        let entry = registry.entry(id).unwrap();
+        assert_eq!(entry.id, "capabilities.a2ui");
+        assert_eq!(entry.label, "A2UI");
+    }
+    for phrase in [
+        "a2ui",
+        "auto visualiser",
+        "auto visualizer",
+        "no more charts",
+    ] {
+        assert!(
+            search(registry, phrase, &[])
+                .hits
+                .iter()
+                .take(3)
+                .any(|hit| hit.entry.id == "capabilities.a2ui"),
+            "{phrase}"
+        );
+    }
+}
+
+#[test]
 fn the_design_lines_render_as_written() {
     let registry = registry();
     let theme = registry.entry("appearance.theme").unwrap();
@@ -157,7 +186,7 @@ fn an_acp_chat_reads_what_acp_takes() {
     );
     assert_eq!(
         text("elsewhere.reset_data"),
-        "only the person, in Settings > App > Danger zone"
+        "only the person, in Settings > Reset"
     );
 }
 
@@ -180,7 +209,7 @@ fn approval_text_names_each_rule() {
     );
     assert_eq!(
         text("elsewhere.reset_data"),
-        "only the person, in Settings > App > Danger zone"
+        "only the person, in Settings > Reset"
     );
     assert_eq!(
         text("safety.shell_sandbox"),
@@ -260,7 +289,7 @@ fn describe_entry_carries_the_unit_example_and_reach() {
     let registry = registry();
     let turns = registry.entry("approvals.max_turns").unwrap();
     let text = describe_entry(registry, turns, &defaults(turns), &[]);
-    assert!(text.contains("Settings > Chat > Approvals"), "{text}");
+    assert!(text.contains("Settings > Advanced > Max turns"), "{text}");
     assert!(text.contains("turns"), "{text}");
     assert!(
         text.contains("Example: set {\"changes\":[{\"id\":\"approvals.max_turns\",\"value\":50}]}"),

@@ -28,11 +28,7 @@ export function devProfileName(): string | null {
  * The You row, the sidebar's pinned footer (ui-redesign-spec, "The Crew sidebar"): who I act as,
  * and where, answered at rest.
  *
- * On `/crew` it sits beside the app sidebar's Settings row, so it takes that footer's box: the
- * same hairline at the same height and one centre line, 45px however many lines the row holds
- * (`crew-sidebar.css`, "The You row"; measured side by side in `sidebarFooters.browser.test.tsx`).
- *
- * A 20px avatar, my name (the identity `header` context), and on a second line where I am: "on
+ * A 20px avatar, my name (the identity `header` context), and where I am: "on
  * lab-server", in the sans supporting style (Q4-50). The server is named the person's own way
  * (D-ALIAS): the daemon's `server_label`, their SSH alias for the address, else the host. The line
  * used to be the SSH login in monospace, `crew_carol@lab-server`, which under "Carol Nguyen

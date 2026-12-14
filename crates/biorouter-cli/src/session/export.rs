@@ -112,6 +112,29 @@ fn value_to_markdown(value: &Value, depth: usize, export_full_strings: bool) -> 
     md_string
 }
 
+fn append_remaining_arguments(
+    md: &mut String,
+    arguments: Option<&serde_json::Map<String, Value>>,
+    already_rendered: &[&str],
+    export_all_content: bool,
+) {
+    let Some(arguments) = arguments else {
+        return;
+    };
+    let remaining: serde_json::Map<String, Value> = arguments
+        .iter()
+        .filter(|(key, _)| !already_rendered.contains(&key.as_str()))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    if !remaining.is_empty() {
+        md.push_str(&value_to_markdown(
+            &Value::Object(remaining),
+            0,
+            export_all_content,
+        ));
+    }
+}
+
 pub fn tool_request_to_markdown(req: &ToolRequest, export_all_content: bool) -> String {
     let mut md = String::new();
     match &req.tool_call {
@@ -127,6 +150,9 @@ pub fn tool_request_to_markdown(req: &ToolRequest, export_all_content: bool) -> 
                 "#### Tool Call: `{}` (namespace: `{}`)\n",
                 tool_name_only, namespace
             ));
+            if super::a2ui::is_tool(&call.name) {
+                return md;
+            }
             md.push_str("**Arguments:**\n");
 
             match call.name.as_ref() {
@@ -139,23 +165,12 @@ pub fn tool_request_to_markdown(req: &ToolRequest, export_all_content: bool) -> 
                             command.trim()
                         ));
                     }
-                    let other_args: serde_json::Map<String, Value> = call
-                        .arguments
-                        .as_ref()
-                        .map(|obj| {
-                            obj.iter()
-                                .filter(|(k, _)| k.as_str() != "command")
-                                .map(|(k, v)| (k.clone(), v.clone()))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if !other_args.is_empty() {
-                        md.push_str(&value_to_markdown(
-                            &Value::Object(other_args),
-                            0,
-                            export_all_content,
-                        ));
-                    }
+                    append_remaining_arguments(
+                        &mut md,
+                        call.arguments.as_ref(),
+                        &["command"],
+                        export_all_content,
+                    );
                 }
                 "developer__text_editor" => {
                     if let Some(Value::String(path)) =
@@ -174,23 +189,12 @@ pub fn tool_request_to_markdown(req: &ToolRequest, export_all_content: bool) -> 
                         ));
                     }
 
-                    let other_args: serde_json::Map<String, Value> = call
-                        .arguments
-                        .as_ref()
-                        .map(|obj| {
-                            obj.iter()
-                                .filter(|(k, _)| k.as_str() != "path" && k.as_str() != "code_edit")
-                                .map(|(k, v)| (k.clone(), v.clone()))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    if !other_args.is_empty() {
-                        md.push_str(&value_to_markdown(
-                            &Value::Object(other_args),
-                            0,
-                            export_all_content,
-                        ));
-                    }
+                    append_remaining_arguments(
+                        &mut md,
+                        call.arguments.as_ref(),
+                        &["path", "code_edit"],
+                        export_all_content,
+                    );
                 }
                 _ => {
                     if let Some(args) = &call.arguments {
@@ -216,8 +220,13 @@ pub fn tool_request_to_markdown(req: &ToolRequest, export_all_content: bool) -> 
     md
 }
 
+#[cfg(test)]
+fn tool_response_to_markdown(resp: &ToolResponse, export_all_content: bool) -> String {
+    response_markdown(resp, export_all_content, false)
+}
+
 #[allow(clippy::too_many_lines)]
-pub fn tool_response_to_markdown(resp: &ToolResponse, export_all_content: bool) -> String {
+fn response_markdown(resp: &ToolResponse, export_all_content: bool, matched: bool) -> String {
     let mut md = String::new();
     md.push_str("#### Tool Response:\n");
 
@@ -227,10 +236,28 @@ pub fn tool_response_to_markdown(resp: &ToolResponse, export_all_content: bool) 
                 md.push_str("*No textual output from tool.*\n");
             }
 
-            for content in &result.content {
+            for item in super::a2ui::items(result, matched, |_| true) {
+                let content = match item {
+                    super::a2ui::Item::Summary(summary) => {
+                        for line in summary.lines() {
+                            md.push_str("    ");
+                            md.push_str(line);
+                            md.push('\n');
+                        }
+                        md.push('\n');
+                        continue;
+                    }
+                    super::a2ui::Item::Other(content) => content,
+                };
+                if matched {
+                    if let Some(title) = super::output::legacy_title(content) {
+                        md.push_str(&format!("    {title}\n\n"));
+                        continue;
+                    }
+                }
                 if !export_all_content {
                     if let Some(audience) = content.audience() {
-                        if !audience.contains(&Role::Assistant) {
+                        if !audience.contains(&Role::User) {
                             continue;
                         }
                     }
@@ -367,9 +394,22 @@ pub fn tool_response_to_markdown(resp: &ToolResponse, export_all_content: bool) 
 }
 
 pub fn message_to_markdown(message: &Message, export_all_content: bool) -> String {
+    transcript_markdown(
+        message,
+        export_all_content,
+        &mut super::a2ui::ToolCalls::default(),
+    )
+}
+
+pub(crate) fn transcript_markdown(
+    message: &Message,
+    export_all_content: bool,
+    views: &mut super::a2ui::ToolCalls,
+) -> String {
     let mut md = String::new();
-    for content in &message.content {
-        match content {
+    let role = super::a2ui::tool_role(message);
+    for content in super::a2ui::content(message) {
+        match content.as_ref() {
             MessageContent::ActionRequired(action) => match &action.data {
                 ActionRequiredData::ToolConfirmation { tool_name, .. } => {
                     md.push_str(&format!(
@@ -423,11 +463,17 @@ pub fn message_to_markdown(message: &Message, export_all_content: bool) -> Strin
                 md.push_str("\n\n");
             }
             MessageContent::ToolRequest(req) => {
-                md.push_str(&tool_request_to_markdown(req, export_all_content));
-                md.push('\n');
+                if views.request(role, req) != super::a2ui::RequestDisplay::Ignore {
+                    md.push_str(&tool_request_to_markdown(req, export_all_content));
+                    md.push('\n');
+                }
             }
             MessageContent::ToolResponse(resp) => {
-                md.push_str(&tool_response_to_markdown(resp, export_all_content));
+                md.push_str(&response_markdown(
+                    resp,
+                    export_all_content,
+                    views.take(role, resp),
+                ));
                 md.push('\n');
             }
             MessageContent::Image(image) => {

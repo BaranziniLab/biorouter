@@ -140,9 +140,6 @@ describe('ProviderGuard', () => {
     });
   });
 
-  // FR-R1-7, R-29: the wordmark is the logo. The loader is a frame or two between the boot splash
-  // and the page, and it used to draw an 84px BR monogram on the recessed grey: a second logo and
-  // a second ground before the page's wordmark. It now draws nothing, on the page ground.
   it('draws no logo while it reads the provider, on the ground the page stands on', async () => {
     let answer!: (value: unknown) => void;
     mocks.read.mockReturnValue(new Promise((resolve) => (answer = resolve)));
@@ -183,15 +180,13 @@ describe('ProviderGuard', () => {
     expect(band).toHaveClass('biorouter-page-header');
   });
 
-  it('puts the wordmark, a 14px title with its help, the tabs and the two ways out in the band', async () => {
+  it('puts the mark, a 14px title with its help, the tabs and the two ways out in the band', async () => {
     renderGuard();
     await screen.findByText('CATALOG');
     const band = screen.getByTestId('first-run-band');
 
-    // The wordmark is the logo (R-29), at rest: no entrance animation on a launch (FR-S-15). The
-    // old `.biorouter-icon-animation` rule is gone from main.css (309338135), so the check names
-    // no class: nothing from the mark up to the body may carry an animation class or style.
-    const mark = within(band).getByTestId('first-run-wordmark');
+    const mark = within(band).getByRole('img', { name: 'Biorouter' });
+    expect(mark).toHaveAttribute('viewBox', '5 6 22 20');
     for (let el: Element | null = mark; el && el !== document.body; el = el.parentElement) {
       expect(el.getAttribute('class') ?? '').not.toMatch(/animat|entrance/i);
       expect((el as HTMLElement).style.animationName ?? '').toBe('');

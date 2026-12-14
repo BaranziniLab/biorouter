@@ -1,20 +1,5 @@
-//! `render_dashboard` under `BIOROUTER_AUTOVIS_CDN=1`.
-//!
-//! This lives in its own test binary because `use_cdn()` reads a process-wide
-//! environment variable: setting it inside the unit-test binary would race every
-//! other figure test running in parallel.
-//!
-//! The regression it guards, caught by driving the real desktop app: the Electron
-//! app sets `BIOROUTER_AUTOVIS_CDN=1` by default (see `ui/desktop/src/biorouterd.ts`),
-//! so CDN mode is the *normal* path in the GUI. A standalone figure survives it only
-//! because the main process rewrites its `<script src=…>` into an inline script before
-//! display — the renderer's CSP is `script-src 'self' 'unsafe-inline'`, so a remote
-//! script never loads. A report hides its library tags inside base64 blobs where that
-//! rewriter cannot reach them, and every figure came up blank with
-//! "Uncaught ReferenceError: Chart is not defined".
-//!
-//! So a report inlines its libraries regardless of the flag, and dedup keeps that to
-//! exactly one copy per library however many panels use it.
+//! A legacy CDN environment flag must never change a dashboard's local assets.
+//! Keep the flag isolated in its own integration test process.
 
 #[path = "support/path_sandbox.rs"]
 mod path_sandbox;

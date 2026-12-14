@@ -26,7 +26,6 @@ function renderStrip(over: Partial<ChatTabStripProps> = {}) {
     onClose: vi.fn(),
     onReorder: vi.fn(),
     reserveTitlebar: false,
-    isCompactSidebarOverlayOpen: false,
     ...over,
   };
   return { ...render(<ChatTabStrip {...props} />), props };
@@ -55,6 +54,50 @@ describe('ChatTabStrip — the privacy marking on the tab glyph', () => {
     expect(glyph.getAttribute('aria-label')).toBe('Chat, privacy not yet known');
   });
 
+  it('reports only the fully visible active private icon and clears it on switch', () => {
+    let visible!: (ratio: number) => void;
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: ConstructorParameters<typeof IntersectionObserver>[0]) {
+          visible = (ratio) =>
+            callback(
+              [
+                {
+                  isIntersecting: ratio > 0,
+                  intersectionRatio: ratio,
+                } as IntersectionObserverEntry,
+              ],
+              this as unknown as IntersectionObserver
+            );
+        }
+        observe() {}
+        disconnect = disconnect;
+      }
+    );
+    try {
+      const { props, rerender } = renderStrip({
+        tabs: [tab(), tab({ tabId: 'tab-2', sessionId: 's2' })],
+        privacyTiers: { s1: 'private', s2: 'private' },
+      });
+      const [first, second] = screen.getAllByTestId('chat-kind-icon');
+      visible(1);
+      expect(first).toHaveAttribute('data-lock-visible', 'true');
+      expect(second).not.toHaveAttribute('data-lock-visible');
+      visible(0.8);
+      expect(first).not.toHaveAttribute('data-lock-visible');
+      visible(1);
+      rerender(<ChatTabStrip {...props} activeTabId="tab-2" />);
+      expect(disconnect).toHaveBeenCalled();
+      expect(first).not.toHaveAttribute('data-lock-visible');
+      visible(1);
+      expect(second).toHaveAttribute('data-lock-visible', 'true');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('survives hover and does not collide with the running dot', () => {
     renderStrip({ privacyTiers: { s1: 'private' }, runningSessionIds: ['s1'] });
 
@@ -63,13 +106,11 @@ describe('ChatTabStrip — the privacy marking on the tab glyph', () => {
     const glyph = screen.getAllByTestId('chat-kind-icon')[0];
     expect(glyph).toHaveAttribute('data-privacy', 'private');
 
-    // The RUNNING dot is `group-hover:hidden` so the close control can take its
+    // The running pulse hides on hover so the close control can take its
     // slot. A privacy marker that vanishes exactly when you point at the tab is
     // not a privacy marker — the property survived the dot becoming a glyph.
     const glyphClass = glyph.getAttribute('class') ?? '';
     expect(glyphClass).not.toContain('hidden');
-    // And it is not the running pulse's class — which is 7px, --text-accent and
-    // animated.
     expect(glyphClass.split(/\s+/)).not.toContain('br-tab__dot');
   });
 

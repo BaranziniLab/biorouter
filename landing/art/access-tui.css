@@ -14,11 +14,11 @@
 }
 
 /* Size tiers, by the tile's own width (the tile is 4:3). Text is 12px with a
-   14px row until the tile passes 420px, then 13px, then 14px. access-tui.js
+   16px row until the tile passes 420px, then 13px, then 14px. access-tui.js
    adds fit-tight where the finished turn would push the banner out of view. */
 [data-art="access-tui"] .acc-tui-pane {
   --acc-fs: 12px;
-  --acc-lh: 14px;
+  --acc-lh: 16px;
   --acc-inset: 10px;
   --acc-px: 12px;
   --acc-py: 8px;
@@ -39,10 +39,10 @@
   [data-art="access-tui"] .acc-tui-pane { --acc-inset: 8px; --acc-px: 10px; --acc-py: 7px; }
 }
 @container (min-width: 420px) {
-  [data-art="access-tui"] .acc-tui-pane { --acc-fs: 13px; --acc-lh: 16px; --acc-inset: 14px; --acc-px: 15px; --acc-py: 12px; --acc-gap: 5px; }
+  [data-art="access-tui"] .acc-tui-pane { --acc-fs: 13px; --acc-lh: 18px; --acc-inset: 14px; --acc-px: 15px; --acc-py: 12px; --acc-gap: 5px; }
 }
 @container (min-width: 500px) {
-  [data-art="access-tui"] .acc-tui-pane { --acc-fs: 14px; --acc-lh: 18px; --acc-inset: 16px; --acc-px: 18px; --acc-py: 14px; --acc-gap: 6px; }
+  [data-art="access-tui"] .acc-tui-pane { --acc-fs: 14px; --acc-lh: 20px; --acc-inset: 16px; --acc-px: 18px; --acc-py: 14px; --acc-gap: 6px; }
 }
 [data-art="access-tui"] .acc-tui.fit-tight .acc-tui-pane { --acc-inset: 5px; --acc-py: 7px; --acc-gap: 3px; }
 [data-art="access-tui"] .acc-tui.fit-tight .acc-tui-box { padding-top: 3px; padding-bottom: 3px; }
@@ -66,11 +66,14 @@
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 [data-art="access-tui"] .acc-tui-blank { height: var(--acc-lh); }
+[data-art="access-tui"] .acc-tui.short-gaps .acc-tui-blank {
+  min-height: 0; height: calc(var(--acc-lh) / 2);
+}
 /* The banner: 33 cells by 3 rows, drawn from the TUI's strings (access-tui.js).
    It narrows with a pane too narrow for 33 cells rather than wrap. */
 [data-art="access-tui"] .acc-tui-banner { height: calc(var(--acc-lh) * 3); color: var(--coral); }
 [data-art="access-tui"] .acc-tui-banner svg { display: block; width: min(100%, 33ch); height: 100%; }
-[data-art="access-tui"] .acc-tui-tag { font-weight: 700; }
+[data-art="access-tui"] :is(.acc-tui-tag, .acc-tui-bar, .acc-tui-prompt) { font-weight: 600; }
 [data-art="access-tui"] .acc-tui-dim { color: var(--muted); }
 
 [data-art="access-tui"] .acc-tui-turn > .acc-tui-row { display: none; }
@@ -80,7 +83,7 @@
 [data-art="access-tui"] .acc-tui.is-clearing .acc-tui-turn > .acc-tui-row { opacity: 0; }
 /* The person's turn: a coral bar, then the line on a shade one step back from
    the pane. */
-[data-art="access-tui"] .acc-tui-bar { color: var(--coral); font-weight: 700; }
+[data-art="access-tui"] .acc-tui-bar { color: var(--coral); }
 [data-art="access-tui"] .acc-tui-said {
   background: var(--paper);
   -webkit-box-decoration-break: clone; box-decoration-break: clone;
@@ -115,7 +118,7 @@
   transition: border-color var(--dur-menu) var(--ease);
 }
 [data-art="access-tui"] .acc-tui-box.is-busy { border-color: var(--coral); }
-[data-art="access-tui"] .acc-tui-prompt { flex: none; white-space: pre; color: var(--coral); font-weight: 700; }
+[data-art="access-tui"] .acc-tui-prompt { flex: none; white-space: pre; color: var(--coral); }
 /* One line, as a field: while the draft is wider than the field, its end and
    the caret stay in view. */
 [data-art="access-tui"] .acc-tui-field {
@@ -127,7 +130,7 @@
 [data-art="access-tui"] .acc-tui-field > .acc-tui-spacer { flex: 1 1 0; min-width: 0; }
 [data-art="access-tui"] .acc-tui-draft { flex: none; display: flex; align-items: center; }
 [data-art="access-tui"] .acc-tui-typed { color: var(--ink); }
-[data-art="access-tui"] .acc-tui-ph { color: var(--subtle); }
+[data-art="access-tui"] .acc-tui-ph { color: var(--muted); }
 [data-art="access-tui"] .acc-tui-box.has-draft .acc-tui-ph { display: none; }
 [data-art="access-tui"] .acc-tui-caret {
   flex: none;
@@ -164,7 +167,7 @@
   flex: none;
   margin-top: var(--acc-gap);
   white-space: pre; overflow: hidden;
-  color: var(--subtle);
+  color: var(--muted);
 }
 /* Short tiles: access-tui.js drops the status line first, then the hints.
    Narrow ones show no hints: no hint line fits whole (hints-cut). */

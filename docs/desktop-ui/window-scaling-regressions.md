@@ -239,21 +239,28 @@ default `#FFF`: a white band across a dark app, and a blank hole where panes and
 tabs belong on a light one. The material showed nowhere else, because the page
 paints `--background-app` edge to edge and the sidebar is opaque.
 
-**The rule.** The chat window's native background is the app's canvas, and nothing
-sits between them:
+**The rule.** Match the native background to `--background-app` with no vibrancy
+layer. The [v16 theme colors](v16-design.md#alma-mater-colors) make family as
+important as mode. In light Alma Mater the window is cool gray and the reading
+surface is white.
 
-- `main.ts` creates the chat window with **no `vibrancy`** and
-  `backgroundColor: initialWindowCanvas(...)` — the canvas of the theme the app last
-  showed, remembered in `settings.json` as `windowCanvasMode`, or the OS appearance
-  on a first launch.
-- `ThemeProvider` reports every resolved theme (on mount, on a click, on an OS flip
-  under **System**) over `set-window-canvas`, and main calls `setBackgroundColor`.
-  The payload is a mode, never a colour, and only windows in `windowMap` are
-  painted — the launcher runs the same renderer in a transparent window on purpose.
-- The two colours live in `utils/windowCanvas.ts` and must equal `--background-app`
-  in every theme family. ⚠ Both halves are needed, and each was measured alone:
-  removing vibrancy left Electron's `#FFF` showing; setting `#131312` with vibrancy
-  kept left the material on top of it. Only the pair made the band dark.
+- In `main.ts` the chat window and review card start with
+  `windowCanvas(themeAppearanceNow())`. The last validated report or saved
+  `themeFamily`, `windowCanvasMode` and `themeFollowsSystem` supply the appearance.
+  Default to Parchment. Use the OS appearance for System and honor an explicit mode.
+- `ThemeProvider` reports appearance on mount and when the family, mode or
+  preference changes, including remote changes. Main validates `theme:appearance`
+  and repaints the sending chat window even if the review card already has that
+  appearance. Accept only main-frame reports from registered chat windows. Keep
+  the launcher transparent. The legacy `set-window-canvas` path combines a checked
+  mode with the saved family.
+- [The native canvas lookup](../../ui/desktop/src/utils/windowCanvas.ts) takes
+  `GENERATED_THEMES[family][mode].appGround` from the theme definition. Keep
+  renderer-supplied colors out of IPC. The fixed `WINDOW_CANVAS` values serve
+  only as a last resort for the dictation indicator.
+
+Removing vibrancy alone exposed Electron's white default. Setting `#131312`
+alone left the material above the color. Both changes were needed.
 
 **What it does not do.** It does not make a frame arrive sooner. A frame that is late
 still leaves part of the window without current content, for as long as it is late;
@@ -265,19 +272,18 @@ canvas where it had been white. Measured twice: about 105 frames by the independ
 verification, and 102 of 177 frames on the final build (`measure.sh` given an
 impossible canvas, `0,0,255`, so the canvas-coloured edge counts: a 468 px flat right
 edge, 410 px of extension plus the page's own margin, then the repainted 278 px
-margin). With the real canvas the same run counts 0. And the light canvas **is** white
+margin). With the real canvas the same run counts 0. In this measurement the light Parchment canvas was white
 (`#FFFFFF`), so in light mode on this machine the band looks the same before and after;
 the difference is visible in dark mode, and wherever the band used to cover the
 sidebar.
 
-**Why no rendered test catches it.** jsdom has no window, no compositor and no late
-frame. `utils/windowCanvas.test.ts` therefore asserts at the source: the chat
-window's options carry the canvas and no top-level `vibrancy`, `transparent` or
-spread, the IPC handler validates the mode and checks `windowMap` before it paints,
-and every `--background-app` in `main.css` resolves to `WINDOW_CANVAS`.
-`contexts/ThemeContext.windowCanvas.test.tsx` drives the real theme buttons and an
-OS flip and reads what reached the bridge. Each assertion was broken on purpose once
-and went red for that reason.
+**What the tests cover.** jsdom has no native compositor or late frame.
+`utils/windowCanvas.test.ts` checks each generated app ground against the CSS
+for its family and mode. It also guards the chat window options, including
+the absence of top-level `vibrancy`, `transparent` and spreads, and the sender
+and appearance checks. `contexts/ThemeContext.windowCanvas.test.tsx` covers the
+appearance report and legacy bridge. Exercise family-only changes, an OS flip
+under System and a second chat window when checking resize behavior live.
 
 ⚠ The options are read with the TypeScript parser, to the object's real closing
 brace. The first version sliced `main.ts` from the constructor to the first

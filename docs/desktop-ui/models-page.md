@@ -1,8 +1,8 @@
 # The Models page
 
-> **What this is.** How the desktop app's Models page (`/models`) is built: the sidebar row that
+> **What this is.** How the desktop app's Models page (`/models`) is built: the navigation item that
 > opens it, its four sections, the status chip and check every row shares, Check all, the provider
-> dialog's check before a save, what a chat's check shows, what stayed in Settings' Models tab, and
+> dialog's check before a save, what a chat's check shows, where to reset a provider, and
 > the guard that keeps every sentence pointing at the page.
 > **Status:** Current (models page design PRs 2, 4, 5 and 6).
 > **Audience:** contributors working on the desktop renderer, the provider catalog or the model
@@ -10,16 +10,13 @@
 
 ## Where it sits
 
-The page is the last row of the sidebar's Components list, after Applications:
-`{ path: '/models', label: 'Models', icon: ENTITY_ICONS.model }` in `AppSidebar.tsx`. The glyph is
-the Brain every model chip already uses, so the row and the chips name one thing one way. The
-route is `models` in `App.tsx`, and `View` gains `'models'` in `utils/navigationUtils.ts`.
+Open **Models** on the navigation rail, or under **Components** when the window is short or navigation is in the sidebar. The Brain glyph is shared with the model chips. The page has its own route, `/models`. Settings also links to it under **Advanced → New chats start with**.
 
 `components/models/ModelsView.tsx` sits on `MainPanelLayout` and `PageHeader`, like Skills and
 Knowledge. The 44px band holds:
 
-- **Check all**, the one primary button, which becomes **Stop** while any check the page started
-  runs, and Stop stops every one of them;
+- **Check all**, a small neutral button that opens a review before sending any requests.
+  During a check it becomes **Stop**, which stops all checks started from this page.
 - a `⋯` menu with **Add custom provider…** (the catalog's own dialog) and **Open provider
   documentation**.
 
@@ -219,8 +216,7 @@ A provider can hold several accounts, and each one has a name the person chooses
 ## From a chat
 
 A chat does what this page does through the `models` capability
-([Model setup](../extensions/built-in/models.md)), whose switch is in Settings > Chat >
-Capabilities. Each change opens a card in the chat that names the provider, the model with its tier
+([Model setup](../extensions/built-in/models.md)), whose new-chat switch is on Models. Each change opens a card in the chat that names the provider, the model with its tier
 and institution, and the address its key goes to. A key is typed into the card's password box,
 never into the chat. On a `biorouter serve` page and in the terminal a chat reads only, and the
 agent names this page or `biorouter models setup`.
@@ -254,11 +250,7 @@ on and its outcome, and nothing a provider wrote.
 
 ## What stayed in Settings
 
-Settings' Models tab (`settings/models/ModelsSection.tsx`) keeps two things:
-
-- one row, "Models now have their own page", with **Open Models**;
-- the danger zone, Reset provider and model, whose `critical` button stays where
-  `redIsRare.test.ts` expects it.
+Use **Settings → Reset** for Reset provider and model. Keep its confirmation separate from Reset data. Both sit outside Advanced. The legacy section keys for these rows still work.
 
 Links into the old sections keep working:
 
@@ -287,7 +279,7 @@ the CLI's hints, the interface, the docs, the website, the landing pages and CLA
 `components/models/modelsCopyGuard.test.ts` runs `git grep` over the tracked tree and fails on any
 line that names the old place, except:
 
-- a line about the danger zone, which stayed in the tab (the line itself or the line before it
+- a legacy line about the danger zone, now under Settings → Reset (the line itself or the line before it
   says "danger zone");
 - the records of what shipped: `docs/history/`, `docs/releases/notes/` and the dated release
   reviews (`docs/releases/v<version>-*.md`);
@@ -347,7 +339,7 @@ daemon waits on it, one fixed line once read back. Ollama models download throug
 | `crates/biorouter-server/src/routes/provider_profiles.rs` | The account routes, `POST /config/provider_profiles/rename` among them |
 | `ui/desktop/src/components/settings/providers/accountName.ts` | The name rule and the taken-name sentence, answered before a request |
 | `ui/desktop/src/components/settings/providers/subcomponents/ProviderRowMenu.tsx`, `AccountRenameInput.tsx` | A row's `⋯` menu and its in-place rename |
-| `ui/desktop/src/components/settings/models/ModelsSection.tsx` | Settings' Models tab: the link row and the danger zone |
+| `ui/desktop/src/components/settings/app/ResetPanel.tsx` | Provider reset and data reset on Settings |
 | `ui/desktop/src/components/settings/settingsSections.ts` | `MODELS_PAGE_LINKS`, `modelsPageRedirect`, `resolveModelsPageSection` |
 
 ## Tests

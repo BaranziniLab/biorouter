@@ -33,19 +33,8 @@ export const CLAMP_LINE_THRESHOLD = 10;
 export const CLAMP_CHAR_THRESHOLD = 600;
 
 /**
- * The collapsed height of the bubble, in px, matching the design specimen
- * (`astryx-design-showcase.html`, `.umsg--clamped`).
- *
- * The arithmetic, because it is not arbitrary: the bubble is `border-box` with
- * 10px of vertical padding and a 20px line-height (`--text-body--line-height`),
- * so 200px is exactly 10 + 9×20 + 10 — nine lines of text, with the fade
- * covering the last two and a bit of them.
- *
- * Nine, and not ten to match `CLAMP_LINE_THRESHOLD`, on purpose. The shortest
- * message that clamps at all is eleven lines; showing nine of it folds away two,
- * where a 220px cap would fold away one, and a control that hides a single line
- * is pure noise. The gap between the cap and the threshold is what guarantees
- * the clamp always earns its own control.
+ * Keep the preview at 200px across text scales. With 11px of padding on
+ * each edge and 22px leading, about eight lines fit before the fold.
  */
 export const CLAMP_MAX_HEIGHT_PX = 200;
 
@@ -162,7 +151,7 @@ export function measureMessageExtent(text: string): MessageExtent {
 }
 
 /**
- * The count that rides next to the control — `214 lines · 8.4 KB` for a log,
+ * The control's length hint — `214 lines · 8.4 KB` for a log,
  * `128 words` for prose, `32 KB` for text a word count cannot measure.
  *
  * The count is the whole value of the control: it is what tells you whether

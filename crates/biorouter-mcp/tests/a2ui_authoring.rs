@@ -1,0 +1,78 @@
+#[path = "support/path_sandbox.rs"]
+mod path_sandbox;
+
+use biorouter_mcp::{
+    a2ui::{compile_express, parse_messages, project_text, summarize, CATALOG_JSON},
+    autovisualiser::{FigureKind, RenderFigureParams},
+};
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+const GUIDE: &str = include_str!("../../../docs/extensions/built-in/auto-visualiser.md");
+const PROMPT: &str = include_str!("../../biorouter/src/prompts/system_tool_state.md");
+
+#[test]
+fn express_examples_compile_and_read_well_without_a_renderer() {
+    for (source, minimum) in [(PROMPT, 1), (GUIDE, 2)] {
+        let source = source.replace("\r\n", "\n");
+        let mut count = 0;
+        for block in source.split("\n<a2ui>\n").skip(1) {
+            let (body, _) = block.split_once("\n</a2ui>").expect("closed example");
+            let tagged = format!("<a2ui>\n{body}\n</a2ui>");
+            let messages = compile_express(body).expect("valid unwrapped tool input");
+            assert_eq!(parse_messages(&tagged).unwrap(), messages);
+            let wire = serde_json::to_string(&messages).unwrap();
+            assert_eq!(parse_messages(&wire).unwrap(), messages);
+            let text = summarize(&messages);
+            let projected = project_text(&tagged);
+            assert!(projected.contains(&text));
+            assert!(text.contains("North") && text.contains("South"));
+            assert!(!projected.contains("root ="));
+            count += 1;
+        }
+        assert!(count >= minimum);
+    }
+}
+
+#[test]
+fn legacy_example_renders_only_the_final_table() {
+    let guide = GUIDE.replace("\r\n", "\n");
+    let (_, example) = guide.split_once("```a2ui\n").unwrap();
+    let (body, _) = example.split_once("\n```").unwrap();
+    let messages = parse_messages(body).unwrap();
+    let projected = project_text(&format!("```a2ui\n{body}\n```\n"));
+    assert!(projected.contains(&summarize(&messages)));
+    assert!(projected.contains("Desks") && projected.contains("South"));
+    assert!(!projected.contains("Bar chart"));
+    assert!(!projected.contains("createSurface"));
+}
+
+fn documented_names(table: &str) -> BTreeSet<&str> {
+    table
+        .lines()
+        .filter(|line| line.starts_with('|'))
+        .flat_map(|line| line.split('`').skip(1).step_by(2))
+        .collect()
+}
+
+#[test]
+fn guide_matches_the_shipped_catalog_and_figure_dispatcher() {
+    let guide = GUIDE.replace("\r\n", "\n");
+    let (_, catalog) = guide.split_once("## Local component catalog").unwrap();
+    let (components, figures) = catalog.split_once("## Visualization types").unwrap();
+    let catalog: Value = serde_json::from_str(CATALOG_JSON).unwrap();
+    let names = catalog["components"].as_object().unwrap().keys();
+    assert_eq!(
+        documented_names(components),
+        names.map(String::as_str).collect()
+    );
+    assert_eq!(
+        documented_names(figures),
+        FigureKind::ALL.iter().map(|kind| kind.slug()).collect()
+    );
+    let (_, example) = figures.split_once("```json\n").unwrap();
+    let (body, _) = example.split_once("\n```").unwrap();
+    let params: RenderFigureParams = serde_json::from_str(body).unwrap();
+    assert_eq!(params.kind, FigureKind::Chart);
+    assert_eq!(params.data["datasets"][0]["data"][1], 7);
+}

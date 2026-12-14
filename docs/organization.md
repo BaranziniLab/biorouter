@@ -126,7 +126,7 @@ the abstract. Some judgement calls already made, as worked examples:
   manual. The plans, reviews and test evidence of the campaign that built Crew are records of work
   that was done, so they are in `history/biorouter-crew/`. All of it was filed under
   `research/` until 2026-09-28.
-- *The Auto Visualiser tool-selection fixtures* stay in `crates/.../tests/fixtures/`, because
+- *The A2UI figure tool-selection fixtures* stay in `crates/.../tests/fixtures/`, because
   they are test inputs a run reads, not prose. Their README follows this system and is linked
   from `extensions/built-in/auto-visualiser.md`. **Documentation lives with what it documents
   when the artifact is code; only prose belongs under `docs/`.**

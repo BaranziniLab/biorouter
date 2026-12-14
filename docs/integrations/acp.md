@@ -65,6 +65,10 @@ Some providers return only the current model. Hide the selector when there is no
 
 A switch requested mid-turn waits for the turn to finish. Continue servicing permission requests while waiting for the response, then replace the entire option list with the returned `configOptions`. The choice survives reload without changing other chats or the global default. An invalid selection leaves the previous choice intact. Provider access and billing limits still apply.
 
+WebSocket clients always use the server’s configured provider and model. Only an empty chat with no saved provider or model can adopt that configuration. Use stdio for an imported transcript without an account binding. Reconnect to the same running server to resume it. Restarting the server or rebinding the chat elsewhere ends WebSocket access, even if the provider, model and named profile still look the same. Those labels alone cannot identify which credentials the server would use.
+
+If verification fails, `session/load` returns `-32602` before connecting tools or replaying history. The saved choice stays intact. An already connected client’s next prompt also fails after a rebind. Reopen the chat over stdio or start a new WebSocket chat.
+
 ## Stream a turn
 
 Keep reading while a prompt is pending. Route `session/update` by session and merge `tool_call` and `tool_call_update` by `toolCallId`.
@@ -75,6 +79,32 @@ Keep reading while a prompt is pending. Route `session/update` by session and me
 - To stop a turn, send a `session/cancel` notification with `params` equal to `{"sessionId":"s1"}` and no request ID. Await the original prompt response with `stopReason: "cancelled"`.
 
 Malformed parameters on a recognized request return `-32602` with the request ID. Use `error.data.field` when present to locate a bad field, correct it and retry on the same connection. Unknown methods return `-32601`.
+
+## Optional A2UI displays
+
+Plain clients receive readable text for assistant A2UI blocks and built-in display tools. Biorouter compiles standalone `<a2ui>` and `</a2ui>` Express blocks locally and accepts fenced `a2ui` JSON Lines for compatibility. The same projection applies during a live prompt and `session/load`. The stored chat retains its source. Replayed user text and thought chunks stay literal.
+
+Plain-text choices are numbered. Reply in the conversation with your choice or field values. A generated form can suggest a reply. It cannot settle an MCP question or authorize a tool.
+
+If a running MCP tool needs an ordinary form answer, the ACP connection has no supported way to collect it. Biorouter cancels that live request and suggests trying again in the desktop app. It does not send the form or its fields to the client. Loading a saved session does not cancel or repeat a request. Tool permissions still use ACP's permission flow.
+
+To render the local Biorouter science catalog, include this offer in `initialize` on each connection. It can share `_meta` with the independent title option.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"_meta":{"org.biorouter/a2ui":{"a2uiRendererCapabilities":{"1.0":{"supportedCatalogIds":["biorouter:science:v1"]}}}}}}
+```
+
+Check `result._meta["org.biorouter/a2ui"].a2uiAgentCapabilities["1.0"]`. Biorouter acknowledges a compatible offer with `supportedCatalogIds` containing `biorouter:science:v1` and `acceptsInlineCatalogs` set to `false`. Omit inline catalogs. An absent or incompatible offer keeps text mode.
+
+After negotiation, `agent_message_chunk` and completed `tool_call_update` notifications may carry this value in `params.update._meta["org.biorouter/a2ui"]` alongside ordinary ACP content.
+
+```json
+{"mimeType":"application/vnd.a2ui+json","groups":[[{"version":"1.0","createSurface":{"surfaceId":"demo","catalogId":"biorouter:science:v1","components":[{"id":"root","component":"Text","text":"Three groups"}]}}]]}
+```
+
+Each group contains the ordered A2UI 1.0 messages for one complete block or tool resource. Scope each group to its session, turn, containing update and group index. Two groups can reuse a surface ID. Keep surrounding prose and warnings visible. Use the supplied text if rendering fails.
+
+Treat all display content as untrusted. Use only local components, keep data in the chat and never follow resource addresses or execute proposed actions. A control can offer an editable draft for the user to send through the normal prompt flow. This option enables no tools, RPC methods or permissions. Keep approval and elicitation prompts separate.
 
 ## Compatibility and migration
 

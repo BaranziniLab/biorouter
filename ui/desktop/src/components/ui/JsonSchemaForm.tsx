@@ -1,4 +1,5 @@
-import React, { useState, useCallback, useId } from 'react';
+import React, { useState, useCallback, useId, useMemo } from 'react';
+import { useRuntimeFields, type RuntimeField } from '../../a2ui/RuntimePrompt';
 import { Input } from './input';
 import { Checkbox } from './Checkbox';
 import { Button } from './button';
@@ -46,6 +47,22 @@ export default function JsonSchemaForm({
   cancelLabel = 'Cancel',
   disabled = false,
 }: JsonSchemaFormProps) {
+  // Use positional component ids; a schema property is a data key, never a component
+  // reference or a JSON Pointer. The original schema remains authoritative for validation.
+  const fields = useMemo(
+    () =>
+      Object.entries(schema.properties ?? {}).map(([key, prop], index): RuntimeField => {
+        const id = 'field-' + index;
+        const label = prop.title || (prop.type === 'boolean' && prop.description) || key;
+        const options = prop.oneOf?.length
+          ? prop.oneOf.map((o) => ({ value: o.const, label: o.title || o.const }))
+          : prop.enum?.map((o, i) => ({ value: o, label: prop.enumNames?.[i] || o }));
+        if (options) return { id, component: 'ChoicePicker', label, options };
+        return { id, component: prop.type === 'boolean' ? 'CheckBox' : 'TextField', label };
+      }),
+    [schema.properties]
+  );
+  useRuntimeFields(fields);
   const [formData, setFormData] = useState<Record<string, unknown>>(() => {
     const initial: Record<string, unknown> = {};
     if (schema.properties) {
@@ -149,17 +166,12 @@ export default function JsonSchemaForm({
     [formData, onSubmit, schema.properties, validateField]
   );
 
-  const renderField = (key: string, prop: JsonSchemaProperty) => {
+  const renderField = (key: string, prop: JsonSchemaProperty, field: RuntimeField) => {
     const value = formData[key];
     const error = errors[key];
     const isRequired = schema.required?.includes(key);
 
-    const choices: Array<{ value: string; label: string }> | null = prop.oneOf?.length
-      ? prop.oneOf.map((o) => ({ value: o.const, label: o.title || o.const }))
-      : prop.enum
-        ? prop.enum.map((o, i) => ({ value: o, label: prop.enumNames?.[i] || o }))
-        : null;
-    if (choices) {
+    if (field.component === 'ChoicePicker') {
       return (
         <select
           id={fieldId(key)}
@@ -176,7 +188,7 @@ export default function JsonSchemaForm({
           )}
         >
           {!isRequired && <option value="">Select…</option>}
-          {choices.map((option) => (
+          {field.options.map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}
             </option>
@@ -185,7 +197,7 @@ export default function JsonSchemaForm({
       );
     }
 
-    if (prop.type === 'boolean') {
+    if (field.component === 'CheckBox') {
       return (
         <label className="flex items-center gap-2 cursor-pointer">
           {/* The shared Checkbox (spec 2.6): a 16px box in a 24px target, 8px from its label. */}
@@ -195,9 +207,7 @@ export default function JsonSchemaForm({
             onChange={(e) => handleChange(key, e.target.checked)}
             disabled={disabled}
           />
-          <span className="text-label text-text-default">
-            {prop.title || prop.description || key}
-          </span>
+          <span className="text-label text-text-default">{field.label}</span>
         </label>
       );
     }
@@ -242,14 +252,15 @@ export default function JsonSchemaForm({
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-      {Object.entries(schema.properties).map(([key, prop]) => {
+      {Object.entries(schema.properties).map(([key, prop], index) => {
+        const field = fields[index];
         const isRequired = schema.required?.includes(key);
         const error = errors[key];
 
-        if (prop.type === 'boolean') {
+        if (field.component === 'CheckBox') {
           return (
-            <div key={key} className="flex flex-col gap-1">
-              {renderField(key, prop)}
+            <div key={key} data-a2ui-component={field.component} className="flex flex-col gap-1">
+              {renderField(key, prop, field)}
               {/* A titled checkbox reads its title, so its description is the line under it, as
                   every other field's is. An untitled one reads the description as its label. */}
               {prop.title && prop.description && (
@@ -261,17 +272,17 @@ export default function JsonSchemaForm({
         }
 
         return (
-          <div key={key} className="flex flex-col gap-1">
+          <div key={key} data-a2ui-component={field.component} className="flex flex-col gap-1">
             {/* The schema's `title` is the name a person reads; the key is a machine name
                 (principle 10), shown only when the schema gives no title. */}
             <label htmlFor={fieldId(key)} className="text-label text-text-default">
-              {prop.title || key}
+              {field.label}
               {isRequired && <span className="text-text-danger ml-1">*</span>}
             </label>
             {prop.description && prop.type !== 'boolean' && (
               <span className="text-supporting text-text-muted">{prop.description}</span>
             )}
-            {renderField(key, prop)}
+            {renderField(key, prop, field)}
             {error && <span className="text-text-danger text-supporting">{error}</span>}
           </div>
         );
@@ -279,11 +290,18 @@ export default function JsonSchemaForm({
 
       <div className="flex justify-end gap-2">
         {onCancel && (
-          <Button type="button" variant="ghost" size="sm" onClick={onCancel} disabled={disabled}>
+          <Button
+            data-a2ui-component="Button"
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onCancel}
+            disabled={disabled}
+          >
             {cancelLabel}
           </Button>
         )}
-        <Button type="submit" size="sm" disabled={disabled}>
+        <Button data-a2ui-component="Button" type="submit" size="sm" disabled={disabled}>
           {submitLabel}
         </Button>
       </div>

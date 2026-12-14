@@ -242,7 +242,7 @@ an ordinary install into Biorouter's root does (reason `replaced`). See
 A plan may carry a BAAM origin (`ImportPlan.baam`), and then `install_in` writes
 `.biorouter-receipt.json` into the install folder, last, with `create_new`. An
 install by registry id (`POST /skills/packages/install` with `registryId`, the
-Browse skills dialog, the agent's marketplace install) downloads only the
+Marketplace on the Skills page, the agent's marketplace install) downloads only the
 pinned release address and checks the archive's SHA-256 against the digest BAAM
 publishes before the archive is opened. Every other source gets a receipt only
 when its archive's digest equals the published one for the id it plans as

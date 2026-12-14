@@ -559,9 +559,10 @@ impl ExtensionConfig {
     /// third-party extension.
     pub fn is_capability(&self) -> bool {
         match self {
-            Self::Builtin { name, .. } => {
-                biorouter_mcp::BUILTIN_EXTENSIONS.contains_key(name_to_key(name).as_str())
-            }
+            Self::Builtin { name, .. } => biorouter_mcp::builtin_server(
+                crate::config::extensions::builtin_name(&name_to_key(name)),
+            )
+            .is_some(),
             Self::Platform { name, .. } => {
                 PLATFORM_EXTENSIONS.contains_key(name_to_key(name).as_str())
             }
@@ -852,7 +853,7 @@ impl ExtensionConfig {
             Self::Sse { name, .. } => name,
             Self::StreamableHttp { name, .. } => name,
             Self::Stdio { name, .. } => name,
-            Self::Builtin { name, .. } => name,
+            Self::Builtin { name, .. } => crate::config::extensions::builtin_name(name),
             Self::Platform { name, .. } => name,
             Self::Frontend { name, .. } => name,
             Self::InlinePython { name, .. } => name,

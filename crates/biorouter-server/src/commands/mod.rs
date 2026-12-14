@@ -1,7 +1,7 @@
 use biorouter::config::paths::Paths;
 use biorouter_mcp::{
     mcp_server_runner::{serve, McpCommand},
-    AutoVisualiserRouter, ComputerControllerServer, DeveloperServer, MemoryServer,
+    A2uiRouter, ComputerControllerServer, DeveloperServer, MemoryServer,
 };
 
 mod agent;
@@ -14,7 +14,7 @@ pub async fn run_mcp(server: McpCommand) -> anyhow::Result<()> {
     // The developer server's sandbox and shell settings live in config.yaml too.
     biorouter::config::install_sandbox_settings();
     match server {
-        McpCommand::AutoVisualiser => serve(AutoVisualiserRouter::new()).await?,
+        McpCommand::A2ui => serve(A2uiRouter::new()).await?,
         McpCommand::ComputerController => serve(ComputerControllerServer::new()).await?,
         McpCommand::WebDocuments => serve(biorouter_mcp::WebDocumentsServer::new()).await?,
         McpCommand::Memory => serve(MemoryServer::new()).await?,

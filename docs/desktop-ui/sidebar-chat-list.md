@@ -1,30 +1,25 @@
 # The sidebar chat list
 
-> **What this is.** How the app sidebar lists chats: the Chats header and its View options menu,
+> **What this is.** How the app sidebar lists chats: the conversation column and its View options menu,
 > Group by and Sort by (nine combinations), how every chat is read when a view needs them all and
 > how many rows are drawn at once, folder groups, the row menu, renaming a chat in place, its fills,
 > the keyboard model, and the tests that hold each part.
-> **Status:** Current. Built in the Codex simplicity redesign (WS-SIDEBAR, October 2026).
+> **Status:** Current for v16, December 2026
 > **Audience:** developers working on the sidebar, the chat row menu, History or the tab strip.
 
-The sidebar used to list the newest chats under one caps label with a header per day. It now reads
-like Codex's: a quiet "Chats" header, 28px rows on a 30px pitch, coarse date buckets, and a View
-options menu that groups and sorts the same list in other ways. The geometry (28px rows, the icon
-at x=16, the label at x=40, a 44px band) is authored in `BioRouterSidebar/sidebar.css` and measured
-in Chromium by `BioRouterSidebar/sidebarGeometry.browser.test.ts`.
+The [navigation rail](v16-design.md) holds destinations including History. Beside it the conversation column shows the chat list. On desktop, opening Crew replaces this list with workspace navigation. Leave Crew to return to conversations. See [narrow windows](narrow-windows.md) for when the column overlays the page.
 
 ## The header
 
-"Chats" is a button: clicking the label folds the list (`data-testid="recents-disclosure"`, the
-fold is remembered in `biorouter:sidebar-recents-expanded`). Beside it are two 24px icon buttons.
-**View options** opens the menu below, and **All chats** opens History (`view-all-chat-history`).
-While the list is folded, All chats stays reachable.
+The **View options** button shows the current grouping and sort, initially **Date · Last activity**. The accessible name includes both settings. Keep them legible as the column resizes, fonts load or text size changes. Open History for the full history page.
+
+After automatic reconnection fails, the footer offers **Try again** and **Quit and reopen**. While the desktop column is closed, the same notice appears above the workspace with its retry state intact.
 
 ## View options
 
-The menu has two submenus, each a set of radio items:
+One menu contains two radio groups. Focus starts on the checked grouping and returns to the trigger after a choice.
 
-| Submenu | Choices | Default |
+| Group | Choices | Default |
 |---|---|---|
 | Group by | Date, Folder, None | Date |
 | Sort by | Last activity, Created, Name | Last activity |

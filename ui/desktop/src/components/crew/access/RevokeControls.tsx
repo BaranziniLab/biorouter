@@ -53,6 +53,7 @@ export function InlineConfirm({
   const keep = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     keep.current?.focus();
+    keep.current?.closest('[data-crew-confirm]')?.scrollIntoView?.({ block: 'nearest' });
   }, []);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'Escape') return;
@@ -65,6 +66,7 @@ export function InlineConfirm({
       aria-labelledby={questionId}
       className={cn('flex flex-col gap-2', className)}
       onKeyDown={onKeyDown}
+      data-crew-confirm=""
       data-testid="crew-access-inline-confirm"
     >
       <p id={questionId} className="text-label text-text-default">
@@ -81,17 +83,11 @@ export function InlineConfirm({
         </Disclosure>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
-        <Button
-          type="button"
-          variant="destructive"
-          size="sm"
-          disabled={pending}
-          onClick={onConfirm}
-        >
-          {confirmLabel}
-        </Button>
         <Button ref={keep} type="button" variant="ghost" size="sm" onClick={onCancel}>
           {cancelLabel}
+        </Button>
+        <Button type="button" size="sm" disabled={pending} onClick={onConfirm}>
+          {confirmLabel}
         </Button>
       </div>
     </div>

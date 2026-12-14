@@ -314,15 +314,17 @@ The detailed manual steps and the reasoning behind each invariant follow.
 | `biorouter` | — | Core agent library: main agent loop, LLM providers, MCP extension manager, session/conversation state, workflow execution, scheduling |
 | `biorouter-server` | `biorouterd` | Axum REST API + WebSocket server; routes in `src/routes/`; OpenAPI spec generated via utoipa |
 | `biorouter-cli` | `biorouter` | Interactive CLI; subcommands in `src/commands/` |
-| `biorouter-mcp` | — | Built-in MCP servers (Developer, Biorouter Copilot, Web & Documents, Memory, Auto Visualiser, Knowledge, Application Drafter, DataSQL, Files, Compute). Also hosts `active_work.rs`, which is *not* a server but the process-global registry of long-running work (background shell jobs + running subagents) that `GET /active_work` reads |
+| `biorouter-mcp` | — | Built-in MCP servers (Developer, Biorouter Copilot, Web & Documents, Memory, A2UI, Knowledge, Application Drafter, DataSQL, Files, Compute). Also hosts `active_work.rs`, which is *not* a server but the process-global registry of long-running work (background shell jobs + running subagents) that `GET /active_work` reads |
 | `biorouter-sandbox` | — | Capability-scoped sandboxed execution (`docker.rs`, `seatbelt.rs`, `local.rs`, `environment.rs`, `shell_sandbox/`); a leaf crate with no engine deps |
 | `biorouter-acp` | — | Agent Communication Protocol for multi-agent orchestration |
 | `biorouter-bench` | — | Benchmarking harness |
 | `biorouter-test` | — | Integration tests |
 
 Only five of `biorouter-mcp`'s servers are spawnable as **subprocesses** via
-`biorouter mcp <name>` — `autovisualiser`, `computercontroller`, `webdocuments`,
+`biorouter mcp <name>` — `a2ui`, `computercontroller`, `webdocuments`,
 `developer`, `memory` (the `McpCommand` enum in `mcp_server_runner.rs`).
+Use `biorouter mcp a2ui` for interactive answers and figures. The old
+`autovisualiser` and `autovisualizer` spellings select that same server.
 ⚠ `computercontroller` is the **Biorouter Copilot** server: the extension key kept its
 legacy spelling so existing `config.yaml` entries and per-chat tool overrides keep
 working, and only the display name changed. The web, document and cache tools that
@@ -1203,16 +1205,15 @@ answers. Design and what PRs 1, 2 and 4 built: [`docs/providers/model-setup.md`]
   served person), and a private target also needs `HttpCaller::model_details_standing`. Reads need
   the secret only, with private rows and job details reduced (`reduce_for`, `reduce_job`). A job
   the page starts names no chat, so `GET /active_work` lists it only to private standing.
-- **The page** is `ui/desktop/src/components/models/` (`/models`, the last row of the sidebar's
-  Components list): In use, Chat models (the provider catalog in `page` mode), Decision models and
+- **The page** is `ui/desktop/src/components/models/` (`/models`, on the navigation rail or
+  under Components). It contains In use, Chat models (the provider catalog in `page` mode), Decision models and
   Speech models, each row with one status chip and one Check, and Check all through its popover.
   The page keeps a list of the check jobs it started (a row's Check during Check all is a second
   job, which the daemon runs beside the first), and Stop cancels every running one.
   Every `/models/*` request carries `userActionHeaders()`, or private rows come back reduced.
-  Settings' Models tab keeps only **Open Models** and the danger zone; `MODELS_PAGE_LINKS` in
-  `settingsSections.ts` redirects its old deep-link keys, and none may be dropped. ⚠ No sentence
-  may send a person to "Settings > Models" outside that danger zone: name the page ("Models > In
-  use", "Models > Chat models", "Models > Speech models"); `models/modelsCopyGuard.test.ts` fails
+  Reset provider and model is under **Settings → Reset**. Keep the legacy keys in
+  `MODELS_PAGE_LINKS` in `settingsSections.ts`. Direct users to the Models page
+  for In use, Chat models and Speech models. `models/modelsCopyGuard.test.ts` fails
   on a new one. Reference: [`docs/desktop-ui/models-page.md`](docs/desktop-ui/models-page.md).
 - **Tests:** `cargo test -p biorouter --lib model_setup`, `-p biorouter-server --test models_routes
   --test models_checks_no_user_key`, `-p biorouter-cli --test models_cli`, and with real keys the
@@ -1287,10 +1288,10 @@ answers. Design and what PRs 1, 2 and 4 built: [`docs/providers/model-setup.md`]
 
 ### Artifact side panel (desktop)
 
-The right-hand panel previews **anything the agent creates**, not just
-visualizations, and it is the **only** surface any of it is ever displayed on. In
-a transcript an artifact is a click-to-open card and nothing else — there is no
-inline frame and no second "expand" destination. In a live chat the panel opens
+The right-hand panel is the **only** viewer for generated HTML artifacts,
+files and application previews. A2UI components render in the answer itself.
+A figure can include a click-to-open card for its separate HTML artifact.
+Keep HTML out of the transcript. In a live chat the panel opens
 automatically on the newest artifact; a saved or shared transcript opens nothing
 until the reader clicks. Full rule, and the record of the inline renderer that
 was removed to make it true:
@@ -1312,7 +1313,7 @@ was removed to make it true:
   chat-only — a read-only surface passes no `onRenderError`, so the panel never
   installs the repair listener.
 - **What reaches the panel:**
-  1. `ui://` embedded resources from tool responses — Auto Visualiser figures and
+  1. `ui://` HTML artifacts from tool responses — A2UI figures and
      reports, and application preview cards (`create_app`, `configure_app`,
      `update_app`, `build_app`, `launch_app`, `preview_app` all return one).
   2. Files a tool call created, read off the call's **arguments** —
@@ -1345,18 +1346,17 @@ was removed to make it true:
   Preview/Raw toggle; `.csv`/`.tsv` → a real table (quoted fields honoured,
   capped at 500 rows) with a Table/Raw toggle; everything else → syntax-
   highlighted, line-numbered code with a language chip and Copy.
-  **Every text preview sits on "paper"** — `.br-paper`, painting
-  `--background-default`, the exact ground an Auto Visualiser chart paints
-  (`artifactPaper.test.ts` pins the two together) — with a 760px column
-  (`.br-preview-measure`, `max-width: var(--measure-chat)` inside the scroller
-  with responsive gutters; the provisional `.br-paper-measure` is gone) and one
-  left edge for prose, code and tables. Fenced blocks, inline code and notebook
-  source sit in the shared `--background-well` token, not `--background-code` (which in dark *is*
-  the page). Selection is renderer-wide Biorouter orange from `--selection-hue`
-  / `--selection-alpha` — literals in a bare `:root`/`.dark` pair that no family
-  may re-declare, because Alma Mater re-points the coral scale to teal. All of
-  it is authored CSS in `main.css` ("Preview paper"), placed right after the
-  `code [class~='token']` rule, never Tailwind strings. The pieces live in
+  **Every text preview sits on paper** (`.br-paper`, `--background-default`)
+  with a 760px column (`.br-preview-measure`, `max-width: var(--measure-chat)`
+  inside the scroller with responsive gutters) and one left edge for prose,
+  code and tables. A2UI HTML figures and reports resolve their own paper. Preserve
+  chart choices, uploaded figures and exports. Fenced blocks, inline code and
+  notebook source sit in `--background-well`. Resolve `--selection-hue` and
+  `--selection-alpha` by family and mode, including in sandboxed notebooks.
+  Parchment and Roche Limit use orange at 24%, Alma Mater teal at 18%.
+  Keep paper opaque, the sandbox and CSP intact and these rules in authored
+  CSS in `main.css` ("Preview paper"), after the `code [class~='token']` rule.
+  The pieces live in
   `MarkdownDocument.tsx`, `DelimitedTable.tsx`, `CodeBlock` in
   `ArtifactViewer.tsx`, and `styles/prismGrammars.ts` (raw CSV/TSV grammars,
   R/Python call tokens, log refinements).
@@ -1449,11 +1449,12 @@ was removed to make it true:
 
 ### Theme families (Parchment / Alma Mater / Roche Limit)
 
-Two orthogonal axes: light/dark mode (a `.dark` class on `<html>`) and **theme
-family** (a `data-theme` attribute). Three families ship — Parchment (default;
-warm ink + coral, not a warm ground — see "one neutral set" below), Alma Mater
-(UCSF navy + teal), Roche Limit (JupyterLab-inspired). Themes are **baked into
-the app by decision**; they are not user-installable.
+Read the [v16 design](docs/desktop-ui/v16-design.md) for typography, shapes,
+family colors and the contrast requirements. Keep light/dark mode (`.dark` on
+`<html>`) independent of family (`data-theme`). The three built-in families are
+Parchment (default, warm ink and coral), Alma Mater (cool surfaces, navy ink
+and blue actions) and Roche Limit (JupyterLab-inspired). Preserve System mode
+and the existing preference sync. Keep theme installation out of the UI.
 
 **A theme is ONE file.** `ui/desktop/themes/<id>.theme.mjs` is the source of
 truth; `npm run themes` generates everything else:
@@ -1477,28 +1478,20 @@ Key invariants, each learned from a real bug:
   `.dark[data-theme=X]` have identical specificity (0,2,0) — only source order
   separates them. Reversing the pair renders light tokens in dark mode while
   every contrast ratio still passes. `check-contrast.mjs` asserts the ordering.
-- **One neutral set, three inks.** All three families now wear the SAME neutrals
-  — every surface, grey and structural border is Roche Limit's, in both modes,
-  including dark's ladder (canvas darkest, cards a step up; Parchment dark and
-  Alma Mater dark both used to invert it, and one shared set cannot carry two
-  contradictory orders). What still varies is a family's *ink*, its *accent*
-  (plus the accent-derived heat ramp) and its status hues — measured, 28 of 58
-  light tokens and 30 of 58 dark ones differ, and not one of them is a surface.
-  **Nothing enforces the sharing:** `check-contrast.mjs` audits each family on
-  its own, so a diverged neutral passes every assertion. Roche Limit's file is
-  the reference set; moving a neutral means editing all three `*.theme.mjs`
-  files *and* `main.css`'s hand-authored `:root`/`.dark` base block together.
-  The two fill neutrals of the 2026-10 redesign are the exception that IS
-  enforced: `--background-fill` and `--background-fill-strong` (with
-  `--border-control` and `--control-track-off`) are `STRUCTURAL_TOKENS` in
-  `ui/desktop/scripts/lib/theme-contract.mjs`, declared as a hex once per mode in
-  the base block and nowhere in a family, which `styles/themeNeutrals.test.ts` asserts;
-  the only other declaration is the dark popover's re-pointing (see "Fills
-  before lines" below). Since the redesign every family's `sidebar-icon` is its
-  muted label ink (it was the accent in Alma Mater and Roche Limit, the full ink
-  in Parchment), so a nav icon is one ink with its label and the accent is held
-  for the active row's rail and the lock badge; it still differs per family
-  because the ink does.
+- **One token contract, two sets of surfaces.** Parchment and Roche Limit
+  share neutrals. Alma Mater defines its own surfaces, borders, focus colors,
+  fills, off track, selection, shadows and avatar palette. Geometry and motion
+  stay structural. A nav icon takes its local muted label ink. Check every
+  family and mode in `styles/themeNeutrals.test.ts` and `check-contrast.mjs`.
+  Resolve graph grounds and credibility colors, preview paper and native
+  window colors on family-only changes too. Native chrome follows
+  `--background-app` via a validated appearance, with no colors sent over IPC.
+- **Keep the contrast floors.** Measure text and syntax at 4.5:1, selected
+  syntax and essential marks, focus edges and active bars at 3:1. Check the
+  actual composited washes on each ground, including popovers. Accent badges
+  use 12% light and 16% dark, Alma Mater 16% in both. Its critical action uses
+  14%. Keep reference chips and privacy classifications distinct. Preserve
+  avatar separation, terminal per-slot floors and the graph palette checks.
 - **Red is rare** ([design.md](design.md) 9.14; owner, 2026-11-12). The danger
   tone is drawn in INK at the token layer: `--text-danger` is the primary ink,
   `--background-danger` the secondary ink and `--wash-danger` that ink at 8%, in
@@ -1508,21 +1501,21 @@ Key invariants, each learned from a real bug:
   `strong` neutral Badge). Red is left for real danger only: `--border-danger`,
   the edge of an invalid field or a refusing drop zone, and Button `critical`
   (`--background-critical`, `--text-critical`), the danger zones' buttons in
-  Settings › Models, Settings › App and a Crew channel's About. Never bring red
+  Settings → Reset and a Crew channel's About. Never bring red
   back with a hex or a `--color-red-*` utility; `styles/redIsRare.test.ts` holds it.
-- **Code is set in SF Mono on macOS** (design.md 9.15). `--font-mono` is Codex's
-  code stack verbatim, but Chromium resolves none of `ui-monospace`,
-  `SFMono-Regular` or `"SF Mono"`, so code used to render in Menlo. The main
-  process reads the installed `SFNSMono.ttf` (`get-system-mono-font`, macOS only)
-  and `utils/systemMonoFont.ts` registers it as "SF Mono" with the FontFace API.
-- **`terminalGround` is now the same token in all three** — `--background-muted`,
-  in both modes. The warning that used to sit here was right and still is, aimed
-  at a changed fact: Parchment dark really did paint `--background-code`, and
-  that was a real difference while the two tokens held different per-family
-  values. So read each family's `terminalGround` field rather than assuming
-  either way — the agreement is a measurement (the generator resolves every
-  family's ANSI palette against its own ground), not a rule, and it can change
-  back.
+- **Use Field type roles.** Schibsted Grotesk for UI and reading, Source Serif 4
+  for editorial headings. Alma Mater uses the Helvetica Neue system stack
+  with EB Garamond 500 for greetings only. JetBrains Mono 12/20 is shared by
+  code, terminals and graph fallbacks. On font readiness remeasure terminals
+  and repaint canvases without blocking launch. Ship local WOFF2 files with
+  their licenses, including both package and upstream OFL notices for Field.
+  Keep CSP intact and use only trusted embedded data fonts in isolated previews.
+- **Use the [shared corner and hit target roles](docs/desktop-ui/v16-design.md#corners-and-hit-targets).**
+  Nested marks take 2px, controls 4px, blocks and floats 6px, dialogs and
+  frames 10px. Keep active rails square-ended and reserve full rounding for
+  real circles. Button targets are 28px or 32px at scale 1.
+- **Read `terminalGround` per family.** All three use `--background-muted`
+  in both modes. Its value varies. Measure ANSI colors on the resolved ground.
 - **Derived, never authored:** terminal/code/splash grounds, picker label and
   swatch, the family list. These are the values that historically drifted.
 - **`check-contrast.mjs` discovers families** from the stylesheet; a new family
@@ -1547,6 +1540,12 @@ until every probe returned. Fixed in `ui/desktop/src/main.ts` +
 launch is
 [`docs/desktop-ui/startup-freeze-and-main-thread-blocking.md`](docs/desktop-ui/startup-freeze-and-main-thread-blocking.md).
 
+- **Keep the splash self-contained.** In `ui/desktop/index.html` show the
+  outlined B1 mark only if startup is still pending after 400ms. Honor the
+  initial theme and reduced motion without waiting for a font. Preserve the
+  splash dismissal event and busy state for the initial provider check.
+  Retain the desktop daemon retry and restart notice outside the column when
+  it is closed. See [launch and recovery](docs/desktop-ui/v16-design.md#launch-and-recovery).
 - **Nothing synchronous goes on the main thread at startup.** `runProbe` in
   `utils/dependencyChecker.ts` is the async replacement for `spawnSync` that
   every dependency check now goes through, and `utils/startupSchedule.ts`
@@ -1569,60 +1568,32 @@ launch is
 - ⚠ **On Windows an absolute path must not be routed through `cmd.exe`** — doing
   so was one of the four defects an adversarial review of this branch found.
 
-### Desktop shell geometry (layout tokens in `main.css`)
+### Desktop shell geometry
 
-Not per family — these live in `:root` and are the same under every
-`data-theme`. Each is the fix for a drift that had already happened, so the
-value's *location* is as load-bearing as the number.
+Use the [v16 design](docs/desktop-ui/v16-design.md) across themes. The shell
+lives in `Layout/shell.css` and `Layout/yieldLadder.ts`. Keep the 44px chrome
+bands aligned and use `--tab-height` for tabs. Reserve the native window controls
+and keep interactive controls out of draggable regions.
 
-- **`--chrome-height: 44px` is wired, not a target.** All three top bands read
-  `h-chrome`: the sidebar's titlebar band (`BioRouterSidebar/AppSidebar.tsx`),
-  the chat header (`BaseChat.tsx`) and the artifact tab strip
-  (`artifacts/ArtifactViewer.tsx`). They were 52px written three ways, which is
-  exactly what let them drift at the seam they share. ⚠ **The three move
-  together or not at all** — they meet at one continuous top edge, so a band
-  that shrinks beside a stationary one reads as misalignment rather than as a
-  tighter app. That is why the value lives in `:root` and in none of the three
-  files. `--tab-height` (32px) does the same job for `.br-tab`, drawn identically
-  in the chat header, the artifact panel and the terminal dock: a fixed height
-  *centred* in its band, because the bands differ and a band-filling tab would be
-  a different size in each one.
-- **The sidebar is a RANGE, not a width** — `components/ui/sidebarWidth.ts`,
-  216–360px with a 288px default, dragged from `SidebarResizeHandle` and stored
-  per user in `localStorage` (clamped **on read**, so a value from an older build
-  can never land outside today's bounds). Two consequences that are easy to get
-  wrong. ⚠ **The window's `minWidth` no longer derives from the sidebar** (owner,
-  2026-11-19). It was the DEFAULT plus the measure (288 + 760 = 1048), which kept
-  Home's usage heat map whole and also stopped Home's composer from narrowing at
-  all. It is now `WINDOW_MIN_WIDTH` (721, `Layout/yieldLadder.ts`): the narrowest
-  window that holds a two-pane split at the chat floor (2 x 360 + 1), pinned in
-  `styles/measures.test.ts`. Below rung 1 the sidebar is an overlay that costs the
-  column nothing, so the floor needs no sidebar term; see "Below rung 1" below.
-  ⚠ **The wide end is closed by an
-  identity, not by a clamp** — `SIDEBAR_MAX_WIDTH + 760 = 1120 =
-  SIDEBAR_COMPACT_WIDTH`, rung 1 of the yield ladder — so raising the max without
-  moving the ladder silently starts eating the measure. `styles/measures.test.ts`
-  pins both. The arithmetic lives in a React-free module because jsdom computes
-  no layout: a test that mounts the sidebar cannot see how wide it got, and the
-  handle's affordance (hover hairline + `col-resize`) is authored CSS in
-  `main.css` for the same reason the composer's focus edge is.
-- **Sidebar rows are 28px on a 30px pitch, at every width** (owner message 12;
-  `BioRouterSidebar/sidebar.css`, `--row-height-nav: 28px` in `main.css`): a 2px
-  gap between rows, 13px labels (`--text-secondary`), the 16px icon at x=16 and
-  the label at x=40 whatever the sidebar's width (an 8px list inset plus 8px row
-  padding, then 16 + 8), muted ink at rest, and a 2px accent rail on the current
-  row. Nav rows, chat rows, the Chats header, folder headers, Show more and a row
-  being renamed (a 24px input in the same 28px box) share the box and both
-  columns. `sidebarGeometry.browser.test.ts`
-  measures it in Chromium at 216, 288 and 360px, because jsdom lays nothing out.
-  The rules are authored and unlayered, so they beat the cva string
-  `SidebarMenuButton` still carries; ⚠ a background set there also beats the
-  D-15 focus fill in `@layer base`, so every rule that paints a row restates the
-  focus fill and the 2px `--border-focus` edge for `:focus-visible`. Reference:
-  [`docs/desktop-ui/sidebar-chat-list.md`](docs/desktop-ui/sidebar-chat-list.md).
-- **The Chats header's View options menu** (owner message 3) groups the list by
-  Date, Folder or None and sorts it by Last activity, Created or Name (defaults:
-  Date, Last activity), as pure functions in `BioRouterSidebar/sidebarChatView.ts`.
+- **Navigation and conversations have separate width rules.** The 64px rail
+  shows the B1 mark and links to pages, with Settings at the bottom. Keep a
+  keyboard name and a focus or hover label on each icon. In a short window the
+  rail compacts below 770px and collects destinations under Components below
+  706px. Keep policy and platform visibility checks in the compact menu.
+- **The conversation column** can dock from 1170px. Its preferred width is
+  216–360px, initially 260px (`ui/sidebarWidth.ts`). Preserve 816px for the
+  chat and 94px for the rail and gutters. Limit the displayed width to 260px
+  plus the excess over 1170px, up to 360px. Retain the stored preference when
+  the window forces a narrower column. Support keyboard resizing and double-click
+  reset. At 815–1169px keep the rail and overlay the column. Below 815px move
+  navigation into the sidebar. Crew can use the same column for its workspace.
+  The desktop floor is still 721px (two 360px panes and a 1px splitter).
+- **Conversation rows** share their pitch with group headings, Show more and
+  inline rename. Keep the focus edge visible over selected and hovered fills.
+  See [the sidebar chat list](docs/desktop-ui/sidebar-chat-list.md).
+- **View options** shows both choices in its trigger. Group by Date, Folder or
+  None and sort by Last activity, Created or Name. Default to Date and Last
+  activity. Keep the arrangement pure in `BioRouterSidebar/sidebarChatView.ts`.
   The choice is per viewer, in `localStorage` key `biorouter:sidebar-chat-view`,
   clamped field by field on read and synced across windows by the `storage` event
   (`useSidebarChatView.ts`); collapsed folders live in
@@ -1677,18 +1648,21 @@ value's *location* is as load-bearing as the number.
   prose the eye has to track back across. `styles/measures.test.ts` asserts the
   whole string, because every loose matcher (`/760px/`) is satisfied by
   `clamp(760px, 78%, 1180px)`, the value being ruled out.
-- **The Chat summary docks as rung 0, before anything else yields** (`summaryRailFit` in
-  `Layout/yieldLadder.ts`; [`docs/desktop-ui/chat-summary-rail.md`](docs/desktop-ui/chat-summary-rail.md)).
-  Once a chat has had a turn, a 240 to 280px card sits to the right of the conversation under the chat
-  header, but only where the conversation keeps its full measure: a 816px transcript cell (760 plus
-  the 56px of `px-1` and `paddingX={6}` around it) plus the rail, so `available ≥ 1056` (1068 after
-  a measured hide), width `clamp(available − 816, 240, 280)`; `available` is the pane minus a side
-  preview, and a stacked preview hides it. Elsewhere the header's `PanelRight` button opens the same
-  content as a 280px popover. ⚠ The 56 is derived from two literals in `BaseChat.tsx`, which
-  `styles/summaryRail.test.ts` pins; moving either moves the seam. The grid lives in
-  `components/summary/summaryRail.css`, not `main.css`, keyed on
-  `[data-summary-rail]:not([data-preview-layout])`, and it snaps: only the conversation's FLIP
-  (`hooks/useColumnGlide.ts`) and the card itself animate.
+- **Chat tabs** sit in a scrolling strip before Show all chats and New chat.
+  Measure without the overflow button first (`chatGroups/chatTabLayout.ts`),
+  then reserve the necessary controls and use whole slots of 136–240px.
+  Keep the active tab visible, preserve the private lock and running status,
+  and leave unused space draggable. Filter tabs appears at eight entries.
+  Keep full keyboard navigation, drag, split and rename behavior.
+- **Chat summary is opt-in** (rung 0, `Layout/yieldLadder.ts`). A missing or
+  invalid `biorouter:summary-rail` preference means closed. Sync explicit
+  choices between windows. Dock only after a turn, with no stacked preview
+  or mobile layout, and at least 1366px in the pane after a side preview.
+  The 280px rail leaves 1086px for the centered transcript. Hide immediately
+  on loss of room and wait for 160ms of steady width before docking again.
+  Keep the same content in a 280px popover where docking cannot fit. Never
+  rewrite the preference on resize. Snap the grid and animate only the column
+  glide and card. See [Chat summary](docs/desktop-ui/chat-summary-rail.md).
 - **A pane too small for its chat shows a placeholder (rung 5, D-45)** (`paneFit` in
   `Layout/yieldLadder.ts`, `chatGroups/ChatPaneFrame.tsx`, `chatGroups/CompactPane.tsx`;
   [`docs/desktop-ui/compact-panes.md`](docs/desktop-ui/compact-panes.md)). In a split, a pane under
@@ -1702,11 +1676,9 @@ value's *location* is as load-bearing as the number.
   oversized box would otherwise scroll an ancestor. The size is the pane's `getBoundingClientRect`,
   never the viewport; `styles/paneFloor.test.ts` pins the CSS floor to the constants, and
   `composerCard.browser.test.tsx` pins the composer bar height the height floor is built on.
-- **Below rung 1 the composer narrows, and Home's usage card yields** (owner,
-  2026-11-19; [`docs/desktop-ui/narrow-windows.md`](docs/desktop-ui/narrow-windows.md)).
-  As the window narrows the sidebar folds at 1120, then Home's composer (the same
-  fluid `ChatInput`) narrows below an 808px window, down to 673px at the 721px
-  floor. Home's usage card shows only at its whole 760px measure, because its heat
+- **Home uses the width of its content** ([narrow windows](docs/desktop-ui/narrow-windows.md)).
+  The same fluid `ChatInput` narrows with its available column. Home's usage
+  card shows only at its whole 760px measure, because its heat
   map is the one thing on Home whose size is computed; narrower, it steps aside
   rather than shrink. On a short window it yields before it can touch the composer:
   the whole card while the greeting, the card and a 24px gap fit, then the tiles
@@ -1735,8 +1707,8 @@ value's *location* is as load-bearing as the number.
 - **Fills before lines** (R-27, owner message 13). In-page containers and
   controls are a subtle solid fill with no resting outline: `--background-fill`
   (`#f4f4f2` light, `#232320` dark) at rest and `--background-fill-strong`
-  (`#eaeae6`, `#2c2c29`) for hover and press, two neutrals declared once per mode
-  in the base blocks and shared by every family. Write
+  (`#eaeae6`, `#2c2c29`) for hover and press in Parchment and Roche Limit.
+  Alma Mater supplies its own pair through the theme generator. Write
   `bg-background-fill border border-transparent`, plus
   `hover:bg-background-fill-strong` where the box answers the pointer. ⚠ Keep the
   1px border, transparent, never `border-0`: no geometry moves between the
@@ -1755,8 +1727,10 @@ value's *location* is as load-bearing as the number.
   they are structural**: the 44px band's bottom edge, pane dividers and resize
   handles, table rules inside a filled table, a dialog footer's scroll edge, and
   floating surfaces (menus, popovers, tooltips, dialogs and toasts keep a hairline
-  and a shadow so they hold up in dark). Checkboxes, radios and the switch keep
-  `--border-control` at 3:1. ⚠ **Text fields have no resting border**: a field is
+  and a shadow so they hold up in dark). Checkboxes and radios keep a control
+  edge at 3:1. The switch has a flat 14px thumb, muted off and on-accent on.
+  Alma Mater adds an inset control edge when off and unfocused.
+  ⚠ **Text fields have no resting border**: a field is
   found by its fill, its label or placeholder and its place, and draws
   `--border-focus` while focused or `--border-danger` while invalid. That
   accessibility trade-off is recorded in [design.md](design.md) 9.11 (the rule,
@@ -1810,7 +1784,9 @@ value's *location* is as load-bearing as the number.
   ground (white in light) with its pre-R-27 resting 1px hairline, not the grey
   fill, and it carries no `.br-fill-surface`, so what sits in it rests as on any
   page ground. Do not
-  "fix" it under the fill rule. The focus edge is that same 1px border turning
+  "fix" it under the fill rule. Alma Mater uses a control edge at rest and
+  adds a 1px inset accent on idle textarea focus. Preserve the working sweep.
+  The focus edge is that same 1px border turning
   `--border-accent` (the family accent, coral in Parchment; not `--accent-muted`,
   which at 2px reads as a thick warm-grey band), and it is **authored CSS**:
   `.biorouter-composer-card:has(textarea:focus)` in `main.css`, unlayered so it
@@ -1885,7 +1861,10 @@ value's *location* is as load-bearing as the number.
     `bottom_menu/effortSection.browser.test.tsx`.
 - **Icons: one registry, one glyph per concept** (owner messages 7, 9 and 11;
   [design.md](design.md) 9.8). `components/icons/app-icons.tsx` is Lucide through
-  `light()`, which pins stroke 1.5 and `currentColor` after the prop spread, plus
+  `light()`, with 1.25px non-scaling strokes on line geometry and `currentColor`.
+  Use 16px by default and 20px in an empty tile. Status frames are 18px squares
+  at (3, 3) with 2px corners on a 24px grid. Preserve dashed states, masks,
+  brand artwork, circular objects, charts and the private lock. Keep the
   hand-drawn glyphs under the same contract (`ChatBubble`, `CrewChat`, `Agent`,
   `KnowledgeGraph`, `Skill`, `Copilot`). `ENTITY_ICONS` (`icons/entity-icons.ts`)
   gives each entity one glyph (workflow, knowledge, extension, skill,
@@ -1905,16 +1884,19 @@ value's *location* is as load-bearing as the number.
   ⚠ Never change the glyph behind an export name Crew imports (57 files under
   `components/crew/` import `icons/app-icons`, measured 2026-10-11); add a new
   name instead, as `NewChat` (SquarePen) was added so `Plus` keeps meaning add.
+- **Transcript actions** use 28px targets. Keep the message column steady on
+  hover and keyboard focus. Leave space for the preceding tool's chevron and
+  the provenance chip. The user's message, its fold and its actions share a
+  right-aligned column up to 78% of the transcript.
 - **Long messages fold** (`utils/messageClamp.ts`): above 10 lines *or* 600
   characters, clipped to 200px behind a fade with an expand control. The
   arithmetic is deliberately free of React and the DOM — `UserMessage.tsx` owns
   the clipping, the fade and the control and none of the thresholds — because a
   threshold you can only exercise by rendering a component is one nobody
   re-tests. It fires on length alone; there is no paste-origin signal.
-- **Toasts sit in the top-right corner**, at `--toast-inset-top =
-  --titlebar-drag-height + 12px`. It was 144px, derived by measuring the lowest
-  ink in the tallest page header so a toast could never cover a page title —
-  which worked, and put the extension-load report halfway down the chat pane.
+- **Toasts sit in the top-right corner.** `Layout/shell.css` sets
+  `--toast-inset-top` to 66px with the rail and 56px without it. Keep the
+  dismiss control's full 28px target clear of window dragging.
   ⚠ **The floor is not negotiable.** Anything above `--titlebar-drag-height`
   overlaps the `-webkit-app-region: drag` rect `App.tsx` paints, and Electron
   folds drag rects in **DOM order** — the drag div lives inside App's main tree,
@@ -1922,49 +1904,93 @@ value's *location* is as load-bearing as the number.
   higher-z control no matter what the z-index says (issue #74). A toast's × and
   "View details" would look present and be dead. `styles/toastLayer.test.ts`.
 
-### Auto Visualiser feature
+### A2UI interactive answers and offline figures
 
-The Auto Visualiser (`autovisualiser`) built-in MCP server turns structured data
-into self-contained interactive HTML figures, returned as `ui://…` resources.
-A figure is shown as a click-to-open card in the transcript and rendered in the
-**artifact side panel** (a sandboxed `srcdoc` iframe the panel builds itself) —
-never inline. The `/mcp-ui-proxy` route that served the old inline iframe is
-gone, along with its exemption from the secret-key middleware; see
-[`docs/desktop-ui/artifact-display-surfaces.md`](docs/desktop-ui/artifact-display-surfaces.md).
+**A2UI** (`a2ui`, MCP server `biorouter-a2ui`) replaces Auto Visualiser. Use the
+canonical name in new configs, workflows and tool calls. Preserve old chat IDs,
+tool names in stored transcripts, disabled choices, tool allowlists, timeouts,
+permissions and per-chat overrides. Migrate legacy settings without broadening
+access. Conflicting grants take the more restrictive result. Keep client-only
+sessions limited to their client’s tools. The built-in is on by default in a fresh
+profile. Existing history can be read without enabling it for new calls.
 
-- **Module:** `crates/biorouter-mcp/src/autovisualiser/` — `mod.rs` (router +
-  the 8 original tools), `common.rs` (shared infra), `tools_extra.rs` (Mermaid
-  wrappers), `tools_charts.rs` (Chart.js), `tools_d3.rs` (D3), `tools_geo.rs`
-  (Leaflet), `tools_dashboard.rs` (the composite report), `tests.rs` +
-  `tests_extra.rs` + `tests_dashboard.rs`. The `tools_*.rs` files are
-  `include!`d into `mod.rs`; each defines a `#[tool_router(router = …)]` impl
-  block, combined in `new()` via `ToolRouter` `+`.
+- **Authoring.** Lead with the finding and usable labels, units and a text
+  alternative. For an interactive answer prefer A2UI Express in assistant prose.
+  Put `<a2ui>` and `</a2ui>` on separate lines around a complete view such as
+  `root = DataFrameViewer(title="Desks", columns=["Floor","Count"], rows=[["North",4]])`.
+  Omit Markdown fences around Express. Avoid repeating a view already returned
+  by a tool. Keep the prompt short and conditional on the effective roster.
+  [Worked examples and all 32 figure kinds](docs/extensions/built-in/auto-visualiser.md).
+- **Local protocol.** `crates/biorouter-mcp/src/a2ui/` owns `catalog.json`,
+  `express.rs`, validation, summaries and MCP transport. Keep the Rust and
+  `ui/desktop/src/a2ui/` compilers and validators aligned. Compile locally to
+  A2UI `1.0`, catalog `biorouter:science:v1`. Keep legacy fenced `a2ui`
+  JSON Lines, object and array support. Each tag pair or fence is independent.
+  Start from `root`, initialize `$/path` bindings locally and keep create,
+  update and delete operations in that block. Scope state to chat, message
+  and block. Never replay actions on history load or mutate stored messages.
+  Enforce the shared size, depth, graph and row limits before rendering.
+- **Trust.** Parse assistant prose and validated built-in display resources.
+  Keep user content, examples inside code, quotes, errors and arbitrary tool
+  output inert. Reject remote catalogs, links, HTML, scripts, function calls,
+  credentials and automatic data sharing. Show a readable local fallback
+  without logging or reflecting rejected content. An explicit gesture in a
+  completed live view can prepare an editable follow-up in that chat. Preserve
+  the existing draft and attachments, proof, privacy, disclosure, queue and
+  send checks. Never auto-submit. Runtime permissions and elicitation use
+  private host descriptors and existing handlers. An authored event or
+  decision cannot authorize work. Keep streaming and read-only views inert.
+- **Clients.** Desktop and served chat render local components. Human CLI and
+  TUI output uses text summaries. Preserve machine-readable output. ACP projects
+  text on live and history paths and supplies structured groups only after
+  compatible `org.biorouter/a2ui` negotiation.
+- **Five advertised tools.** `a2ui__describe_catalog` lists components or
+  returns one exact schema. `a2ui__present_surface` accepts either unwrapped
+  `express` source or a `messages` array, never both. It returns a text summary
+  and a `ui://biorouter/a2ui/<id>` resource of type `application/vnd.a2ui+json`.
+  Use Express or a direct tool call for interactive views. Inside
+  `code_execution__execute_code`, nested `present_surface` yields a summary.
+  Nested figure tools retain the HTML artifact handoff. A script cannot vouch
+  for a structured display’s origin.
+- **Full figures.** `a2ui__describe_figure` lists kinds and supplies schemas.
+  `a2ui__render_figure` takes `kind` and `data`. `a2ui__render_dashboard`
+  combines figures. Direct results include a Figure description and the
+  separate sandboxed HTML resource. Only the host can pair that artifact
+  with its card. Keep the `srcdoc` sandbox, guest and wrapper CSPs, and
+  secret-key middleware. The removed `/mcp-ui-proxy` route and its middleware
+  exemption must stay gone. See [artifact display](docs/desktop-ui/artifact-display-surfaces.md).
+- **Figure implementation.** `crates/biorouter-mcp/src/autovisualiser/` remains
+  the internal module. `mod.rs` assembles the `A2uiRouter` and its original
+  eight figure implementations. `AutoVisualiserRouter` is a compatibility
+  alias. `common.rs` holds shared infrastructure, `tools_extra.rs` Mermaid
+  wrappers, `tools_charts.rs` Chart.js, `tools_d3.rs` D3, `tools_geo.rs`
+  Leaflet and `tools_dashboard.rs` the composite report. The `tools_*.rs`
+  files are `include!`d into `mod.rs`. Keep the dispatch and metadata routers
+  separate. Figure tests live in `tests.rs`, `tests_extra.rs` and `tests_dashboard.rs`.
 - **Shared pipeline (`common.rs`):** validate → JSON-encode safely (`js_data`
   neutralises `</script>` breakout) → `assemble` template with `{{ASSETS}}` +
   `{{COMMON}}` (the shared `templates/_common.js`: theme, palette, auto-resize,
   global error card) → base64 `ui://` blob (`finish`). Every tool also enforces
   size limits + semantic checks and returns a friendly `INVALID_PARAMS` message
   instead of producing a broken figure.
-- **Tools: 3 advertised, 32 metadata-only.** ⚠ This line read "Tools (33)" until
-  2026-09-01 and listed the 32 figure tools as individually callable. They are **not**:
-  they live in a non-dispatchable `figure_router` behind `render_figure` (a `kind` plus
-  that kind's arguments) and `describe_figure`, with `render_dashboard` the third
-  advertised tool. `exactly_three_tools_are_advertised` in `tests_dashboard.rs:1249` pins
-  it. The 32 names below are the **kinds**, not callable tool names — an error message
-  that hands one of them to a model is naming a call it cannot make (#150).
-  Kinds: charts (`show_chart`, `render_histogram`, `render_boxplot`,
-  `render_bubble`, `render_area`, `render_radar`, `render_donut`, `render_gauge`);
-  scientific (`render_volcano`, `render_manhattan`, `render_kaplan_meier`,
-  `render_forest`); relationships/hierarchies (`render_network`, `render_sankey`,
-  `render_chord`, `render_heatmap`, `render_treemap`, `render_sunburst`,
-  `render_dendrogram`, `render_wordcloud`, `render_calendar_heatmap`); diagrams
-  (`render_mermaid` + typed wrappers `render_flowchart`/`gantt`/`sequence`/
-  `mindmap`/`timeline`/`er_diagram`/`state_diagram`/`class_diagram`); geo
-  (`render_map`, `render_choropleth`); composite (`render_dashboard`).
+- **32 figure kinds.** The internal `figure_router` provides metadata only.
+  Keep individual implementations such as `show_chart` and `render_histogram`
+  off the advertised list and out of suggested calls in errors (#150).
+  `FigureKind::ALL` and `figure_kinds!` pair each slug with its implementation.
+  Guard both registration and actual dispatch with
+  `exactly_five_a2ui_tools_are_advertised`, `every_kind_resolves_to_a_real_figure_tool`
+  and `every_kind_reports_bad_arguments_against_render_figure` in `tests_dashboard.rs`.
+  The canonical slugs cover charts (`chart`, `histogram`, `boxplot`, `bubble`,
+  `area`, `radar`, `donut`, `gauge`), scientific plots (`volcano`, `manhattan`,
+  `kaplan_meier`, `forest`), relationships and hierarchies (`network`, `sankey`,
+  `chord`, `heatmap`, `treemap`, `sunburst`, `dendrogram`, `wordcloud`,
+  `calendar_heatmap`), diagrams (`mermaid`, `flowchart`, `gantt`, `sequence`,
+  `mindmap`, `timeline`, `er_diagram`, `state_diagram`, `class_diagram`) and
+  geography (`map`, `choropleth`). A dashboard is a separate composite.
 - **`render_dashboard` (combining figures):** takes `title`, `subtitle`,
   `summary`, `footer` and either `panels` or grouped `sections`, where each panel
-  names any other Auto Visualiser tool plus that tool's exact arguments, with a
-  `title`/`caption`/`notes` and `width: full|half`. It renders one scrollable
+  carries `figure.tool: render_figure` and `figure.params` with the exact
+  `kind` and `data`, plus `title`/`caption`/`notes` and `width: full|half`. It renders one scrollable
   report artifact — masthead, contents, section prose, numbered figure captions,
   collapsible notes — instead of N separate artifacts the user must open one at a
   time. The server instructions tell the model to reach for it whenever an answer
@@ -1985,45 +2011,43 @@ gone, along with its exemption from the secret-key middleware; see
     internally instead of adding thousands of pixels to the chat transcript.
   - An embed stylesheet strips each figure's standalone chrome (its own card,
     background and title banner) so panels sit flush in the report's cards.
-  - **A report always inlines its libraries, ignoring `BIOROUTER_AUTOVIS_CDN`.**
-    The desktop app sets that flag to `1` by default (`ui/desktop/src/biorouterd.ts`),
-    so CDN mode is the normal GUI path. A *standalone* figure survives it only
-    because the Electron main process rewrites the figure's `<script src=…>` back
-    into an inline script before display — the renderer's CSP is
-    `script-src 'self' 'unsafe-inline'`, so a remote script never loads. A report
-    keeps its library tags inside base64 asset/panel blobs, where that rewriter
-    cannot reach them, so a CDN report rendered blank figures ("Chart is not
-    defined"). Dedup already caps the cost at one copy per library.
-    Guarded by `crates/biorouter-mcp/tests/autovis_dashboard_cdn.rs`.
-  - Models generalise from the other 32 tools, which all take a single `data`
+  - **Always inline report libraries.** A panel’s tags live inside base64
+    asset/panel blobs beyond the reach of a top-level rewriter. A remote
+    reference once left those figures blank ("Chart is not defined"). Dedup
+    caps the cost at one copy per library. Keep
+    `crates/biorouter-mcp/tests/autovis_dashboard_cdn.rs` passing.
+  - Models generalise from the figure payloads, which use a single `data`
     argument, and wrap the whole report in one (`{"data": {"title": …}}`) — GPT-5.5
     does, then retries identically after a rejection. `normalize_dashboard_args`
     unwraps a `data`/`dashboard`/`report` envelope and parses stringified
     `sections`/`panels`, in the same spirit as `common::de_flexible`.
-- **Assets:** libraries (D3, Chart.js, Leaflet, Mermaid) are inlined by default
-  for offline use. `BIOROUTER_AUTOVIS_CDN=1` switches to pinned CDN tags, which
-  shrinks the persisted/reloaded blob from megabytes to a few KB (recommended if
-  large Mermaid diagrams fail to re-render on chat reopen), **and is the desktop
-  default** (`ui/desktop/src/biorouterd.ts`).
-  `BIOROUTER_AUTOVIS_DEBUG=1` (or debug builds) dumps generated HTML to the app
-  cache dir (`<cache>/autovisualiser/<name>-<pid>.html`).
-  - ⚠ **CDN mode does not mean the figure fetches anything.** Every artifact is
-    displayed under `default-src 'none'`, so a remote reference is dead on
-    arrival; what makes CDN mode work is the Electron main process pre-fetching
-    each URL and splicing the source in as an inline `<script>` before the CSP
-    applies (`ui/desktop/src/utils/artifactCdnAssets.ts`). Two invariants follow,
-    and Mermaid shipped violating **both** — its URL was absent from the desktop
-    list, and it was emitted as `<script type="module">import … '/+esm'</script>`,
-    a shape the `<script src=…>` rewriter can never match: (1) every URL the tools
-    emit in CDN mode is in `ARTIFACT_CDN_ASSETS`; (2) each is emitted as a
-    `src=`/`href=` tag referencing a **classic** (non-ESM) build, because the
-    replacement produces a classic script. Both are asserted from Rust, against
-    the real desktop source, in
-    `crates/biorouter-mcp/tests/autovis_cdn_desktop_contract.rs` — the only place
-    that can see both halves. Full write-up:
-    [`docs/desktop-ui/artifact-cdn-assets.md`](docs/desktop-ui/artifact-cdn-assets.md).
-- **Tests:** `cargo test -p biorouter-mcp --lib autovisualiser` (happy paths,
-  edge cases, escaping, lenient enum parsing).
+- **Offline assets.** Always embed vendored D3, Chart.js, Leaflet, Mermaid,
+  styles, fonts and map data locally. Keep license notices and use the packaged
+  basemap without remote tiles. `BIOROUTER_AUTOVIS_CDN` is retired and ignored,
+  including when set to `1`. Never prefetch or import a stored URL. The
+  `default-src 'none'` policy stays in force. HTML dumps require an explicit
+  `BIOROUTER_AUTOVIS_DEBUG=1` or `true`, even in debug builds. Use synthetic
+  fixtures only. Dumps at `<cache>/autovisualiser/<name>-<pid>.html` can
+  contain all supplied data.
+- **Historical figures.** The Electron and served clients use
+  `ui/desktop/src/utils/offlineArtifact.ts` and `artifactCdnAssets.ts`.
+  The CLI uses Rust’s `inline_pinned_cdn_assets`. Recognize only supported
+  historical package paths, allowing their old version pins. Substitute
+  vendored bytes locally before display. Keep `ARTIFACT_CDN_ASSETS` and the
+  Rust legacy pins aligned. Preserve classic script and stylesheet substitution,
+  the old Mermaid `/+esm` compatibility case and the local map restoration.
+  Never loosen CSP for a missing library. Keep
+  `crates/biorouter-mcp/tests/autovis_cdn_desktop_contract.rs` and the
+  `offlineArtifact`, `artifactCdnAssets` and artifact browser tests aligned.
+  [Offline display and diagnostics](docs/desktop-ui/artifact-cdn-assets.md).
+- **Checks.** Retain `cargo test -p biorouter-mcp --lib autovisualiser`
+  (happy paths, edge cases, escaping, lenient enum parsing), the `a2ui`
+  library tests and the `a2ui_catalog` and `a2ui_authoring` integration tests.
+  Exercise the shared Express corpus on both compilers. Check streaming,
+  history, keyboard access, narrow layouts, text alternatives and offline
+  display with an empty cache. The self-test workflow’s isolated
+  `test_phases=a2ui` fixture checks a table tool call and a separate Express
+  chart. Use `extensions` and `previews` for migration, trust and HTML handoff.
 
 ### Application Drafter (Biorouter applications) — agent-driven UI + export
 
@@ -2141,6 +2165,16 @@ per-app agent over `GET /apps/<id>/agent`. Full design in
   arrive). Examples: `scripts/agent-drafter-apps/examples/ui/` +
   `install-examples.sh`.
 
+### The library pages
+
+Skills, Extensions and Workflows share `components/library/LibraryPage.tsx`.
+Keep independent routes, item types and permission checks. Separate **Yours**
+(Personal, Local and built-ins) from **Marketplace**. Keep search local. The
+library matches every query term, while agent catalog search has its own ranking.
+Show a saved or bundled catalog's offline status. Keep privacy badges, credential
+entry, source checks, install confirmation and permanent removal warnings in the
+flows owned by each page.
+
 ### Skills: one catalog, one importer (#113, #115)
 
 Two rules govern every skill surface, and both replaced a set of parallel
@@ -2156,7 +2190,7 @@ result, and composes machine-wide with per-session state in `compose_state` —
 which `skills_extension`'s own filter also calls, so the model's view and the
 interface's switch cannot disagree. Served over `GET /skills/catalog`; the
 renderer's `loadSkillsFromDirs`/`ALL_SKILL_DIRS` scanner is **deleted**, and
-Settings, the composer picker, the `@`-mention list and the workflow picker all
+Skills, the composer picker, the `@`-mention list and the workflow picker all
 read `useSkillCatalog`.
 
 - **The catalog is a process-global snapshot every `SkillsClient` reads
@@ -2263,7 +2297,7 @@ deleted, not kept in step.
 
 **BAAM skills update themselves; nothing else is touched.** Reference:
 [`docs/extensions/skill-updates.md`](docs/extensions/skill-updates.md). A skill
-installed from BAAM (Browse, Add skill with a BAAM address, the agent tool, the
+installed from BAAM (Marketplace, Add skill with a BAAM address, the agent tool, the
 CLI, or a copy whose digest BAAM publishes) gets `.biorouter-receipt.json`, and
 the engine (`skill_package/update.rs`) compares its digest with the declarations'
 `skills` map and applies a newer release with a backup in `skill-backups/` beside
@@ -2278,9 +2312,17 @@ claim in `state.json`). Neither moves a skill folder while a turn of its own pro
 runs: a run looks again immediately before each move (`InstallOptions::turns`) and
 leaves the rest for when the turn ends. ⚠ It cannot see a turn in another Biorouter
 process. ⚠ The
-person routes (`/skills/updates/apply|settings|restore|notices/claim`) ask what
+person routes (`/skills/updates/check-selected|apply|settings|restore|backups/delete|notices/claim`) ask what
 package removal asks (`shell::package_removal_allowed`; SD-21 on `serve`), and
 `updateSkills` is withheld wherever no person can approve it.
+
+**An ordinary Update is a check.** Pass a nonempty list of install folder IDs
+to `POST /skills/updates/check-selected` for Update or Update all. Revalidate
+managed automatic updates under the lock and protect edits at the lease. Leave
+unselected folders, adoption, switches and the global cadence alone. Never
+fall back to `/check` or `/apply`. The latter approves edits and an empty
+selection there means every waiting item. Use Apply only for an explicit
+decision on the reviewed item. See [selected checks](docs/extensions/skill-updates.md#checking-selected-folders).
 
 Tests: `cargo test -p biorouter --lib -- skill`,
 `cargo test -p biorouter-server --lib -- routes::skills`,
@@ -2459,6 +2501,20 @@ soft-interrupt queue and must always reach the loop or be stored as unanswered. 
   `ui/desktop/src/hooks/chatStreamStore.steerLands.test.tsx`.
 
 ### Settings registry (changing settings from a chat)
+
+**Settings is one page.** Keep Appearance, Chats, the full Privacy disclosure
+and Reset visible outside Advanced. Desktop adds controls for this computer.
+Preserve platform and policy gates. Advanced opens for a deep link, including
+legacy chat and app keys. Preserve old DOM targets and redirects to Models.
+The links in New chats start with take people to page-specific capability
+controls. Align the registry's locations with those pages. See [the v16
+guide](docs/desktop-ui/v16-design.md#settings-and-models).
+
+**Open tabs automatically** in Chats represents two stored booleans. Keep
+`WORKSPACE_ANNOUNCE_ONLY` authoritative for Never, even for an explicitly
+requested tab. With it off, `BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS`
+distinguishes Always from Not for subagents. Preserve the write order and
+reread both keys after a partial failure.
 
 A chat reads and changes Biorouter's own settings with the default-on `settings` capability
 (`settings__read`, `settings__change`; `agents/settings_extension.rs`), all of it driven by one
@@ -2799,6 +2855,12 @@ replaced a standalone `biorouter-headless` binary and its Linux tarball, both de
   builds `biorouterd` for `biorouter-server`'s own integration tests.
 
 ### Crew (lab workspaces on a shared server)
+
+Desktop Crew uses the conversation column through `CrewColumnSlot.tsx`.
+Keep the workspace and status at the top, teams and agents in the scrolling
+area and You at the bottom. Preserve privacy, host trust, pending approvals,
+agent access and unread state across navigation and resize. A served browser
+shows the desktop requirement without connecting.
 
 User manual: [`docs/crew/`](docs/crew/README.md). Design contracts: `docs/crew/design/`, the October 2026
 setup, open governance, deletion and full-access contract in

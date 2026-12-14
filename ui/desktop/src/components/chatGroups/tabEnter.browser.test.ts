@@ -1,19 +1,6 @@
 // @vitest-environment node
-/**
- * The new-tab entrance, measured in a real engine (spec 3.16, 5.7).
- *
- * jsdom runs no CSS animation, so `ChatTabStrip.flip.test.tsx` can only pin the
- * attribute's life and the rule's text. Here the real rules from `main.css`
- * (the active tab's settle, the entrance, and both keyframes) run in Chromium:
- *
- *   - a new tab grows in from its LEFT edge (its left x does not move while it
- *     scales), starting transparent;
- *   - on an active new tab the entrance wins over the select settle;
- *   - and why an active tab takes `data-tab-entered` when its entrance ends:
- *     dropping `data-tab-entering` alone would start `br-tab-select`, a second
- *     settle, and keeping the entrance would replay it whenever React moves the
- *     tab with `insertBefore` (a reorder).
- */
+// Entering from the left is the only scale animation. Selection and reordering
+// must leave a finished tab at full size without replaying its entrance.
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,26 +24,28 @@ function block(opening: string): string {
 }
 
 const TAB_CSS = [
-  ".br-tab[data-active='true'] {",
-  '@keyframes br-tab-select {',
+  ".br-tab:active,\n.br-tab[data-active='true'] {",
   ".br-tab[data-tab-entering='true'] {",
   ".br-tab[data-active='true'][data-tab-entered='true'] {",
   '@keyframes br-tab-enter {',
+  '@keyframes br-fade-in {',
+  '@media (prefers-reduced-motion: reduce) {\n  .br-tab__dot,',
 ]
   .map(block)
   .join('\n');
 
 const TOKENS = `:root {
   --dur-fast-max: 175ms;
+  --dur-fast: 125ms;
   --ease-out: cubic-bezier(0.24, 1, 0.4, 1);
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --overlay-pressed: rgba(0, 0, 0, 0.1);
   --background-default: #fff;
   --accent-bar: #cf6d47;
   --text-default: #222;
 }
 body { margin: 0; font: 13px Arial, sans-serif; }
-.strip { display: flex; gap: 8px; padding: 0 8px; height: 44px; align-items: center; }
-.br-tab { display: flex; align-items: center; height: 32px; width: 160px; padding: 0 11px; }`;
+.strip { display: flex; gap: 4px; padding: 0 8px; height: 44px; align-items: center; }
+.br-tab { display: flex; align-items: center; height: 32px; width: 160px; padding: 0 10px; }`;
 
 const launchChromium = async (): Promise<Browser | null> => {
   for (const options of [{}, { channel: 'chromium' }, { channel: 'chrome' }] as const) {
@@ -123,8 +112,8 @@ describe('a new tab grows in from its left edge', () => {
       { active, t }
     );
 
-  it('starts transparent at 96% scale and its left edge never moves', async () => {
-    if (!browser) return;
+  it('starts transparent at 96% scale and its left edge never moves', async (ctx) => {
+    if (!browser) return ctx.skip();
     const start = await openTab(true, 0);
     const end = await openTab(true, 175);
     expect(start.opacity).toBe(0);
@@ -134,28 +123,58 @@ describe('a new tab grows in from its left edge', () => {
     expect(start.origin.startsWith('0px')).toBe(true);
   });
 
-  it('on an active new tab the entrance wins over the select settle', async () => {
-    if (!browser) return;
+  it('a new tab plays only its entrance, whether selected or idle', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const idle = await openTab(false, 0);
+    expect(idle.names).toEqual(['br-tab-enter']);
     const active = await openTab(true, 0);
     expect(active.names).toEqual(['br-tab-enter']);
   });
 
-  it('dropping the attribute from the active tab alone would start a second settle', async () => {
-    if (!browser) return;
+  it('finishing the entrance and reselecting the tab never bounce it', async (ctx) => {
+    if (!browser) return ctx.skip();
+    await openTab(true, 0);
     const names = await page.evaluate(() => {
       const tab = document.getElementById('b')!;
       for (const animation of tab.getAnimations()) animation.finish();
       delete tab.dataset.tabEntering;
-      return tab
-        .getAnimations()
-        .map((a) => (a as Animation & { animationName: string }).animationName);
+      const running = () =>
+        tab
+          .getAnimations()
+          .flatMap((a) =>
+            'animationName' in a && typeof a.animationName === 'string' ? [a.animationName] : []
+          );
+      const afterEntrance = running();
+      delete tab.dataset.active;
+      const afterBlur = running();
+      tab.dataset.active = 'true';
+      return {
+        afterEntrance,
+        afterBlur,
+        afterSelect: running(),
+        scale: getComputedStyle(tab).scale,
+      };
     });
-    // This is why ChatTabStrip swaps `entering` for `entered` on the active tab.
-    expect(names).toEqual(['br-tab-select']);
+    expect(names).toEqual({ afterEntrance: [], afterBlur: [], afterSelect: [], scale: 'none' });
   });
 
-  it('swapping entering for entered on the active tab starts nothing, and a reorder replays nothing', async () => {
-    if (!browser) return;
+  it('keeps the new tab at full width during the reduced-motion fade', async (ctx) => {
+    if (!browser) return ctx.skip();
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    try {
+      const start = await openTab(true, 0);
+      const end = await openTab(true, 125);
+      expect(start.names).toEqual(['br-fade-in']);
+      expect(start.opacity).toBe(0);
+      expect(start.width).toBe(end.width);
+      expect(start.left).toBe(end.left);
+    } finally {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+    }
+  });
+
+  it('swapping entering for entered on the active tab starts nothing, and a reorder replays nothing', async (ctx) => {
+    if (!browser) return ctx.skip();
     const result = await page.evaluate(async () => {
       const names = (el: HTMLElement) =>
         el.getAnimations().map((a) => (a as Animation & { animationName: string }).animationName);

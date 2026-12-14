@@ -3,12 +3,9 @@
  * The window's floor (`WINDOW_MIN_WIDTH`, 721px) against the widest page band, in a real layout
  * engine (owner, 2026-11-19).
  *
- * Below rung 1 the sidebar is folded, and every band carries the titlebar reserve (macOS: the
- * traffic lights and the two floating controls, 172px) as a left margin. The Knowledge band is
- * the widest one: its title, the base (the switcher, its format and its tier), the counts, the
- * Sources/Graph pair and three actions. Measured in the running app before this change, its
- * counts painted over the Sources/Graph pair below a ~752px window, so a lower floor needed
- * the counts to fold (`main.css`, "THE WINDOW FLOOR, KNOWLEDGE'S PART").
+ * Below the 815px rail threshold the traffic lights and conversations toggle
+ * take 112px. The format badge yields there, but the privacy tier stays visible.
+ * The counts yield when the Knowledge pane is narrower than 860px.
  *
  * The real `PageHeader`, `Badge`, `KbTierControl` and `Tabs` are rendered to markup with the
  * widest labels any base can show (BioOKF, Private with its padlock, four-digit counts, a long
@@ -29,7 +26,7 @@ import { Badge } from '../ui/badge';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import { PageHeader, PageHeaderAction } from './PageHeader';
 import { getTitlebarControlReserve } from './TitlebarControls';
-import { CHAT_MEASURE, WINDOW_MIN_WIDTH } from './yieldLadder';
+import { SIDEBAR_RAIL_MIN_WIDTH, WINDOW_MIN_WIDTH } from './yieldLadder';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const STYLES = resolve(here, '../../styles');
@@ -113,6 +110,7 @@ describe('the window floor against the widest page band', () => {
       onDependency() {},
     });
     css = compiler.build(new Scanner({}).scanFiles([{ content: BAND, extension: 'html' }]));
+    css += readFileSync(resolve(here, 'shell.css'), 'utf8');
   }, 180_000);
 
   afterAll(async () => {
@@ -122,10 +120,11 @@ describe('the window floor against the widest page band', () => {
   /** The app shell at `width`, the sidebar folded, the band inside the Knowledge pane. */
   async function open(width: number, { docked = false } = {}): Promise<Page> {
     const tab = await browser!.newPage({ viewport: { width, height: 400 } });
+    const rail = width >= SIDEBAR_RAIL_MIN_WIDTH;
     await tab.setContent(
       `<!doctype html><html class="light"><head><style>${css}</style></head><body style="margin:0">
-        <div style="display:flex;--biorouter-titlebar-control-reserve:${getTitlebarControlReserve(true)}px">
-          <div data-slot="sidebar" data-state="${docked ? 'expanded' : 'collapsed'}"></div>
+        <div class="biorouter-shell" data-rail="${rail ? 'visible' : 'hidden'}" style="display:flex;--biorouter-titlebar-control-reserve:${rail ? 0 : getTitlebarControlReserve(true)}px">
+          <div data-slot="sidebar" data-state="${docked ? 'expanded' : 'collapsed'}" style="width:${docked ? 270 : 0}px"></div>
           <div data-slot="sidebar-inset" style="flex:1 1 auto;min-width:0">
             <div class="br-knowledge-pane" id="pane" style="display:flex;flex-direction:column;height:400px">
               ${BAND}
@@ -181,7 +180,7 @@ describe('the window floor against the widest page band', () => {
       expect(m.bar.left, 'the titlebar reserve is in force').toBe(getTitlebarControlReserve(true));
       expect(m.summaryShown).toBe(false);
       expect(m.tierShown).toBe(true);
-      expect(m.formatShown).toBe(true);
+      expect(m.formatShown).toBe(false);
       expect(m.titleClipped).toBe(false);
       expect(m.adornmentOverflow).toBeLessThanOrEqual(0);
       for (let i = 1; i < m.pieces.length; i++) {
@@ -195,31 +194,33 @@ describe('the window floor against the widest page band', () => {
     }
   });
 
-  /**
-   * From the 860px step up the band has no Sources/Graph pair and room for the counts again,
-   * and with the sidebar docked there is no reserve: the counts stay in both.
-   */
-  it('folds the counts only while the reserve and the pair share the band', async (ctx) => {
+  it('restores format with the rail and counts when the pane reaches 860px', async (ctx) => {
     if (!browser) return ctx.skip();
+    // A rail and its gutters take 94px. The counts respond to the remaining pane.
     for (const [width, shown] of [
-      [859, false],
-      [860, true],
+      [814, false],
+      [815, false],
+      [953, false],
+      [954, true],
     ] as const) {
       const tab = await open(width);
       try {
         const m = await read(tab);
+        expect(m.formatShown, `${width}px`).toBe(width >= SIDEBAR_RAIL_MIN_WIDTH);
+        expect(m.tierShown, `${width}px`).toBe(true);
+        expect(m.bar.left).toBe(
+          width >= SIDEBAR_RAIL_MIN_WIDTH ? 84 : getTitlebarControlReserve(true)
+        );
         expect(m.summaryShown, `${width}px`).toBe(shown);
         expect(m.adornmentOverflow, `${width}px`).toBeLessThanOrEqual(0);
       } finally {
         await tab.close();
       }
     }
-    const docked = await open(CHAT_MEASURE, { docked: true });
+    const docked = await open(1280, { docked: true });
     try {
       const m = await read(docked);
-      expect(m.bar.left, 'no reserve beside a docked sidebar').toBeLessThan(
-        getTitlebarControlReserve(true)
-      );
+      expect(m.bar.left, 'the bar starts beside the docked column').toBe(84 + 270);
       expect(m.summaryShown).toBe(true);
       expect(m.adornmentOverflow).toBeLessThanOrEqual(0);
     } finally {

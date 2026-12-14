@@ -30,17 +30,11 @@
     [['p', '  '], ['k', 'biorouter_provider'], ['p', ': '], ['v', 'llamacpp']]
   ];
   var STEPS = ['Query', 'Analysis', 'Report'];
-  // Lucide CircleDotDashed, the app's In progress icon.
-  var DASHED = [
-    ['path', { d: 'M10.1 2.18a9.93 9.93 0 0 1 3.8 0' }],
-    ['path', { d: 'M17.6 3.71a9.95 9.95 0 0 1 2.69 2.7' }],
-    ['path', { d: 'M21.82 10.1a9.93 9.93 0 0 1 0 3.8' }],
-    ['path', { d: 'M20.29 17.6a9.95 9.95 0 0 1-2.7 2.69' }],
-    ['path', { d: 'M13.9 21.82a9.94 9.94 0 0 1-3.8 0' }],
-    ['path', { d: 'M6.4 20.29a9.95 9.95 0 0 1-2.69-2.7' }],
-    ['path', { d: 'M2.18 13.9a9.93 9.93 0 0 1 0-3.8' }],
-    ['path', { d: 'M3.71 6.4a9.95 9.95 0 0 1 2.7-2.69' }],
-    ['circle', { cx: '12', cy: '12', r: '1' }]
+  var PENDING = [['rect', { x: '3', y: '3', width: '18', height: '18', rx: '2' }]];
+  var ACTIVE = [
+    ['path', { d: 'M3 7V3h4' }], ['path', { d: 'M17 3h4v4' }], ['path', { d: 'M21 17v4h-4' }], ['path', { d: 'M7 21H3v-4' }],
+    ['path', { d: 'M10.5 3h3' }], ['path', { d: 'M21 10.5v3' }], ['path', { d: 'M13.5 21h-3' }], ['path', { d: 'M3 13.5v-3' }],
+    ['rect', { x: '11', y: '11', width: '2', height: '2', rx: '0.5' }]
   ];
   var VALUE = 'T2D';
 
@@ -129,8 +123,8 @@
       }
       var step = el('span', 'wf-step');
       var ico = el('span', 'wf-ico');
-      var pending = svg('0 0 24 24', [['circle', { cx: '12', cy: '12', r: '10' }]]);
-      var active = svg('0 0 24 24', DASHED);
+      var pending = svg('0 0 24 24', PENDING);
+      var active = svg('0 0 24 24', ACTIVE);
       var done = svg('0 0 24 24', [['path', { d: 'M20 6 9 17l-5-5' }]], { sw: '2' });
       pending.setAttribute('class', 'i-pending');
       active.setAttribute('class', 'i-active');

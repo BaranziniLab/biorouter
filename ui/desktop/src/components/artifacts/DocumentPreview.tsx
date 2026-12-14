@@ -6,6 +6,7 @@ import type {
   RenderTask,
 } from 'pdfjs-dist';
 import { useThemeFamily, type ThemeFamily } from '../../contexts/ThemeContext';
+import { useFontSize } from '../../hooks/useFontSize';
 import { cn } from '../../utils';
 import type { ArtifactFilePreview } from './artifactTypes';
 import { DOCUMENT_FIDELITY_NOTES } from '../../utils/formatSupport';
@@ -19,6 +20,7 @@ import {
 } from '../ui/dropdown-menu';
 import { InfoTip } from '../ui/info-tip';
 import { sandboxedSurface } from './artifactUtils';
+import { sandboxFontBody, sandboxFontStyles } from './previewFonts';
 import { createPdfWorker } from '../../utils/pdfCompat';
 import { PREVIEW_COPY } from './copy';
 import { PreviewBarActions, PreviewBarMeta, PreviewSkeleton } from './PreviewBar';
@@ -413,7 +415,8 @@ function WordPreview({ file }: Pick<DocumentPreviewProps, 'file'>) {
 function prepareSpreadsheetHtml(
   source: string,
   resolvedTheme: 'light' | 'dark',
-  themeFamily: ThemeFamily
+  themeFamily: ThemeFamily,
+  fontScale: number
 ) {
   const document = new DOMParser().parseFromString(source, 'text/html');
   document
@@ -465,16 +468,16 @@ function prepareSpreadsheetHtml(
   const surface = sandboxedSurface(themeFamily, resolvedTheme);
   const style = document.createElement('style');
   style.textContent = `
+    ${sandboxFontStyles(themeFamily, source)}
     html, body { min-height: 100%; }
     body {
       margin: 0;
       color: ${surface.foreground};
       background: ${surface.background};
-      /* The app's body stack (--font-body, the website's Arial-first stack),
-         resolved: a sandboxed document cannot read the custom property. */
-      font-family: Arial, "Helvetica Neue", Helvetica, ui-sans-serif, -apple-system,
-        BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-family: ${sandboxFontBody(themeFamily)};
+      font-size: calc(14px * ${fontScale});
     }
+    ::selection { background: ${surface.selection}; }
     table { background: ${surface.card}; }
     td { min-width: 4rem; }
     /* The renderer paints its row and column labels a fixed light blue and its
@@ -486,9 +489,9 @@ function prepareSpreadsheetHtml(
     body table[class] tbody[class] { border-color: ${surface.border}; }
     body table[class] tbody[class] td { border-color: ${surface.border}; }
     body table[class] tbody[class] td.order {
-      background: color-mix(in srgb, ${surface.foreground} 5%, ${surface.card});
+      background: ${surface.fill};
       color: ${surface.muted};
-      font-size: 12px;
+      font-size: calc(12px * ${fontScale});
     }
   `;
   document.head.append(style);
@@ -501,6 +504,7 @@ function SpreadsheetPreview({
   isResizing,
 }: Pick<DocumentPreviewProps, 'file' | 'resolvedTheme' | 'isResizing'>) {
   const themeFamily = useThemeFamily();
+  const { fontScale } = useFontSize();
   const [sheets, setSheets] = useState<string[]>([]);
   const [sheetNames, setSheetNames] = useState<string[] | null>(null);
   const [activeSheet, setActiveSheet] = useState(0);
@@ -511,6 +515,7 @@ function SpreadsheetPreview({
   // picker says "Sheet 1", "Sheet 2".
   useEffect(() => {
     let cancelled = false;
+    setActiveSheet(0);
     setSheetNames(null);
     void xlsxSheetNames(file.data).then((names) => {
       if (!cancelled) setSheetNames(names);
@@ -524,7 +529,6 @@ function SpreadsheetPreview({
     let cancelled = false;
     const blobUrls: string[] = [];
     setSheets([]);
-    setActiveSheet(0);
     setError(null);
 
     void import('xlsx-preview')
@@ -544,7 +548,11 @@ function SpreadsheetPreview({
           return;
         }
         blobUrls.push(...resultBlobUrls);
-        setSheets(result.map((sheet) => prepareSpreadsheetHtml(sheet, resolvedTheme, themeFamily)));
+        setSheets(
+          result.map((sheet) =>
+            prepareSpreadsheetHtml(sheet, resolvedTheme, themeFamily, fontScale)
+          )
+        );
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
@@ -559,7 +567,7 @@ function SpreadsheetPreview({
     // `themeFamily` belongs here for the same reason `resolvedTheme` does: the
     // sheet HTML is built once and cached in state, so switching family has to
     // re-render it or the workbook keeps the previous family's ground.
-  }, [file.data, file.path, resolvedTheme, themeFamily]);
+  }, [file.data, file.path, resolvedTheme, themeFamily, fontScale]);
 
   if (error) return <PreviewStatus message={error} />;
   if (sheets.length === 0) return <PreviewRendering />;

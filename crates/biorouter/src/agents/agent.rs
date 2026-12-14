@@ -88,7 +88,7 @@ use crate::scheduler_trait::SchedulerTrait;
 use crate::security::security_inspector::SecurityInspector;
 use crate::session::extension_data::{EnabledExtensionsState, ExtensionState};
 use crate::session::message_blobs;
-use crate::session::session_manager::BindOutcome;
+use crate::session::session_manager::{BindOutcome, FixedBinding, FixedProviderHost};
 use crate::session::{Session, SessionManager, SessionType};
 use crate::tool_inspection::{InspectionAction, InspectionResult, ToolInspectionManager};
 use crate::tool_monitor::{FailureLoopConfig, RepetitionInspector, SemanticLoopConfig};
@@ -1182,15 +1182,17 @@ const CODING_AGENT_BRIDGE_ALLOWED_AGENT_DRAFTER_TOOLS: &[&str] = &[
     "agent_drafter__update_app",
 ];
 
-const CODING_AGENT_BRIDGE_ALLOWED_AUTOVISUALISER_TOOLS: &[&str] = &[
+const CODING_AGENT_BRIDGE_ALLOWED_A2UI_TOOLS: &[&str] = &[
     // The 32 single-figure tools are no longer declared — they are reached
     // through `render_figure`'s `kind`, and their schemas through
     // `describe_figure`. An allowlist that still named them would have let the
     // capability through this bridge as a set of tools the model is never
     // offered, while omitting the one door it is.
-    "autovisualiser__describe_figure",
-    "autovisualiser__render_dashboard",
-    "autovisualiser__render_figure",
+    "a2ui__describe_catalog",
+    "a2ui__describe_figure",
+    "a2ui__present_surface",
+    "a2ui__render_dashboard",
+    "a2ui__render_figure",
 ];
 
 const CODING_AGENT_BRIDGE_ALLOWED_MEMORY_TOOLS: &[&str] = &[
@@ -1430,9 +1432,9 @@ const CODING_AGENT_BRIDGE_POLICIES: &[CodingAgentBridgePolicy] = &[
         tools: CODING_AGENT_BRIDGE_ALLOWED_AGENT_DRAFTER_TOOLS,
     },
     CodingAgentBridgePolicy {
-        capability_name: "Auto Visualiser",
-        target_name: "autovisualiser",
-        tools: CODING_AGENT_BRIDGE_ALLOWED_AUTOVISUALISER_TOOLS,
+        capability_name: "A2UI",
+        target_name: "a2ui",
+        tools: CODING_AGENT_BRIDGE_ALLOWED_A2UI_TOOLS,
     },
     CodingAgentBridgePolicy {
         capability_name: "Memory",
@@ -5477,13 +5479,40 @@ const SPAWN_WAITS_FOR_NEXT_TURN: &str =
      not retry in this turn; finish without it, or tell the person.";
 
 pub(super) struct PendingConfirmation {
+    tool_request_id: String,
     pub(super) token: uuid::Uuid,
-    pub(super) sender: oneshot::Sender<PermissionConfirmation>,
+    sender: oneshot::Sender<PermissionConfirmation>,
+    cancellation: Option<CancellationToken>,
+}
+
+impl PendingConfirmation {
+    pub(super) fn is_waiting(&self) -> bool {
+        !self.sender.is_closed()
+            && !self
+                .cancellation
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
+    }
+
+    fn deliver(self, confirmation: PermissionConfirmation) -> ConfirmationOutcome {
+        if self.is_waiting() && self.sender.send(confirmation).is_ok() {
+            ConfirmationOutcome::Delivered
+        } else {
+            ConfirmationOutcome::Unknown
+        }
+    }
+}
+
+struct FixedProvider {
+    host: FixedProviderHost,
+    session_id: String,
+    binding: FixedBinding,
 }
 
 /// The main biorouter Agent
 pub struct Agent {
     pub(super) provider: SharedProvider,
+    fixed_provider: std::sync::OnceLock<FixedProvider>,
     pub config: AgentConfig,
 
     pub extension_manager: Arc<ExtensionManager>,
@@ -5547,8 +5576,8 @@ pub struct Agent {
     pub(super) frontend_tools: Mutex<HashMap<String, FrontendTool>>,
     pub(super) frontend_instructions: Mutex<Option<String>>,
     pub(super) prompt_manager: Mutex<PromptManager>,
-    /// BR-62: tool-permission prompts still awaiting a decision, keyed by tool
-    /// **request id**. One `oneshot` per prompt, registered *before* the
+    /// BR-62: tool-permission prompts still awaiting a decision, keyed by the
+    /// approval card ID. One `oneshot` per prompt, registered *before* the
     /// confirmation message is yielded (so a fast client cannot answer into a
     /// void), replaces the single per-agent mpsc: a stale or duplicate
     /// `/action-required` POST can no longer resolve a *different* pending
@@ -7052,6 +7081,7 @@ impl Agent {
         extension_manager.browser_use.set_mode(mode);
         Self {
             provider: provider.clone(),
+            fixed_provider: std::sync::OnceLock::new(),
             config,
             extension_manager,
             sub_workflows: Mutex::new(HashMap::new()),
@@ -10445,6 +10475,9 @@ impl Agent {
     /// configuration where they have turned the barrier off. The existing caller
     /// is itself gated on the switch, so for it this changes nothing.
     async fn rebind_from_row(&self, row: &Session, privacy_enforced: bool) -> Result<bool> {
+        if self.fixed_provider.get().is_some() {
+            return Ok(false);
+        }
         let Some(provider_name) = row.provider_name.clone() else {
             return Ok(false);
         };
@@ -13198,34 +13231,78 @@ impl Agent {
     /// that answers instantly still finds a live sender (BR-62).
     #[cfg(test)]
     fn register_confirmation(&self, request_id: &str) -> oneshot::Receiver<PermissionConfirmation> {
-        self.register_confirmation_channel(request_id).0
+        self.register_confirmation_channel(request_id, request_id, None)
+            .0
     }
 
     pub(super) fn register_confirmation_channel(
         &self,
-        request_id: &str,
+        card_id: &str,
+        tool_request_id: &str,
+        cancellation: Option<CancellationToken>,
     ) -> (oneshot::Receiver<PermissionConfirmation>, uuid::Uuid) {
         let (sender, receiver) = oneshot::channel();
         let token = uuid::Uuid::new_v4();
         if let Ok(mut pending) = self.pending_confirmations.lock() {
             pending.insert(
-                request_id.to_string(),
-                PendingConfirmation { token, sender },
+                card_id.to_string(),
+                PendingConfirmation {
+                    tool_request_id: tool_request_id.to_owned(),
+                    token,
+                    sender,
+                    cancellation,
+                },
             );
         }
         (receiver, token)
     }
 
-    /// Drop a pending prompt without a decision (it expired, the turn was
-    /// cancelled, or it was already answered). Idempotent.
+    /// Correlate a live approval with its provider call for ACP progress.
+    /// Only the card ID can answer the prompt. Providers can reuse call IDs.
+    pub fn confirmation_tool_request_id(&self, card_id: &str) -> Option<String> {
+        let pending = self.pending_confirmations.lock().ok()?;
+        Some(pending.get(card_id)?.tool_request_id.clone())
+    }
+
+    /// A relay's lookup can precede an async agent lookup. Never fall through
+    /// to a different registration or a bridged call on a stale generation.
+    pub(super) fn deliver_registered_confirmation(
+        &self,
+        card_id: &str,
+        token: uuid::Uuid,
+        confirmation: PermissionConfirmation,
+    ) -> ConfirmationOutcome {
+        let Some(pending) = self.take_registered_confirmation(card_id, token) else {
+            return ConfirmationOutcome::Unknown;
+        };
+        pending.deliver(confirmation)
+    }
+
+    pub(super) fn take_registered_confirmation(
+        &self,
+        card_id: &str,
+        token: uuid::Uuid,
+    ) -> Option<PendingConfirmation> {
+        let mut pending = self.pending_confirmations.lock().ok()?;
+        if pending.get(card_id)?.token != token {
+            return None;
+        }
+        pending.remove(card_id)
+    }
+
+    #[cfg(test)]
     pub(super) fn forget_confirmation(&self, request_id: &str) {
-        self.forget_session_approval_prompt(request_id);
-        if let Ok(mut pending) = self.pending_confirmations.lock() {
-            pending.remove(request_id);
+        let pending = self
+            .pending_confirmations
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(request_id));
+        if let Some(pending) = pending {
+            self.finish_session_approval_prompt(pending.token, false);
         }
     }
 
-    /// Whether a tool-permission prompt with this request id is still awaiting a
+    /// Whether a tool-permission prompt with this card id is still awaiting a
     /// decision. Lets a route answer a duplicate/late POST idempotently instead
     /// of pretending it resolved something.
     pub fn has_pending_confirmation(&self, request_id: &str) -> bool {
@@ -13242,7 +13319,7 @@ impl Agent {
 
     /// Handle a confirmation response for a tool request.
     ///
-    /// BR-62: routed by request id to that prompt's own channel. A decision for
+    /// BR-62: routed by approval card id to that prompt's own channel. A decision for
     /// an id nobody is waiting on (double-click, a prompt that already expired or
     /// was cancelled, a stale client replaying an old card) is **dropped** and
     /// reported as [`ConfirmationOutcome::Unknown`] — it must never be applied to
@@ -13294,19 +13371,7 @@ impl Agent {
             .and_then(|mut pending| pending.remove(&request_id));
 
         match sender {
-            Some(pending) => {
-                if pending.sender.send(confirmation).is_ok() {
-                    ConfirmationOutcome::Delivered
-                } else {
-                    // The waiter went away between our lookup and the send (turn
-                    // ended/cancelled). Nothing to do, and nothing to blame.
-                    debug!(
-                        "Confirmation for request {} arrived after the waiter went away",
-                        request_id
-                    );
-                    ConfirmationOutcome::Unknown
-                }
-            }
+            Some(pending) => pending.deliver(confirmation),
             None => {
                 // #107: a bridged coding-agent call parks on
                 // `pending_user_action`, not on this map — it runs on an axum
@@ -13557,10 +13622,7 @@ impl Agent {
         // Repair-first, and the repair is the common case: LRU rehydration,
         // `restore_provider_from_session`'s Config::global() fallback, a
         // pre-fix diverge and every legacy row all land here.
-        let privacy_row = session_manager
-            .get_session(&session_config.id, false)
-            .await
-            .ok();
+        let privacy_row = self.binding_row(&session_config.id).await;
         let mut privacy_refusal: Option<String> = None;
         // The turn's own account of what it ran on: the effective binding plus
         // the POST-ratchet classification, built once below and yielded near the
@@ -13602,6 +13664,7 @@ impl Agent {
             ),
             other => other,
         };
+        self.check_fixed_provider(privacy_row.as_ref())?;
         if let Some(row) = privacy_row.as_ref() {
             // M4. The row is the standing record of what this chat runs on, and
             // until now only the PRIVACY arm below could make a turn honour it —
@@ -19274,11 +19337,59 @@ impl Agent {
         prompt_manager.set_named_system_prompt_extra("session_context", instruction);
     }
 
+    /// Bind a fresh agent to a single host-approved chat and provider. The
+    /// session can only transition from unbound to bound, or resume in place.
+    pub async fn bind_fixed_provider(
+        &self,
+        host: &FixedProviderHost,
+        chat: &Session,
+        incarnation: i64,
+    ) -> Result<()> {
+        anyhow::ensure!(incarnation != 0, "Session unavailable");
+        self.fixed_provider
+            .set(FixedProvider {
+                host: host.clone(),
+                session_id: chat.id.clone(),
+                binding: host.binding(incarnation, chat.provider_name.is_some()),
+            })
+            .map_err(|_| anyhow!("Already bound to a session"))?;
+        self.update_provider(host.instance.clone(), &chat.id).await
+    }
+
+    async fn binding_row(&self, id: &str) -> Option<Session> {
+        let manager = &self.config.session_manager;
+        match self.fixed_provider.get() {
+            Some(fixed) => manager
+                .session_for_fixed_provider(id, fixed.binding.incarnation, false, &fixed.host)
+                .await
+                .ok()
+                .flatten(),
+            None => manager.get_session(id, false).await.ok(),
+        }
+    }
+
+    fn check_fixed_provider(&self, row: Option<&Session>) -> Result<()> {
+        if let Some(fixed) = self.fixed_provider.get() {
+            let row = row.context("Session provider configuration changed")?;
+            anyhow::ensure!(
+                row.id == fixed.session_id && row.matches_provider(fixed.host.instance.as_ref())?,
+                "Session provider configuration changed"
+            );
+        }
+        Ok(())
+    }
+
     pub async fn update_provider(
         &self,
         provider: Arc<dyn Provider>,
         session_id: &str,
     ) -> Result<()> {
+        if let Some(fixed) = self.fixed_provider.get() {
+            anyhow::ensure!(
+                fixed.session_id == session_id && Arc::ptr_eq(&fixed.host.instance, &provider),
+                "Provider is fixed by the host"
+            );
+        }
         self.ensure_session_crew_compatible(session_id).await?;
         crate::agents::mcp_client::bind_sampling_session(&self.provider, session_id)?;
         crate::crew::manager()?
@@ -19322,6 +19433,7 @@ impl Agent {
                 &provider_name,
                 &model_config_json,
                 tier.is_private(),
+                self.fixed_provider.get().map(|fixed| fixed.binding),
             )
             .await
             .context("Failed to persist provider config to session")?
@@ -19401,12 +19513,8 @@ impl Agent {
         // that is gone (or a read that failed) installs the provider unwrapped,
         // which is the fail-safe side only in the sense that matters: identity
         // axes never lower anything.
-        let row = self
-            .config
-            .session_manager
-            .get_session(session_id, false)
-            .await
-            .ok();
+        let row = self.binding_row(session_id).await;
+        self.check_fixed_provider(row.as_ref())?;
         self.install_bound_provider(row.as_ref(), BoundInstall::Bind(provider))
             .await;
         // The successful-public-bind observation above, for a private model the
@@ -24636,10 +24744,10 @@ mod tests {
             "knowledge__kb_write_page",
             "extensionmanager__read_resource",
             "extensionmanager__list_resources",
-            // Retired with the Auto Visualiser consolidation: reachable as
+            // Retired with the A2UI consolidation: reachable as
             // `render_figure{kind:"volcano"}`, never as a tool of its own.
-            "autovisualiser__render_volcano",
-            "autovisualiser__show_chart",
+            "a2ui__render_volcano",
+            "a2ui__show_chart",
         ] {
             assert!(
                 !coding_agent_bridge_policy_allows_tool(blocked),
@@ -24652,9 +24760,11 @@ mod tests {
             "developer__image_processor",
             "computercontroller__get_app_state",
             "agent_drafter__create_app",
-            "autovisualiser__render_dashboard",
-            "autovisualiser__render_figure",
-            "autovisualiser__describe_figure",
+            "a2ui__describe_catalog",
+            "a2ui__present_surface",
+            "a2ui__render_dashboard",
+            "a2ui__render_figure",
+            "a2ui__describe_figure",
             "memory__retrieve_memories",
             "todo__todo_update",
             "chatrecall__chatrecall",
@@ -24705,7 +24815,7 @@ mod tests {
         let (agent, session_id) = agent_with_one_extension_for_tests().await;
         for name in [
             "agent_drafter",
-            "autovisualiser",
+            "a2ui",
             "memory",
             "developer",
             "computercontroller",
@@ -24742,8 +24852,8 @@ mod tests {
             expected(CODING_AGENT_BRIDGE_ALLOWED_AGENT_DRAFTER_TOOLS)
         );
         assert_eq!(
-            prefixed("autovisualiser"),
-            expected(CODING_AGENT_BRIDGE_ALLOWED_AUTOVISUALISER_TOOLS)
+            prefixed("a2ui"),
+            expected(CODING_AGENT_BRIDGE_ALLOWED_A2UI_TOOLS)
         );
         assert_eq!(
             prefixed("memory"),
@@ -24801,7 +24911,7 @@ mod tests {
     }
 
     /// #150.3. `coding_agent_bridge_policy_matches_the_reviewed_builtin_router_rosters`
-    /// compares three routers — agent_drafter, autovisualiser and memory —
+    /// compares three routers — agent_drafter, a2ui and memory —
     /// because those are the three whose extensions a unit test can stand up
     /// cheaply. The doc block above the allowlists claims something broader:
     /// that no RETIRED name is in any of them. Nothing checked that, and one
@@ -31632,7 +31742,7 @@ mod gate_a_bind_tests {
 
                 let outcome = sm
                     .storage()
-                    .bind_provider_if_allowed(&s.id, "p", "{}", incoming.is_private())
+                    .bind_provider_if_allowed(&s.id, "p", "{}", incoming.is_private(), None)
                     .await
                     .unwrap();
 
@@ -31664,7 +31774,7 @@ mod gate_a_bind_tests {
 
         assert_eq!(
             sm.storage()
-                .bind_provider_if_allowed("no-such-session-id", "anthropic", "{}", false)
+                .bind_provider_if_allowed("no-such-session-id", "anthropic", "{}", false, None)
                 .await
                 .unwrap(),
             BindOutcome::NoSuchSession
@@ -31672,7 +31782,7 @@ mod gate_a_bind_tests {
         // …and the same zero, on a row that DOES exist, is the refusal.
         assert_eq!(
             sm.storage()
-                .bind_provider_if_allowed(&s.id, "anthropic", "{}", false)
+                .bind_provider_if_allowed(&s.id, "anthropic", "{}", false, None)
                 .await
                 .unwrap(),
             BindOutcome::RefusedByPrivacy
@@ -31684,6 +31794,77 @@ mod gate_a_bind_tests {
             .update_provider(public_provider(), "no-such-session-id")
             .await
             .expect("a bind against an id with no row persists nothing and refuses nothing");
+    }
+
+    #[tokio::test]
+    async fn a_fixed_provider_cannot_adopt_an_empty_chat_after_a_concurrent_message() {
+        let fixed = public_provider();
+        let (_dir, original, _) = agent_on(fixed.clone()).await;
+        let host = FixedProviderHost::new(fixed);
+        let sm = manager(&original);
+        let chat = sm
+            .create_session(PathBuf::from("."), "empty".into(), SessionType::User)
+            .await
+            .unwrap();
+        let id = chat.id.clone();
+        let incarnation = sm.session_incarnation(&id).await.unwrap().unwrap();
+        let agent = Arc::new(Agent::with_config(original.config.clone()));
+        let reached = seams::arm_before_bind_write();
+        let bind = tokio::spawn(seams::armed(reached.token(), {
+            let agent = agent.clone();
+            async move { agent.bind_fixed_provider(&host, &chat, incarnation).await }
+        }));
+        let release = reached.arrived().await;
+        sm.add_message(
+            &id,
+            &crate::conversation::message::Message::user().with_text("arrived during load"),
+        )
+        .await
+        .unwrap();
+        release.send(()).unwrap();
+        assert!(bind.await.unwrap().is_err());
+        assert!(agent.bound_provider_unchecked().await.is_none());
+        let saved = reread(&sm, &id).await;
+        assert!(saved.provider_name.is_none() && saved.model_config.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_fixed_provider_cannot_overwrite_a_concurrent_model_change() {
+        let fixed = public_provider();
+        let (_dir, original, _) = agent_on(fixed.clone()).await;
+        let host = FixedProviderHost::new(fixed);
+        let sm = manager(&original);
+        let chat = sm
+            .create_session(PathBuf::from("."), "fixed".into(), SessionType::User)
+            .await
+            .unwrap();
+        let incarnation = sm.session_incarnation(&chat.id).await.unwrap().unwrap();
+        let first = Agent::with_config(original.config.clone());
+        first
+            .bind_fixed_provider(&host, &chat, incarnation)
+            .await
+            .unwrap();
+        let agent = Arc::new(Agent::with_config(original.config.clone()));
+        let saved = reread(&sm, &chat.id).await;
+        let reached = seams::arm_before_bind_write();
+        let bind = tokio::spawn(seams::armed(reached.token(), {
+            let agent = agent.clone();
+            async move { agent.bind_fixed_provider(&host, &saved, incarnation).await }
+        }));
+        let release = reached.arrived().await;
+        sm.update(&chat.id)
+            .model_config(ModelConfig::new_or_fail("claude-sonnet-4"))
+            .apply()
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+
+        assert!(bind.await.unwrap().is_err());
+        assert!(agent.bound_provider_unchecked().await.is_none());
+        assert_eq!(
+            model_name_of(&reread(&sm, &chat.id).await),
+            "claude-sonnet-4"
+        );
     }
 
     #[tokio::test]
@@ -32174,6 +32355,7 @@ mod gate_b_turn_tests {
                 provider.get_name(),
                 &model_config_json,
                 provider.tier().is_private(),
+                None,
             )
             .await
             .unwrap();

@@ -27,7 +27,7 @@
     <tr><td><strong>Biorouter Copilot</strong></td><td>On</td><td>Looks at and operates the apps on your desktop, including drag and drop. It asks you first for each request, to look and control or only to look, and Stop ends it. Web pages go to the Biorouter Browser instead. See <a href="#extensions-copilot">Biorouter Copilot</a>.</td></tr>
     <tr><td><strong>Biorouter Browser</strong></td><td>On</td><td>Lets the agent open, read and use web pages in the browser in the chat's side panel, once you allow it. Desktop app only. See <a href="#extensions-browser">Biorouter Browser</a>.</td></tr>
     <tr><td><strong>Web &amp; Documents</strong></td><td>On</td><td>Reads web pages and works with spreadsheets, Word documents and PDFs.</td></tr>
-    <tr><td><strong>Auto Visualiser</strong></td><td>On</td><td>Draws interactive figures from data: 32 kinds of chart, scientific plot, network, diagram and map, including volcano, Manhattan, Kaplan-Meier and forest plots. Several figures can form one report. Each opens in the side panel.</td></tr>
+    <tr><td><strong>A2UI</strong></td><td>On</td><td>Shows interactive plots, tables, forms and code inside the answer. Select a value or a caption to draft a follow-up, then review it before sending. Biorouter reads A2UI Express locally and bundles its display components. Text clients get a summary. A2UI also supports the 32 figure types and reports from Auto Visualiser in earlier releases.</td></tr>
     <tr><td><strong>Code Execution</strong></td><td>On</td><td>Lets the model write one short JavaScript program that makes many tool calls at once, so the steps in between do not fill the conversation.</td></tr>
     <tr><td><strong>Extension Manager</strong></td><td>On</td><td>Lets the agent attach or detach an extension during a chat, search BAAM, and install or delete an extension package once you approve.</td></tr>
     <tr><td><strong>Skills</strong></td><td>On</td><td>Finds and loads the skill a task needs. It can install skills too, and each install waits for your approval in the app.</td></tr>
@@ -70,14 +70,14 @@
 <h2 id="extensions-add">Add an extension</h2>
 <h3>From BAAM</h3>
 <ol class="steps">
-  <li><strong>Open the marketplace</strong> Choose <strong>Extensions</strong> in the sidebar, then <strong>Add → Browse marketplace</strong>.</li>
-  <li><strong>Choose Add</strong> Biorouter downloads the extension and shows its name, publisher, version, privacy tier and what it contains. Nothing is installed yet.</li>
+  <li><strong>Open the marketplace</strong> Choose <strong>Extensions</strong> in the sidebar, then <strong>Add → Browse marketplace</strong>. If the page already has a <strong>Marketplace</strong> section, find the extension there.</li>
+  <li><strong>Review the extension</strong> Choose <strong>Add</strong> beside the extension or <strong>Install</strong> in its Marketplace listing. Biorouter downloads the extension and shows its name, publisher, version, privacy tier and what it contains. Nothing is installed yet.</li>
   <li><strong>Enter any credentials, then install</strong> If the extension needs a key, passcode or login, the next step asks for it. Values it marks as secret are kept with your model keys; see <a href="#vaulting">Security</a>. Choose <strong>Install extension</strong> to finish.</li>
 </ol>
 <div class="note"><p>Never paste a credential into a chat. A credential typed there is not used to set anything up, and every model that reads the chat would see it.</p></div>
-<p>Search in <strong>Browse marketplace</strong>, for extensions and for skills, reads your query word by word and skips common words such as “for” and “the”. An entry that matches any word is listed. Entries holding your words as you wrote them come first, then those that match the most words. A word shorter than three letters matches only a whole word, so <code>R</code> finds the R language and not every entry with the letter in it. On <a href="baam.html">BAAM</a> itself, search works the same way, <strong>Private</strong> and <strong>Public</strong> filter the extensions, and a search for an extension or skill that moved or was retired says what became of it, from the list under <strong>Moved and retired</strong>.</p>
+<p>Marketplace search for extensions and skills reads your query word by word and skips common words such as “for” and “the”. An entry that matches any word is listed. Entries holding your words as you wrote them come first, then those that match the most words. A word shorter than three letters matches only a whole word, so <code>R</code> finds the R language and not every entry with the letter in it. On <a href="baam.html">BAAM</a> itself, search works the same way, <strong>Private</strong> and <strong>Public</strong> filter the extensions, and a search for an extension or skill that moved or was retired says what became of it, from the list under <strong>Moved and retired</strong>.</p>
 <p>The app reads the marketplace live from <code>biorouter.ucsf.edu/registry.json</code>, so a new listing shows up without an app update. When the site cannot be reached, the desktop app shows the last list it fetched, with its date, or else the list that came with the app.</p>
-<p>You can also download a <code>.brxt</code> file from <a href="baam.html">BAAM</a> and add it with <strong>Extensions → Add → Install from file (.brxt)</strong>, which also takes the file dropped on it. In a terminal, the first command below installs one and asks for its credentials, hiding what you type for any value marked secret. The second asks for them again later.</p>
+<p>You can also download a <code>.brxt</code> file from <a href="baam.html">BAAM</a>. In <strong>Extensions</strong>, open <strong>Add</strong> or <strong>Add extension</strong>, choose <strong>Install from file (.brxt)</strong> and drop in the file. In a terminal, the first command below installs one and asks for its credentials, hiding what you type for any value marked secret. The second asks for them again later.</p>
 <pre><code>biorouter extension install \
   ./cdwagent.brxt
 
@@ -90,7 +90,7 @@ biorouter extension configure cdw</code></pre>
 <p>Every marketplace extension says where it came from and who made it: on its card on BAAM, and in an info tip beside its name in the app's marketplace and on the <strong>Extensions</strong> page.</p>
 
 <h3>A custom extension</h3>
-<p>Choose <strong>Extensions → Add → Custom extension…</strong> and pick a type, <strong>Command</strong> or <strong>HTTP</strong>.</p>
+<p>In <strong>Extensions</strong>, open <strong>Add</strong> or <strong>Add extension</strong>, choose <strong>Custom extension…</strong> and pick a type, <strong>Command</strong> or <strong>HTTP</strong>.</p>
 <ul>
   <li><strong>Command</strong>, which is standard IO (STDIO), is a program Biorouter starts on this computer, usually an MCP server run with <code>npx</code> or <code>uvx</code>. Enter the command with its arguments, and any environment variables it needs.</li>
   <li><strong>HTTP</strong>, which is streamable HTTP, is a server that already runs somewhere else. Enter its endpoint URL, and any request headers.</li>
@@ -166,8 +166,9 @@ description: RNA-seq quality checks.
 <p>The agent reads each skill's description and loads the whole skill when a request matches it. To pick one yourself, type <code>/skill:</code> in the composer and choose it from the list. A skill is known by the <code>name</code> in its header, not by its folder's name.</p>
 
 <h3>Install a skill</h3>
+<p>On the Skills page, the <strong>Add</strong> menu may be labeled <strong>Add skill</strong>.</p>
 <ul>
-  <li><strong>From BAAM.</strong> Choose <strong>Skills</strong> in the sidebar, then <strong>Add → Browse marketplace</strong>. Tick the ones you want and choose the install button, which shows the count, such as <strong>Install 3 skills</strong>. BAAM publishes more than 120 skills in three groups: core, developer and biomedical.</li>
+  <li><strong>From BAAM.</strong> Choose <strong>Skills</strong> in the sidebar, then <strong>Add → Browse marketplace</strong>. Tick the ones you want and choose the install button, which shows the count, such as <strong>Install 3 skills</strong>. If the page has a <strong>Marketplace</strong> section, open a skill there and choose <strong>Install</strong>. BAAM publishes more than 120 skills in three groups: core, developer and biomedical.</li>
   <li><strong>From a repository or a .zip.</strong> Choose <strong>Skills → Add → From a repository or .zip…</strong>. Paste a repository URL and choose <strong>Look up</strong>, or drop a <code>.zip</code>.</li>
   <li><strong>Write your own.</strong> Choose <strong>Skills → Add → Write a skill…</strong>, fill in the <code>SKILL.md</code> it opens, and save. It goes in Biorouter's skills folder.</li>
   <li><strong>From a terminal.</strong> Run <code>biorouter skill install</code> with a repository URL or the path to a <code>.zip</code>.</li>

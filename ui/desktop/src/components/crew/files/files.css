@@ -81,28 +81,21 @@
   color: var(--text-default);
 }
 
-.crew-progress-ring {
-  flex-shrink: 0;
-  width: var(--icon-row);
-  height: var(--icon-row);
-  /* The fill starts at twelve o'clock. */
-  transform: rotate(-90deg);
+.crew-chip[data-transfer-state] {
+  position: relative;
 }
-
-.crew-progress-ring-track,
-.crew-progress-ring-fill {
-  fill: none;
-  stroke-width: 2;
+.crew-upload-progress {
+  position: absolute;
+  inset-inline-start: 0;
+  bottom: 0;
+  height: 2px;
+  background-color: var(--accent-bar);
 }
-
-.crew-progress-ring-track {
-  stroke: var(--background-strong);
-}
-
-.crew-progress-ring-fill {
-  stroke: var(--background-accent);
-  stroke-linecap: round;
-  transition: stroke-dashoffset var(--dur-med-min) var(--ease-out);
+@media (forced-colors: active) {
+  .crew-upload-progress {
+    background-color: Highlight;
+    forced-color-adjust: none;
+  }
 }
 
 /* ── Attachment card and server path (timeline and Files tab) ─────────────── */
@@ -114,12 +107,11 @@
   flex-direction: column;
   gap: 6px;
   width: 100%;
-  max-width: 28rem;
+  max-width: 420px;
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-element);
-  background-color: var(--background-default);
+  border-radius: var(--shape-block);
+  background-color: var(--background-fill);
 }
 
 .crew-attachment-row,
@@ -225,9 +217,9 @@
    stylesheets land in the cascade. */
 .crew-attachment-card .crew-attachment-progress {
   position: absolute;
-  right: 0;
+  right: 6px;
   bottom: 0;
-  left: 0;
+  left: 6px;
   height: 2px;
   border-radius: 0;
 }

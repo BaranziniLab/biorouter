@@ -112,6 +112,7 @@ const named = (counts: string) => `${COPY.label}. Tools: ${counts}`;
 
 const handlers = {
   onAttachFiles: vi.fn(),
+  onQuoteFile: vi.fn(),
   onInsertTrigger: vi.fn(),
 };
 
@@ -163,7 +164,7 @@ describe('ComposerPlusMenu', () => {
     const add = screen.getByRole('menu', { name: COPY.addListLabel });
     expect(
       Array.from(add.querySelectorAll('[role="menuitem"]')).map((row) => row.textContent)
-    ).toEqual([COPY.attachFile, `${COPY.mention}@`, `${COPY.commands}/`]);
+    ).toEqual([COPY.attachFile, COPY.quoteFile, `${COPY.mention}@`, `${COPY.commands}/`]);
     expect(screen.queryByTestId('extensions-panel')).toBeNull();
 
     fireEvent.click(screen.getByRole('radio', { name: 'Extensions' }));
@@ -245,6 +246,8 @@ describe('ComposerPlusMenu', () => {
     const attach = await screen.findByRole('menuitem', { name: COPY.attachFile });
     await waitFor(() => expect(attach).toHaveFocus());
     await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('menuitem', { name: COPY.quoteFile })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
     expect(screen.getByRole('menuitem', { name: /Mention/ })).toHaveFocus();
     await user.keyboard('{End}');
     expect(screen.getByRole('menuitem', { name: COPY.decisionMonitors })).toHaveFocus();
@@ -300,6 +303,18 @@ describe('ComposerPlusMenu', () => {
     await user.click(screen.getByTestId('composer-plus'));
     await user.click(await screen.findByTestId('composer-plus-decision-monitors'));
     await waitFor(() => expect(onOpenDecisionMonitors).toHaveBeenCalledTimes(1));
+  });
+
+  it('keeps the local quotation picker separate from attachments', async () => {
+    const user = userEvent.setup();
+    const onQuoteFile = vi.fn();
+    const onAttachFiles = vi.fn();
+    render(<Plus sessionId={null} onQuoteFile={onQuoteFile} onAttachFiles={onAttachFiles} />);
+    await user.click(screen.getByTestId('composer-plus'));
+    await user.click(await screen.findByRole('menuitem', { name: COPY.quoteFile }));
+    expect(onQuoteFile).toHaveBeenCalledTimes(1);
+    expect(onAttachFiles).not.toHaveBeenCalled();
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 
   it('draws no monitors row when the composer offers none', async () => {

@@ -1,20 +1,17 @@
-/* Skills tile. Every rule is scoped to the artifact. Values follow the app:
-   composer card (12px radius, hairline that turns accent while focused, 32px
-   Send), the slash picker (an 11px count over rows of a 12px name and an 11px
-   description), the reference chip (20px, 4px radius, accent wash, coral
-   glyph) and the transcript's tool-call lines (muted text, a 16px icon, the
-   chevron at 60%; not a card), set a size down to sit with the tile's 13px
-   text. The icon on each line is the To Do list's status icon (ChatSummary)
-   in place of the tool glyph, so the stages visibly tick off.
-   The chip's wash stays at the 12% that ResourceRefChip's own comment
-   documents; the Badge primitive now paints 22%, which reads louder than a
-   quiet site wants. */
-
 .art-skills {
   position: absolute; inset: 0;
   container-type: size;
   --pad: clamp(12px, 4.8cqw, 18px);
   --gap: 12px;        /* between the conversation and the composer */
+  --sk-row: 32px;
+  --sk-card-pad: 8px;
+  --sk-foot: 24px;
+
+  --sk-foot-in: 4px;
+  --sk-card: calc(var(--sk-row) + 2 * var(--sk-card-pad) + 2px);
+  --sk-stack: calc(var(--sk-card) + var(--sk-foot) - var(--sk-foot-in));
+  --sk-glyph-in: calc(1px + var(--sk-card-pad) + (var(--sk-row) - 16px) / 2);
+  --sk-send-in: calc(1px + var(--sk-card-pad));
   font-family: var(--font);
   color: var(--ink);
   -webkit-user-select: none; user-select: none;
@@ -24,7 +21,7 @@
 /* ── The conversation: one column pinned above the composer ── */
 .art-skills .sk-thread {
   position: absolute; left: var(--pad); right: var(--pad); top: var(--pad);
-  bottom: calc(var(--pad) + 66px + var(--gap)); /* above the 66px composer: prose line and controls row */
+  bottom: calc(var(--pad) + var(--sk-stack) + var(--gap));
   display: flex; flex-direction: column; justify-content: flex-end; gap: 10px;
   transition: opacity var(--dur-slow) var(--ease);
 }
@@ -38,7 +35,7 @@
 .art-skills.show-user .sk-user { opacity: 1; transform: none; }
 .art-skills .sk-bubble {
   display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
-  background: var(--medium); border-radius: var(--r-container);
+  background: var(--fill); border-radius: var(--r-container);
   padding: 6px 7px 6px 11px;
   font-size: 13px; line-height: 20px; white-space: nowrap;
 }
@@ -85,7 +82,6 @@
    two are never read on top of each other and the line is never blank. */
 .art-skills .sk-call[data-state="done"] .sk-run { opacity: 0; transition: opacity var(--dur-fast) var(--ease); }
 .art-skills .sk-call[data-state="done"] .sk-done { opacity: 1; transition: opacity var(--dur-menu) var(--ease) calc(var(--dur-fast) / 2); }
-.art-skills .sk-chev { width: 16px; height: 16px; margin-left: 6px; opacity: 0.6; }
 
 /* The running line breathes 1 → 0.7 → 1, the app's own running indicator
    (br-tool-text-pulse: four periods of the slow unit, on the app's curve). It runs only while
@@ -98,10 +94,10 @@
 
 /* ── The composer ───────────────────────────────────────── */
 .art-skills .sk-composer {
-  position: absolute; left: var(--pad); right: var(--pad); bottom: var(--pad);
+  position: absolute; left: var(--pad); right: var(--pad); bottom: calc(var(--pad) - var(--sk-foot-in) + var(--sk-foot));
   background: var(--paper);
   border: 1px solid var(--line-composer); border-radius: var(--r-container);
-  padding: 6px 6px 6px 12px;
+  padding: var(--sk-card-pad);
   transition: border-color var(--dur-menu) var(--ease);
 }
 /* The app's focus edge (--border-accent): the card rests on the page ground
@@ -122,34 +118,29 @@
   transition: grid-template-rows var(--dur-med) var(--ease), opacity var(--dur-menu) var(--ease) var(--dur-med);
 }
 .art-skills .sk-refs-in { min-height: 0; overflow: hidden; }
-.art-skills .sk-refs .sk-chip { margin: 2px 0 5px -5px; }
+.art-skills .sk-refs .sk-chip { margin: 0 0 4px; }
 
-.art-skills .sk-line { display: flex; align-items: center; gap: 8px; }
-.art-skills .sk-input { position: relative; flex: 1; min-width: 0; height: 20px; font-size: 13px; line-height: 20px; white-space: nowrap; overflow: hidden; }
+.art-skills .sk-line { display: flex; align-items: center; height: var(--sk-row); gap: 4px; min-width: 0; }
+.art-skills .sk-input { margin-left: 4px; position: relative; flex: 1; min-width: 0; height: 20px; font-size: 13px; line-height: 20px; white-space: nowrap; overflow: hidden; }
 /* The placeholder starts just after the caret, as a native field's does. */
-.art-skills .sk-ph { position: absolute; left: 3px; top: 0; color: var(--muted); }
+.art-skills .sk-ph { position: absolute; right: 0; overflow: hidden; text-overflow: ellipsis; left: 3px; top: 0; color: var(--muted); }
 .art-skills.has-text .sk-ph { visibility: hidden; }
 .art-skills .sk-typed { color: var(--ink); }
 .art-skills .sk-caret { display: inline-block; width: 1px; height: 15px; margin-left: 1px; vertical-align: -3px; background: var(--ink); opacity: 0; }
 .art-skills.is-focus .sk-caret { opacity: 1; }
 
-/* The controls row: [+] [Tools N]  ·  [model] (Send). The + glyph hangs back
-   onto the card's text edge, as in the app. */
-.art-skills .sk-bar { display: flex; align-items: center; gap: 2px; height: 32px; margin-left: -6px; min-width: 0; }
-.art-skills .sk-plus { display: grid; place-items: center; flex: none; width: 28px; height: 28px; color: var(--muted); }
-.art-skills .sk-bar-ic { width: 16px; height: 16px; }
-.art-skills .sk-tools, .art-skills .sk-model {
-  display: inline-flex; align-items: center; gap: 3px; flex: none;
-  height: 28px; padding: 0 7px; border-radius: var(--r-element);
-  font-size: 12px; line-height: 16px; white-space: nowrap; color: var(--muted);
+.art-skills :is(.sk-plus, .sk-mic) {
+  display: grid; place-items: center; flex: none;
+  width: var(--sk-row); height: var(--sk-row);
+  border-radius: var(--r-element);
+  color: var(--muted);
 }
-.art-skills .sk-model { margin-left: auto; min-width: 0; }
-.art-skills .sk-dd { width: 12px; height: 12px; opacity: 0.6; }
 
+.art-skills .sk-bar-ic { width: 16px; height: 16px; }
 .art-skills .sk-send {
   display: grid; place-items: center; flex: none;
   width: 32px; height: 32px; border-radius: var(--r-element);
-  background: var(--fill); color: var(--faint);
+  background: transparent; color: var(--muted);
   transition: background var(--dur-menu) var(--ease), color var(--dur-menu) var(--ease), transform var(--dur-fast) var(--ease);
 }
 .art-skills .sk-send-ic { width: 16px; height: 16px; }
@@ -157,9 +148,29 @@
 .art-skills.has-ref .sk-send { background: var(--coral); color: var(--on-coral); }
 .art-skills.is-press .sk-send { transform: scale(0.98); }
 
+.art-skills .sk-foot {
+  position: absolute; left: var(--pad); right: var(--pad); bottom: calc(var(--pad) - var(--sk-foot-in));
+  height: var(--sk-foot);
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 0 var(--sk-send-in) 0 var(--sk-glyph-in);
+  font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap;
+  min-width: 0;
+}
+.art-skills .sk-folder {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0;
+}
+.art-skills .sk-folder-ic { width: 16px; height: 16px; }
+.art-skills .sk-folder-name { overflow: hidden; text-overflow: ellipsis; }
+.art-skills .sk-foot .sk-model {
+  display: block; flex: 0 1 auto; min-width: 0;
+  height: auto; margin: 0; padding: 0; border-radius: 0;
+  font-size: 12px; line-height: 16px; color: var(--muted);
+  overflow: hidden; text-overflow: ellipsis;
+}
+
 /* The slash picker: a popover above the composer. */
 .art-skills .sk-picker {
-  position: absolute; left: -1px; right: -1px; bottom: calc(100% + 8px);
+  position: absolute; left: -1px; right: -1px; bottom: calc(100% + 5px);
   background: var(--paper);
   border: 1px solid var(--line); border-radius: var(--r-container);
   box-shadow: var(--shadow-popover);
@@ -189,18 +200,25 @@
   transition: transform var(--dur-menu) var(--ease);
 }
 
-/* Narrow tiles (the 289 wide tile at 1024): the lines keep their whole
-   summary and drop the chevron. */
-@container (max-width: 299px) {
-  .art-skills .sk-chev { display: none; }
+@container (max-height: 239.98px) {
+  .art-skills .sk-found { display: none; }
+}
+@container (max-height: 225px) {
+  .art-skills .sk-thread { gap: 6px; }
+}
+@container (max-height: 215.98px) {
+  .art-skills .sk-thread { --gap: 8px; }
+  .art-skills .sk-picker { padding: 4px; }
+  .art-skills .sk-row { padding-top: 2px; padding-bottom: 2px; }
+}
+@container (max-height: 200.98px) {
+  .art-skills .sk-thread { gap: 4px; }
+  .art-skills .sk-call { height: 20px; line-height: 20px; }
+  .art-skills .sk-row { padding-top: 1px; padding-bottom: 1px; }
 }
 
-/* Short tiles (the 289 by 216 tile at 1024): the picker drops its count line
-   so it clears the frame's top, and the conversation sits a little closer to
-   the composer. */
-@container (max-height: 225px) {
-  .art-skills .sk-thread { --gap: 10px; }
-  .art-skills .sk-found { display: none; }
+@media (forced-colors: active) {
+  .art-skills .sk-send { border: 1px solid CanvasText; }
 }
 
 /* Resets between loops happen with no transition at all. Kept last. */

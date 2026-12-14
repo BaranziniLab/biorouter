@@ -135,7 +135,7 @@ A chat classified private can report a bug. Three things are different:
 
 The prefilled page carries the report in its web address. Opening it sends the text to github.com and leaves it in your browser history, even before you press Submit.
 
-If biorouter cannot confirm the chat's classification, it treats the chat as private. If you turned private and public protection off in **Settings → App → Privacy**, every chat files the same way. From a private chat the report leaves out its usual line inviting you to attach a diagnostics bundle, and after you approve, biorouter tells you not to attach one: a private chat's bundle holds the conversation unredacted and does not belong on a public issue.
+If biorouter cannot confirm the chat's classification, it treats the chat as private. If you turned private and public protection off in **Settings → Privacy**, every chat files the same way. From a private chat the report leaves out its usual line inviting you to attach a diagnostics bundle, and after you approve, biorouter tells you not to attach one: a private chat's bundle holds the conversation unredacted and does not belong on a public issue.
 
 If a private chat has no private model to run on, biorouter refuses the whole turn before any command runs, `/bug` included. Use **File Bug on GitHub** in the Diagnostics dialog instead; it needs no model.
 

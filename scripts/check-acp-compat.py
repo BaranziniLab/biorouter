@@ -153,7 +153,7 @@ class Acp(unittest.TestCase):
         self.profile()
 
     def profile(self, name=None, code=False):
-        builtins = ("developer", "computercontroller", "webdocuments", "autovisualiser",
+        builtins = ("developer", "computercontroller", "webdocuments", "a2ui",
                     "memory", "knowledge", "agent_drafter")
         extensions = {key: {"type": "builtin", "name": key, "description": "", "enabled": False}
                       for key in builtins}

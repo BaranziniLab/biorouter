@@ -245,7 +245,7 @@
       svg.setAttribute('width', W); svg.setAttribute('height', H);
 
       // Where an edge stops short of a node: the mark's outer edge plus 1.5px.
-      var hollowOut = 0.85, outlineOut = 0.5;
+      var hollowOut = 1, outlineOut = 0.625;
       NODES.forEach(function (n) {
         var o = N[n.id], cx = x[n.id], cy = y[n.id], rr = r[n.id];
         o.c.setAttribute('cx', cx); o.c.setAttribute('cy', cy); o.c.setAttribute('r', rr);
@@ -258,16 +258,16 @@
           // page (its subject), drawn from the source outward.
           var ex = cx - x.p, ey = cy - y.p, len = Math.hypot(ex, ey), ux = ex / len, uy = ey / len;
           var s0 = r.p + hollowOut + 1.5, s1 = rr + outlineOut + 1.5;
-          quad(o.edge, o.eg, x.p + ux * s0, y.p + uy * s0, cx - ux * s1, cy - uy * s1, 0.5, 0.85);
+          quad(o.edge, o.eg, x.p + ux * s0, y.p + uy * s0, cx - ux * s1, cy - uy * s1, outlineOut, hollowOut);
         }
       });
 
       // The claim: Ocrelizumab treats Multiple sclerosis, drawn out from its
-      // subject. It is a constant 2px, on a row snapped to a device pixel
+      // subject. It has constant width on a row snapped to a device pixel
       // boundary, because any taper along a horizontal line renders as steps.
       var sx = x.o + r.o + outlineOut + 1.5, len2 = (x.d - r.d - outlineOut - 1.5) - sx;
       gClaim.setAttribute('transform', 'translate(' + sx.toFixed(2) + ' ' + y.o + ')');
-      claim.setAttribute('points', '0,-1 ' + len2.toFixed(2) + ',-1 ' + len2.toFixed(2) + ',1 0,1');
+      claim.setAttribute('points', '0,-1.125 ' + len2.toFixed(2) + ',-1.125 ' + len2.toFixed(2) + ',1.125 0,1.125');
 
       pred.style.left = predX + 'px';
       pred.style.top = predTop + 'px';
@@ -335,6 +335,7 @@
     }
 
     layout();
+    if (document.fonts) document.fonts.ready.then(layout);
     if (reduced) still(); else { wrap.classList.add('kn-still'); hideAll(); }
 
     if ('ResizeObserver' in window) {

@@ -2886,7 +2886,12 @@ mod tests {
                     include: ExportSelection {
                         knowledge_bases: Some(vec![]),
                         skills: Some(vec![]),
-                        extensions: Some(vec!["developer".into(), "autovisualiser".into()]),
+                        extensions: Some(vec![
+                            "developer".into(),
+                            "a2ui".into(),
+                            "autovisualiser".into(),
+                            "autovisualizer".into(),
+                        ]),
                     },
                     ..Default::default()
                 },

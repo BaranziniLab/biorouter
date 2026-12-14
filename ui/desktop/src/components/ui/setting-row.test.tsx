@@ -129,7 +129,7 @@ describe('SettingRow', () => {
 });
 
 describe('SettingSection', () => {
-  it('is a labelled region with a caps title, an InfoTip and an action, and no paragraph', () => {
+  it('is a labelled region with a section title, an InfoTip and an action, and no paragraph', () => {
     render(
       <SettingSection
         id="general"
@@ -144,7 +144,7 @@ describe('SettingSection', () => {
     );
     const region = screen.getByRole('region', { name: 'General' });
     expect(region).toHaveAttribute('id', 'general');
-    expect(screen.getByRole('heading', { name: 'General' })).toHaveClass('text-caps');
+    expect(screen.getByRole('heading', { name: 'General' })).toHaveClass('text-section');
     expect(screen.getByRole('button', { name: 'About General' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reset' })).toBeInTheDocument();
     expect(region.querySelector('p')).toBeNull();

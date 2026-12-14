@@ -8,7 +8,7 @@
  * here). That module switched on the BARE tool name (everything after the last
  * `__`), so:
  *   - every built-in family it did not list drew the wrench: knowledge, Crew,
- *     todo, workspace, skills, the extension manager, Auto Visualiser, DataSQL,
+ *     todo, workspace, skills, the extension manager, A2UI, DataSQL,
  *     workflows, schedules, code execution. In a normal transcript that is
  *     most rows;
  *   - two extensions' same-named tools collided: `agent_drafter__list_apps`
@@ -150,7 +150,7 @@ export const BUILT_IN_EXTENSION_KEYS: ReadonlySet<string> = new Set([
   'knowledge',
   'memory',
   'webdocuments',
-  'autovisualiser',
+  'a2ui',
   'computercontroller',
   'browser',
   'agent_drafter',
@@ -194,6 +194,8 @@ const DISPLAY_KEY_ALIASES: Record<string, string> = Object.fromEntries(
       ['Application Drafter', 'agent_drafter'],
       // Its name before 2026-11, still stored in saved chats and config files.
       ['Agent Drafter', 'agent_drafter'],
+      ['Auto Visualiser', 'a2ui'],
+      ['Auto Visualizer', 'a2ui'],
       ['Workspace Control', 'workspace'],
       ['Code Execution', 'code_execution'],
     ] as const
@@ -284,7 +286,7 @@ const FAMILY: Record<string, ToolGlyphKind> = {
   extensionmanager: 'extension',
   todo: 'plan',
   workspace: 'workspace',
-  autovisualiser: 'figure',
+  a2ui: 'figure',
   computercontroller: 'copilot',
   // BB-09: every Biorouter Browser tool is one concept, the browser the agent drives.
   browser: 'browser',
@@ -383,7 +385,9 @@ export interface ToolGlyph {
 }
 
 export function toolGlyphKind(name: string, args?: Record<string, unknown> | null): ToolGlyphKind {
-  const { extension, tool } = parseToolName(name);
+  const { extension: prefix, tool } = parseToolName(name);
+  // Keep the stored call's original namespace for lookups outside the glyph ladder.
+  const extension = prefix === 'autovisualiser' || prefix === 'autovisualizer' ? 'a2ui' : prefix;
 
   if (extension) {
     // 6. An external extension is the Puzzle, whatever its tools are called.

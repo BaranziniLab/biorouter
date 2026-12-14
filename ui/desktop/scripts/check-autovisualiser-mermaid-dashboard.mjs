@@ -32,7 +32,8 @@ const escapeHtml = (text) =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
 const lastScript = (html) => [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1];
-async function mermaidVm({ fail = false } = {}) {
+const safeDiagram = 'flowchart TD; A-->B';
+async function mermaidVm({ fail = false, source = safeDiagram } = {}) {
   const nodes = new Map();
   const svg = {
     style: {},
@@ -47,13 +48,25 @@ async function mermaidVm({ fail = false } = {}) {
   };
   const node = (id) => {
     if (!nodes.has(id))
-      nodes.set(id, { textContent: '', style: {}, setAttribute() {}, querySelector: () => svg });
+      nodes.set(id, {
+        textContent: '',
+        style: {},
+        setAttribute() {},
+        replaceChildren() {},
+        querySelector: () => svg,
+      });
     return nodes.get(id);
   };
   const errors = [];
   let config;
   const context = vm.createContext({
-    document: { getElementById: node },
+    document: {
+      getElementById: node,
+      createElement: (tag) => {
+        assert.equal(tag, 'template');
+        return { content: { querySelectorAll: () => [] } };
+      },
+    },
     console,
     setInterval,
     clearInterval,
@@ -82,7 +95,7 @@ async function mermaidVm({ fail = false } = {}) {
       },
     },
   });
-  vm.runInContext(lastScript(mermaidTemplate).replace('{{MERMAID_CODE}}', js(literal)), context);
+  vm.runInContext(lastScript(mermaidTemplate).replace('{{MERMAID_CODE}}', js(source)), context);
   for (let i = 0; i < 8; i++) await Promise.resolve();
   return { config, nodes, svg, errors };
 }
@@ -91,7 +104,12 @@ await check('Mermaid retains strict security', async () =>
 );
 await check(
   'Mermaid source alternative preserves literal Unicode and hostile-looking text',
-  async () => assert.equal((await mermaidVm()).nodes.get('diagramSource')?.textContent, literal)
+  async () => {
+    const result = await mermaidVm({ source: literal });
+    assert.equal(result.nodes.get('diagramSource')?.textContent, literal);
+    assert.equal(result.errors.length, 1);
+    assert.equal(result.config, undefined);
+  }
 );
 await check('Mermaid intrinsic viewport preserves readable large-figure dimensions', async () => {
   const { svg } = await mermaidVm();
@@ -102,7 +120,7 @@ await check('Mermaid intrinsic viewport preserves readable large-figure dimensio
 await check('Mermaid render failure leaves source available and shows one error', async () => {
   const result = await mermaidVm({ fail: true });
   assert.equal(result.errors.length, 1);
-  assert.equal(result.nodes.get('diagramSource')?.textContent, literal);
+  assert.equal(result.nodes.get('diagramSource')?.textContent, safeDiagram);
 });
 await check('Mermaid defaults use app font at a legible size', async () => {
   const { config } = await mermaidVm();
@@ -169,7 +187,7 @@ for (const initial of [false, true])
       assert.equal(button.attrs['aria-label'], button.title);
     }
   );
-await check('Dashboard prose escapes HTML and excludes javascript links', () => {
+await check('Dashboard prose keeps citations inert and escapes HTML', () => {
   const start = dashboardTemplate.indexOf('function escapeHtml(');
   const context = vm.createContext({});
   vm.runInContext(
@@ -183,7 +201,8 @@ await check('Dashboard prose escapes HTML and excludes javascript links', () => 
   );
   assert.ok(!host.innerHTML.includes('<img'));
   assert.ok(!host.innerHTML.includes('href="javascript:'));
-  assert.ok(host.innerHTML.includes('rel="noopener noreferrer"'));
+  assert.ok(host.innerHTML.includes('https://example.test/abc'));
+  assert.doesNotMatch(host.innerHTML, /<a\b|href=/i);
 });
 await check('Dashboard narrow contents tracks fit their available width', () =>
   assert.match(dashboardTemplate, /minmax\(min\(100%,\s*260px\),\s*1fr\)/)
@@ -376,13 +395,11 @@ if (process.argv.includes('--browser')) {
                   };
                   if (name === 'gantt')
                     return {
-                      tasks: diagram.db
-                        .getTasks()
-                        .map((task) => ({
-                          id: task.id,
-                          start: +task.startTime,
-                          end: +task.endTime,
-                        })),
+                      tasks: diagram.db.getTasks().map((task) => ({
+                        id: task.id,
+                        start: +task.startTime,
+                        end: +task.endTime,
+                      })),
                     };
                   return {
                     ids: keys(diagram.db[getters[name]]()).filter((id) => id.startsWith('br_')),
@@ -412,7 +429,11 @@ if (process.argv.includes('--browser')) {
       }
     if (!only || only.includes('security')) {
       const page = await browser.newPage();
-      await page.route('**/*', (route) => route.abort());
+      const requests = [];
+      await page.route('**/*', (route) => {
+        requests.push(route.request().resourceType());
+        return route.abort();
+      });
       const securityErrors = [],
         dialogs = [];
       page.on('pageerror', (error) => securityErrors.push(error.message));
@@ -438,7 +459,8 @@ if (process.argv.includes('--browser')) {
               .evaluateAll((nodes) => nodes.map((node) => node.outerHTML));
             assert.deepEqual(unsafe, []);
             const alerts = await page.locator('[role="alert"]').count();
-            assert.equal(alerts, source.startsWith('not') ? 1 : 0);
+            assert.equal(alerts, 1);
+            assert.deepEqual(requests, []);
           }
         );
       }
@@ -513,8 +535,13 @@ if (process.argv.includes('--browser')) {
       });
       const errors = [];
       page.on('pageerror', (error) => errors.push(error.message));
-      await page.route('**/*', (route) => route.abort());
+      const requests = [];
+      await page.route('**/*', (route) => {
+        requests.push(route.request().resourceType());
+        return route.abort();
+      });
       await page.setContent(html);
+      assert.equal(await page.locator('iframe').first().getAttribute('sandbox'), 'allow-scripts');
       await page.locator('iframe').first().scrollIntoViewIfNeeded();
       await page
         .frameLocator('iframe')
@@ -595,6 +622,7 @@ if (process.argv.includes('--browser')) {
           `dashboard ${theme} ${width}: intentional partial failure only, readable narrow report`,
           async () => {
             assert.deepEqual(errors, []);
+            assert.deepEqual(requests, []);
             assert.equal(await page.locator('[role="alert"]').count(), 1);
             assert.equal(await page.locator('img').count(), 0);
             assert.ok(

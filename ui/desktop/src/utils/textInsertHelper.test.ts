@@ -367,7 +367,13 @@ describe('the text insertion service', () => {
     const second = insert.insert(777, 'two words');
     const [a, b] = helpers[0].requests();
     expect(a).toEqual({ id: 1, op: 'front' });
-    expect(b).toEqual({ id: 2, op: 'insert-if-owned', pid: 777, text: 'two words', expires_at_ms: expect.any(Number) });
+    expect(b).toEqual({
+      id: 2,
+      op: 'insert-if-owned',
+      pid: 777,
+      text: 'two words',
+      expires_at_ms: expect.any(Number),
+    });
     // `id` comes first on the line, so a line the helper refuses whole can still be answered.
     expect(helpers[0].written[1].startsWith('{"id":2,')).toBe(true);
     expect(helpers[0].written.every((line) => line.endsWith('\n'))).toBe(true);
@@ -475,7 +481,9 @@ describe('the text insertion service', () => {
     const sent = last(original.requests())!;
     expect(sent.expires_at_ms).toBe(cutoff);
     let recovered = false;
-    void result.then(() => { recovered = true; });
+    void result.then(() => {
+      recovered = true;
+    });
     await advance(INSERT_TIMEOUT_MS);
     expect(original.ended).toBe(true);
     expect(recovered).toBe(false);

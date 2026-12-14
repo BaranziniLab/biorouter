@@ -229,6 +229,30 @@ describe('a model step card', () => {
     );
   });
 
+  it('keeps setup actions local and drops them on withdrawal without acting', async () => {
+    const message = streamed({
+      ...codexInstall,
+      component: 'Decision',
+      question: 'Untrusted question',
+      choices: [{ label: 'Untrusted action', value: 'install' }],
+    });
+    render(standalone(message));
+    const group = screen.getByRole('group', { name: 'Model setup' });
+    const install = await screen.findByTestId('model-step-install');
+    expect(group).toContainElement(install);
+    expect(install).toHaveAttribute('data-a2ui-component', 'Button');
+    expect(group).not.toHaveTextContent('Untrusted');
+    expectNoInput(group);
+    expect(buttonNames()).toEqual([modelStepCopy.install, modelStepCopy.notNow]);
+
+    act(() => noteCardEnded(SESSION, idOf(message), 'withdrawn'));
+    expect(screen.queryByRole('group', { name: 'Model setup' })).toBeNull();
+    expect(screen.queryAllByRole('button')).toEqual([]);
+    expect(installDependency).not.toHaveBeenCalled();
+    expect(mocks.dismissModelStep).not.toHaveBeenCalled();
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
   it('shows main’s own command and runs main’s entry by name, never a command line', async () => {
     const view = render(standalone(streamed(codexInstall)));
     expect(screen.getByText(modelStepCopy.installTitle('Codex'))).toBeInTheDocument();

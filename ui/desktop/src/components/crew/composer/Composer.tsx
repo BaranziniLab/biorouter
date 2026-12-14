@@ -21,7 +21,7 @@ import { Button } from '../../ui/button';
 import { InfoTip } from '../../ui/info-tip';
 import { Note } from '../../ui/note';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/Tooltip';
-import { ArrowUp, Bot, Loader2, X } from '../../icons/app-icons';
+import { ArrowUp, Bot, X } from '../../icons/app-icons';
 import { cn } from '../../../utils';
 import { channelName, channelNamesAcrossTeams, channelSlug } from '../identity';
 import { agentCopy, unknownOutcomeCopy } from '../pane/copy';
@@ -562,7 +562,6 @@ export function Composer({ note, inputRef, agentPaneId }: ComposerProps) {
   if (!verified) {
     body = (
       <div className="crew-compose-bar crew-compose-bar-verifying" data-testid="crew-verifying">
-        <Loader2 className="size-4 animate-spin" aria-hidden />
         <span>{composerCopy.verifying}</span>
       </div>
     );
@@ -1379,7 +1378,7 @@ function ComposerCard({
                 }}
               >
                 {(agentMode ? startingTask : posting) ? (
-                  <Loader2 className="size-4 animate-spin" aria-hidden />
+                  <span aria-hidden>…</span>
                 ) : agentMode ? (
                   <Bot className="size-4" aria-hidden />
                 ) : (

@@ -6,7 +6,7 @@ if (typeof (globalThis as Record<string, unknown>).process === 'undefined') {
 
 import React, { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
-import { loadSystemMonoFont } from './utils/systemMonoFont';
+import { loadCodeFont } from './utils/codeFont';
 import { ConfigProvider } from './components/ConfigContext';
 import { startFirstRunNoticeCount } from './components/privacy/firstRunNoticeDecision';
 import { holdFirstRunNoticeForFirstPage } from './components/privacy/firstRunNoticeHandoff';
@@ -14,6 +14,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { client } from './api/client.gen';
 import { daemonClientConfig } from './utils/daemonClient';
 import { wrapArtifactForBrowser } from './utils/artifactSecurity';
+import { prepareArtifactHtml } from './utils/offlineArtifact';
 // The marker written below and the helper every provider/model control reads
 // are one definition, so the surface cannot be stamped in a spelling nothing
 // detects. `utils/surface.ts` imports nothing and touches only `document`, so
@@ -539,10 +540,13 @@ if (needsHeadlessElectron || typeof window.appConfig === 'undefined') {
       openDirectoryInExplorer: async () => {},
       openArtifactInBrowser: async (payload: { html: string } | string) => {
         const html = typeof payload === 'string' ? payload : payload.html;
-        const blob = new Blob([wrapArtifactForBrowser(html)], { type: 'text/html' });
+        const prepared = await prepareArtifactHtml(html);
+        const blob = new Blob([wrapArtifactForBrowser(prepared)], { type: 'text/html' });
         window.open(URL.createObjectURL(blob), '_blank', 'noopener,noreferrer');
       },
-      prepareArtifactHtml: async ({ html }: { html: string }) => ({ html }),
+      prepareArtifactHtml: async ({ html }: { html: string }) => ({
+        html: await prepareArtifactHtml(html),
+      }),
       recordWorkflowHash: async () => {},
       hasAcceptedWorkflowBefore: async () => false,
       openBrxtFilePicker: async () =>
@@ -638,7 +642,7 @@ if (needsHeadlessElectron || typeof window.appConfig === 'undefined') {
       // React never renders on this path, so nothing else would ever take the
       // splash down — the user would be left staring at it behind the alert.
       window.__brBootSplash?.dismiss();
-      window.alert('failed to start biorouter backend process');
+      window.alert('Biorouter couldn’t start its background service.');
       return;
     }
     console.log('connecting at', biorouterApiHost);
@@ -648,7 +652,7 @@ if (needsHeadlessElectron || typeof window.appConfig === 'undefined') {
     // notice and the page arrive together (FR-R4-4). A leaf module: it pulls in no dialog.
     if (!isCapture && !isReview) startFirstRunNoticeCount();
     // And the notice then waits for the splash to leave and the first page to draw before it
-    // opens, so a count that wins the race does not put the dialog over the fading wordmark and
+    // opens, so a count that wins the race does not put the dialog over the fading mark and
     // an empty ground (FR-R5-1). Declared here, before React renders, because the page that
     // clears it mounts in the same commit as the gate and could not declare it in time.
     if (!isCapture && !isReview) holdFirstRunNoticeForFirstPage();
@@ -671,10 +675,8 @@ if (needsHeadlessElectron || typeof window.appConfig === 'undefined') {
     installIndicatorReporter();
   }
 
-  // The code face (utils/systemMonoFont.ts): registered in the background, never
-  // awaited, so the first paint waits on nothing; code draws in the fallback for the
-  // few milliseconds the local file takes, then swaps.
-  void loadSystemMonoFont();
+  // Warm the bundled code face before xterm first measures its cells.
+  void loadCodeFont();
 
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>

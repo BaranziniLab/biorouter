@@ -1,4 +1,4 @@
-import { useCallback, useId, useState, type AnimationEvent } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState, type AnimationEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Avatar } from '../../ui/avatar';
 import { Badge } from '../../ui/badge';
@@ -12,6 +12,9 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/Tooltip';
 import { Bot, MoreHorizontal } from '../../icons/app-icons';
 import { cn } from '../../../utils';
+import { InlineConfirm } from '../access/RevokeControls';
+import { chatRoute } from '../access/useAccessActions';
+import { confirmCopy } from '../dialogs/copy';
 import { identityCopy } from '../identity';
 import { useCrew } from '../state/CrewControllerContext';
 import { runStatusPresentation, type RunStatusPresentation } from '../state/crewStatus';
@@ -61,10 +64,22 @@ export function TaskStatusRow({ task }: { task: TimelineTask }) {
     (element: HTMLDivElement | null) => registerTaskRow(run.run_id, element),
     [registerTaskRow, run.run_id]
   );
-  const openConversation = () =>
-    navigate(`/pair?resumeSessionId=${encodeURIComponent(run.session_id)}`);
-  const confirmStop = () =>
-    crew.openDialog({ kind: 'confirm', confirm: { action: 'stop-task', runId: run.run_id } });
+  const openConversation = () => navigate(chatRoute(run.session_id));
+  const stopButton = useRef<HTMLButtonElement>(null);
+  const [stopTarget, setStopTarget] = useState<string | null>(null);
+  const canStop = presentation.stoppable && presentation.action !== 'stop-again';
+  const confirming = canStop && !readOnly && !stopping && stopTarget === run.run_id;
+  if (stopTarget !== null && !confirming) setStopTarget(null);
+  const restoreFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (confirming || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    stopButton.current?.focus();
+  }, [confirming]);
+  const dismissStop = () => {
+    restoreFocus.current = true;
+    setStopTarget(null);
+  };
   const endHighlight = (event: AnimationEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget && highlighted) onHighlightEnd(run.run_id);
   };
@@ -131,15 +146,15 @@ export function TaskStatusRow({ task }: { task: TimelineTask }) {
             {timelineCopy.taskStopAgain}
           </Button>
         )}
-        {presentation.stoppable && presentation.action !== 'stop-again' && (
+        {canStop && !confirming && (
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="text-text-danger"
+            ref={stopButton}
             aria-label={timelineCopy.taskStopLabel}
             disabled={readOnly || stopping}
-            onClick={confirmStop}
+            onClick={() => setStopTarget(run.run_id)}
           >
             {timelineCopy.taskStop}
           </Button>
@@ -185,13 +200,26 @@ export function TaskStatusRow({ task }: { task: TimelineTask }) {
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+      {confirming && (
+        <InlineConfirm
+          className="crew-task-confirm"
+          question={confirmCopy.stopTask.title}
+          detail={confirmCopy.stopTask.description}
+          confirmLabel={confirmCopy.stopTask.confirm}
+          cancelLabel={confirmCopy.stopTask.cancel}
+          onCancel={dismissStop}
+          onConfirm={() => {
+            dismissStop();
+            void crew.cancelRun(run.run_id);
+          }}
+        />
+      )}
     </div>
   );
 }
 
 /**
- * The status word in its tone: a gentle pulse while it runs (static under
- * reduced motion), a warning badge when it needs the person, danger ink when it
+ * The status word in its tone: plain ink while it runs, a warning badge when it needs the person, danger ink when it
  * could not finish, muted otherwise.
  */
 function StatusWord({ presentation }: { presentation: RunStatusPresentation }) {

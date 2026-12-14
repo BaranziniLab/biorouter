@@ -1,19 +1,8 @@
-/* Voice dictation tile. Every rule is scoped to the artifact. Values follow the
-   app, a size down to sit with the tile's 13px text:
-   - the composer card (composer/composer.css "The one-line card"): the page
-     ground with its resting hairline, the edge that turns accent while the
-     field is focused, one row of [+] [text] [mic] [Send] on a 32px line;
-   - the microphone (`.br-dictation-*`): a ghost round 28px button; while
-     recording a 28px pill in the accent on its wash, five 2px level bars 14px
-     tall scaled by the level (weights .55 .85 1 .75 .45) and the m:ss timer in
-     tabular figures; the spinner in the bars' place while transcribing;
-   - the preview of what has been heard: the card's notice row, inset to start
-     16px in, muted italic supporting text on one line, ellipsized;
-   - the Dictionary rows (DictionaryRow.tsx): the term over its second line,
-     the uses meta at the right, on a filled card with no outline. */
-
 .art-dictation {
   position: absolute; inset: 0;
+  --dx-foot-h: 24px;
+  --dx-foot-gap: 2px;
+  --dx-foot-in: 4px;
   container-type: size;
   --pad: clamp(12px, 4.8cqw, 18px);
   font-family: var(--font);
@@ -74,7 +63,7 @@
    share a brief accent wash. */
 .art-dictation .dx-mark,
 .art-dictation .dx-hit {
-  border-radius: var(--r-inner);
+  border-radius: 2px;
   padding: 0 2px; margin: 0 -2px;
   background-color: transparent;
   transition: background-color calc(var(--dur-slow) * 2) var(--ease);
@@ -87,7 +76,7 @@
 
 /* ── The composer ───────────────────────────────────────── */
 .art-dictation .dx-composer {
-  position: absolute; left: var(--pad); right: var(--pad); bottom: var(--pad);
+  position: absolute; left: var(--pad); right: var(--pad); bottom: calc(var(--pad) - var(--dx-foot-in) + var(--dx-foot-h) + var(--dx-foot-gap));
   background: var(--paper);
   border: 1px solid var(--line-composer); border-radius: var(--r-container);
   padding: 6px;
@@ -114,11 +103,9 @@
 .art-dictation.has-heard .dx-partial { opacity: 1; transition-delay: var(--dur-fast); }
 .art-dictation .dx-new { animation: dictation-word var(--dur-menu) var(--ease) both; }
 @keyframes dictation-word { from { opacity: 0; } to { opacity: 1; } }
-
-/* ONE ROW: [+] [text] [mic] [Send], on a 32px line. The + glyph hangs back
-   onto the card's text edge, as in the app. */
+.art-dictation :is(.dx-row, .dx-foot) { --dx-ctl: 32px; }
 .art-dictation .dx-row { display: flex; align-items: center; gap: 2px; height: 32px; min-width: 0; }
-.art-dictation .dx-plus { display: grid; place-items: center; flex: none; width: 28px; height: 28px; color: var(--muted); }
+.art-dictation .dx-plus { display: grid; place-items: center; flex: none; width: var(--dx-ctl); height: var(--dx-ctl); border-radius: var(--r-element); color: var(--muted); }
 .art-dictation .dx-row-ic { width: 16px; height: 16px; }
 
 .art-dictation .dx-field {
@@ -127,27 +114,26 @@
   font-size: 13px; line-height: 20px; white-space: nowrap; overflow: hidden;
 }
 /* The placeholder starts just after the caret, as a native field's does. */
-.art-dictation .dx-ph { position: absolute; left: 7px; top: 0; color: var(--muted); }
+.art-dictation .dx-ph { position: absolute; left: 7px; top: 0; right: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .art-dictation.has-text .dx-ph { visibility: hidden; }
 .art-dictation .dx-text { color: var(--ink); opacity: 0; transition: opacity var(--dur-fast) var(--ease); }
 .art-dictation.has-text .dx-text { opacity: 1; }
 .art-dictation .dx-caret { display: inline-block; width: 1px; height: 15px; margin-left: 1px; vertical-align: -3px; background: var(--ink); opacity: 0; }
 .art-dictation.is-focus .dx-caret { opacity: 1; }
 
-/* The microphone: a ghost round button that opens into the recording pill. */
 .art-dictation .dx-mic {
   --dx-pill-w: 64px;
   position: relative; flex: none;
-  width: 28px; height: 28px; border-radius: 14px;
+  width: var(--dx-ctl); height: var(--dx-ctl); border-radius: var(--r-element);
   overflow: hidden;
   color: var(--muted); background: transparent;
-  transition: width var(--dur-med) var(--ease), background-color var(--dur-menu) var(--ease), color var(--dur-menu) var(--ease), transform var(--dur-fast) var(--ease);
+  transition: height var(--dur-med) var(--ease), width var(--dur-med) var(--ease), background-color var(--dur-menu) var(--ease), color var(--dur-menu) var(--ease), transform var(--dur-fast) var(--ease);
 }
 .art-dictation.is-press .dx-mic { background-color: var(--fill); transform: scale(0.98); }
-.art-dictation.is-rec .dx-mic { width: var(--dx-pill-w); color: var(--coral); background-color: var(--coral-wash); }
+.art-dictation.is-rec .dx-mic { width: var(--dx-pill-w); height: 28px; color: var(--coral); background-color: var(--coral-wash); }
 .art-dictation.is-rec.is-press .dx-mic { background-color: var(--coral-wash); }
 .art-dictation .dx-mic-ic {
-  position: absolute; left: 6px; top: 6px;
+  position: absolute; left: calc((var(--dx-ctl) - 16px) / 2); top: calc((var(--dx-ctl) - 16px) / 2);
   transition: opacity var(--dur-fast) var(--ease);
 }
 .art-dictation.is-rec .dx-mic-ic { opacity: 0; }
@@ -165,7 +151,7 @@
 .art-dictation .dx-spin { grid-area: 1 / 1; transition: opacity var(--dur-fast) var(--ease); }
 .art-dictation .dx-bars { display: inline-flex; align-items: center; gap: 2px; height: 14px; }
 .art-dictation .dx-bar {
-  display: block; width: 2px; height: 14px; border-radius: 1px;
+  display: block; width: 2px; height: 14px;
   background-color: currentColor;
   transform-origin: center;
   transform: scaleY(calc(0.2 + 0.8 * var(--dx-level, 0) * var(--w, 1)));
@@ -189,7 +175,7 @@
 .art-dictation .dx-send {
   display: grid; place-items: center; flex: none;
   width: 32px; height: 32px; border-radius: var(--r-element);
-  background: var(--fill); color: var(--muted);
+  background: transparent; color: var(--muted);
   transition: background var(--dur-menu) var(--ease), color var(--dur-menu) var(--ease);
 }
 .art-dictation .dx-send-ic { width: 16px; height: 16px; }
@@ -197,8 +183,43 @@
 
 /* The loop ends with the draft and the note fading together. */
 .art-dictation.is-clearing .dx-text { opacity: 0; transition: opacity var(--dur-slow) var(--ease); }
-.art-dictation.is-clearing .dx-send { background: var(--fill); color: var(--muted); transition-duration: var(--dur-slow); }
+.art-dictation.is-clearing .dx-send { background: transparent; color: var(--muted); transition-duration: var(--dur-slow); }
 .art-dictation.is-clearing .dx-caret { opacity: 0; }
+
+.art-dictation .dx-foot {
+  --dx-card-pad-x: 6px;
+  position: absolute;
+  left: var(--pad); right: var(--pad);
+  bottom: calc(var(--pad) - var(--dx-foot-in));
+  height: var(--dx-foot-h);
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  min-width: 0;
+  font-size: 12px; line-height: 16px;
+  color: var(--muted);
+  white-space: nowrap;
+  transition: opacity var(--dur-slow) var(--ease);
+}
+.art-dictation .dx-foot-item {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-width: 0; height: var(--dx-foot-h);
+  padding: 0 6px;
+  border-radius: var(--r-element);
+  font-variant-numeric: tabular-nums;
+}
+.art-dictation .dx-foot-folder {
+  margin-left: calc(1px + var(--dx-card-pad-x) + (var(--dx-ctl) - 16px) / 2 - 6px);
+}
+.art-dictation .dx-foot-model {
+  flex: none;
+  margin-right: calc(1px + var(--dx-card-pad-x) - 6px);
+}
+.art-dictation .dx-foot-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.art-dictation .dx-foot-ic { width: 16px; height: 16px; }
+.art-dictation .dx-foot-lock { width: 12px; height: 12px; }
+
+@container (max-width: 300px) {
+  .art-dictation :is(.dx-row, .dx-foot) { --dx-ctl: 28px; }
+}
 
 /* Short tiles (the 289 by 216 tile at 1024): the Dictionary slice sits a
    little tighter so the composer's preview line clears it. */
@@ -210,10 +231,11 @@
 /* The smallest tiles (two columns just above a 600px window, 258 by 194):
    one dictionary row, the one that is dictated, and a row with less air
    between its controls, so the dictated line still fits beside them. */
-@container (max-height: 205px) {
+@container (max-height: 244px) {
   .art-dictation .dx-term[data-i="1"] { display: none; }
 }
 @container (max-width: 280px) {
+  .art-dictation .dx-foot { --dx-card-pad-x: 3px; }
   .art-dictation .dx-composer { padding: 6px 3px; }
   .art-dictation .dx-row { gap: 0; }
   .art-dictation .dx-field { padding-left: 2px; }
@@ -223,7 +245,10 @@
    Dictionary slice and the composer sit 10px in from the frame. */
 @container (max-width: 265px) {
   .art-dictation .dx-top,
+  .art-dictation .dx-foot,
   .art-dictation .dx-composer { left: 10px; right: 10px; }
+  .art-dictation .dx-field { padding-left: 0; }
+  .art-dictation .dx-ph { left: 3px; }
 }
 
 /* Tall tiles (two columns, 429 by 322): a third row. */

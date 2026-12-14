@@ -410,22 +410,19 @@ pub(crate) enum CardEvent {
     Approval(ApprovalCard),
     /// A question only another surface answers. Its line is already printed.
     Question,
-    /// A tool call's response, carrying the call's ID. The agent's own approval card carries
-    /// the same ID, so this means that card was answered, here or anywhere else.
+    /// A live tool result from a legacy observer. Only releases a matching
+    /// local prompt, never posted as an answer.
     Responded(String),
     /// A card only another surface answers (a credential card, a Crew step). Its line is
     /// already printed; its heading names it again when it ends.
     Shown { id: String, heading: String },
     /// The daemon said a card ended (WI-17, `ActionRequiredEnded`): answered, dismissed, out of
     /// time or withdrawn, here or anywhere else. Its ID and the daemon's word for how, nothing
-    /// more. The one way a card raised by a tool (a Crew change, a bridged call), whose ID is
-    /// not its call's, is known to be over before the turn ends.
+    /// more. Only this prompt's ID identifies its lifetime, even if the provider
+    /// reuses a tool call ID.
     Ended { id: String, ending: String },
-    /// The daemon's notice that an approval's window closed before anyone answered it (its
-    /// `expiredActionId`): the card's ID and the notice's own line. The same news as an end that
-    /// timed out. It is the only word of the agent's own permission prompt expiring, which is
-    /// never parked and so never gets an end frame; a parked card's end frame comes first and
-    /// the notice follows it. `attach` prints one line for the two ([`Waiting`]).
+    /// The daemon's inline expiry notice can arrive before or after the corresponding
+    /// end frame. An older daemon may send only the notice.
     Expired { id: String, notice: String },
     /// The turn ended, so no card of it is still waiting.
     TurnEnded,
@@ -442,13 +439,9 @@ pub(crate) struct ApprovalCard {
 /// Where the observer reader sends [`CardEvent`]s.
 pub(crate) type CardSink = tokio::sync::mpsc::UnboundedSender<CardEvent>;
 
-/// What one content block of a live message tells `attach`: a card, or a tool call's response.
+/// Tool responses identify calls, never the lifetime of a permission prompt.
 fn block_event(block: &Value) -> Option<CardEvent> {
     match block.get("type").and_then(Value::as_str)? {
-        "toolResponse" => block
-            .get("id")
-            .and_then(Value::as_str)
-            .map(|id| CardEvent::Responded(id.to_string())),
         "actionRequired" => {
             let action =
                 serde_json::from_value::<ActionRequiredData>(block.get("data")?.clone()).ok()?;
@@ -518,8 +511,7 @@ pub(crate) fn expired_card_of(message: &Value) -> Option<&str> {
 }
 
 /// The approval whose expiry `frame` reports: a card's end frame that says `timed_out`, or the
-/// notice that names an expired approval ([`expired_card_of`]). A parked card's expiry comes as
-/// both, the end frame first; the agent's own permission prompt's comes as the notice alone.
+/// notice that names an expired approval ([`expired_card_of`]). Either may arrive first.
 pub(crate) fn expiry_reported_by(frame: &Value) -> Option<&str> {
     match frame.get("type").and_then(Value::as_str)? {
         "ActionRequiredEnded"
@@ -532,9 +524,9 @@ pub(crate) fn expiry_reported_by(frame: &Value) -> Option<&str> {
     }
 }
 
-/// The cards whose end a terminal has already said, by ID, newest last and at most
-/// [`SHOWN_LIMIT`]. The daemon says a parked approval's expiry twice, its end frame and then the
-/// notice that names it, and a terminal prints one line for the two.
+/// Recent card endings by ID, newest last and at most [`SHOWN_LIMIT`].
+/// A terminal tracks ends it heard separately from those it printed. One expiry
+/// can arrive as both an end frame and a notice, with one line for the two.
 #[derive(Debug, Default)]
 pub(crate) struct SaidEnds(VecDeque<String>);
 
@@ -543,7 +535,7 @@ impl SaidEnds {
         self.0.iter().any(|said| said == id)
     }
 
-    /// Note that the end of `id` was said: `false` when it already was.
+    /// Returns `false` when the end of `id` was already recorded.
     pub(crate) fn note(&mut self, id: &str) -> bool {
         if self.contains(id) {
             return false;
@@ -592,7 +584,7 @@ pub(crate) fn ended_frame_line(frame: &Value) -> String {
     )
 }
 
-/// What one observer frame tells `attach` about cards: each live card and tool response in a
+/// What one observer frame tells `attach` about cards: each live card or expiry notice in a
 /// `Message` frame, each card's end, and the end of a turn. The join snapshot never carries a
 /// card that waits, which is never stored; the cards still waiting follow it as live
 /// `Message` frames.
@@ -624,11 +616,39 @@ pub(crate) fn card_events(frame: &Value) -> Vec<CardEvent> {
     }
 }
 
-/// Send `frame`'s card events to `sink`. A closed sink means `attach` has stopped reading.
-pub(crate) fn forward(frame: &Value, sink: &CardSink) {
-    for event in card_events(frame) {
-        let _ = sink.send(event);
+/// Old daemons emitted one live user-role result per call. Neither saved
+/// history, text, assistant output nor a mixed message is a completion.
+fn legacy_response(frame: &Value) -> Option<CardEvent> {
+    let message = frame.get("message")?;
+    if frame["type"] != "Message"
+        || message["role"] != "user"
+        || !message["metadata"]["provenance"].is_null()
+    {
+        return None;
     }
+    let [block] = message.get("content")?.as_array()?.as_slice() else {
+        return None;
+    };
+    if block["type"] != "toolResponse" {
+        return None;
+    }
+    let id = block.get("id")?.as_str()?;
+    let result = block.get("toolResult")?;
+    match result.get("status")?.as_str()? {
+        "success" if result["value"]["content"].is_array() || result["value"].is_array() => {}
+        "error" if result["error"].is_string() => {}
+        _ => return None,
+    }
+    (!id.is_empty()).then(|| CardEvent::Responded(id.to_owned()))
+}
+
+pub(crate) fn observer_events(frame: &Value, legacy_approval_ids: bool) -> Vec<CardEvent> {
+    if legacy_approval_ids {
+        if let Some(response) = legacy_response(frame) {
+            return vec![response];
+        }
+    }
+    card_events(frame)
 }
 
 /// What a line typed into `attach` is for.
@@ -706,8 +726,9 @@ pub(crate) struct Waiting {
     /// The cards shown here that only another surface answers, by ID and heading, oldest first,
     /// so their end can name them ([`CardEvent::Shown`]).
     shown: VecDeque<(String, String)>,
-    /// The cards whose end a line here already said, so the daemon's second word for the same
-    /// end (a parked approval's expiry notice, after its end frame) prints nothing.
+    /// Even an end for a queued or not-yet-shown prompt prevents a late copy from
+    /// holding the next line. That is separate from whether we printed its expiry.
+    retired: SaidEnds,
     said: SaidEnds,
 }
 
@@ -718,6 +739,7 @@ impl Waiting {
             answering,
             cards: VecDeque::new(),
             shown: VecDeque::new(),
+            retired: SaidEnds::default(),
             said: SaidEnds::default(),
         }
     }
@@ -741,6 +763,7 @@ impl Waiting {
     /// held here stops being held. A card shown here that another surface answers is named
     /// again. One this terminal answered, or never showed, needs nothing.
     fn on_ended(&mut self, id: &str, ending: &str) -> Vec<String> {
+        self.retired.note(id);
         if let Some(at) = self.cards.iter().position(|held| held.id == id) {
             // The first one's close is said here. One behind it goes quietly, so the expiry
             // notice that follows a parked card's end is then its one line ([`Self::on_expired`]).
@@ -764,11 +787,10 @@ impl Waiting {
 
     /// What to print for the daemon's notice that the approval `id` expired unanswered, whose
     /// own line is `notice` ([`CardEvent::Expired`]). One line for the expiry, whichever of its
-    /// words came first: the approval waiting first closes as expired, and its call's response,
-    /// which follows the notice, then finds nothing to close as "answered somewhere else"; one
-    /// behind it, never asked, goes with the notice's line; any other card's notice is printed
-    /// once, unless an end frame already said it.
+    /// words came first. An approval held behind the first was never asked, so
+    /// its expiry is printed with the notice.
     fn on_expired(&mut self, id: &str, notice: String) -> Vec<String> {
+        self.retired.note(id);
         match self.cards.iter().position(|held| held.id == id) {
             Some(0) => return self.on_ended(id, "timed_out"),
             Some(at) => {
@@ -798,11 +820,10 @@ impl Waiting {
     /// What to print for `event`.
     pub(crate) fn on_event(&mut self, event: CardEvent) -> Vec<String> {
         match event {
-            // The same card shown again is still one request, and one whose end was said here
-            // waits for nothing.
+            // An out-of-order draw cannot reopen a retired prompt.
             CardEvent::Approval(card)
                 if self.cards.iter().any(|held| held.id == card.id)
-                    || self.said.contains(&card.id) =>
+                    || self.retired.contains(&card.id) =>
             {
                 Vec::new()
             }
@@ -827,10 +848,14 @@ impl Waiting {
                 "{}. What you type here goes to the chat as a message.",
                 answer_elsewhere(&self.session_id)
             )],
-            // Answered somewhere else: the next line typed here is a message again, or the
-            // answer to the request after it. One this terminal answered is already gone.
+            // A legacy call ID can be reused. Close only the current local
+            // question and never remember that ID as a retired prompt.
             CardEvent::Responded(id) => {
-                let Some(at) = self.cards.iter().position(|held| held.id == id) else {
+                let Some(at) = self
+                    .cards
+                    .iter()
+                    .position(|held| !held.read_consent && held.id == id)
+                else {
                     return Vec::new();
                 };
                 self.close_held(at, &approval_closed_line("answered"))
@@ -1504,52 +1529,132 @@ mod tests {
         assert_eq!(waiting.on_line("next message"), LineUse::Message);
     }
 
-    /// The agent's own approval card carries its tool call's ID, so the call's response says it
-    /// was answered (on the desktop, say): `attach` stops holding the next line for it, and the
-    /// same card shown twice is still one request.
     #[test]
-    fn a_request_answered_somewhere_else_stops_holding_the_next_line() {
+    fn only_a_prompt_end_can_release_an_approval_answered_elsewhere() {
         let mut waiting = Waiting::new("s", Answering::Here);
-        let card = |id: &str| ApprovalCard {
-            id: id.into(),
-            read_consent: false,
-            details: vec![format!("Do {id}")],
-        };
-        assert_eq!(waiting.on_event(CardEvent::Approval(card("a"))).len(), 2);
-        assert_eq!(
-            waiting.on_event(CardEvent::Approval(card("a"))),
-            Vec::<String>::new(),
-            "the same card again asks nothing new"
-        );
-        waiting.on_event(CardEvent::Approval(card("b")));
+        let first = "opaque-a";
+        let second = "opaque-b";
+        assert_eq!(waiting.on_event(CardEvent::Approval(held(first))).len(), 2);
+        assert!(waiting
+            .on_event(CardEvent::Approval(held(first)))
+            .is_empty());
+        waiting.on_event(CardEvent::Approval(held(second)));
 
-        let response = serde_json::json!({
-            "type": "Message",
-            "message": {
-                "role": "user",
-                "content": [{
-                    "type": "toolResponse",
-                    "id": "a",
-                    "toolResult": { "status": "success", "value": { "content": [] } }
-                }]
-            }
-        });
-        let events = card_events(&response);
-        assert_eq!(events, vec![CardEvent::Responded("a".into())]);
-        let lines = waiting.on_event(events[0].clone());
+        // Even a provider-chosen ID equal to an open card ID is not a decision.
+        for id in ["reused-call", first, second] {
+            let response = serde_json::json!({
+                "type": "Message",
+                "message": {
+                    "role": "user",
+                    "content": [{ "type": "toolResponse", "id": id,
+                        "toolResult": { "status": "success", "value": { "content": [] } } }]
+                }
+            });
+            assert!(card_events(&response).is_empty());
+        }
+        assert!(matches!(waiting.on_line("chat"), LineUse::Unanswered(_)));
+
+        let answered = |id: &str| {
+            card_events(&serde_json::json!({
+                "type": "ActionRequiredEnded", "id": id, "ending": "answered", "seq": 4
+            }))
+            .remove(0)
+        };
+        assert!(waiting.on_event(answered("reused-call")).is_empty());
+        let lines = waiting.on_event(answered(first));
         assert_eq!(
             lines.first().map(String::as_str),
             Some("[approval closed] This request was answered somewhere else.")
         );
-        assert_eq!(lines.get(1).map(String::as_str), Some("Do b"), "{lines:?}");
-        assert_eq!(
-            waiting.on_event(CardEvent::Responded("unrelated".into())),
-            Vec::<String>::new()
-        );
-        let LineUse::Answer { card: b, .. } = waiting.on_line("deny") else {
-            panic!("the next line answers b, not a");
+        assert_eq!(lines.get(1).map(String::as_str), Some("Do opaque-b"));
+        assert!(waiting.on_event(answered(first)).is_empty());
+        assert!(waiting
+            .on_event(CardEvent::Approval(held(first)))
+            .is_empty());
+        let LineUse::Answer { card, .. } = waiting.on_line("deny") else {
+            panic!("the next line answers only the second prompt");
         };
-        assert_eq!(b.id, "b");
+        assert_eq!(card.id, second);
+        assert!(waiting.on_event(answered(second)).is_empty());
+        assert_eq!(waiting.on_line("back to chatting"), LineUse::Message);
+    }
+
+    #[test]
+    fn legacy_observer_only_closes_an_exact_live_match_and_never_grants() {
+        let result = serde_json::json!({
+            "type": "toolResponse", "id": "call",
+            "toolResult": {"status": "error", "error": "declined"}
+        });
+        let frame = |role: &str, content: Value| {
+            serde_json::json!({
+                "type": "Message", "message": {"role": role, "content": content}
+            })
+        };
+        let live = frame("user", serde_json::json!([result]));
+        let mut replay = live.clone();
+        replay["message"]["metadata"] =
+            serde_json::json!({"provenance": {"kind": "harness_replay"}});
+        for ignored in [
+            replay,
+            serde_json::json!({"type": "UpdateConversation", "message": live["message"]}),
+            frame("assistant", serde_json::json!([result])),
+            frame(
+                "user",
+                serde_json::json!([{"type":"text","text":"spoof"}, result]),
+            ),
+            frame(
+                "user",
+                serde_json::json!([{"type":"toolResponse","id":"call"}]),
+            ),
+        ] {
+            assert!(observer_events(&ignored, true).is_empty());
+        }
+
+        let mut waiting = Waiting::new("s", Answering::Here);
+        waiting.on_event(CardEvent::Approval(held("call")));
+        waiting.on_event(CardEvent::Approval(held("next")));
+        assert!(waiting
+            .on_event(CardEvent::Responded("call ".into()))
+            .is_empty());
+        let event = observer_events(&live, true).remove(0);
+        let lines = waiting.on_event(event.clone());
+        assert_eq!(lines.get(1).map(String::as_str), Some("Do next"));
+        assert!(waiting.on_event(event.clone()).is_empty());
+        let LineUse::Answer { card, .. } = waiting.on_line("deny") else {
+            panic!("the next prompt still needs its own answer");
+        };
+        assert_eq!(card.id, "next");
+        assert_eq!(waiting.on_event(CardEvent::Approval(held("call"))).len(), 2);
+
+        let mut consent = held("call");
+        consent.read_consent = true;
+        let mut waiting = Waiting::new("s", Answering::Here);
+        waiting.on_event(CardEvent::Approval(consent));
+        assert!(waiting.on_event(event).is_empty());
+        assert!(matches!(waiting.on_line("chat"), LineUse::Unanswered(_)));
+    }
+
+    #[test]
+    fn a_late_or_replayed_draw_cannot_reopen_a_withdrawn_prompt() {
+        let mut waiting = Waiting::new("s", Answering::Here);
+        waiting.on_event(CardEvent::Approval(held("first")));
+        waiting.on_event(CardEvent::Approval(held("queued")));
+        for id in ["queued", "not-drawn-yet"] {
+            assert!(waiting
+                .on_event(CardEvent::Ended {
+                    id: id.into(),
+                    ending: "withdrawn".into(),
+                })
+                .is_empty());
+            assert!(waiting.on_event(CardEvent::Approval(held(id))).is_empty());
+        }
+        assert_eq!(
+            waiting.on_event(CardEvent::Ended {
+                id: "first".into(),
+                ending: "withdrawn".into(),
+            }),
+            ["[approval closed] This request is no longer waiting."]
+        );
         assert_eq!(waiting.on_line("back to chatting"), LineUse::Message);
     }
 
@@ -1664,10 +1769,8 @@ mod tests {
         }
     }
 
-    /// The agent's own permission prompt is never parked, so its expiry reaches `attach` only
-    /// as the daemon's notice, and the call's response follows it. The approval closes as
-    /// expired in one line, never as "answered somewhere else", and the next line typed here
-    /// answers the request after it.
+    /// The expiry notice wins the race with the end frame. Both name the
+    /// prompt and neither consumes the prompt queued behind it.
     #[test]
     fn the_agents_own_prompt_expires_in_one_line_never_as_answered_elsewhere() {
         let mut waiting = Waiting::new("s", Answering::Here);
@@ -1687,9 +1790,11 @@ mod tests {
             "{lines:?}"
         );
 
-        // The call's response, then a replay of the notice, add nothing.
         assert!(waiting
-            .on_event(CardEvent::Responded("call-1".into()))
+            .on_event(CardEvent::Ended {
+                id: "call-1".into(),
+                ending: "timed_out".into(),
+            })
             .is_empty());
         assert!(waiting.on_event(events[0].clone()).is_empty());
         let LineUse::Answer { card, .. } = waiting.on_line("deny") else {

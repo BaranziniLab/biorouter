@@ -27,6 +27,7 @@ import { SELECT_MENU_SLOT } from '../components/ui/Select';
  */
 const CSS = readFileSync(join(__dirname, 'main.css'), 'utf8');
 const APP = readFileSync(join(__dirname, '../App.tsx'), 'utf8');
+const SHELL = readFileSync(join(__dirname, '../components/Layout/shell.css'), 'utf8');
 
 function declaration(name: string): string {
   const match = CSS.match(new RegExp(`--${name}:\\s*([^;]+);`));
@@ -58,6 +59,17 @@ function resolvePx(name: string): number {
 }
 
 describe('the toast layer sits in the upper-right corner', () => {
+  it.each([
+    ['.biorouter-shell', 10],
+    [".biorouter-shell[data-rail='hidden']", 0],
+  ] as const)('clears the 44px page band and the gutter on %s', (selector, gutter) => {
+    const rule = SHELL.split(`body:has(${selector}) {`)[1]?.split('}')[0];
+    expect(rule).toContain(`--toast-inset-top: ${gutter + 44 + 12}px`);
+    expect(rule).toContain(
+      `--toastify-toast-right: max(${gutter + 16}px, env(safe-area-inset-right))`
+    );
+  });
+
   /**
    * The regression, exactly. `--toast-inset-top` was 144px — derived from the
    * tallest page header so a toast could never cover one — which docked the

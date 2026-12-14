@@ -34,9 +34,9 @@ Area `appearance`: theme, palette, text size.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `appearance.theme` | **Theme**. Light, dark, or follow the system's appearance. Settings > App > Appearance. | `light`, `dark`, `system` | `system` | the app's `theme` | C | direct |
-| `appearance.palette` | **Color palette**. The colours the app is drawn in. Settings > App > Appearance. | `parchment`, `alma-mater`, `roche-limit` | `parchment` | the app's `theme_family` | C | direct |
-| `appearance.text_size` | **Text size**. How large the app's text is drawn. Settings > App > Appearance. | `small`, `standard`, `large` | `standard` | the app's `biorouter:text-size` | C | direct |
+| `appearance.theme` | **Theme**. Light, dark, or follow the system's appearance. Settings > Appearance. | `light`, `dark`, `system` | `system` | the app's `theme` | C | direct |
+| `appearance.palette` | **Color palette**. The colours the app is drawn in. Settings > Appearance. | `parchment`, `alma-mater`, `roche-limit` | `parchment` | the app's `theme_family` | C | direct |
+| `appearance.text_size` | **Text size**. How large the app's text is drawn. Settings > Advanced > Text size. | `small`, `standard`, `large` | `standard` | the app's `biorouter:text-size` | C | direct |
 
 ## Layout
 
@@ -44,11 +44,11 @@ Area `layout`: sidebar, chat list, summary panel.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `layout.sidebar_width` | **Sidebar width**. How wide the sidebar is, as dragging its edge sets it. | 216 to 360, px | `288` | the app's `biorouter:sidebar-width` | C | direct |
+| `layout.sidebar_width` | **Sidebar width**. How wide the sidebar is, as dragging its edge sets it. | 216 to 360, px | `260` | the app's `biorouter:sidebar-width` | C | direct |
 | `layout.sidebar_open` | **Sidebar open**. Whether the sidebar is shown or collapsed (Command-B). | `true`, `false` | on | the app's `sidebar_state` | C | direct |
 | `layout.chat_list_group` | **Group chats by**. How the sidebar's chat list is grouped. | `date`, `folder`, `none` | `date` | the app's `biorouter:sidebar-chat-view` (`groupBy`) | C | direct |
 | `layout.chat_list_sort` | **Sort chats by**. The order of the sidebar's chat list. | `activity`, `created`, `name` | `activity` | the app's `biorouter:sidebar-chat-view` (`sortBy`) | C | direct |
-| `layout.summary_panel` | **Chat summary panel**. Whether a chat shows its summary panel beside the conversation. | `true`, `false` | on | the app's `biorouter:summary-rail` | C | direct |
+| `layout.summary_panel` | **Chat summary panel**. Whether a chat shows its summary panel beside the conversation. | `true`, `false` | off | the app's `biorouter:summary-rail` | C | direct |
 | `layout.home_usage_range` | **Home usage range**. The time span Home's usage card shows. | `1y`, `30d`, `7d` | `1y` | the app's `biorouter-home-usage-range` | C | direct |
 
 ## Display
@@ -57,9 +57,9 @@ Area `display`: links, spellcheck, costs.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `display.open_links_in` | **Open links in**. Where a link in a chat opens. Settings > Chat > Display. | `biorouter`, `default` | `biorouter` | the app's `biorouter:open-links-in` | V | direct |
-| `display.spellcheck` | **Spellcheck**. Underline misspelled words while typing. Settings > Chat > Display. | `true`, `false` | on | `settings.json` (`spellcheckEnabled`) | C | direct |
-| `display.show_costs` | **Show costs**. Show what each chat has cost under its composer. Settings > App > General. | `true`, `false` | on | the app's `show_pricing` | C | direct |
+| `display.open_links_in` | **Open links in**. Where a link in a chat opens. Settings > Chats. | `biorouter`, `default` | `biorouter` | the app's `biorouter:open-links-in` | V | direct |
+| `display.spellcheck` | **Spellcheck**. Underline misspelled words while typing. Settings > Chats. | `true`, `false` | on | `settings.json` (`spellcheckEnabled`) | C | direct |
+| `display.show_costs` | **Show costs**. Show what each chat has cost under its composer. Settings > Chats. | `true`, `false` | on | the app's `show_pricing` | C | direct |
 
 ## General
 
@@ -67,15 +67,15 @@ Area `general`: menu bar, Dock, sleep, tabs.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `general.menu_bar_icon` | **Show in menu bar**. Keep Biorouter's icon in the menu bar or tray. One of menu bar and Dock stays on. Settings > App > General. | `true`, `false` | on | `settings.json` (`showMenuBarIcon`) | C | direct |
-| `general.dock_icon` | **Show in Dock**. Keep Biorouter in the Dock (macOS). One of menu bar and Dock stays on. Settings > App > General. | `true`, `false` | on | `settings.json` (`showDockIcon`) | C | direct |
-| `general.prevent_sleep` | **Prevent sleep while running**. Keep the computer awake while a chat is working. Settings > App > General. | `true`, `false` | off | `settings.json` (`enableWakelock`) | V | direct |
-| `general.never_open_tabs` | **Never open tabs automatically**. An agent announces a chat it starts instead of opening a tab for it. Settings > App > General. | `true`, `false` | off | `WORKSPACE_ANNOUNCE_ONLY` in `config.yaml` | V | direct |
-| `general.open_subagent_tabs` | **Open subagent tabs automatically**. Open a tab for each subagent a chat starts. Settings > App > General. | `true`, `false` | off | `BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS` in `config.yaml` | V | direct |
-| `general.external_server` | **Use external server**. Point the app at a Biorouter server you started elsewhere. Settings > App > Server. | `true`, `false` | off | `settings.json` (`externalBiorouterd.enabled`) | X | only the person |
-| `general.external_server_url` | **Server URL**. The address of the external server. Settings > App > Server. |  |  | `settings.json` (`externalBiorouterd.url`) | X | only the person |
-| `general.external_server_secret` | **Server secret**. The external server's secret, typed by you. Settings > App > Server. |  |  | `settings.json` (`externalBiorouterd.secret`) | X | only the person |
-| `general.external_server_user_action` | **Server user action proof**. The external server's proof of a person, typed by you. Settings > App > Server. |  |  | `settings.json` (`externalBiorouterd.userActionKey`) | X | only the person |
+| `general.menu_bar_icon` | **Show in menu bar**. Keep Biorouter's icon in the menu bar or tray. One of menu bar and Dock stays on. Settings > On this Mac. | `true`, `false` | on | `settings.json` (`showMenuBarIcon`) | C | direct |
+| `general.dock_icon` | **Show in Dock**. Keep Biorouter in the Dock (macOS). One of menu bar and Dock stays on. Settings > On this Mac. | `true`, `false` | on | `settings.json` (`showDockIcon`) | C | direct |
+| `general.prevent_sleep` | **Prevent sleep while running**. Keep the computer awake while a chat is working. Settings > On this Mac. | `true`, `false` | off | `settings.json` (`enableWakelock`) | V | direct |
+| `general.never_open_tabs` | **Never open tabs automatically**. An agent announces a chat it starts instead of opening a tab for it. Settings > Chats > Open tabs automatically. | `true`, `false` | off | `WORKSPACE_ANNOUNCE_ONLY` in `config.yaml` | V | direct |
+| `general.open_subagent_tabs` | **Open subagent tabs automatically**. Open a tab for each subagent a chat starts. Settings > Chats > Open tabs automatically. | `true`, `false` | off | `BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS` in `config.yaml` | V | direct |
+| `general.external_server` | **Use external server**. Point the app at a Biorouter server you started elsewhere. Settings > Advanced > Use external server. | `true`, `false` | off | `settings.json` (`externalBiorouterd.enabled`) | X | only the person |
+| `general.external_server_url` | **Server URL**. The address of the external server. Settings > Advanced > Use external server. |  |  | `settings.json` (`externalBiorouterd.url`) | X | only the person |
+| `general.external_server_secret` | **Server secret**. The external server's secret, typed by you. Settings > Advanced > Use external server. |  |  | `settings.json` (`externalBiorouterd.secret`) | X | only the person |
+| `general.external_server_user_action` | **Server user action proof**. The external server's proof of a person, typed by you. Settings > Advanced > Use external server. |  |  | `settings.json` (`externalBiorouterd.userActionKey`) | X | only the person |
 
 ## Approvals
 
@@ -83,14 +83,14 @@ Area `approvals`: mode, tool permissions, turn limits.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `approvals.mode` | **Approval mode**. When Biorouter asks before running a tool. Settings > Chat > Approvals. | `chat`, `approve`, `smart_approve`, `auto` | `auto` | `BIOROUTER_MODE` in `config.yaml` | P | toward `auto` needs approval |
-| `approvals.tool_permission` | **Tool permission**. Whether one tool always runs, asks first, or never runs (Manual and Smart modes). Settings > Chat > Approvals. | `never_allow`, `ask_before`, `always_allow` |  | tool permissions | P | toward `always_allow` needs approval |
-| `approvals.smart_permission` | **Smart approval tool permission**. How Smart mode treats one tool. Settings > Chat > Approvals. | `never_allow`, `ask_before`, `always_allow` |  | Smart approval permissions | P | toward `always_allow` needs approval |
-| `approvals.max_turns` | **Max turns**. How many turns a chat may take on one request before it stops. 0 is unlimited. Settings > Chat > Approvals. | 0 or more, turns, 0 means unlimited | `0` | `BIOROUTER_MAX_TURNS` in `config.yaml` | $ | raising or 0 needs approval |
-| `approvals.max_tool_calls` | **Max tool calls**. How many tool calls one reply may make before it stops. 0 is unlimited. Settings > Chat > Approvals. | 0 or more, tool calls, 0 means unlimited | `0` | `BIOROUTER_MAX_TOOL_CALLS` in `config.yaml` | $ | raising or 0 needs approval |
-| `approvals.reply_budget_seconds` | **Reply time budget**. Seconds one reply may run before it is asked to wrap up. 0 is unlimited. Settings > Chat > Approvals. | 0 to 604800, seconds, 0 means unlimited | `0` | `BIOROUTER_REPLY_BUDGET_SECONDS` in `config.yaml` | $ | raising or 0 needs approval |
-| `approvals.reply_budget_tokens` | **Reply token budget**. Tokens one reply may bill before it is asked to wrap up. 0 is unlimited. Settings > Chat > Approvals. | 0 to 1000000000, tokens, 0 means unlimited | `0` | `BIOROUTER_REPLY_BUDGET_TOKENS` in `config.yaml` | $ | raising or 0 needs approval |
-| `approvals.reply_budget_usd` | **Reply dollar budget**. Dollars one reply may spend before it is asked to wrap up. 0 is unlimited. Settings > Chat > Approvals. | 0 to 100000, dollars, 0 means unlimited | `0` | `BIOROUTER_REPLY_BUDGET_USD` in `config.yaml` | $ | raising or 0 needs approval |
+| `approvals.mode` | **Approval mode**. When Biorouter asks before running a tool. Settings > Chats > Approval mode. | `chat`, `approve`, `smart_approve`, `auto` | `auto` | `BIOROUTER_MODE` in `config.yaml` | P | toward `auto` needs approval |
+| `approvals.tool_permission` | **Tool permission**. Whether one tool always runs, asks first, or never runs (Manual and Smart modes). Settings > Advanced > Tool permissions. | `never_allow`, `ask_before`, `always_allow` |  | tool permissions | P | toward `always_allow` needs approval |
+| `approvals.smart_permission` | **Smart approval tool permission**. How Smart mode treats one tool. Settings > Advanced > Tool permissions. | `never_allow`, `ask_before`, `always_allow` |  | Smart approval permissions | P | toward `always_allow` needs approval |
+| `approvals.max_turns` | **Max turns**. How many turns a chat may take on one request before it stops. 0 is unlimited. Settings > Advanced > Max turns. | 0 or more, turns, 0 means unlimited | `0` | `BIOROUTER_MAX_TURNS` in `config.yaml` | $ | raising or 0 needs approval |
+| `approvals.max_tool_calls` | **Max tool calls**. How many tool calls one reply may make before it stops. 0 is unlimited. Settings > Advanced > Tool permissions. | 0 or more, tool calls, 0 means unlimited | `0` | `BIOROUTER_MAX_TOOL_CALLS` in `config.yaml` | $ | raising or 0 needs approval |
+| `approvals.reply_budget_seconds` | **Reply time budget**. Seconds one reply may run before it is asked to wrap up. 0 is unlimited. Settings > Advanced > Tool permissions. | 0 to 604800, seconds, 0 means unlimited | `0` | `BIOROUTER_REPLY_BUDGET_SECONDS` in `config.yaml` | $ | raising or 0 needs approval |
+| `approvals.reply_budget_tokens` | **Reply token budget**. Tokens one reply may bill before it is asked to wrap up. 0 is unlimited. Settings > Advanced > Tool permissions. | 0 to 1000000000, tokens, 0 means unlimited | `0` | `BIOROUTER_REPLY_BUDGET_TOKENS` in `config.yaml` | $ | raising or 0 needs approval |
+| `approvals.reply_budget_usd` | **Reply dollar budget**. Dollars one reply may spend before it is asked to wrap up. 0 is unlimited. Settings > Advanced > Tool permissions. | 0 to 100000, dollars, 0 means unlimited | `0` | `BIOROUTER_REPLY_BUDGET_USD` in `config.yaml` | $ | raising or 0 needs approval |
 | `approvals.max_active_agents` | **Max active chats**. How many chats the server keeps running in memory at once. | 1 to 10000, chats | `100` | `BIOROUTER_MAX_ACTIVE_AGENTS` in `config.yaml` | $ | raising needs approval |
 
 ## Safety
@@ -139,9 +139,9 @@ Area `safety`: guardrails, stop rules.
 | `safety.shell_sandbox_network` | **Shell sandbox network** (Sandbox, checkpoints and hooks). Whether sandboxed shell commands may reach the network. | `true`, `false` | off | `BIOROUTER_SHELL_SANDBOX_NETWORK` in `config.yaml` | X | on needs approval |
 | `safety.checkpoints` | **Checkpoints** (Sandbox, checkpoints and hooks). Save a restorable copy of files before tools change them. | `true`, `false` | off | `BIOROUTER_CHECKPOINTS` in `config.yaml` | X | off needs approval |
 | `safety.project_hooks` | **Project hooks** (Sandbox, checkpoints and hooks). Run hooks a project's folder declares. | `true`, `false` | off | `BIOROUTER_ALLOW_PROJECT_HOOKS` in `config.yaml` | X | on needs approval |
-| `safety.ca_certificate` | **CA certificate** (Certificates). A certificate file for the connections to model providers; you choose the file. Settings > App > Configuration. |  |  | `BIOROUTER_CA_CERT_PATH` in `config.yaml` | X | only the person |
-| `safety.client_certificate` | **Client certificate** (Certificates). A certificate file for the connections to model providers; you choose the file. Settings > App > Configuration. |  |  | `BIOROUTER_CLIENT_CERT_PATH` in `config.yaml` | X | only the person |
-| `safety.client_certificate_private` | **Client certificate private file** (Certificates). A certificate file for the connections to model providers; you choose the file. Settings > App > Configuration. |  |  | `BIOROUTER_CLIENT_KEY_PATH` in `config.yaml` | X | only the person |
+| `safety.ca_certificate` | **CA certificate** (Certificates). A certificate file for the connections to model providers; you choose the file. Settings > Advanced > Configuration. |  |  | `BIOROUTER_CA_CERT_PATH` in `config.yaml` | X | only the person |
+| `safety.client_certificate` | **Client certificate** (Certificates). A certificate file for the connections to model providers; you choose the file. Settings > Advanced > Configuration. |  |  | `BIOROUTER_CLIENT_CERT_PATH` in `config.yaml` | X | only the person |
+| `safety.client_certificate_private` | **Client certificate private file** (Certificates). A certificate file for the connections to model providers; you choose the file. Settings > Advanced > Configuration. |  |  | `BIOROUTER_CLIENT_KEY_PATH` in `config.yaml` | X | only the person |
 
 ## Capabilities
 
@@ -149,24 +149,24 @@ Area `capabilities`: what new chats start with.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `capabilities.developer` | **Developer**. Whether new chats start with Developer. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.developer.enabled` in `config.yaml` | P | direct |
-| `capabilities.computercontroller` | **Biorouter Copilot**. Whether new chats start with Biorouter Copilot. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.computercontroller.enabled` in `config.yaml` | P | direct |
-| `capabilities.browser` | **Biorouter Browser**. Whether new chats start with Biorouter Browser. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.browser.enabled` in `config.yaml` | P | direct |
-| `capabilities.webdocuments` | **Web & Documents**. Whether new chats start with Web & Documents. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.webdocuments.enabled` in `config.yaml` | V | direct |
-| `capabilities.autovisualiser` | **Auto Visualiser**. Whether new chats start with Auto Visualiser. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.autovisualiser.enabled` in `config.yaml` | V | direct |
-| `capabilities.code_execution` | **Code Execution**. Whether new chats start with Code Execution. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.code_execution.enabled` in `config.yaml` | P | direct |
-| `capabilities.extensionmanager` | **Extension Manager**. Whether new chats start with Extension Manager. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.extensionmanager.enabled` in `config.yaml` | P | direct |
-| `capabilities.skills` | **Skills**. Whether new chats start with Skills. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.skills.enabled` in `config.yaml` | V | direct |
-| `capabilities.todo` | **Todo**. Whether new chats start with Todo. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.todo.enabled` in `config.yaml` | V | direct |
-| `capabilities.memory` | **Memory**. Whether new chats start with Memory. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.memory.enabled` in `config.yaml` | V | direct |
-| `capabilities.knowledge` | **Knowledge**. Whether new chats start with Knowledge. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.knowledge.enabled` in `config.yaml` | V | direct |
-| `capabilities.agent_drafter` | **Application Drafter**. Whether new chats start with Application Drafter. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.agent_drafter.enabled` in `config.yaml` | P | direct |
-| `capabilities.chatrecall` | **Chat Recall**. Whether new chats start with Chat Recall. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | off | `extensions.chatrecall.enabled` in `config.yaml` | X | direct |
-| `capabilities.workspace` | **Workspace Control**. Whether new chats start with Workspace Control. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.workspace.enabled` in `config.yaml` | P | direct |
-| `capabilities.crew` | **Crew**. Whether new chats start with Crew. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.crew.enabled` in `config.yaml` | P | direct |
-| `capabilities.decisions` | **Decisions**. Whether new chats start with Decisions. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.decisions.enabled` in `config.yaml` | $ | direct |
-| `capabilities.models` | **Model setup**. Whether new chats start with Model setup. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.models.enabled` in `config.yaml` | V | direct |
-| `capabilities.settings` | **Settings**. Whether new chats start with Settings, which reads and changes these settings when you ask. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.settings.enabled` in `config.yaml` | V | direct |
+| `capabilities.developer` | **Developer**. Whether new chats start with Developer. Open chats keep their own tools. Settings > Advanced > New chats start with. | `true`, `false` | on | `extensions.developer.enabled` in `config.yaml` | P | direct |
+| `capabilities.computercontroller` | **Biorouter Copilot**. Whether new chats start with Biorouter Copilot. Open chats keep their own tools. Settings > Advanced > New chats start with. | `true`, `false` | on | `extensions.computercontroller.enabled` in `config.yaml` | P | direct |
+| `capabilities.browser` | **Biorouter Browser**. Whether new chats start with Biorouter Browser. Open chats keep their own tools. Settings > Advanced > New chats start with. | `true`, `false` | on | `extensions.browser.enabled` in `config.yaml` | P | direct |
+| `capabilities.webdocuments` | **Web & Documents**. Whether new chats start with Web & Documents. Open chats keep their own tools. Settings > Advanced > New chats start with. | `true`, `false` | on | `extensions.webdocuments.enabled` in `config.yaml` | V | direct |
+| `capabilities.a2ui` | **A2UI**. Whether new chats start with A2UI. Open chats keep their own tools. Settings > Advanced > New chats start with. | `true`, `false` | on | `extensions.a2ui.enabled` in `config.yaml` | V | direct |
+| `capabilities.code_execution` | **Code Execution**. Whether new chats start with Code Execution. Open chats keep their own tools. Settings > Advanced > New chats start with. | `true`, `false` | on | `extensions.code_execution.enabled` in `config.yaml` | P | direct |
+| `capabilities.extensionmanager` | **Extension Manager**. Whether new chats start with Extension Manager. Open chats keep their own tools. Extensions > New chats. | `true`, `false` | on | `extensions.extensionmanager.enabled` in `config.yaml` | P | direct |
+| `capabilities.skills` | **Skills**. Whether new chats start with Skills. Open chats keep their own tools. Skills > New chats. | `true`, `false` | on | `extensions.skills.enabled` in `config.yaml` | V | direct |
+| `capabilities.todo` | **Todo**. Whether new chats start with Todo. Open chats keep their own tools. Settings > Advanced > New chats start with. | `true`, `false` | on | `extensions.todo.enabled` in `config.yaml` | V | direct |
+| `capabilities.memory` | **Memory**. Whether new chats start with Memory. Open chats keep their own tools. Settings > Advanced > New chats start with. | `true`, `false` | on | `extensions.memory.enabled` in `config.yaml` | V | direct |
+| `capabilities.knowledge` | **Knowledge**. Whether new chats start with Knowledge. Open chats keep their own tools. Knowledge > New chats. | `true`, `false` | on | `extensions.knowledge.enabled` in `config.yaml` | V | direct |
+| `capabilities.agent_drafter` | **Application Drafter**. Whether new chats start with Application Drafter. Open chats keep their own tools. Applications > New chats. | `true`, `false` | on | `extensions.agent_drafter.enabled` in `config.yaml` | P | direct |
+| `capabilities.chatrecall` | **Chat Recall**. Whether new chats start with Chat Recall. Open chats keep their own tools. Settings > Advanced > New chats start with. | `true`, `false` | off | `extensions.chatrecall.enabled` in `config.yaml` | X | direct |
+| `capabilities.workspace` | **Workspace Control**. Whether new chats start with Workspace Control. Open chats keep their own tools. Settings > Advanced > New chats start with. | `true`, `false` | on | `extensions.workspace.enabled` in `config.yaml` | P | direct |
+| `capabilities.crew` | **Crew**. Whether new chats start with Crew. Open chats keep their own tools. Crew > New chats. | `true`, `false` | on | `extensions.crew.enabled` in `config.yaml` | P | direct |
+| `capabilities.decisions` | **Decisions**. Whether new chats start with Decisions. Open chats keep their own tools. Models > Decision models. | `true`, `false` | on | `extensions.decisions.enabled` in `config.yaml` | $ | direct |
+| `capabilities.models` | **Model setup**. Whether new chats start with Model setup. Open chats keep their own tools. Models > In use. | `true`, `false` | on | `extensions.models.enabled` in `config.yaml` | V | direct |
+| `capabilities.settings` | **Settings**. Whether new chats start with Settings, which reads and changes these settings when you ask. Open chats keep their own tools. Settings > Advanced > New chats start with. | `true`, `false` | on | `extensions.settings.enabled` in `config.yaml` | V | direct |
 | `capabilities.dictionary` | **Dictionary**. Whether new chats start with the Dictionary, which suggests words from your messages. Models > Speech models > Dictionary. | `true`, `false` | on | `extensions.dictionary.enabled` in `config.yaml` | P | on needs approval |
 
 ## Contexts
@@ -175,16 +175,16 @@ Area `contexts`: contexts, auto-compaction.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `contexts.office_word` | **Word documents**. Offer the Word documents context to chats. Settings > Chat > Contexts. | `true`, `false` | on | `context_office_word` in `config.yaml` | V | direct |
-| `contexts.office_powerpoint` | **PowerPoint**. Offer the PowerPoint context to chats. Settings > Chat > Contexts. | `true`, `false` | on | `context_office_powerpoint` in `config.yaml` | V | direct |
-| `contexts.office_excel` | **Excel spreadsheets**. Offer the Excel spreadsheets context to chats. Settings > Chat > Contexts. | `true`, `false` | on | `context_office_excel` in `config.yaml` | V | direct |
-| `contexts.office_pdf` | **PDF documents**. Offer the PDF documents context to chats. Settings > Chat > Contexts. | `true`, `false` | on | `context_office_pdf` in `config.yaml` | V | direct |
-| `contexts.about_biorouter` | **Biorouter overview**. Offer the Biorouter overview context to chats. Settings > Chat > Contexts. | `true`, `false` | on | `context_about_biorouter` in `config.yaml` | V | direct |
-| `contexts.develop_biorouter` | **Develop Biorouter**. Offer the Develop Biorouter context to chats. Settings > Chat > Contexts. | `true`, `false` | on | `context_develop_biorouter` in `config.yaml` | V | direct |
-| `contexts.develop_biorouter_extension` | **Develop Biorouter extension**. Offer the Develop Biorouter extension context to chats. Settings > Chat > Contexts. | `true`, `false` | on | `context_develop_biorouter_extension` in `config.yaml` | V | direct |
-| `contexts.develop_biorouter_skill` | **Develop Biorouter skill**. Offer the Develop Biorouter skill context to chats. Settings > Chat > Contexts. | `true`, `false` | on | `context_develop_biorouter_skill` in `config.yaml` | V | direct |
-| `contexts.knowledge_bases` | **Knowledge**. Offer the Knowledge context to chats. Settings > Chat > Contexts. | `true`, `false` | on | `context_knowledge_bases` in `config.yaml` | V | direct |
-| `contexts.auto_compaction` | **Default auto-compaction for all chats**. Summarise a chat when its context is this full: the default for every chat. 0 turns it off; a chat can set its own. Settings > Chat > Contexts. | 0 to 99, 0 means off | `80` | `BIOROUTER_AUTO_COMPACT_THRESHOLD` in `config.yaml` | V | direct |
+| `contexts.office_word` | **Word documents**. Offer the Word documents context to chats. Settings > Advanced > Contexts. | `true`, `false` | on | `context_office_word` in `config.yaml` | V | direct |
+| `contexts.office_powerpoint` | **PowerPoint**. Offer the PowerPoint context to chats. Settings > Advanced > Contexts. | `true`, `false` | on | `context_office_powerpoint` in `config.yaml` | V | direct |
+| `contexts.office_excel` | **Excel spreadsheets**. Offer the Excel spreadsheets context to chats. Settings > Advanced > Contexts. | `true`, `false` | on | `context_office_excel` in `config.yaml` | V | direct |
+| `contexts.office_pdf` | **PDF documents**. Offer the PDF documents context to chats. Settings > Advanced > Contexts. | `true`, `false` | on | `context_office_pdf` in `config.yaml` | V | direct |
+| `contexts.about_biorouter` | **Biorouter overview**. Offer the Biorouter overview context to chats. Settings > Advanced > Contexts. | `true`, `false` | on | `context_about_biorouter` in `config.yaml` | V | direct |
+| `contexts.develop_biorouter` | **Develop Biorouter**. Offer the Develop Biorouter context to chats. Settings > Advanced > Contexts. | `true`, `false` | on | `context_develop_biorouter` in `config.yaml` | V | direct |
+| `contexts.develop_biorouter_extension` | **Develop Biorouter extension**. Offer the Develop Biorouter extension context to chats. Settings > Advanced > Contexts. | `true`, `false` | on | `context_develop_biorouter_extension` in `config.yaml` | V | direct |
+| `contexts.develop_biorouter_skill` | **Develop Biorouter skill**. Offer the Develop Biorouter skill context to chats. Settings > Advanced > Contexts. | `true`, `false` | on | `context_develop_biorouter_skill` in `config.yaml` | V | direct |
+| `contexts.knowledge_bases` | **Knowledge**. Offer the Knowledge context to chats. Settings > Advanced > Contexts. | `true`, `false` | on | `context_knowledge_bases` in `config.yaml` | V | direct |
+| `contexts.auto_compaction` | **Default auto-compaction for all chats**. Summarise a chat when its context is this full: the default for every chat. 0 turns it off; a chat can set its own. Settings > Advanced > Contexts. | 0 to 99, 0 means off | `80` | `BIOROUTER_AUTO_COMPACT_THRESHOLD` in `config.yaml` | V | direct |
 
 ## App SDK
 
@@ -192,10 +192,10 @@ Area `app_sdk`: application guardrails.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `app_sdk.pii_guardrail` | **PII / PHI guardrail**. Mask personal and health information typed into an application. Settings > Chat > App SDK. | `true`, `false` | off | `brsdk_pii_guardrail` in `config.yaml` | X | off needs approval |
-| `app_sdk.encrypted_vault` | **Encrypted vault**. Encrypt what applications store. Settings > Chat > App SDK. | `true`, `false` | off | `brsdk_encryption` in `config.yaml` | X | off needs approval |
-| `app_sdk.goal_guardrail` | **Goal stop-hook guardrail**. Check an application's agent against its goal before it stops. Settings > Chat > App SDK. | `true`, `false` | off | `brsdk_llm_guardrails` in `config.yaml` | V | direct |
-| `app_sdk.tracing` | **Agent tracing**. Keep a timeline of what an application's agent did. Settings > Chat > App SDK. | `true`, `false` | off | `brsdk_tracing` in `config.yaml` | V | direct |
+| `app_sdk.pii_guardrail` | **PII / PHI guardrail**. Mask personal and health information typed into an application. Settings > Advanced > App SDK. | `true`, `false` | off | `brsdk_pii_guardrail` in `config.yaml` | X | off needs approval |
+| `app_sdk.encrypted_vault` | **Encrypted vault**. Encrypt what applications store. Settings > Advanced > App SDK. | `true`, `false` | off | `brsdk_encryption` in `config.yaml` | X | off needs approval |
+| `app_sdk.goal_guardrail` | **Goal stop-hook guardrail**. Check an application's agent against its goal before it stops. Settings > Advanced > App SDK. | `true`, `false` | off | `brsdk_llm_guardrails` in `config.yaml` | V | direct |
+| `app_sdk.tracing` | **Agent tracing**. Keep a timeline of what an application's agent did. Settings > Advanced > App SDK. | `true`, `false` | off | `brsdk_tracing` in `config.yaml` | V | direct |
 | `app_sdk.output_retries` | **Structured output retries**. How many times an application's agent retries output that does not fit its schema. | 0 to 10, retries | `2` | `brsdk_output_retries` in `config.yaml` | $ | raising needs approval |
 
 ## Dictation
@@ -234,8 +234,8 @@ Area `usage`: spending limits.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `usage.monthly_limit` | **Monthly limit**. Stop every chat once this month's spending reaches it. Settings > App > Usage. | `{"dollars": 200}` or `{"tokens": 500000}`, or none | none | the usage record | $ | needs approval |
-| `usage.chat_default_limit` | **Default limit per chat**. Stop a chat without its own limit once it has spent this much. Settings > App > Usage. | `{"dollars": 200}` or `{"tokens": 500000}`, or none | none | the usage record | $ | needs approval |
+| `usage.monthly_limit` | **Monthly limit**. Stop every chat once this month's spending reaches it. Settings > Advanced > Usage. | `{"dollars": 200}` or `{"tokens": 500000}`, or none | none | the usage record | $ | needs approval |
+| `usage.chat_default_limit` | **Default limit per chat**. Stop a chat without its own limit once it has spent this much. Settings > Advanced > Usage. | `{"dollars": 200}` or `{"tokens": 500000}`, or none | none | the usage record | $ | needs approval |
 
 ## Privacy
 
@@ -243,9 +243,9 @@ Area `privacy`: privacy tiers, mixing.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `privacy.tiers` | **Privacy tiers**. Keep chats that touch a private model or source away from public models. Settings > App > Privacy. | `true`, `false` | on | the privacy_master_switch record | X | off needs approval and sign-in |
-| `privacy.mixing` | **Cross-institution mixing**. What happens before data crosses between institutions. It has no control yet. Settings > App > Configuration. | `strict`, `standard`, `open` | `standard` | the privacy_mixing record | X | toward `open` needs approval and sign-in |
-| `privacy.disclosure_acknowledgement` | **Privacy disclosure acknowledgement**. Your acknowledgement of the privacy statement; only you give it. Settings > App > Privacy. |  |  |  | X | only the person |
+| `privacy.tiers` | **Privacy tiers**. Keep chats that touch a private model or source away from public models. Settings > Privacy. | `true`, `false` | on | the privacy_master_switch record | X | off needs approval and sign-in |
+| `privacy.mixing` | **Cross-institution mixing**. What happens before data crosses between institutions. It has no control yet. Settings > Advanced > Configuration. | `strict`, `standard`, `open` | `standard` | the privacy_mixing record | X | toward `open` needs approval and sign-in |
+| `privacy.disclosure_acknowledgement` | **Privacy disclosure acknowledgement**. Your acknowledgement of the privacy statement; only you give it. Settings > Privacy. |  |  |  | X | only the person |
 | `privacy.declassify_chat` | **Declassify a chat**. Return a private chat to public; only you can. |  |  |  | X | only the person |
 
 ## This chat
@@ -341,7 +341,7 @@ Area `advanced`: agent loop tunables.
 | `advanced.ollama_keep_alive` | **Ollama keep alive** (Local runtime). How long Ollama keeps a model loaded, as 30m, 1h, seconds, or -1 for always. | text, for example `1h` | `30m` | `OLLAMA_KEEP_ALIVE` in `config.yaml` | V | direct |
 | `advanced.ollama_think` | **Ollama thinking** (Local runtime). Whether Normal effort asks Ollama models to think. | `true`, `false` | off | `OLLAMA_THINK` in `config.yaml` | V | direct |
 | `advanced.ollama_timeout` | **Ollama idle timeout** (Local runtime). Seconds an Ollama request may go silent. | 1 to 86400, seconds | `600` | `OLLAMA_TIMEOUT` in `config.yaml` | $ | raising needs approval |
-| `advanced.llamacpp_binary` | **Llama Server program** (Local runtime). The llama-server program Biorouter runs; you choose the file. Settings > App > Configuration. |  |  | `BIOROUTER_LLAMACPP_BIN` in `config.yaml` | X | only the person |
+| `advanced.llamacpp_binary` | **Llama Server program** (Local runtime). The llama-server program Biorouter runs; you choose the file. Settings > Advanced > Configuration. |  |  | `BIOROUTER_LLAMACPP_BIN` in `config.yaml` | X | only the person |
 | `advanced.loop_safety_trace` | **Loop safety trace** (Diagnostics). Log what the stop rules saw and decided. | `true`, `false` | on | `BIOROUTER_LOOP_SAFETY_TRACE` in `config.yaml` | V | direct |
 | `advanced.prompt_variant` | **Prompt variant** (Diagnostics). Pin the instructions' variant instead of choosing by model. | `auto`, `default`, `small_local` | `auto` | `BIOROUTER_SYSTEM_PROMPT_VARIANT` in `config.yaml` | V | direct |
 | `advanced.subagent_max_turns` | **Subagent max turns** (Subagents). Turns one subagent may take. | 1 to 1000, turns | `25` | `BIOROUTER_SUBAGENT_MAX_TURNS` in `config.yaml` | $ | raising needs approval |
@@ -374,7 +374,7 @@ Area `elsewhere`: owned by other tools.
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
 | `elsewhere.default_model` | **Default model**. The model new chats use. Models > In use. |  |  | `models__change` `set_default` | X | use `models__change` |
-| `elsewhere.model_options` | **Model options**. Temperature, context limit, output limit, tool shim, thinking budget, and the embedding, editor and planner models. Settings > App > Configuration. |  |  |  | X | only the person |
+| `elsewhere.model_options` | **Model options**. Temperature, context limit, output limit, tool shim, thinking budget, and the embedding, editor and planner models. Settings > Advanced > Configuration. |  |  |  | X | only the person |
 | `elsewhere.providers` | **Providers**. Model providers and their sign-in. Models > Chat models. |  |  | `models__change` `set_up_provider` | X | use `models__change` |
 | `elsewhere.worker_model` | **Default worker model**. The model subagents use. Models > In use. |  |  | `models__change` `set_worker` | $ | use `models__change` |
 | `elsewhere.crew_task_model` | **Crew tasks model**. The model Crew tasks use. Models > In use. |  |  | `models__change` `set_crew_task_model` | $ | use `models__change` |
@@ -391,22 +391,22 @@ Area `elsewhere`: owned by other tools.
 | `elsewhere.schedules` | **Schedules**. Create, pause or delete scheduled runs. |  |  | `schedule tools` | P | use `schedule tools` |
 | `elsewhere.workflows` | **Workflows**. Workflows and their runs. |  |  |  | V | only the person |
 | `elsewhere.applications` | **Applications**. Applications and their permissions. |  |  | `agent_drafter tools` | P | use `agent_drafter tools` |
-| `elsewhere.memory` | **Memory**. What Biorouter remembers. Settings > Chat > Memory. |  |  | `memory tools` | V | use `memory tools` |
+| `elsewhere.memory` | **Memory**. What Biorouter remembers. Settings > Advanced > Memory. |  |  | `memory tools` | V | use `memory tools` |
 | `elsewhere.folder_access` | **Folder access**. Folders a chat may reach. |  |  |  | P | only the person |
 | `elsewhere.monitors` | **Monitors**. A chat's decision monitors. |  |  |  | $ | only the person |
 | `elsewhere.working_folder` | **Working folder**. The folder a chat works in; fixed once it has a message. |  |  |  | V | only the person |
-| `elsewhere.updates` | **Updates**. Check for updates, restart to update, or download Biorouter. Settings > App > About. |  |  |  | D | only the person |
-| `elsewhere.copilot_setup` | **Copilot setup**. Grant Biorouter Copilot the computer's permissions. Settings > Chat > Capabilities. |  |  |  | X | only the person |
-| `elsewhere.notifications` | **Notifications**. The computer's notification settings for Biorouter. Settings > App > General. |  |  |  | V | only the person |
-| `elsewhere.privacy_notice` | **First-run privacy notice**. The privacy notice shown at first run. Settings > App > Privacy. |  |  |  | X | only the person |
+| `elsewhere.updates` | **Updates**. Check for updates, restart to update, or download Biorouter. Settings > Advanced > About. |  |  |  | D | only the person |
+| `elsewhere.copilot_setup` | **Copilot setup**. Grant Biorouter Copilot the computer's permissions. Settings > Advanced > New chats start with. |  |  |  | X | only the person |
+| `elsewhere.notifications` | **Notifications**. The computer's notification settings for Biorouter. Settings > Advanced > Notifications. |  |  |  | V | only the person |
+| `elsewhere.privacy_notice` | **First-run privacy notice**. The privacy notice shown at first run. Settings > Privacy. |  |  |  | X | only the person |
 | `elsewhere.window_zoom` | **Window zoom**. Not a setting: View > Actual Size, Zoom In or Zoom Out. |  |  |  | V | only the person |
 | `elsewhere.keyboard_shortcuts` | **Keyboard shortcuts**. Not settings: Biorouter's shortcuts are fixed. |  |  |  | V | only the person |
-| `elsewhere.reset_data` | **Reset data**. Delete applications, knowledge, skills, schedules, workflows or history. Settings > App > Danger zone. |  |  |  | D | only the person |
-| `elsewhere.reset_provider` | **Reset provider and model**. Forget the configured provider and model. Settings > Models > Danger zone. |  |  |  | D | only the person |
-| `elsewhere.chrome_import` | **Import from Chrome**. Bring Chrome's cookies and sign-ins into the Biorouter Browser. Settings > App > Browser. |  |  |  | X | only the person |
-| `elsewhere.remove_imported_data` | **Remove imported data**. Remove what was imported from Chrome. Settings > App > Browser. |  |  |  | D | only the person |
-| `elsewhere.project_hints` | **Project hints**. The .biorouterhints file in a chat's folder. Settings > Chat > Project. |  |  |  | P | only the person |
-| `elsewhere.configuration_editor` | **Configuration editor**. Any configuration key the registry does not list. Settings > App > Configuration. |  |  |  | X | only the person |
+| `elsewhere.reset_data` | **Reset data**. Delete applications, knowledge, skills, schedules, workflows or history. Settings > Reset. |  |  |  | D | only the person |
+| `elsewhere.reset_provider` | **Reset provider and model**. Forget the configured provider and model. Settings > Reset. |  |  |  | D | only the person |
+| `elsewhere.chrome_import` | **Import from Chrome**. Bring Chrome's cookies and sign-ins into the Biorouter Browser. Settings > Advanced > Browser. |  |  |  | X | only the person |
+| `elsewhere.remove_imported_data` | **Remove imported data**. Remove what was imported from Chrome. Settings > Advanced > Browser. |  |  |  | D | only the person |
+| `elsewhere.project_hints` | **Project hints**. The .biorouterhints file in a chat's folder. Settings > Advanced > Project hints. |  |  |  | P | only the person |
+| `elsewhere.configuration_editor` | **Configuration editor**. Any configuration key the registry does not list. Settings > Advanced > Configuration. |  |  |  | X | only the person |
 
 ## Related documentation
 

@@ -57,7 +57,6 @@ function Harness() {
           onClose={() => {}}
           onReorder={() => {}}
           reserveTitlebar={false}
-          isCompactSidebarOverlayOpen={false}
         />
       </div>
       <ToastContainer
@@ -253,8 +252,8 @@ describe('a menu opened under a standing toast can be reached (V1-R7-1)', () => 
     if (!browser) return ctx.skip();
     const page = await open();
     try {
-      // The last tab clear of the end, right-clicked near its right end: the menu opens at the
-      // cursor and runs under the toast.
+      // The close button overlays the right end of the label on hover. Open the
+      // menu from the centre of the last label clear of the overflow control.
       const target = await page.evaluate(() => {
         const strip = document.querySelector('[role="tablist"]')!.getBoundingClientRect();
         const tabs = [...document.querySelectorAll<HTMLElement>('[data-tab-id] [role="tab"]')];
@@ -262,10 +261,16 @@ describe('a menu opened under a standing toast can be reached (V1-R7-1)', () => 
           const r = t.getBoundingClientRect();
           return r.left >= strip.left && r.right <= strip.right - 40;
         });
-        const r = shown[shown.length - 1].getBoundingClientRect();
-        return { x: r.right - 10, y: r.top + r.height / 2 };
+        return shown[shown.length - 1]?.closest<HTMLElement>('[data-tab-id]')?.dataset.tabId;
       });
-      await page.mouse.click(target.x, target.y, { button: 'right' });
+      expect(target).toBeDefined();
+      const tab = `[data-tab-id="${target}"] [role="tab"]`;
+      await page.hover(tab);
+      expect(
+        (await centreHitsItself(page, tab)).itself,
+        'the tab label receives the right-click when its close button is visible'
+      ).toBe(true);
+      await page.click(tab, { button: 'right' });
       await page.waitForSelector('[data-slot="context-menu-content"] [role="menuitem"]');
       await settle(page);
       const items = await page.evaluate((toastSelector) => {

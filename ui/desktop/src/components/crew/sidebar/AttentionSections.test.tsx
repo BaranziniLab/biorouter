@@ -1,7 +1,9 @@
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { hideOthers } from 'aria-hidden';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CrewColumnProvider, useCrewColumn } from '../CrewColumnSlot';
 import type { Invitation, PendingJoin } from '../crewApi';
 import type { CrewController } from '../state/types';
 import { buildPeopleDirectory } from '../identity';
@@ -61,10 +63,28 @@ function section(name: string) {
 }
 
 describe('Invitations', () => {
+  it('keeps the rail count tied to actionable rows, including the empty state', () => {
+    function Count() {
+      const column = useCrewColumn();
+      return <output aria-label="Rail count">{column?.badge}</output>;
+    }
+    const view = renderWithCrew(
+      <CrewColumnProvider>
+        <Count />
+        <AttentionSections />
+      </CrewColumnProvider>,
+      asBob([invitation()])
+    );
+    expect(screen.getByLabelText('Rail count')).toHaveTextContent('1');
+    view.update(asBob([]));
+    expect(screen.getByLabelText('Rail count')).toHaveTextContent('0');
+    expect(screen.queryByRole('region', { name: sidebarCopy.section.needs })).toBeNull();
+  });
   it('lists each invitation to me by name, from its inviter, with a small Join', () => {
     renderWithCrew(<AttentionSections />, asBob([invitation()]));
+    expect(screen.getByRole('heading', { name: 'Needs you 1' })).toBeVisible();
     expect(screen.getByRole('heading', { name: sidebarCopy.section.invitations })).toHaveClass(
-      'text-caps'
+      'sr-only'
     );
     const row = within(section(sidebarCopy.section.invitations)).getByRole('listitem');
     expect(row).toHaveTextContent('Imaging Core');
@@ -1048,4 +1068,33 @@ describe('Storage, for the host (M1, W2-UIW-20)', () => {
 it('renders nothing when there is nothing to attend to', () => {
   const { container } = renderWithCrew(<AttentionSections />);
   expect(container).toBeEmptyDOMElement();
+});
+
+it('routes Review only to the owned waiting task, and ignores completed tasks', async () => {
+  function Destination() {
+    const location = useLocation();
+    return <output>{location.pathname + location.search}</output>;
+  }
+  const controller = makeController({
+    runs: [
+      {
+        run_id: 'waiting',
+        status: 'waiting_for_approval',
+        channel_id: 'chan-methods',
+        session_id: 'one/a?b',
+      },
+      { run_id: 'done', status: 'completed', channel_id: 'chan-methods', session_id: 'done' },
+    ],
+  });
+  renderWithCrew(
+    <MemoryRouter>
+      <AttentionSections />
+      <Destination />
+    </MemoryRouter>,
+    controller
+  );
+  const needs = screen.getByRole('region', { name: sidebarCopy.section.needs });
+  expect(within(needs).getByRole('heading', { name: /Needs you 1/ })).toBeInTheDocument();
+  await userEvent.click(within(needs).getByRole('button', { name: /methods.*Review/i }));
+  expect(screen.getByText('/pair?resumeSessionId=one%2Fa%3Fb')).toBeInTheDocument();
 });

@@ -10,12 +10,9 @@
  * (`toastClearance.ts`, `data-toast-aside`). Nothing else on the page moves or rewraps, and the
  * error keeps wrapping before the actions' column, clear of the stack.
  *
- * jsdom has no layout, so the real notice inside the real reading column (`ReadableContent`,
- * `chat` size, `px-6`, under a 44px band beside a 288px sidebar, as `ExtensionsView` mounts it),
- * the real extension-load report, the real react-toastify container as App.tsx configures it and
- * the watcher App.tsx starts are bundled with esbuild, `styles/main.css` is compiled by Tailwind
- * (the vendored ReactToastify.css after it, as App imports them, and the notice's own sheet), and
- * Chromium measures.
+ * Exercise the current Extensions search layout, where the notice can sit
+ * directly below the band. Load the real shell, library and notice styling,
+ * group report, Toastify stack and App's clearance watcher in Chromium.
  */
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -23,7 +20,9 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium, type Browser, type Page } from 'playwright';
+import postcss from 'postcss';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { fontScale } from '../../../vite-plugins/fontScale.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const STYLES = resolve(here, '../../styles');
@@ -38,29 +37,42 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { ToastContainer, toast } from 'react-toastify';
-import { ReadableContent } from '../Layout/ReadableContent';
+import { SIDEBAR_COMPACT_WIDTH, SIDEBAR_RAIL_MIN_WIDTH } from '../Layout/yieldLadder';
+import { SIDEBAR_DEFAULT_WIDTH } from '../ui/sidebarWidth';
 import { ExtensionLoadFailureNotice } from '../extensions/ExtensionLoadFailureNotice';
 import { GroupedExtensionLoadingToast } from '../GroupedExtensionLoadingToast';
 import { recordExtensionLoadResults } from '../../utils/extensionLoadFailures';
 import { TOAST_SURFACE_CLASS_NAME } from './NotificationSurface';
 import { watchToastClearance } from './toastClearance';
 
-recordExtensionLoadResults([{ name: 'bioroffice', success: false, error: ${JSON.stringify(ERROR)} }]);
+const long = document.documentElement.hasAttribute('data-long-name');
+recordExtensionLoadResults([{
+  name: long ? 'clinical_research_data_warehouse_'.repeat(6) + 'connector' : 'bioroffice',
+  success: false,
+  error: ${JSON.stringify(ERROR)}.repeat(long ? 3 : 1),
+}]);
 
 function Harness() {
   React.useEffect(() => watchToastClearance(), []);
   return (
     <MemoryRouter>
-      <div style={{ position: 'fixed', inset: 0, display: 'flex' }}>
-        <div style={{ width: 288, flex: 'none' }} />
-        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          <div style={{ height: 44, flex: 'none' }} />
-          <ReadableContent size="chat" className="relative min-h-0 flex-1 px-6">
-            <div className="relative py-4">
-              <ExtensionLoadFailureNotice onAskBiorouter={() => {}} />
-              <div id="first-row" style={{ height: 40 }}>Crew</div>
+      <div className="biorouter-shell relative flex w-full min-w-0 flex-1"
+        data-rail={innerWidth >= SIDEBAR_RAIL_MIN_WIDTH ? 'visible' : 'hidden'}>
+        {innerWidth >= SIDEBAR_COMPACT_WIDTH && (
+          <div data-slot="sidebar" style={{ width: SIDEBAR_DEFAULT_WIDTH }} />
+        )}
+        <div data-slot="sidebar-inset" className="relative flex min-w-0 flex-1 flex-col">
+          <div className="br-library">
+            <div className="br-library-band" style={{ height: 'var(--chrome-height)' }} />
+            <div className="br-library-scroll">
+              <div className="br-library-measure">
+                <section className="br-library-part" aria-label="Search results">
+                  <ExtensionLoadFailureNotice onAskBiorouter={() => {}} />
+                  <div id="first-row" style={{ height: 40 }}>Crew</div>
+                </section>
+              </div>
             </div>
-          </ReadableContent>
+          </div>
         </div>
       </div>
       <ToastContainer
@@ -112,7 +124,7 @@ const launchChromium = async (): Promise<Browser | null> => {
 };
 
 type Box = { left: number; top: number; right: number; bottom: number };
-type Action = Box & { name: string; reachable: boolean; hit: string };
+type Action = Box & { trailing: boolean; name: string; reachable: boolean; hit: string };
 
 const TOAST = '.Toastify__toast-container > *';
 const NOTICE = '[data-testid="extension-load-failures"] [role="alert"]';
@@ -154,17 +166,23 @@ describe('a toast in the corner leaves the actions of the page under it reachabl
       '\n' +
       readFileSync(requireFromDesktop.resolve('react-toastify/dist/ReactToastify.css'), 'utf8') +
       '\n' +
+      readFileSync(resolve(here, '../Layout/shell.css'), 'utf8') +
+      '\n' +
+      readFileSync(resolve(here, '../library/library.css'), 'utf8') +
+      '\n' +
       readFileSync(resolve(here, '../extensions/extension-notice.css'), 'utf8');
+    css = (await postcss([fontScale()]).process(css, { from: undefined })).css;
   }, 180_000);
 
   afterAll(async () => {
     await browser?.close();
   }, 120_000);
 
-  async function open(width: number): Promise<Page> {
+  async function open(width: number, largeLongName = false): Promise<Page> {
     const page = await browser!.newPage({ viewport: { width, height: 900 } });
+    const appearance = largeLongName ? ' data-long-name style="--app-font-scale: 1.15"' : '';
     await page.setContent(
-      `<!doctype html><html class="light"><head><style>${css}</style></head>` +
+      `<!doctype html><html class="light"${appearance}><head><style>${css}</style></head>` +
         `<body style="margin:0;background:var(--background-default)"><div id="root"></div></body></html>`
     );
     await page.addScriptTag({ content: script });
@@ -216,6 +234,7 @@ describe('a toast in the corner leaves the actions of the page under it reachabl
           (s) => !s.closest('[aria-hidden="true"]') && s.children.length === 0
         );
         return {
+          trailing: !!el.closest('[data-toast-aside]'),
           name: el.getAttribute('aria-label') ?? shown?.textContent ?? el.textContent ?? '',
           left: r.left,
           top: r.top,
@@ -233,17 +252,20 @@ describe('a toast in the corner leaves the actions of the page under it reachabl
     try {
       await settle(page);
       const notice = await box(page, NOTICE);
-      // The page's geometry in the final smoke's screenshot: the reading column's 712px inside.
-      expect(notice.left).toBeCloseTo(508, 0);
-      expect(notice.top).toBeCloseTo(60, 0);
-      expect(notice.right).toBeCloseTo(1220, 0);
+      // The 960px library is centred in the panel from 344 to 1430. Its
+      // first row follows a 10px shell inset, 44px band and 24px of headroom.
+      expect(notice.left).toBeCloseTo(407, 0);
+      expect(notice.top).toBeCloseTo(78, 0);
+      expect(notice.right).toBeCloseTo(1367, 0);
       const all = await actions(page);
-      expect(all.map((a) => a.name)).toEqual(['Ask Biorouter', 'Copy error', 'Dismiss']);
+      // A long error can also give the Note a separate Show more button.
+      const trailing = all.filter((a) => a.trailing);
+      expect(trailing.map((a) => a.name)).toEqual(['Ask Biorouter', 'Copy error', 'Dismiss']);
       // The dismiss mark ends at the note's 12px inner edge, and the error wraps 8px before the
       // actions' column, as it did beside the Note's action slot.
-      expect(all[2].right).toBeCloseTo(notice.right - 12, 0);
+      expect(trailing[2].right).toBeCloseTo(notice.right - 12, 0);
       const error = await box(page, `${NOTICE} .br-ext-notice-error`);
-      expect(error.right).toBeCloseTo(all[0].left - 8, 0);
+      expect(error.right).toBeCloseTo(trailing[0].left - 8, 0);
       for (const a of all) expect(a.reachable, `${a.name} hit ${a.hit}`).toBe(true);
     } finally {
       await page.close();
@@ -263,8 +285,8 @@ describe('a toast in the corner leaves the actions of the page under it reachabl
       await settle(page, 300);
       const toast = await box(page, TOAST);
       // The stack keeps its corner: nothing in the corner is a surface it steps around.
-      expect(toast.top).toBeCloseTo(44, 0);
-      expect(toast.right).toBeCloseTo(1424, 0);
+      expect(toast.top).toBeCloseTo(66, 0);
+      expect(toast.right).toBeCloseTo(1414, 0);
       expect(overlaps(toast, noticeBefore), 'the toast does sit over the notice').toBe(true);
 
       for (const a of await actions(page)) {
@@ -322,7 +344,7 @@ describe('a toast in the corner leaves the actions of the page under it reachabl
     }
   });
 
-  it('at the narrowest window the actions stay reachable beside a standing toast (1048)', async (ctx) => {
+  it('with the conversation column folded the actions stay reachable beside a standing toast (1048)', async (ctx) => {
     if (!browser) return ctx.skip();
     const page = await open(1048);
     try {
@@ -334,6 +356,107 @@ describe('a toast in the corner leaves the actions of the page under it reachabl
         expect(a.reachable, `${a.name} hit ${a.hit}`).toBe(true);
         expect(overlaps(a, toast), `${a.name} under the toast`).toBe(false);
       }
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('at the 721px floor the visible text and actions fit beside the actual toast, then reset', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const page = await open(721);
+    try {
+      await settle(page);
+      const before = await box(page, NOTICE);
+      const row = await box(page, '#first-row');
+      await call(page, '__toast');
+      await page.waitForSelector(TOAST);
+      await settle(page, 300);
+      const toast = await box(page, TOAST);
+      expect(toast.top).toBeCloseTo(56, 0);
+      expect(toast.right).toBeCloseTo(705, 0);
+      expect(overlaps(toast, before)).toBe(true);
+      const name = await box(page, `${NOTICE} .br-ext-notice-name`);
+      const error = await box(page, `${NOTICE} .br-ext-notice-error`);
+      const group = await box(page, `${NOTICE} [data-toast-aside]`);
+      expect(group.top).toBeGreaterThanOrEqual(name.bottom);
+      expect(error.top).toBeGreaterThanOrEqual(group.bottom);
+      for (const region of [name, error, group])
+        expect(region.right).toBeLessThanOrEqual(toast.left - 16 + 0.5);
+      const all = await actions(page);
+      expect(all.filter((a) => a.trailing).map((a) => a.name)).toEqual([
+        'Ask Biorouter',
+        'Copy error',
+        'Dismiss',
+      ]);
+      for (const a of all) {
+        expect(a.reachable, `${a.name} hit ${a.hit}`).toBe(true);
+        expect(overlaps(a, toast), a.name).toBe(false);
+      }
+
+      await call(page, '__dismiss');
+      await page.waitForSelector(TOAST, { state: 'detached' });
+      await settle(page, 300);
+      expect(await box(page, NOTICE)).toEqual(before);
+      expect(await box(page, '#first-row')).toEqual(row);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('keeps recovery actions above Show more with a wrapping name and Large text at 721px', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const page = await open(721, true);
+    try {
+      await settle(page);
+      const before = await box(page, NOTICE);
+      const title = page.locator(`${NOTICE} .br-ext-notice-name`);
+      expect(await title.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeCloseTo(
+        14 * 1.15,
+        1
+      );
+      await call(page, '__toast');
+      await page.waitForSelector(TOAST);
+      await settle(page, 300);
+      const clamp = page.locator(`${NOTICE} .biorouter-note-clamp`);
+      const buttons = page.locator(`${NOTICE} [data-toast-aside] button`);
+      const more = page.getByRole('button', { name: 'Show more', exact: true });
+      const toast = await box(page, TOAST);
+      const folded = await box(page, NOTICE);
+      const preview = await clamp.evaluate((el) => {
+        const { top, bottom } = el.getBoundingClientRect();
+        const fade = parseFloat(getComputedStyle(el, '::after').height);
+        return { top, fadeTop: bottom - fade };
+      });
+      const all = await actions(page);
+      const recovery = all.filter((a) => a.trailing);
+      expect(recovery.map((a) => a.name)).toEqual(['Ask Biorouter', 'Copy error', 'Dismiss']);
+      // Exercise a title tall enough to have hidden the controls under the old fixed clamp.
+      expect(recovery[0].bottom - preview.top).toBeGreaterThan(132);
+      expect(await more.getAttribute('aria-expanded')).toBe('false');
+      for (const action of all) {
+        expect(action.reachable, `${action.name} hit ${action.hit}`).toBe(true);
+        expect(overlaps(action, toast), action.name).toBe(false);
+        if (action.trailing) expect(action.bottom).toBeLessThanOrEqual(preview.fadeTop);
+      }
+      for (let i = 0; i < recovery.length; i++) {
+        await page.keyboard.press('Tab');
+        expect(await buttons.nth(i).evaluate((el) => el === document.activeElement)).toBe(true);
+        expect(await more.getAttribute('aria-expanded')).toBe('false');
+      }
+      await page.keyboard.press('Tab');
+      expect(await more.evaluate((el) => el === document.activeElement)).toBe(true);
+
+      await page.setViewportSize({ width: 940, height: 900 });
+      await settle(page);
+      expect((await box(page, NOTICE)).bottom).toBeLessThan(folded.bottom);
+      await page.setViewportSize({ width: 721, height: 900 });
+      await settle(page);
+      expect(await box(page, NOTICE)).toEqual(folded);
+      expect(await actions(page)).toEqual(all);
+      await call(page, '__dismiss');
+      await page.waitForSelector(TOAST, { state: 'detached' });
+      await settle(page, 300);
+      expect(await box(page, NOTICE)).toEqual(before);
     } finally {
       await page.close();
     }

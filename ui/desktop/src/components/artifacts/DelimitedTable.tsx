@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useTableSort, type QuotedColumn } from '../TableSort';
 import { analyzeDelimitedColumns, isMissingCell } from './artifactUtils';
 
 /**
@@ -24,7 +25,15 @@ import { analyzeDelimitedColumns, isMissingCell } from './artifactUtils';
  * All of it is authored CSS in main.css ("Delimited table"), keyed on the
  * classes and data attributes below.
  */
-export default function DelimitedTable({ rows, maxRows }: { rows: string[][]; maxRows: number }) {
+export default function DelimitedTable({
+  rows,
+  maxRows,
+  quotedColumn,
+}: {
+  rows: string[][];
+  maxRows: number;
+  quotedColumn?: QuotedColumn;
+}) {
   const { header, shown, columns } = useMemo(() => {
     const [head = [], ...body] = rows;
     const visible = body.slice(0, maxRows);
@@ -36,6 +45,7 @@ export default function DelimitedTable({ rows, maxRows }: { rows: string[][]; ma
       columns: analyzeDelimitedColumns(head, visible),
     };
   }, [rows, maxRows]);
+  const { order, headings } = useTableSort(header, shown, quotedColumn);
 
   // The frame's left edge is the column edge, the edge the bar's name and the
   // prose share (checklist 11). It yields from it only when yielding is what
@@ -96,8 +106,14 @@ export default function DelimitedTable({ rows, maxRows }: { rows: string[][]; ma
             <tr>
               <th className="br-paper-rownum" aria-hidden="true" />
               {header.map((cell, index) => (
-                <th key={index} scope="col" data-numeric={columns[index]?.numeric || undefined}>
+                <th
+                  key={index}
+                  scope="col"
+                  data-numeric={columns[index]?.numeric || undefined}
+                  {...headings[index]?.props}
+                >
                   {cell}
+                  {headings[index]?.control}
                 </th>
               ))}
               {/* The filler of every row is also where the right-edge fade is
@@ -107,13 +123,13 @@ export default function DelimitedTable({ rows, maxRows }: { rows: string[][]; ma
             </tr>
           </thead>
           <tbody>
-            {shown.map((row, rowIndex) => (
+            {order.map((rowIndex) => (
               <tr key={rowIndex}>
                 <td className="br-paper-rownum" aria-hidden="true">
                   {rowIndex + 1}
                 </td>
                 {header.map((_, cellIndex) => {
-                  const value = row[cellIndex] ?? '';
+                  const value = shown[rowIndex][cellIndex] ?? '';
                   const prose = columns[cellIndex]?.prose;
                   return (
                     <td

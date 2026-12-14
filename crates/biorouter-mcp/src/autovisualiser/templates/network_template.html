@@ -28,9 +28,8 @@
             if (networkData.title) document.getElementById('title').textContent = networkData.title;
 
             const svgEl = document.getElementById('graph');
-            let width = Math.max(720, svgEl.parentElement.clientWidth);
-            const height = 560;
-            const svg = d3.select('#graph').attr('width', width).attr('height', height);
+            let width = 720, height = 560;
+            const svg = d3.select(svgEl);
             const tooltip = d3.select('#tooltip');
 
             const groups = Array.from(new Set(networkData.nodes.map(function (n) { return n.group || 'default'; })));
@@ -65,52 +64,69 @@
                 })
                 .on('mouseout', function () { tooltip.style('opacity', 0); });
 
-            const label = svg.append('g').selectAll('text').data(nodes).join('text')
-                .attr('class', 'node-label').attr('dx', function (d) { return radius(d) + 3; }).attr('dy', 4)
-                .each(function (d, index) {
-                    BioRouterViz.fitSvgLabel(this, index < 40 ? d.label || d.id : '', 140);
-                    d.displayLabel = this.textContent;
-                });
+            const label = svg.append('g').selectAll('text').data(nodes.slice(0, 40)).join('text')
+                .attr('class', 'node-label').attr('dy', 4);
 
             const sim = d3.forceSimulation(nodes)
                 .force('link', d3.forceLink(links).id(function (d) { return d.id; }).distance(70))
                 .force('charge', d3.forceManyBody().strength(-220))
-                .force('center', d3.forceCenter(width / 2, height / 2))
                 .force('collide', d3.forceCollide().radius(function (d) { return radius(d) + 4; }))
-                .on('tick', function () {
-                    nodes.forEach(function (d) {
-                        const padding = radius(d) + 8;
-                        d.x = Math.max(padding, Math.min(width - padding, d.x));
-                        d.y = Math.max(padding, Math.min(height - padding, d.y));
-                    });
-                    link.each(function (d) {
-                        const dx = d.target.x - d.source.x, dy = d.target.y - d.source.y;
-                        const distance = Math.hypot(dx, dy) || 1;
-                        const inset = networkData.directed ? radius(d.target) + 3 : 0;
-                        d3.select(this).attr('x1', d.source.x).attr('y1', d.source.y)
-                            .attr('x2', d.target.x - dx / distance * inset).attr('y2', d.target.y - dy / distance * inset);
-                    });
-                    node.attr('cx', function (d) { return d.x; }).attr('cy', function (d) { return d.y; });
-                    label.attr('x', function (d) { return d.x; }).attr('y', function (d) { return d.y; })
-                        .text(function (d) { return d.displayLabel; })
-                        .each(function (d) {
-                            if (!this.textContent) return;
-                            const box = this.getBBox();
-                            if (nodes.some((other) => other !== d && box.x < other.x + radius(other) && box.x + box.width > other.x - radius(other) && box.y < other.y + radius(other) && box.y + box.height > other.y - radius(other))) this.textContent = '';
-                        });
-                    BioRouterViz.hideOverlappingSvgLabels(svg.node(), '.node-label');
+                .on('tick', paint);
+
+            function paint() {
+                nodes.forEach(function (d) {
+                    const padding = radius(d) + 8;
+                    d.x = Math.max(padding, Math.min(width - padding, d.x));
+                    d.y = Math.max(padding, Math.min(height - padding, d.y));
                 });
+                link.each(function (d) {
+                    const dx = d.target.x - d.source.x, dy = d.target.y - d.source.y;
+                    const distance = Math.hypot(dx, dy) || 1;
+                    const inset = networkData.directed ? radius(d.target) + 3 : 0;
+                    d3.select(this).attr('x1', d.source.x).attr('y1', d.source.y)
+                        .attr('x2', d.target.x - dx / distance * inset).attr('y2', d.target.y - dy / distance * inset);
+                });
+                node.attr('cx', function (d) { return d.x; }).attr('cy', function (d) { return d.y; });
+                label.attr('x', function (d) { return d.x; }).attr('y', function (d) { return d.y; })
+                    .attr('text-anchor', function (d) { return d.x > width / 2 ? 'end' : 'start'; })
+                    .attr('dx', function (d) { return (radius(d) + 3) * (d.x > width / 2 ? -1 : 1); })
+                    .text(function (d) { return d.displayLabel; })
+                    .each(function (d) {
+                        if (!this.textContent) return;
+                        const box = this.getBBox();
+                        if (nodes.some((other) => other !== d && box.x < other.x + radius(other) && box.x + box.width > other.x - radius(other) && box.y < other.y + radius(other) && box.y + box.height > other.y - radius(other))) this.textContent = '';
+                    });
+                BioRouterViz.hideOverlappingSvgLabels(svg.node(), '.node-label');
+            }
 
             node.call(d3.drag()
                 .on('start', function (event, d) { if (!event.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
                 .on('drag', function (event, d) { d.fx = event.x; d.fy = event.y; })
                 .on('end', function (event, d) { if (!event.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }));
 
-            window.addEventListener('resize', function () {
-                const nextWidth = Math.max(720, svgEl.parentElement.clientWidth);
-                if (nextWidth === width) return;
-                width = nextWidth; svg.attr('width', width);
-                sim.force('center', d3.forceCenter(width / 2, height / 2)).alpha(0.2).restart();
+            BioRouterViz.responsiveFigure(svgEl, 720, function (nextWidth) {
+                const nextHeight = Math.min(560, Math.max(300, nextWidth * 0.78));
+                nodes.forEach(function (d) {
+                    d.x *= nextWidth / width;
+                    d.y *= nextHeight / height;
+                });
+                width = nextWidth;
+                height = nextHeight;
+                svg.attr('width', width).attr('height', height);
+                tooltip.style('opacity', 0).style('left', '0px').style('top', '0px');
+                label.each(function (d) {
+                    BioRouterViz.fitSvgLabel(this, d.label || d.id, Math.min(140, width / 2 - radius(d) - 8));
+                    d.displayLabel = this.textContent;
+                });
+                // Keep disconnected components near the center of the overview.
+                sim.force('center', d3.forceCenter(width / 2, height / 2))
+                    .force('x', d3.forceX(width / 2).strength(0.025))
+                    .force('y', d3.forceY(height / 2).strength(0.025))
+                    .alpha(Math.max(0.35, sim.alpha())).restart();
+                // Manual ticks do not dispatch events. Position hit targets
+                // before the first paint and immediately after a size change.
+                sim.tick();
+                paint();
             });
             BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Record', 'Label', 'Node / source ID', 'Target ID', 'Group', 'Value'], [
                 ...networkData.nodes.map((node) => ['Node', node.label || node.id, node.id, '', node.group, node.value]),

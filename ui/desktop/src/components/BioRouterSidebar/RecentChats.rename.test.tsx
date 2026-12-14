@@ -88,9 +88,7 @@ function LiveRecents() {
       isLoadingMore={false}
       onLoadMore={vi.fn()}
       onOpen={vi.fn()}
-      onViewAll={vi.fn()}
       view={DEFAULT_SIDEBAR_CHAT_VIEW}
-      onViewChange={vi.fn()}
     />
   );
 }
@@ -219,9 +217,7 @@ function StaticRecents({ sessions }: { sessions: SessionSummary[] }) {
       isLoadingMore={false}
       onLoadMore={vi.fn()}
       onOpen={vi.fn()}
-      onViewAll={vi.fn()}
       view={DEFAULT_SIDEBAR_CHAT_VIEW}
-      onViewChange={vi.fn()}
     />
   );
 }
@@ -295,9 +291,7 @@ describe('⌘⌥R renames the chat you are in', () => {
             isLoadingMore={false}
             onLoadMore={vi.fn()}
             onOpen={vi.fn()}
-            onViewAll={vi.fn()}
             view={DEFAULT_SIDEBAR_CHAT_VIEW}
-            onViewChange={vi.fn()}
           />
         </Sidebar>
         <SidebarInset>
@@ -443,9 +437,7 @@ describe('a rename moves its chat at once, under the pointer too', () => {
         isLoadingMore={false}
         onLoadMore={vi.fn()}
         onOpen={vi.fn()}
-        onViewAll={vi.fn()}
         view={DEFAULT_SIDEBAR_CHAT_VIEW}
-        onViewChange={vi.fn()}
       />
     );
   }

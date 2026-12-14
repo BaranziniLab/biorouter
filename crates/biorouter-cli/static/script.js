@@ -130,14 +130,8 @@ function addThinkingIndicator() {
     const thinkingDiv = document.createElement('div');
     thinkingDiv.id = 'thinking-indicator';
     thinkingDiv.className = 'message thinking-message';
-    thinkingDiv.innerHTML = `
-        <div class="thinking-dots">
-            <span></span>
-            <span></span>
-            <span></span>
-        </div>
-        <span class="thinking-text">biorouter is thinking...</span>
-    `;
+    thinkingDiv.setAttribute('role', 'status');
+    thinkingDiv.textContent = 'Biorouter is thinking…';
     messagesContainer.appendChild(thinkingDiv);
     messagesContainer.scrollTop = messagesContainer.scrollHeight;
 }
@@ -530,8 +524,7 @@ messageInput.focus();
 // Update session title
 function updateSessionTitle() {
     const titleElement = document.getElementById('session-title');
-    // Just show "biorouter chat" - no need to show session ID
-    titleElement.textContent = 'biorouter chat';
+    titleElement.textContent = 'Biorouter chat';
 }
 
 // Update title on load

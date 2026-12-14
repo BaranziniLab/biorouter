@@ -1,0 +1,375 @@
+[
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "overview",
+      "catalogId": "biorouter:science:v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "Column",
+          "children": ["heading", "card", "divider", "controls", "notes", "review", "next"]
+        },
+        {"id": "heading", "component": "Text", "text": {"@path": "/heading"}},
+        {"id": "card", "component": "Card", "child": "notice"},
+        {"id": "notice", "component": "Notice", "text": "All values are synthetic."},
+        {"id": "divider", "component": "Divider"},
+        {"id": "controls", "component": "Row", "children": ["mode", "showLabels"]},
+        {
+          "id": "mode",
+          "component": "ChoicePicker",
+          "label": "Center",
+          "options": [{"label": "Mean", "value": "mean"}, {"label": "Median", "value": "median"}],
+          "value": {"@path": "/mode"}
+        },
+        {
+          "id": "showLabels",
+          "component": "CheckBox",
+          "label": "Include labels",
+          "value": {"@path": "/showLabels"}
+        },
+        {
+          "id": "notes",
+          "component": "TextField",
+          "label": "Notes",
+          "value": {"@path": "/notes"}
+        },
+        {
+          "id": "review",
+          "component": "Button",
+          "child": "reviewText",
+          "action": {
+            "event": {
+              "name": "compare",
+              "context": {
+                "mode": {"@path": "/mode"},
+                "showLabels": {"@path": "/showLabels"},
+                "notes": {"@path": "/notes"}
+              }
+            }
+          }
+        },
+        {"id": "reviewText", "component": "Text", "text": "Compare the samples"},
+        {
+          "id": "next",
+          "component": "Decision",
+          "question": "Which view should we discuss next?",
+          "choices": [
+            {"label": "Trend", "value": "trend"},
+            {"label": "Distribution", "value": "distribution"}
+          ]
+        }
+      ],
+      "dataModel": {
+        "mode": "mean",
+        "notes": "Include the range",
+        "showLabels": true,
+        "heading": "Sample overview"
+      }
+    }
+  },
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "figure",
+      "catalogId": "biorouter:science:v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "Figure",
+          "title": "Three readings",
+          "kind": "chart",
+          "summary": "The second reading is the highest of the three."
+        }
+      ]
+    }
+  },
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "contrast",
+      "catalogId": "biorouter:science:v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "VolcanoPlot",
+          "title": "Synthetic contrasts",
+          "points": [
+            {"label": "Point A", "log2FoldChange": -1.4, "pValue": 0.01},
+            {"label": "Point B", "log2FoldChange": 0.2, "pValue": 0.61},
+            {"label": "Point C", "log2FoldChange": 1.6, "pValue": 0.02}
+          ],
+          "foldChangeThreshold": 1,
+          "pThreshold": 0.05
+        }
+      ]
+    }
+  },
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "positions",
+      "catalogId": "biorouter:science:v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "ManhattanPlot",
+          "title": "Simulated positions",
+          "points": [
+            {"label": "Marker 1", "chromosome": "1", "position": 100, "pValue": 0.2},
+            {"label": "Marker 2", "chromosome": "1", "position": 300, "pValue": 1e-8},
+            {"label": "Marker 3", "chromosome": "2", "position": 150, "pValue": 0.001}
+          ],
+          "threshold": 5e-8
+        }
+      ]
+    }
+  },
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "uptime",
+      "catalogId": "biorouter:science:v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "KaplanMeierPlot",
+          "title": "Simulated device uptime",
+          "series": [
+            {
+              "label": "Batch A",
+              "points": [
+                {"time": 0, "survival": 1, "atRisk": 10},
+                {"time": 2, "survival": 0.8, "atRisk": 8},
+                {"time": 4, "survival": 0.8, "atRisk": 7, "censored": true}
+              ]
+            },
+            {
+              "label": "Batch B",
+              "points": [{"time": 0, "survival": 1}, {"time": 3, "survival": 0.75}]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "temperature",
+      "catalogId": "biorouter:science:v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "Heatmap",
+          "title": "Temperature by site",
+          "rows": ["North", "South"],
+          "columns": ["Morning", "Noon", "Evening"],
+          "values": [[12, 18, null], [14, 20, 15]],
+          "caption": "The north site has no evening reading."
+        }
+      ]
+    }
+  },
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "links",
+      "catalogId": "biorouter:science:v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "NetworkGraph",
+          "title": "Station links",
+          "nodes": [
+            {"id": "a", "label": "East", "group": "Local"},
+            {"id": "b", "label": "West", "group": "Local"}
+          ],
+          "edges": [{"source": "a", "target": "b", "weight": 3, "label": "Shared routes"}]
+        }
+      ]
+    }
+  },
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "steps",
+      "catalogId": "biorouter:science:v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "PipelineGraph",
+          "title": "Report stages",
+          "nodes": [
+            {"id": "input", "label": "Read values"},
+            {"id": "plot", "label": "Draw trend"},
+            {"id": "report", "label": "Write caption"}
+          ],
+          "edges": [
+            {"source": "input", "target": "plot"},
+            {"source": "plot", "target": "report"}
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "readings",
+      "catalogId": "biorouter:science:v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "DataFrameViewer",
+          "title": "Readings",
+          "columns": ["Site", "Value", "Reviewed"],
+          "rows": [["North", 12, true], ["South", null, false]]
+        }
+      ]
+    }
+  },
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "settings",
+      "catalogId": "biorouter:science:v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "ParameterForm",
+          "title": "Display preferences",
+          "fields": [
+            {
+              "name": "heading",
+              "type": "text",
+              "label": "Heading",
+              "value": "Readings",
+              "required": true
+            },
+            {
+              "name": "bins",
+              "type": "number",
+              "label": "Bins",
+              "min": 2,
+              "max": 10,
+              "value": 4
+            },
+            {
+              "name": "center",
+              "type": "select",
+              "label": "Center",
+              "value": "Median",
+              "options": ["Mean", "Median"]
+            },
+            {"name": "labels", "type": "boolean", "label": "Labels", "value": false}
+          ],
+          "submitLabel": "Discuss these settings"
+        }
+      ]
+    }
+  },
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "snippet",
+      "catalogId": "biorouter:science:v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "CodePreview",
+          "title": "Arithmetic example",
+          "language": "python",
+          "code": "values = [3, 7, 5]\nmean = sum(values) / len(values)"
+        }
+      ]
+    }
+  },
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "notes",
+      "catalogId": "biorouter:science:v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "ArtifactViewer",
+          "title": "Report excerpt",
+          "name": "summary.txt",
+          "mediaType": "text/plain",
+          "description": "Short excerpt from the synthetic example.",
+          "content": "The average was five."
+        }
+      ]
+    }
+  },
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "trend",
+      "catalogId": "biorouter:science:v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "LineChart",
+          "title": "Readings by day",
+          "points": {"@path": "/samples"},
+          "caption": "The series peaks on day two."
+        }
+      ],
+      "dataModel": {
+        "samples": [
+          {"x": 1, "y": 3, "series": "North", "label": "Day 1"},
+          {"x": 2, "y": 7, "series": "North", "label": "Day 2"},
+          {"x": 3, "y": 5, "series": "North", "label": "Day 3"}
+        ]
+      }
+    }
+  },
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "counts",
+      "catalogId": "biorouter:science:v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "BarChart",
+          "title": "Counts by site",
+          "points": [{"x": 1, "y": 7, "label": "North"}, {"x": 2, "y": 3, "label": "South"}]
+        }
+      ]
+    }
+  },
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "pairs",
+      "catalogId": "biorouter:science:v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "ScatterPlot",
+          "title": "Paired measurements",
+          "points": [{"x": 1, "y": 4}, {"x": 2, "y": 5}, {"x": 3, "y": 8}]
+        }
+      ]
+    }
+  },
+  {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "distribution",
+      "catalogId": "biorouter:science:v1",
+      "components": [
+        {
+          "id": "root",
+          "component": "Histogram",
+          "title": "Reading frequencies",
+          "values": [3, 3, 4, 5, 5, 5, 6, 7],
+          "bins": 4
+        }
+      ]
+    }
+  }
+]

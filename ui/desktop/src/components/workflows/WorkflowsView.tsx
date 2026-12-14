@@ -1,16 +1,15 @@
-import { useState, useEffect, useMemo } from 'react';
-import { listSavedWorkflows } from '../../workflow/workflow_management';
-import { AlertCircle, Play, Plus, Upload } from '../icons/app-icons';
-import { ENTITY_ICONS } from '../icons/entity-icons';
-import { ScrollArea } from '../ui/scroll-area';
-import { Badge } from '../ui/badge';
+import { useState, useEffect, useRef } from 'react';
+import {
+  listSavedWorkflows,
+  saveWorkflow,
+  parseWorkflowFromFile,
+} from '../../workflow/workflow_management';
+import { AlertCircle } from '../icons/app-icons';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
-import { Skeleton } from '../ui/skeleton';
-import { FilterInput } from '../ui/filter-input';
-import { InfoTip } from '../ui/info-tip';
-import { TruncatedLine } from '../ui/truncated-line';
-import { IconAction, RowActions, RowContextMenu, type RowActionItem } from '../ui/row-actions';
+import { LibraryPage, type LibraryItem } from '../library';
+import { isBrowserSurface } from '../../utils/surface';
+import { matchesWorkflowListing, workflowListing, workflowYaml } from './workflowListing';
 import { MainPanelLayout } from '../Layout/MainPanelLayout';
 import { ModalShell } from '../ModalShell';
 import { toastSuccess, toastError } from '../../toasts';
@@ -33,33 +32,39 @@ import { CronPicker } from '../schedule/CronPicker';
 import { focusDialogOnOpen } from '../schedule/dialogFocus';
 import { getInitialWorkingDir } from '../../utils/workingDir';
 import { startChatFailureNotice } from '../../utils/startChatFailure';
-import { PageHeader, PageHeaderAction } from '../Layout/PageHeader';
-import { ReadableContent } from '../Layout/ReadableContent';
-import BuiltInBadge from '../ui/BuiltInBadge';
 import { BUILTIN_RECREATED_TITLE, isBuiltinWorkflow } from '../../utils/builtins';
 import { ConfirmationModal } from '../ui/ConfirmationModal';
 import { EmptyState } from '../ui/empty-state';
 import { useConfig } from '../ConfigContext';
 import { userActionHeaders } from '../../utils/userAction';
-import { rowTime, rowTimeTitle } from './shared/rowTime';
+import { rowTimeTitle } from './shared/rowTime';
 import { cronSentence, shortCron } from './shortCron';
-import { workflowsCopy as copy } from './copy';
+import { workflowFormCopy, workflowsCopy as copy } from './copy';
 
-const WorkflowIcon = ENTITY_ICONS.workflow;
-
-/** `last_modified` as a Date (the daemon sends an RFC 3339 string), or null. */
-function modifiedAt(lastModified: string | null | undefined): Date | null {
-  if (!lastModified) return null;
-  const date = new Date(lastModified);
-  return Number.isNaN(date.getTime()) ? null : date;
+function WorkflowDetails({ workflow, installed }: { workflow: Workflow; installed: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  const starters = workflow.activities?.filter((text) => !/^message:/i.test(text)) ?? [];
+  return (
+    <>
+      {installed && <p>{workflowListing.details}</p>}
+      {starters.length > 0 && (
+        <section>
+          <h3>{workflowFormCopy.activities.buttons}</h3>
+          <ul>
+            {starters.slice(0, expanded ? starters.length : 8).map((text, i) => (
+              <li key={i}>{text}</li>
+            ))}
+          </ul>
+          {starters.length > 8 && (
+            <Button variant="link" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+              {expanded ? copy.fewer : copy.showAll(starters.length)}
+            </Button>
+          )}
+        </section>
+      )}
+    </>
+  );
 }
-
-/**
- * The selector a row click must ignore: a click that landed on one of the row's own controls
- * (Run, `⋯`, a badge's help) is that control's, not "open this workflow".
- */
-const ROW_CONTROL_SELECTOR =
-  'button, a[href], input, select, textarea, [role="menuitem"], [tabindex]:not([tabindex="-1"])';
 
 export default function WorkflowsView() {
   const setView = useNavigation();
@@ -90,45 +95,60 @@ export default function WorkflowsView() {
   const [isSavingSlashCommand, setIsSavingSlashCommand] = useState(false);
   const [scheduleValid, setScheduleIsValid] = useState(true);
 
-  const [searchTerm, setSearchTerm] = useState('');
-
-  const filteredWorkflows = useMemo(() => {
-    if (!searchTerm) return savedWorkflows;
-
-    const searchLower = searchTerm.toLowerCase();
-    return savedWorkflows.filter((workflowManifest) => {
-      const { workflow, slash_command } = workflowManifest;
-      const title = workflow.title?.toLowerCase() || '';
-      const description = workflow.description?.toLowerCase() || '';
-      const slashCmd = slash_command?.toLowerCase() || '';
-
-      return (
-        title.includes(searchLower) ||
-        description.includes(searchLower) ||
-        slashCmd.includes(searchLower)
-      );
-    });
-  }, [savedWorkflows, searchTerm]);
-
-  useEffect(() => {
-    loadSavedWorkflows();
-  }, []);
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<{ message: string; needsRefresh: boolean }>();
+  const loadGeneration = useRef(0);
 
   const loadSavedWorkflows = async () => {
+    const generation = ++loadGeneration.current;
+    setLoading(true);
     try {
-      setLoading(true);
+      const manifests = await listSavedWorkflows();
+      if (generation !== loadGeneration.current) return undefined;
+      setSavedWorkflows(manifests);
+      setAddError(undefined);
       setError(null);
-      const workflowManifestResponses = await listSavedWorkflows();
-      setSavedWorkflows(workflowManifestResponses);
+      return manifests;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load workflows');
-      console.error('Failed to load saved workflows:', err);
+      if (generation === loadGeneration.current) {
+        setError(errorMessage(err, copy.loadFailedTitle));
+        setSavedWorkflows([]);
+      }
+      return undefined;
     } finally {
-      setLoading(false);
+      if (generation === loadGeneration.current) setLoading(false);
     }
   };
 
-  const handleStartWorkflowChat = async (workflow: Workflow, _workflowId: string) => {
+  useEffect(() => {
+    void loadSavedWorkflows();
+    return () => {
+      loadGeneration.current += 1;
+    };
+  }, []);
+
+  const addFromMarketplace = async () => {
+    if (loading || adding || error || addError?.needsRefresh) return;
+    setAdding(true);
+    setAddError(undefined);
+    try {
+      const workflow = await parseWorkflowFromFile(workflowYaml);
+      if (!matchesWorkflowListing(workflow)) throw new Error(copy.invalidTemplate);
+      const id = await saveWorkflow(workflow, null);
+      const manifests = await loadSavedWorkflows();
+      if (!manifests?.some((m) => m.id === id && matchesWorkflowListing(m.workflow))) {
+        setAddError({ message: copy.unconfirmed, needsRefresh: true });
+        return;
+      }
+      toastSuccess({ title: copy.importDialog.imported(workflow.title) });
+    } catch (err) {
+      setAddError({ message: errorMessage(err, copy.addFailed), needsRefresh: false });
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const handleStartWorkflowChat = async (workflow: Workflow) => {
     try {
       const newAgent = await startAgent({
         body: {
@@ -163,7 +183,7 @@ export default function WorkflowsView() {
         workflowId
       );
     } catch (error) {
-      console.error('Failed to open workflow in new window:', error);
+      toastError({ title: copy.openFailed, msg: errorMessage(error) });
     }
   };
 
@@ -289,7 +309,7 @@ export default function WorkflowsView() {
   };
 
   const handleSaveSchedule = async () => {
-    if (!scheduleWorkflowManifest || isSavingSchedule) return;
+    if (!scheduleWorkflowManifest || !scheduleValid || isSavingSchedule) return;
 
     setIsSavingSchedule(true);
     try {
@@ -424,117 +444,134 @@ export default function WorkflowsView() {
     }
   };
 
-  const renderContent = () => {
-    if (loading) {
-      return (
-        <div className="biorouter-list-shell br-rows-flat" aria-hidden>
-          <WorkflowRowSkeleton />
-          <WorkflowRowSkeleton />
-          <WorkflowRowSkeleton />
-        </div>
-      );
-    }
+  const titleCounts = new Map<string, number>();
+  for (const {
+    workflow: { title },
+  } of savedWorkflows) {
+    titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
+  }
+  const displayName = ({ workflow, file_path }: WorkflowManifest) =>
+    (titleCounts.get(workflow.title) ?? 0) > 1
+      ? workflow.title + ' · ' + file_path.split(/[\\/]/).pop()
+      : workflow.title;
+  const owned = savedWorkflows.map((manifest): LibraryItem => {
+    const { id, workflow, slash_command: command, schedule_cron: cron } = manifest;
+    const builtIn = isBuiltinWorkflow(manifest.file_path);
+    const installed = !builtIn && matchesWorkflowListing(workflow);
+    const facts: LibraryItem['facts'] = [];
+    if (cron) facts.push([copy.scheduleBadgeLabel, cronSentence(cron)]);
+    if (command) facts.push([copy.slash.title, '/' + command]);
+    if (workflow.version) facts.push([copy.version, workflow.version]);
+    if (workflow.parameters?.length)
+      facts.push([copy.parameters, workflow.parameters.map((p) => p.key).join(', ')]);
+    const modified = builtIn ? null : rowTimeTitle(new Date(manifest.last_modified));
+    if (modified)
+      facts.push([
+        copy.modifiedLabel,
+        <time key="modified" dateTime={manifest.last_modified} className="tabular-nums">
+          {modified}
+        </time>,
+      ]);
+    facts.push([copy.file, manifest.file_path]);
 
-    if (error) {
-      return (
-        <EmptyState
-          icon={AlertCircle}
-          title={copy.loadFailedTitle}
-          description={error}
-          actions={
-            <Button variant="link" onClick={loadSavedWorkflows}>
-              {copy.tryAgain}
-            </Button>
-          }
-        />
-      );
-    }
-
-    // The band holds the view's one accent ("New workflow"), so the empty
-    // state offers no second button: one short sentence and, at most, a link.
-    if (savedWorkflows.length === 0) {
-      return (
-        <EmptyState
-          icon={WorkflowIcon}
-          title={copy.emptyTitle}
-          description={copy.emptyDescription}
-          actions={
-            <Button variant="link" onClick={() => setShowImportDialog(true)}>
-              {copy.importWorkflow}
-            </Button>
-          }
-        />
-      );
-    }
-
-    if (filteredWorkflows.length === 0 && searchTerm) {
-      return (
-        <EmptyState
-          icon={WorkflowIcon}
-          title={copy.noMatchTitle}
-          description={copy.noMatchDescription}
-          compact
-        />
-      );
-    }
-
-    return (
-      <div className="biorouter-list-shell br-rows-flat">
-        {filteredWorkflows.map((manifest: WorkflowManifest) => (
-          <WorkflowRow
-            key={manifest.id}
-            manifest={manifest}
-            onRun={() => handleStartWorkflowChat(manifest.workflow, manifest.id)}
-            onRunInNewWindow={() => handleStartWorkflowChatInNewWindow(manifest.id)}
-            onEdit={() => handleEditWorkflow(manifest)}
-            onSlashCommand={() => handleOpenSlashCommandDialog(manifest)}
-            onSchedule={() => handleOpenScheduleDialog(manifest)}
-            onCopyLink={() => void handleCopyDeeplink(manifest)}
-            onCopyYaml={() => void handleCopyYaml(manifest)}
-            onExport={() => void handleExportFile(manifest)}
-            onDelete={() => setWorkflowToDelete(manifest)}
-          />
-        ))}
-      </div>
-    );
+    return {
+      id,
+      source: builtIn ? 'builtin' : installed ? 'installed' : 'personal',
+      registryId: installed ? workflowListing.registryId : undefined,
+      category: installed ? workflowListing.category : undefined,
+      tags: installed ? workflowListing.tags : undefined,
+      name: displayName(manifest),
+      description: workflow.description,
+      prefix: [shortCron(cron), command && '/' + command].filter(Boolean).join(' · '),
+      keywords: [
+        ...(command ? [command, '/' + command] : []),
+        ...(installed ? (workflowListing.keywords ?? []) : []),
+      ],
+      notice: builtIn ? BUILTIN_RECREATED_TITLE : undefined,
+      summary: installed
+        ? copy.reviewData
+        : workflow.activities
+            ?.find((text) => /^message:/i.test(text))
+            ?.replace(/^message:/i, '')
+            .trim(),
+      download: installed ? workflowListing.download : undefined,
+      credit: installed ? workflowListing.credit : undefined,
+      facts,
+      details: <WorkflowDetails workflow={workflow} installed={installed} />,
+      primary: {
+        label: copy.run,
+        onSelect: () => handleStartWorkflowChat(workflow),
+        closeCard: true,
+      },
+      menu: [
+        ...(!isBrowserSurface()
+          ? [{ label: copy.runInNewWindow, onSelect: () => handleStartWorkflowChatInNewWindow(id) }]
+          : []),
+        { label: copy.edit, onSelect: () => handleEditWorkflow(manifest) },
+        { label: copy.slashCommandItem, onSelect: () => handleOpenSlashCommandDialog(manifest) },
+        { label: copy.scheduleItem, onSelect: () => handleOpenScheduleDialog(manifest) },
+        { kind: 'separator' },
+        { label: copy.copyLink, onSelect: () => void handleCopyDeeplink(manifest) },
+        { label: copy.copyYaml, onSelect: () => void handleCopyYaml(manifest) },
+        { label: copy.exportToFile, onSelect: () => void handleExportFile(manifest) },
+        { kind: 'separator' },
+        {
+          label: installed ? copy.remove : copy.delete,
+          onSelect: () => setWorkflowToDelete(manifest),
+          destructive: true,
+        },
+      ],
+    };
+  });
+  const installed = owned.some((item) => item.source === 'installed');
+  const market: LibraryItem = {
+    ...workflowListing,
+    installed,
+    primary: installed
+      ? undefined
+      : {
+          label: copy.addToMine,
+          onSelect: addFromMarketplace,
+          disabled: adding || loading || !!error || addError?.needsRefresh,
+        },
+    busy: adding ? copy.adding : undefined,
+    error: addError?.message ?? (error ? copy.unavailable : undefined),
   };
 
   return (
     <>
       <MainPanelLayout removeTopPadding>
-        <div className="flex min-h-0 flex-1 flex-col">
-          {/* The band (spec 3.10): the title with its help in an InfoTip, the
-              filter (⌘F focuses it), Import as a ghost round icon, and "New
-              workflow" as the view's one accent. */}
-          <PageHeader
-            title={copy.title}
-            info={copy.info}
-            actions={
-              <>
-                <FilterInput
-                  value={searchTerm}
-                  onValueChange={setSearchTerm}
-                  label={copy.filterLabel}
-                />
-                <PageHeaderAction
-                  icon={Upload}
-                  label={copy.importWorkflow}
-                  onClick={() => setShowImportDialog(true)}
-                />
-                <Button onClick={() => setShowCreateDialog(true)}>
-                  <Plus />
-                  {copy.newWorkflow}
-                </Button>
-              </>
-            }
-          />
-
-          <ReadableContent size="chat" className="relative min-h-0 flex-1 px-6 pt-2">
-            <ScrollArea className="h-full">
-              <div className="relative h-full pb-6">{renderContent()}</div>
-            </ScrollArea>
-          </ReadableContent>
-        </div>
+        <LibraryPage
+          kind="workflow"
+          items={[...owned, market]}
+          info={copy.info}
+          filterLabel={copy.filterLabel}
+          loading={loading && !adding && !savedWorkflows.length}
+          addActions={[
+            { label: copy.newWorkflow + '…', onSelect: () => setShowCreateDialog(true) },
+            { label: copy.importWorkflow + '…', onSelect: () => setShowImportDialog(true) },
+          ]}
+          onCreate={() => setShowCreateDialog(true)}
+          onRefresh={() => {
+            if (!adding) void loadSavedWorkflows();
+          }}
+          marketNote={copy.marketNote}
+          notices={
+            error && (
+              <EmptyState
+                compact
+                icon={AlertCircle}
+                title={copy.loadFailedTitle}
+                description={error}
+                actions={
+                  <Button variant="link" onClick={loadSavedWorkflows}>
+                    {copy.tryAgain}
+                  </Button>
+                }
+              />
+            )
+          }
+        />
       </MainPanelLayout>
 
       {showEditor && selectedWorkflow && (
@@ -579,7 +616,7 @@ export default function WorkflowsView() {
           // Selects only, no text field: the dialog takes focus, not a closed trigger (V3-20).
           onOpenAutoFocus={focusDialogOnOpen}
           title={copy.schedule.title}
-          subtitle={scheduleWorkflowManifest.workflow.title}
+          subtitle={displayName(scheduleWorkflowManifest)}
           footer={
             <>
               {scheduleWorkflowManifest.schedule_cron && (
@@ -631,7 +668,7 @@ export default function WorkflowsView() {
           size="md"
           purpose="form"
           title={copy.slash.title}
-          subtitle={slashCommandWorkflowManifest.workflow.title}
+          subtitle={displayName(slashCommandWorkflowManifest)}
           footer={
             <>
               {slashCommandWorkflowManifest.slash_command && (
@@ -709,8 +746,12 @@ export default function WorkflowsView() {
 
       <ConfirmationModal
         isOpen={workflowToDelete !== null}
-        title={copy.deleteTitle(workflowToDelete?.workflow.title ?? '')}
-        message={copy.deleteMessage}
+        title={copy.deleteTitle(workflowToDelete ? displayName(workflowToDelete) : '')}
+        message={
+          workflowToDelete && isBuiltinWorkflow(workflowToDelete.file_path)
+            ? copy.deleteMessage + ' ' + BUILTIN_RECREATED_TITLE
+            : copy.deleteMessage
+        }
         confirmLabel={copy.deleteConfirm}
         cancelLabel={copy.cancel}
         confirmVariant="destructive"
@@ -719,157 +760,5 @@ export default function WorkflowsView() {
         onCancel={() => setWorkflowToDelete(null)}
       />
     </>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// One workflow, as a two-line row
-// ---------------------------------------------------------------------------
-
-interface WorkflowRowProps {
-  manifest: WorkflowManifest;
-  onRun: () => void;
-  onRunInNewWindow: () => void;
-  onEdit: () => void;
-  onSlashCommand: () => void;
-  onSchedule: () => void;
-  onCopyLink: () => void;
-  onCopyYaml: () => void;
-  onExport: () => void;
-  onDelete: () => void;
-}
-
-/**
- * One workflow (spec 3.10). Line 1 is the title and its state as neutral badges: the slash
- * command, a short schedule ("Daily 2 PM", the whole rule in its help) and Built-in. Line 2 is
- * the description, muted, one line. At rest the trailing edge shows only when it was modified
- * (never for a built-in, whose file is rewritten at each launch); on hover or focus that gives
- * way to Run and `⋯`, whose menu holds every other verb.
- * Right-click and Shift+F10 open the same menu, and a click on the row opens Edit.
- *
- * The state the two tinted buttons used to carry (a slash command exists, a schedule exists)
- * did not go away with the buttons: it is the badges.
- *
- * ⚠ Every text box down the column carries `min-w-0`: a flex item's `min-width` is `auto`,
- * which resolves to its min-content width, and `truncate` makes that the WHOLE string, so a
- * long title would push Run and `⋯` out of the row instead of truncating.
- */
-export function WorkflowRow({
-  manifest,
-  onRun,
-  onRunInNewWindow,
-  onEdit,
-  onSlashCommand,
-  onSchedule,
-  onCopyLink,
-  onCopyYaml,
-  onExport,
-  onDelete,
-}: WorkflowRowProps) {
-  const { workflow, schedule_cron: scheduleCron, slash_command: slashCommand } = manifest;
-  const title = workflow.title;
-  const cronBadge = shortCron(scheduleCron);
-  const builtIn = isBuiltinWorkflow(manifest.file_path);
-  // A built-in is rewritten at every launch, so its `last_modified` is always "just now" and
-  // says nothing about the workflow; its Built-in badge is the whole of what it has to say
-  // (V3-22). Everything else shows when it was last edited.
-  const modified = builtIn ? null : modifiedAt(manifest.last_modified);
-  const modifiedText = rowTime(modified);
-  const modifiedTitle = rowTimeTitle(modified);
-
-  const menu: RowActionItem[] = [
-    { label: copy.runInNewWindow, onSelect: onRunInNewWindow },
-    { label: copy.edit, onSelect: onEdit },
-    { label: copy.slashCommandItem, onSelect: onSlashCommand },
-    { label: copy.scheduleItem, onSelect: onSchedule },
-    { kind: 'separator' },
-    { label: copy.copyLink, onSelect: onCopyLink },
-    { label: copy.copyYaml, onSelect: onCopyYaml },
-    { label: copy.exportToFile, onSelect: onExport },
-    { kind: 'separator' },
-    { label: copy.delete, onSelect: onDelete, destructive: true },
-  ];
-
-  return (
-    <RowContextMenu items={menu}>
-      <div
-        className="biorouter-list-row flex cursor-pointer items-center gap-3"
-        data-testid="workflow-row"
-        onClick={(event) => {
-          // React delivers clicks from portalled menus through the row too; only a click on
-          // the row's own surface opens the editor.
-          const row = event.currentTarget;
-          const target = event.target;
-          if (!(target instanceof Node) || !row.contains(target)) return;
-          const control = target instanceof Element ? target.closest(ROW_CONTROL_SELECTOR) : null;
-          if (control && control !== row && row.contains(control)) return;
-          onEdit();
-        }}
-      >
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2">
-            {/* No `title` attribute: AppTooltipLayer turns it into a tooltip that repeats the
-                title the row is already showing, and a Scheduler or Skills row shows none. The
-                full name is in the editor, one click away. */}
-            <h3 className="min-w-0 truncate text-label text-text-default">{title}</h3>
-            {slashCommand && <Badge tone="neutral">/{slashCommand}</Badge>}
-            {scheduleCron && cronBadge && (
-              <InfoTip label={copy.scheduleBadgeLabel} help={cronSentence(scheduleCron)} asChild>
-                <Badge tone="neutral" className="tabular-nums">
-                  {cronBadge}
-                </Badge>
-              </InfoTip>
-            )}
-            {builtIn && <BuiltInBadge title={BUILTIN_RECREATED_TITLE} />}
-          </div>
-          {/* One line, the clipped end a hover away. No Tab stop: a click on the row's own
-              surface opens the editor, which holds the whole description, and a focusable line
-              would be a control the row's click skips. */}
-          {workflow.description && (
-            <TruncatedLine
-              as="p"
-              text={workflow.description}
-              focusable={false}
-              className="text-supporting text-text-muted"
-            />
-          )}
-        </div>
-        <RowActions
-          primary={
-            <IconAction
-              icon={Play}
-              label={copy.runNamed(title)}
-              tooltip={copy.run}
-              onSelect={onRun}
-            />
-          }
-          menu={menu}
-          menuLabel={copy.moreActionsNamed(title)}
-          meta={
-            modifiedText ? (
-              <time
-                className="tabular-nums"
-                dateTime={modified?.toISOString()}
-                title={modifiedTitle ? copy.modified(modifiedTitle) : undefined}
-              >
-                {modifiedText}
-              </time>
-            ) : undefined
-          }
-        />
-      </div>
-    </RowContextMenu>
-  );
-}
-
-/** Loading is rows that are the shape of rows, on the list the loaded workflows land in. */
-function WorkflowRowSkeleton() {
-  return (
-    <div className="biorouter-list-row flex items-center gap-3">
-      <div className="min-w-0 flex-1">
-        <Skeleton className="h-4 w-48" />
-        <Skeleton className="mt-1 h-3 w-64" />
-      </div>
-    </div>
   );
 }

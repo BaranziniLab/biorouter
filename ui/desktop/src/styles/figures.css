@@ -1,0 +1,30 @@
+/* Schibsted's tnum also widens periods and commas. Apply it to digits alone
+   so the original text, selection and accessible name stay intact. */
+@font-face {
+  font-family: 'Schibsted Grotesk Digits';
+  src: url('/fonts/files/schibsted-grotesk-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0030-0039;
+  font-display: swap;
+  font-style: normal;
+  font-weight: 400 700;
+  font-feature-settings: 'tnum';
+}
+
+html:not([data-theme='alma-mater'])
+  :is(
+    .br-stat-value[data-numeric],
+    .br-usage-model-tokens,
+    .br-usage-model-share,
+    .br-summary__stat-value[data-numeric],
+    .br-summary__count,
+    .br-history-stat,
+    .br-queue-count,
+    .br-dictation-timer,
+    .br-picker-chip__count,
+    .br-footline__item[data-card],
+    .br-footer-card__value:not([data-path]),
+    .br-model-breakdown td.tabular-nums
+  ) {
+  font-family: 'Schibsted Grotesk Digits', var(--font-body);
+  font-variant-numeric: lining-nums;
+}

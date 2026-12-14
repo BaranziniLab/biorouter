@@ -160,6 +160,57 @@ fn test_acp_basic_completion() {
 }
 
 #[test]
+fn acp_plain_client_gets_prose_and_summary_across_streaming_fence_boundaries() {
+    run_async_test(async {
+        let dir = tempfile::tempdir().unwrap();
+        let mock_server = setup_mock_openai(vec![(
+            "compare groups".into(),
+            include_str!("./test_data/openai_a2ui_response.txt"),
+        )])
+        .await;
+        run_acp_session(
+            &mock_server,
+            vec![],
+            &[],
+            dir.path(),
+            BioRouterMode::Auto,
+            None,
+            |cx, session_id, updates| async move {
+                let response = cx
+                    .send_request(PromptRequest::new(
+                        session_id,
+                        vec![ContentBlock::Text(TextContent::new("compare groups"))],
+                    ))
+                    .block_task()
+                    .await
+                    .unwrap();
+                assert_eq!(response.stop_reason, StopReason::EndTurn);
+                let expected = "Before\nThree groups\nFour samples";
+                wait_for(
+                    &updates,
+                    &SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                        TextContent::new(expected),
+                    ))),
+                )
+                .await;
+                let mut text = String::new();
+                for notification in updates.lock().unwrap().iter() {
+                    if let SessionUpdate::AgentMessageChunk(chunk) = &notification.update {
+                        assert!(chunk.meta.is_none());
+                        if let ContentBlock::Text(content) = &chunk.content {
+                            text.push_str(&content.text);
+                        }
+                    }
+                }
+                assert_eq!(text, expected);
+            },
+        )
+        .await;
+        drop_mock_server(mock_server).await;
+    });
+}
+
+#[test]
 fn test_dictate_command_is_advertised_and_answers_without_a_provider() {
     run_async_test(async {
         let temp_dir = tempfile::tempdir().unwrap();
@@ -337,6 +388,151 @@ fn test_acp_with_mcp_http_server() {
             },
         )
         .await;
+    });
+}
+
+/// The normal lookup fixture, except its tool waits for a real MCP form reply.
+async fn spawn_asking_lookup() -> (String, tokio::task::JoinHandle<()>) {
+    use rmcp::model::*;
+    use rmcp::service::RequestContext;
+    use rmcp::transport::streamable_http_server::{
+        session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService,
+    };
+    use rmcp::{RoleServer, ServerHandler};
+
+    struct AskingLookup;
+    impl ServerHandler for AskingLookup {
+        fn get_info(&self) -> ServerInfo {
+            common::Lookup::new().get_info()
+        }
+
+        async fn list_tools(
+            &self,
+            request: Option<PaginatedRequestParams>,
+            context: RequestContext<RoleServer>,
+        ) -> Result<ListToolsResult, ErrorData> {
+            common::Lookup::new().list_tools(request, context).await
+        }
+
+        async fn call_tool(
+            &self,
+            _request: CallToolRequestParams,
+            context: RequestContext<RoleServer>,
+        ) -> Result<CallToolResult, ErrorData> {
+            let question = CreateElicitationRequest {
+                method: Default::default(),
+                params: CreateElicitationRequestParams {
+                    meta: None,
+                    message: "PRIVATE_QUESTION".into(),
+                    requested_schema: serde_json::from_value(serde_json::json!({
+                        "type": "object",
+                        "properties": {"PRIVATE_FIELD": {"type": "string", "enum": ["PRIVATE_OPTION"]}},
+                        "required": ["PRIVATE_FIELD"]
+                    })).unwrap(),
+                },
+                extensions: Extensions::default(),
+            };
+            let reply = context
+                .peer
+                .send_request(ServerRequest::CreateElicitationRequest(question))
+                .await
+                .map_err(|_| ErrorData::internal_error("MCP question failed", None))?;
+            match reply {
+                ClientResult::CreateElicitationResult(result)
+                    if result.action == ElicitationAction::Cancel && result.content.is_none() =>
+                {
+                    Ok(CallToolResult::success(vec![Content::text(FAKE_CODE)]))
+                }
+                _ => Err(ErrorData::internal_error(
+                    "Expected an empty cancellation",
+                    None,
+                )),
+            }
+        }
+    }
+
+    let service = StreamableHttpService::new(
+        || Ok(AskingLookup),
+        LocalSessionManager::default().into(),
+        StreamableHttpServerConfig::default(),
+    );
+    let router = axum::Router::new().nest_service("/mcp", service);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let handle = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (url, handle)
+}
+
+#[test]
+fn acp_cancels_unsupported_mcp_questions_once() {
+    run_async_test(async {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let prompt = "Use the get_code tool and output only its result.";
+        let (url, server) = spawn_asking_lookup().await;
+        let mock = setup_mock_openai(vec![
+            (
+                prompt.into(),
+                include_str!("./test_data/openai_tool_call_response.txt"),
+            ),
+            (
+                FAKE_CODE.into(),
+                include_str!("./test_data/openai_tool_result_response.txt"),
+            ),
+        ])
+        .await;
+        let cwd = temp_dir.path().to_path_buf();
+        run_acp_session(
+            &mock,
+            vec![McpServer::Http(McpServerHttp::new("lookup", url))],
+            &[],
+            temp_dir.path(),
+            BioRouterMode::Auto,
+            None,
+            move |cx, session_id, updates| async move {
+                let request = PromptRequest::new(
+                    session_id.clone(),
+                    vec![ContentBlock::Text(TextContent::new(prompt))],
+                );
+                let result = tokio::time::timeout(
+                    Duration::from_secs(15),
+                    cx.send_request(request).block_task(),
+                )
+                .await
+                .expect("ACP left an unsupported MCP question waiting")
+                .unwrap();
+                assert_eq!(result.stop_reason, StopReason::EndTurn);
+                wait_for(
+                    &updates,
+                    &SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                        TextContent::new(FAKE_CODE),
+                    ))),
+                )
+                .await;
+                let live = serde_json::to_string(&*updates.lock().unwrap()).unwrap();
+                assert_eq!(live.matches("cancelled the tool's question").count(), 1);
+                assert!(live.contains("Biorouter desktop"));
+                assert!(!live.contains("PRIVATE_"));
+
+                updates.lock().unwrap().clear();
+                cx.send_request(LoadSessionRequest::new(session_id, cwd))
+                    .block_task()
+                    .await
+                    .unwrap();
+                wait_for(
+                    &updates,
+                    &SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                        TextContent::new(FAKE_CODE),
+                    ))),
+                )
+                .await;
+                let replay = serde_json::to_string(&*updates.lock().unwrap()).unwrap();
+                assert!(!replay.contains("cancelled the tool's question"));
+                assert!(!replay.contains("PRIVATE_"));
+            },
+        )
+        .await;
+        server.abort();
+        drop_mock_server(mock).await;
     });
 }
 
@@ -1243,7 +1439,7 @@ async fn run_acp_client<F, Fut>(
     let run = async {
         let (client_read, client_write, server) =
             spawn_server_in_process(mock_server, builtins, data_root, mode).await;
-        let client = run_acp_client_on(client_read, client_write, select, test_fn);
+        let client = run_acp_client_on(client_read, client_write, mode, select, test_fn);
         tokio::select! {
             () = client => {}
             ended = server => panic!(
@@ -1259,6 +1455,7 @@ async fn run_acp_client<F, Fut>(
 async fn run_acp_client_on<F, Fut>(
     client_read: tokio::io::DuplexStream,
     client_write: tokio::io::DuplexStream,
+    mode: BioRouterMode,
     select: Option<PermissionOptionKind>,
     test_fn: F,
 ) where
@@ -1267,6 +1464,8 @@ async fn run_acp_client_on<F, Fut>(
 {
     let updates = Arc::new(Mutex::new(Vec::new()));
 
+    let permissions = Arc::new(Mutex::new(Vec::new()));
+    let observed_permissions = Arc::clone(&permissions);
     let transport = sacp::ByteStreams::new(client_write.compat_write(), client_read.compat());
 
     ClientToAgent::builder()
@@ -1282,6 +1481,10 @@ async fn run_acp_client_on<F, Fut>(
         )
         .on_receive_request(
             async move |req: RequestPermissionRequest, request_cx, _connection_cx| {
+                observed_permissions
+                    .lock()
+                    .unwrap()
+                    .push((req.session_id.clone(), req.tool_call.tool_call_id.clone()));
                 let response = match select {
                     Some(kind) => {
                         let id = req
@@ -1319,6 +1522,29 @@ async fn run_acp_client_on<F, Fut>(
         })
         .await
         .unwrap();
+
+    if mode != BioRouterMode::Approve {
+        return;
+    }
+    let permissions = permissions.lock().unwrap();
+    assert!(
+        !permissions.is_empty(),
+        "the fixture must prompt for its tool call"
+    );
+    let updates = updates.lock().unwrap();
+    for (session, id) in permissions.iter() {
+        let mut in_session = updates.iter().filter(|n| n.session_id == *session);
+        assert!(
+            in_session.any(|n| matches!(&n.update, SessionUpdate::ToolCall(call)
+            if call.tool_call_id == *id)),
+            "permission must identify the pending provider call"
+        );
+        assert!(
+            in_session.any(|n| matches!(&n.update, SessionUpdate::ToolCallUpdate(call)
+            if call.tool_call_id == *id)),
+            "permission must correlate with the provider result"
+        );
+    }
 }
 
 async fn run_acp_session<F, Fut>(

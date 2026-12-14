@@ -1,3 +1,5 @@
+import { A2UIAnswer } from '../../a2ui/Answer';
+import { assistantAnswer } from '../../a2ui/assistantMessage';
 import React from 'react';
 import { AlertCircle } from '../icons/app-icons';
 import { ENTITY_ICONS } from '../icons/entity-icons';
@@ -9,12 +11,9 @@ import { ResourceRefChip } from '../ResourceRefChip';
 import { splitComposerText } from '../../utils/composerRefs';
 import ToolCallWithResponse from '../ToolCallWithResponse';
 import ImagePreview from '../ImagePreview';
+import { UserMessageProse, visibleUserText } from '../UserMessageProse';
 import { ProvenanceChip } from '../ProvenanceChip';
-import {
-  getTextContent,
-  ToolRequestMessageContent,
-  ToolResponseMessageContent,
-} from '../../types/message';
+import { getTextContent, getToolRequests, getToolResponsePairs } from '../../types/message';
 import { formatMessageTimestamp } from '../../utils/timeUtils';
 import { extractImagePaths, removeImagePathsFromText } from '../../utils/imageUtils';
 import { Message } from '../../api';
@@ -31,33 +30,7 @@ import {
   YOU,
 } from './copy';
 
-/**
- * Get tool responses map from messages
- */
-export const getToolResponsesMap = (
-  messages: Message[],
-  messageIndex: number,
-  toolRequests: ToolRequestMessageContent[]
-) => {
-  const responseMap = new Map();
-
-  if (messageIndex >= 0) {
-    for (let i = messageIndex + 1; i < messages.length; i++) {
-      const responses = messages[i].content
-        .filter((c) => c.type === 'toolResponse')
-        .map((c) => c as ToolResponseMessageContent);
-
-      for (const response of responses) {
-        const matchingRequest = toolRequests.find((req) => req.id === response.id);
-        if (matchingRequest) {
-          responseMap.set(response.id, response);
-        }
-      }
-    }
-  }
-
-  return responseMap;
-};
+export { getToolResponsesMap } from '../../types/message';
 
 interface SessionMessagesProps {
   messages: Message[];
@@ -117,15 +90,18 @@ export const SessionMessages: React.FC<SessionMessagesProps> = ({
         ) : messages?.length > 0 ? (
           messages
             .map((message, index) => {
-              const textContent = getTextContent(message);
+              if (message.metadata?.userVisible === false) return null;
+              const isUser = message.role === 'user';
+              const textContent = isUser ? visibleUserText(message) : getTextContent(message);
               // Extract image paths from the message
-              const imagePaths = extractImagePaths(textContent);
+              const answer = assistantAnswer(message, textContent);
+              const imagePaths = extractImagePaths(answer?.prose ?? textContent);
 
               // Remove image paths from text for display
               const displayText =
                 imagePaths.length > 0
-                  ? removeImagePathsFromText(textContent, imagePaths)
-                  : textContent;
+                  ? removeImagePathsFromText(answer?.prose ?? textContent, imagePaths)
+                  : (answer?.prose ?? textContent);
 
               // Issue #65 — this is the one surface that renders a user
               // message through `MarkdownContent`, and react-markdown runs
@@ -143,13 +119,13 @@ export const SessionMessages: React.FC<SessionMessagesProps> = ({
                 workingDir
               );
 
-              // Get tool requests from the message
-              const toolRequests = message.content
-                .filter((c) => c.type === 'toolRequest')
-                .map((c) => c as ToolRequestMessageContent);
+              const toolRequests = message.role === 'assistant' ? getToolRequests(message) : [];
 
-              // Get tool responses map using the helper function
-              const toolResponsesMap = getToolResponsesMap(messages, index, toolRequests);
+              const { responses: toolResponsesMap, surfaceRequests } = getToolResponsePairs(
+                messages,
+                index,
+                toolRequests
+              );
 
               // Skip pure tool response messages for cleaner display
               const isOnlyToolResponse =
@@ -160,7 +136,14 @@ export const SessionMessages: React.FC<SessionMessagesProps> = ({
                 return null;
               }
 
-              const isUser = message.role === 'user';
+              const prose = proseText && (
+                <MarkdownContent
+                  content={proseText}
+                  onOpenArtifact={onOpenArtifact}
+                  workingDir={workingDir}
+                  knownFilePaths={knownFilePaths}
+                />
+              );
 
               return (
                 /* A message is a row of the document, not a card (principle 4):
@@ -188,13 +171,28 @@ export const SessionMessages: React.FC<SessionMessagesProps> = ({
                         : 'flex flex-col gap-2'
                     }
                   >
-                    {proseText && (
-                      <MarkdownContent
-                        content={proseText}
-                        onOpenArtifact={onOpenArtifact}
-                        workingDir={workingDir}
-                        knownFilePaths={knownFilePaths}
+                    {answer ? (
+                      <A2UIAnswer
+                        key={JSON.stringify([sessionId, message.id, index])}
+                        text={answer.text}
+                        renderText={(markdown, key) => (
+                          <MarkdownContent
+                            key={key}
+                            content={
+                              splitComposerText(removeImagePathsFromText(markdown, imagePaths)).body
+                            }
+                            onOpenArtifact={onOpenArtifact}
+                            workingDir={workingDir}
+                            knownFilePaths={knownFilePaths}
+                          />
+                        )}
                       />
+                    ) : isUser && prose ? (
+                      <UserMessageProse message={message} text={proseText}>
+                        {prose}
+                      </UserMessageProse>
+                    ) : (
+                      prose
                     )}
 
                     {messageRefs.length > 0 && (
@@ -229,8 +227,9 @@ export const SessionMessages: React.FC<SessionMessagesProps> = ({
                             // In a saved transcript a request with no response
                             // was broken or cancelled.
                             isCancelledMessage={toolResponsesMap.get(toolRequest.id) == undefined}
-                            key={toolRequest.id}
+                            key={JSON.stringify([sessionId, message.id, index, toolRequest.id])}
                             toolRequest={toolRequest}
+                            allowA2UI={surfaceRequests.has(toolRequest)}
                             toolResponse={toolResponsesMap.get(toolRequest.id)}
                             onOpenArtifact={onOpenArtifact}
                             workingDir={workingDir}

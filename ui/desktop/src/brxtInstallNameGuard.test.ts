@@ -48,7 +48,7 @@ describe('package operations use the selected window daemon', () => {
    */
   it('wires the person’s acceptance of a held update from the window to the daemon', () => {
     const accept = handlerBody('extension-update:accept-unpinned');
-    expect(accept).toMatch(/acceptUnpinnedExtensionUpdate\(\s*heldId\s*\)/);
+    expect(accept).toContain('acceptUnpinnedExtensionUpdate(heldId, extensionUpdateSender(event))');
     expect(accept).toContain("typeof heldId !== 'string'");
     const start = MAIN_TS.indexOf('async update(bytes, input)');
     expect(MAIN_TS.slice(start, start + 800)).toMatch(
@@ -58,6 +58,31 @@ describe('package operations use the selected window daemon', () => {
     expect(preload).toMatch(
       /acceptUnpinnedExtensionUpdate: \(heldId\) =>\s*ipcRenderer\.invoke\('extension-update:accept-unpinned', heldId\)/
     );
+  });
+
+  it('binds page operations to the app main frame and its attached daemon proof', () => {
+    const sender = MAIN_TS.split('function extensionUpdateSender(')[1].split('ipcMain.handle')[0];
+    expect(sender).toContain('appFrameOwner(event)');
+    expect(sender).toContain('biorouterdClients.get(owner.id)');
+    expect(sender).toContain('windowDaemons.get(owner.id)');
+    expect(sender).toContain('!daemon?.userActionKey');
+    expect(sender).toContain('daemon.baseUrl');
+    expect(sender).toContain('packageUpdateHost(client, id, daemon.userActionKey)');
+    expect(sender).not.toMatch(/selectUpdateOwner|getFocusedWindow|loadSettings/);
+    const frame = MAIN_TS.split('function appFrameOwner(')[1].split('return owner;')[0];
+    expect(frame).toContain('windowMap.get(owner.id) !== owner');
+    expect(frame).toContain('frame !== event.sender.mainFrame');
+    expect(frame).toContain('!isAppOrigin(frame.url, rendererEntryUrl())');
+    const upload = MAIN_TS.split('async update(bytes, input)')[1].split('return {')[0];
+    expect(upload).toContain("'X-User-Action': proof");
+    const preload = readFileSync(join(__dirname, 'preload.ts'), 'utf8');
+    for (const action of ['inventory', 'check', 'apply']) {
+      const channel = 'extension-update:' + action;
+      const body = handlerBody(channel).split('ipcMain.handle')[0];
+      expect(body).toContain('extensionUpdateSender(event)');
+      expect(body).not.toMatch(/runExtension|acceptUnpinned/);
+      expect(preload).toContain(`ipcRenderer.invoke('${channel}'`);
+    }
   });
 
   it('sends removal with the same window daemon’s user action proof', () => {

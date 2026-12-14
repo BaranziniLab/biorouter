@@ -29,7 +29,7 @@
   font-family: var(--mono);
   font-size: 12px;
   line-height: var(--acli-lh);
-  --acli-lh: 15px;
+  --acli-lh: 16px;
 }
 /* One glyph run, measured for the column count and never seen. */
 [data-art="access-cli"] .acli-probe {
@@ -56,7 +56,7 @@
 [data-art="access-cli"] .acli-ln.is-cont { padding-left: 2ch; }
 /* The shell's own $ stays quiet; coral marks Biorouter's prompt (the terminal
    chat tile), not the person's shell. */
-[data-art="access-cli"] .acli-p { color: var(--subtle); }
+[data-art="access-cli"] .acli-p { color: var(--muted); }
 /* A printed answer and the next prompt arrive whole, softened by one quick fade. */
 [data-art="access-cli"] .acli-row.is-new { animation: access-cli-in var(--dur-fast) var(--ease) backwards; }
 @keyframes access-cli-in { from { opacity: 0; } }
@@ -70,12 +70,9 @@
 
 /* Size tiers by the tile's own width, on the workflow tile's scale (the
    tile is 4:3, so width also sets the height): the inset and padding grow with
-   cqi, the line height steps from 15 to 17px at 12px, and the widest tiles (a
+   cqi, the line height steps from 16 to 17px at 12px, and the widest tiles (a
    single column between 440 and 600px, two columns near 980px) set the
    terminal at 13 and then 14px. */
-@container (min-width: 300px) {
-  [data-art="access-cli"] .acli-view { --acli-lh: 16px; }
-}
 @container (min-width: 340px) {
   [data-art="access-cli"] .acli-view { --acli-lh: 17px; }
 }

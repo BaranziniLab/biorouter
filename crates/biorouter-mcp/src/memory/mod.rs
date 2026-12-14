@@ -854,7 +854,7 @@ impl MemoryServer {
     /// What is left is: the *names* a user's other sessions chose are visible to
     /// this one. That is the residual cost of the design, it is stated here
     /// rather than implied, and the user can see and prune the whole store in
-    /// Settings → Chat → Memory.
+    /// Settings → Advanced → Memory.
     ///
     /// # The local half: a private chat's project note (issue #56, finding 6)
     ///

@@ -1,7 +1,11 @@
 import React from 'react';
 import { sendQuotedText, findQuotes } from '../utils/quotedText';
 import { act, cleanup } from '@testing-library/react';
-import { existingChatComposerDraftKey, resetComposerDraftsForTests } from '../utils/composerDrafts';
+import {
+  composerDraftKeyForTab,
+  existingChatComposerDraftKey,
+  resetComposerDraftsForTests,
+} from '../utils/composerDrafts';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -83,7 +87,8 @@ const renderComposer = (
   initialValue: string,
   handleSubmit = vi.fn(),
   draftKey?: string,
-  sessionId = 'session-1'
+  sessionId: string | null = 'session-1',
+  options: { quoteScope?: string; chatState?: ChatState; submissionBlocked?: boolean } = {}
 ) => {
   render(
     <ChatInput
@@ -91,6 +96,7 @@ const renderComposer = (
       draftKey={draftKey}
       handleSubmit={handleSubmit}
       chatState={ChatState.Idle}
+      {...options}
       onStop={vi.fn()}
       initialValue={initialValue}
       setView={vi.fn()}
@@ -281,6 +287,55 @@ describe('the composer degrades a tag it cannot read', () => {
 });
 
 describe('selected quotation in a composer', () => {
+  it('attaches to a fresh tab without a session and preserves source through the first send', async () => {
+    const source = {
+      sessionId: '',
+      scope: 'fresh-tab',
+      title: 'Notes',
+      locator: '/tmp/notes.txt',
+      revision: 'r7',
+    };
+    const submit = renderComposer('Question', vi.fn(), composerDraftKeyForTab('fresh-tab'), null, {
+      quoteScope: source.scope,
+    });
+    await waitFor(() => expect(composer().value).toBe('Question'));
+    act(() => sendQuotedText({ source, text: 'Exact passage' }));
+    expect(screen.getByTestId('quoted-text-chip')).toHaveTextContent('Exact passage');
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.submit(composer().closest('form')!);
+    await waitFor(() => expect(submit).toHaveBeenCalled());
+    expect(findQuotes(submittedText(submit))[0]).toMatchObject({
+      value: 'Exact passage',
+      sourceLocator: source.locator,
+      sourceRevision: source.revision,
+    });
+    expect(submittedText(submit)).not.toContain(source.scope);
+  });
+  it('keeps the selected text in the streaming tab draft until the user sends', async () => {
+    const key = existingChatComposerDraftKey('tab', 'session-1');
+    const source = { sessionId: 'session-1', scope: 'incarnation', title: 'Response' };
+    const submit = renderComposer('Draft', vi.fn(), key, source.sessionId, {
+      quoteScope: source.scope,
+      chatState: ChatState.Streaming,
+    });
+    await waitFor(() => expect(composer().value).toBe('Draft'));
+    act(() => sendQuotedText({ source, text: 'Selected passage' }));
+    expect(submit).not.toHaveBeenCalled();
+    cleanup();
+    renderComposer('', vi.fn(), key, source.sessionId, { quoteScope: source.scope });
+    expect(composer().value).toBe('Draft');
+    expect(screen.getByTestId('quoted-text-chip')).toHaveTextContent('Selected passage');
+  });
+  it('leaves a blocked composer untouched', () => {
+    const submit = renderComposer('Keep', vi.fn(), undefined, 'session-1', {
+      submissionBlocked: true,
+    });
+    expect(() =>
+      sendQuotedText({ source: { sessionId: 'session-1', title: 'Answer' }, text: 'private' })
+    ).toThrow('composer is ready');
+    expect(screen.queryByTestId('quoted-text-chip')).toBeNull();
+    expect(submit).not.toHaveBeenCalled();
+  });
   it('preserves the draft and references and never autosends', async () => {
     const submit = renderComposer(`Question ${refTag('skill', 'research')}`);
     await waitFor(() => expect(composer().value).toBe('Question'));
@@ -334,5 +389,147 @@ describe('existing chat quote drafts outlive the composer', () => {
     renderComposer('', vi.fn(), origin);
     expect(screen.queryByTestId('quoted-text-chip')).not.toBeInTheDocument();
     expect(composer().value).toBe('Keep my draft');
+  });
+});
+
+describe('Quote from a file', () => {
+  function choose(file: File) {
+    fireEvent.change(screen.getByTestId('quote-file-input'), { target: { files: [file] } });
+  }
+
+  function select(element: HTMLElement, start = 0, end = element.textContent!.length) {
+    const range = document.createRange();
+    range.setStart(element.firstChild!, start);
+    range.setEnd(element.firstChild!, end);
+    const selection = document.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    fireEvent(document, new Event('selectionchange'));
+  }
+
+  it('keeps Home local until the user sends the reviewed excerpt, without reading a path', async () => {
+    const submit = renderComposer('Look here', vi.fn(), undefined, null);
+    await waitFor(() => expect(composer()).toHaveValue('Look here'));
+    const untouched = '<img src="https://example.invalid/">\n```a2ui\n{"version":"1.0"}\n```';
+    choose(new File(['Exact passage\n' + untouched], 'notes.md'));
+    const contents = await screen.findByTestId('quote-file-preview');
+    expect(contents.textContent).toBe('Exact passage\n' + untouched);
+    expect(contents.querySelector('iframe, img, a, script, .br-a2ui')).toBeNull();
+    const ask = screen.getByRole('button', { name: 'Ask about it' });
+    expect(ask).toBeDisabled();
+    select(contents.querySelector('pre')!, 0, 'Exact passage'.length);
+    expect(ask).toBeEnabled();
+    expect(screen.queryByTestId('quoted-text-chip')).toBeNull();
+    fireEvent.click(ask);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByTestId('quoted-text-chip')).toHaveTextContent('Exact passage');
+    expect(submit).not.toHaveBeenCalled();
+    expect(window.electron.getPathForFile).not.toHaveBeenCalled();
+    await waitFor(() => expect(composer()).toHaveFocus());
+    fireEvent.submit(composer().closest('form')!);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    const text = submittedText(submit);
+    expect(text).toContain('Look here');
+    expect(text).not.toContain('example.invalid');
+    expect(text).not.toContain('a2ui');
+    expect(findQuotes(text)).toMatchObject([
+      {
+        label: 'notes.md',
+        value: 'Exact passage',
+        sourceLocator: undefined,
+        sourceRevision: undefined,
+      },
+    ]);
+  });
+
+  it('quotes a single sorted cell through the menu without sending or interrupting streaming', async () => {
+    const submit = renderComposer('Keep this', vi.fn(), undefined, 'stream', {
+      quoteScope: 'scope-stream',
+      chatState: ChatState.Streaming,
+    });
+    await waitFor(() => expect(composer()).toHaveValue('Keep this'));
+    choose(new File(['Station\tScore\r\nPrivate row\t42\r\nRiver\t10'], 'data.tsv'));
+    const sort = await screen.findByRole('button', { name: 'Sort by Score ascending' });
+    fireEvent.click(sort);
+    const cell = screen.getByRole('cell', { name: 'River' });
+    select(cell);
+    fireEvent.contextMenu(cell);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
+    const chip = await screen.findByTestId('quoted-text-chip');
+    expect(chip).toHaveTextContent('data.tsv · Sorted by Column 2 (ascending)');
+    expect(chip).not.toHaveTextContent('Score');
+    expect(chip).toHaveTextContent('River');
+    expect(chip).not.toHaveTextContent('Private row');
+    expect(composer()).toHaveValue('Keep this');
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('keeps an unselected local sort header out of the quotation and submitted message', async () => {
+    const submit = renderComposer('Question', vi.fn(), undefined, null, { quoteScope: 'fresh' });
+    await waitFor(() => expect(composer()).toHaveValue('Question'));
+    const privateHeader = 'Internal cost center 742';
+    choose(new File([`Site,${privateHeader}\nHill,9188\nLake,9077`], 'sample.csv'));
+    const sort = await screen.findByRole('button', { name: `Sort by ${privateHeader} ascending` });
+    fireEvent.click(sort);
+    fireEvent.click(sort);
+    select(screen.getByRole('cell', { name: 'Lake' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ask about it' }));
+    const chip = await screen.findByTestId('quoted-text-chip');
+    const label = 'sample.csv · Sorted by Column 2 (descending)';
+    expect(chip).toHaveTextContent(label);
+    expect(chip.outerHTML).not.toContain(privateHeader);
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.submit(composer().closest('form')!);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    const message = submittedText(submit);
+    expect(findQuotes(message)).toMatchObject([
+      { label, value: 'Lake', sourceLocator: undefined, sourceRevision: undefined },
+    ]);
+    expect(message).not.toContain(privateHeader);
+    expect(message).not.toMatch(/Hill|9188|9077/);
+  });
+
+  it('allows cancellation, resets the selection between views, and can reopen the same CSV', async () => {
+    const submit = renderComposer('', vi.fn(), undefined, null, { quoteScope: 'new-tab' });
+    const file = new File(['A,B\n1,22\n3,44'], 'source.csv');
+    choose(file);
+    select(await screen.findByRole('cell', { name: '22' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show original text' }));
+    expect(screen.getByTestId('quote-file-preview').textContent).toBe('A,B\n1,22\n3,44');
+    expect(screen.getByRole('button', { name: 'Ask about it' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.getByTestId('composer-plus')).toHaveFocus());
+    choose(file);
+    expect(await screen.findByRole('cell', { name: '22' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ask about it' })).toBeDisabled();
+    expect(screen.queryByTestId('quoted-text-chip')).toBeNull();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('discards the local preview when its source pane becomes inactive', async () => {
+    const submit = renderComposer('Draft', vi.fn(), undefined, null, { quoteScope: 'first' });
+    choose(new File(['Local only'], 'sample.log'));
+    const preview = await screen.findByTestId('quote-file-preview');
+    select(preview.querySelector('pre')!);
+    const card = composer().closest('form')!;
+    card.setAttribute('data-active-group', 'false');
+    await waitFor(() => expect(screen.queryByTestId('quote-file-preview')).toBeNull());
+    expect(screen.queryByTestId('quoted-text-chip')).toBeNull();
+    expect(composer()).toHaveValue('Draft');
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['invalid UTF-8', new File([new Uint8Array([0xff, 0xfe])], 'bad.log'), /UTF-8/],
+    ['binary text', new File(['abc\0def'], 'bad.txt'), /UTF-8/],
+    ['too large', new File(['x'.repeat(1024 * 1024 + 1)], 'big.txt'), /1 MiB/],
+    ['unsupported', new File(['sample'], 'bad.html'), /Choose a .txt/],
+    ['empty', new File(['  '], 'empty.md'), /no text/],
+  ] as const)('rejects %s before enabling a quotation', async (_kind, file, error) => {
+    const submit = renderComposer('');
+    choose(file);
+    expect(await screen.findByRole('alert')).toHaveTextContent(error);
+    expect(screen.getByRole('button', { name: 'Ask about it' })).toBeDisabled();
+    expect(submit).not.toHaveBeenCalled();
   });
 });

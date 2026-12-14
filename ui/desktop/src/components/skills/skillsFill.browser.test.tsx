@@ -443,12 +443,14 @@ describe('Skills and BAAM on the fill rule (R-27)', { timeout: 90_000 }, () => {
               rowFill !== rowBeforeFocus &&
               buttonFill === page &&
               [rowElement, buttonElement].every((element) =>
-                element.getAnimations().every(
-                  (animation) =>
-                    !(animation instanceof CSSTransition) ||
-                    animation.transitionProperty !== 'background-color' ||
-                    animation.playState === 'finished'
-                )
+                element
+                  .getAnimations()
+                  .every(
+                    (animation) =>
+                      !(animation instanceof CSSTransition) ||
+                      animation.transitionProperty !== 'background-color' ||
+                      animation.playState === 'finished'
+                  )
               )
             );
           },
@@ -473,7 +475,11 @@ describe('Skills and BAAM on the fill rule (R-27)', { timeout: 90_000 }, () => {
       const edges = await tab.evaluate(() => {
         const left = (el: Element | null) => el!.getBoundingClientRect().left;
         const label = document.querySelector('.br-marketplace-section-label')!;
+        const input = document.querySelector('.br-marketplace-leading input')!;
+        const target = input.getBoundingClientRect();
         return {
+          target: [target.width, target.height],
+          hitsInput: document.elementFromPoint(target.left + 2, target.top + 2) === input,
           search: left(document.querySelector('input[aria-label="Search extensions"]')),
           // The label's text starts after its own 12px of padding.
           label: left(label) + parseFloat(getComputedStyle(label).paddingLeft),
@@ -482,7 +488,8 @@ describe('Skills and BAAM on the fill rule (R-27)', { timeout: 90_000 }, () => {
           boxRight: document.querySelector('.br-checkbox-box')!.getBoundingClientRect().right,
         };
       });
-      // The 24px hit target's 4px inset used to leave the box at 421 against 417.
+      expect(edges.target).toEqual([28, 28]);
+      expect(edges.hitsInput).toBe(true);
       expect(edges.box).toBe(edges.search);
       expect(edges.box).toBe(edges.label);
       // And the gap from the box to the name is what it was.
@@ -504,7 +511,7 @@ describe('Skills and BAAM on the fill rule (R-27)', { timeout: 90_000 }, () => {
         // The edge stays a border, transparent: forced colours draw it, and nothing moves.
         expect(zone.edgeWidth).toBe('1px');
         expect(zone.edge).toBe(await paint(tab, 'transparent'));
-        expect(zone.radius).toBe('12px');
+        expect(zone.radius).toBe('6px');
         expect(zone.shadow).toBe('none');
         // 24px of air above and below a 32px plate and one 20px line, 8px apart, plus the edge.
         expect(zone.size[1]).toBe(24 + 32 + 8 + 20 + 24 + 2);
@@ -512,7 +519,7 @@ describe('Skills and BAAM on the fill rule (R-27)', { timeout: 90_000 }, () => {
         // The plate is the page ground, one step back from the fill, and not an outlined box.
         const plate = await style(tab, '.br-skill-drop-plate');
         expect(plate.size).toEqual([32, 32]);
-        expect(plate.radius).toBe('8px');
+        expect(plate.radius).toBe('4px');
         expect(plate.ground).toBe(await paint(tab, 'var(--background-default)'));
         expect(plate.ground).not.toBe(zone.ground);
         expect(plate.edgeWidth).toBe('0px');
@@ -627,7 +634,7 @@ describe('Skills and BAAM on the fill rule (R-27)', { timeout: 90_000 }, () => {
         expect(well.ground, `${mode} well`).toBe(await paint(tab, 'var(--background-fill)'));
         expect(well.edgeWidth).toBe('1px');
         expect(well.edge).toBe(await paint(tab, 'transparent'));
-        expect(well.radius).toBe('8px');
+        expect(well.radius).toBe('6px');
         // Twelve skills overflow 140px, and the scroller says so with an edge to scroll inside.
         expect(well.overflowY).toBe('auto');
         expect(well.maxHeight).toBe('140px');

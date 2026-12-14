@@ -7,6 +7,8 @@ import ApplicationsView, { ApplicationItem } from './ApplicationsView';
 import { appsCopy } from './copy';
 import { notifySessionListChanged } from '../../utils/sessionListCache';
 
+vi.mock('../ConfigContext', () => ({ useConfig: () => ({ extensionsList: [] }) }));
+
 vi.mock('../ui/scroll-area', () => ({
   ScrollArea: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
@@ -981,6 +983,9 @@ describe('ApplicationsView', () => {
 
     await user.type(screen.getByRole('searchbox', { name: appsCopy.filterLabel }), 'nothing');
 
+    expect(
+      screen.getByRole('switch', { name: 'New chats with Application Drafter' })
+    ).toBeVisible();
     const kept = screen.getByRole('heading', { level: 2, name: appsCopy.emptyTitle });
     expect(kept).toBe(title);
     expect(kept.closest('section')).toHaveAccessibleDescription(appsCopy.emptyDescription);

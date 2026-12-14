@@ -224,7 +224,7 @@ describe('Avatar', () => {
     expect(screen.getByRole('img', { name: 'Bob Lee (@bob)' })).toHaveTextContent(/^B$/);
   });
 
-  it('defaults to a 32px circle and carries size, shape and ring as hooks', () => {
+  it('defaults to a 32px person tile and carries size, shape and ring as hooks', () => {
     const { container, rerender } = render(<Avatar name="Alice Chen" />);
     expect(tile(container)).toHaveAttribute('data-size', '32');
     expect(tile(container)).toHaveAttribute('data-shape', 'circle');
@@ -239,11 +239,6 @@ describe('Avatar', () => {
     }
   });
 
-  /**
-   * jsdom does not load main.css, so the geometry and the skin are asserted at
-   * the source: three sizes, a full radius for people and a ladder radius for
-   * objects, and a ground/ink pair from tokens.
-   */
   it('authors every size and shape in main.css from tokens', () => {
     for (const size of [20, 24, 32]) {
       expect(MAIN_CSS).toMatch(
@@ -253,10 +248,10 @@ describe('Avatar', () => {
       );
     }
     expect(MAIN_CSS).toMatch(
-      /\.biorouter-avatar\[data-shape='circle'\] \{\s*border-radius: var\(--radius-full\);/
+      /\.biorouter-avatar\[data-shape\] \{\s*border-radius: var\(--shape-control\);/
     );
     expect(MAIN_CSS).toMatch(
-      /\.biorouter-avatar\[data-shape='square'\] \{\s*border-radius: var\(--radius-/
+      /\.biorouter-avatar\[data-shape\]\[data-size='20'\] \{\s*border-radius: var\(--shape-inner\);/
     );
     const base = MAIN_CSS.slice(MAIN_CSS.indexOf('.biorouter-avatar {'));
     expect(base.slice(0, base.indexOf('}'))).toMatch(

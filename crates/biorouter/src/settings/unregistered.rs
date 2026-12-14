@@ -6,7 +6,7 @@
 //! names Biorouter only sets for a process it starts.
 //!
 //! A key here is not settable from a chat (unknown keys are refused, decision O-6); the
-//! person can still edit `config.yaml` in Settings > App > Configuration. A chat that names one
+//! person can still edit `config.yaml` in Settings > Advanced > Configuration. A chat that names one
 //! reads why and, for Models' keys, where it is changed ([`answer`]). A pattern ending in `*`
 //! matches every key with that prefix.
 
@@ -144,10 +144,6 @@ pub const UNREGISTERED_CONFIG_KEYS: &[(&str, &str)] = &[
     ("BIOROUTER_CREW_JOB_ID", LAUNCH),
     ("BIOROUTER_KNOWLEDGE_DIR", LAUNCH),
     ("BIOROUTER_SKILLS_DIR", LAUNCH),
-    (
-        "BIOROUTER_AUTOVIS_CDN",
-        "set by the desktop when it starts the server",
-    ),
     ("BIOROUTER_MCP_CLIENT_VERSION", LAUNCH),
     ("BIOROUTER_WORKER_STACK_SIZE", LAUNCH),
     ("BIOROUTER_BLOCKING_STARTUP", LAUNCH),

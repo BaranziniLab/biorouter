@@ -152,6 +152,15 @@
   border-bottom: 1px solid transparent;
 }
 [data-art="workflows"] .wf-head svg { width: 14px; height: 14px; flex: none; color: var(--muted); }
+[data-art="workflows"] .wf-head svg > *,
+[data-art="workflows"] .wf-ico svg > * { vector-effect: non-scaling-stroke; stroke-width: 1; }
+[data-art="workflows"] .wf-ico .i-done > * { stroke-width: 1.25; }
+@container (min-width: 286px) {
+  [data-art="workflows"] .wf-head svg { width: 16px; height: 16px; }
+}
+@container (min-width: 316px) {
+  [data-art="workflows"] .wf-ico .i-done > * { stroke-width: 1.5; }
+}
 [data-art="workflows"] .wf-name { font-size: var(--wf-ui); line-height: 1; color: var(--ink); white-space: nowrap; }
 
 [data-art="workflows"] .wf-body {
@@ -193,7 +202,6 @@
 [data-art="workflows"] .wf-rail {
   position: absolute; left: calc(var(--wf-padx) / -2 - 1px); top: 0;
   width: 2px; height: var(--wf-lh);
-  border-radius: 2px;
   background: var(--coral-bar);
   opacity: 0;
   transition: transform var(--dur-med) var(--ease), opacity var(--dur-med) var(--ease);
@@ -251,9 +259,7 @@
 [data-art="workflows"] .wf-btn.is-armed { background: var(--coral); color: var(--on-coral); }
 [data-art="workflows"] .wf-btn.is-pressed { transform: scale(0.98); background: var(--coral-hover); }
 
-/* Steps, drawn the way the app's To Do list draws them (ChatSummary.tsx):
-   pending is a Circle, in progress is CircleDotDashed in the accent, complete
-   is a Check. A track joins them and the progress fills it. */
+/* The steps share their state glyphs with the app's To Do list. */
 [data-art="workflows"] .wf-steps { display: flex; align-items: center; gap: 7px; height: var(--wf-ico); }
 [data-art="workflows"] .wf-step { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: var(--wf-ui); line-height: 1; color: var(--ink); white-space: nowrap; transition: color var(--dur-med) var(--ease); }
 [data-art="workflows"] .wf-ico { position: relative; flex: none; width: var(--wf-ico); height: var(--wf-ico); }
@@ -271,7 +277,7 @@
 [data-art="workflows"] .wf-step.is-done { color: var(--muted); }
 [data-art="workflows"] .wf-link {
   position: relative; flex: 1 1 auto; min-width: 8px;
-  height: 2px; border-radius: 2px;
+  height: 2px; scale: 1 1.125;
   background: var(--medium);
   overflow: hidden;
 }

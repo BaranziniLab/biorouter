@@ -52,8 +52,8 @@
   display: inline-flex; align-items: center;
   font-size: 14px; line-height: 18px; color: var(--ink); white-space: nowrap;
 }
-[data-art="crew"] .crew-hash { color: var(--faint); margin-right: 3px; }
-[data-art="crew"] .crew-chan svg { width: 13px; height: 13px; margin-left: 4px; color: var(--faint); }
+[data-art="crew"] .crew-hash { color: var(--muted); margin-right: 3px; }
+[data-art="crew"] .crew-chan svg { width: 13px; height: 13px; margin-left: 4px; color: var(--muted); }
 
 /* Classification is a neutral badge beside the name (ChannelHeader): it says
    which models may read the channel. No padlock: in Crew the padlock means
@@ -79,13 +79,12 @@
 }
 [data-art="crew"] .crew-main { min-width: 0; }
 
-/* Avatars: a person is a circle in their hue, an agent a square tile with the robot. */
 [data-art="crew"] .crew-av {
   display: inline-flex; align-items: center; justify-content: center;
   width: var(--crew-av); height: var(--crew-av);
   font-size: 12px; line-height: 1; font-weight: 700;
 }
-[data-art="crew"] .crew-av-person { border-radius: 50%; background: var(--crew-person-bg); color: var(--crew-person-fg); }
+[data-art="crew"] .crew-av-person { border-radius: var(--r-inner); background: var(--crew-person-bg); color: var(--crew-person-fg); }
 [data-art="crew"] .crew-av-agent { border-radius: var(--r-inner); background: var(--medium); color: var(--muted); }
 [data-art="crew"] .crew-av-agent svg { width: 14px; height: 14px; }
 
@@ -166,7 +165,6 @@
 [data-art="crew"] .crew-task::before {
   content: ''; position: absolute; left: 0; top: 50%;
   width: 2px; height: 16px; margin-top: -8px;
-  border-radius: 2px;
   background: var(--coral-bar);
   opacity: 0;
   transition: opacity var(--dur-slow) var(--ease);
@@ -201,7 +199,7 @@
 [data-art="crew"] .crew-card {
   height: var(--crew-card-h);
   display: flex; align-items: center; gap: 4px;
-  padding: 0 4px 0 11px;
+  padding: 0 4px;
   border: 1px solid var(--line); border-radius: var(--r-container);
   background: var(--paper);
 }
@@ -219,7 +217,7 @@
   font-size: 12px; line-height: 1; color: var(--ink); white-space: nowrap;
   transition: background-color var(--dur-menu) var(--ease), transform var(--dur-fast) var(--ease);
 }
-[data-art="crew"] .crew-ask svg { width: 14px; height: 14px; flex: none; }
+[data-art="crew"] .crew-ask svg { color: var(--muted); width: 14px; height: 14px; flex: none; }
 /* Pressed, as the app's ghost button presses: the medium ground and a
    slight scale. It never turns coral. */
 [data-art="crew"] .is-asking .crew-ask { background-color: var(--medium); transform: scale(0.98); }
@@ -229,9 +227,20 @@
   display: inline-flex; align-items: center; justify-content: center;
   width: calc(var(--crew-card-h) - 10px); height: calc(var(--crew-card-h) - 10px);
   border-radius: var(--r-element);
-  background: var(--medium); color: var(--ink);
+  background: var(--fill); color: var(--muted);
 }
 [data-art="crew"] .crew-send svg { width: 14px; height: 14px; }
+[data-art="crew"] svg > * { vector-effect: non-scaling-stroke; stroke-width: 1; }
+[data-art="crew"] .crew-add {
+  flex: none; display: grid; place-items: center;
+  width: calc(var(--crew-card-h) - 10px);
+  margin-right: 4px; color: var(--muted);
+}
+[data-art="crew"] .crew-add svg { width: 14px; height: 14px; }
+@container (max-width: 299px) {
+  [data-art="crew"] .crew-card { padding-left: 11px; }
+  [data-art="crew"] .crew-add { display: none; }
+}
 
 /* Covered, the channel's log and composer are hidden, as the app hides the
    channel body under a covering pane. They hide once the pane's ground has

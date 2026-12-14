@@ -3,8 +3,10 @@ import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import AppSidebar from '../BioRouterSidebar/AppSidebar';
 import { View, ViewOptions } from '../../utils/navigationUtils';
 import { useNavigation } from '../../hooks/useNavigation';
-import { Sidebar, SidebarInset, SidebarProvider, useSidebar } from '../ui/sidebar';
-import { getInitialWorkingDir } from '../../utils/workingDir';
+import { SidebarInset, SidebarProvider, useSidebar } from '../ui/sidebar';
+import { CrewColumnProvider } from '../crew/CrewColumnSlot';
+import { isBrowserSurface } from '../../utils/surface';
+import './shell.css';
 import DependencySetupModal from '../DependencySetupModal';
 import ExtensionUpdateReporter from '../ExtensionUpdateReporter';
 import {
@@ -15,9 +17,6 @@ import {
 import { SIDEBAR_COMPACT_WIDTH } from './yieldLadder';
 import { MOTION } from '../../styles/motion';
 
-// Rung 1's threshold. Imported, not re-declared: this is the same number the
-// titlebar reserve and the chat's compact title key off, and a local copy that
-// drifted would desynchronise the ladder from the chrome with nothing failing.
 const SIDEBAR_AUTO_COLLAPSE_WIDTH = SIDEBAR_COMPACT_WIDTH;
 
 /**
@@ -113,8 +112,8 @@ export function useTopBandRouteBodyClass(pathname: string): void {
 const AppLayoutContent: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const safeIsMacOS = (window?.electron?.platform || 'darwin') === 'darwin';
-  const { isMobile, open, openMobile, setOpen } = useSidebar();
+  const safeIsMacOS = !isBrowserSurface() && (window.electron?.platform || 'darwin') === 'darwin';
+  const { showRail, isMobile, open, openMobile, setOpen } = useSidebar();
   const autoCollapsedSidebarRef = React.useRef(false);
   const resizeSettlingTimerRef = React.useRef<number | null>(null);
   // `open` is read by the width watcher but must NOT be one of its deps — see
@@ -215,6 +214,14 @@ const AppLayoutContent: React.FC = () => {
         // Remember that WE took the sidebar away, so we know to give it back.
         autoCollapsedSidebarRef.current = true;
         setOpen(false);
+      } else if (
+        crossed &&
+        !shouldCollapse &&
+        !autoCollapsedSidebarRef.current &&
+        sidebarOpenRef.current
+      ) {
+        // A temporary overlay must not reopen a dock the person closed by hand.
+        setOpen(false);
       } else if (action === 'restore') {
         autoCollapsedSidebarRef.current = false;
         setOpen(true);
@@ -253,32 +260,33 @@ const AppLayoutContent: React.FC = () => {
     navigate('/', { state: { sessionId } });
   };
 
-  const handleNewWindow = () => {
-    window.electron.createChatWindow(undefined, getInitialWorkingDir());
-  };
-
   return (
     <div
-      className="relative flex w-full flex-1"
+      className="biorouter-shell relative flex w-full min-w-0 flex-1"
+      data-rail={showRail ? 'visible' : 'hidden'}
       style={
         {
-          [TITLEBAR_CONTROL_RESERVE_PROPERTY]: `${getTitlebarControlReserve(safeIsMacOS)}px`,
+          [TITLEBAR_CONTROL_RESERVE_PROPERTY]: `${showRail ? 0 : getTitlebarControlReserve(safeIsMacOS)}px`,
         } as React.CSSProperties
       }
     >
-      <TitlebarControls
-        hidden={shouldHideButtons}
-        isMacOS={safeIsMacOS}
-        onNewWindow={handleNewWindow}
+      <TitlebarControls hidden={shouldHideButtons} isMacOS={safeIsMacOS} />
+      <AppSidebar
+        onSelectSession={handleSelectSession}
+        setView={setView}
+        currentPath={location.pathname}
       />
-      <Sidebar variant="inset" collapsible="offcanvas">
-        <AppSidebar
-          onSelectSession={handleSelectSession}
-          setView={setView}
-          currentPath={location.pathname}
-        />
-      </Sidebar>
-      <SidebarInset>
+      <SidebarInset
+        onPointerDownCapture={(event) => {
+          // A portalled popover bubbles through React but lives outside the page.
+          if (
+            open &&
+            document.body.classList.contains('biorouter-sidebar-compact') &&
+            event.currentTarget.contains(event.target as Node)
+          )
+            setOpen(false);
+        }}
+      >
         <main
           className="route-container biorouter-route-surface relative z-[60] flex h-full min-h-0 min-w-0 flex-1 flex-col"
           data-route-path={location.pathname}
@@ -286,6 +294,7 @@ const AppLayoutContent: React.FC = () => {
           <Outlet />
         </main>
       </SidebarInset>
+      {open && !isMobile && <div className="shell-overlay-exclusion" aria-hidden="true" />}
     </div>
   );
 };
@@ -293,7 +302,9 @@ const AppLayoutContent: React.FC = () => {
 export const AppLayout: React.FC = () => {
   return (
     <SidebarProvider>
-      <AppLayoutContent />
+      <CrewColumnProvider>
+        <AppLayoutContent />
+      </CrewColumnProvider>
       <DependencySetupModal />
       <ExtensionUpdateReporter />
     </SidebarProvider>

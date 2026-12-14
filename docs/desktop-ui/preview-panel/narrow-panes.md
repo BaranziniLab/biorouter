@@ -40,7 +40,7 @@ Before the preview takes any width, the docked Chat summary gives way. Rung 0 (`
 
 **Content says how tall it is.**
 - Text previews (a markdown body, a code view's `<code>`, a CSV table) are measured from the panel's own DOM, through elements marked `data-preview-intrinsic`.
-- A figure or HTML page runs in a sandboxed frame the panel cannot read. So the panel injects `utils/previewSize.ts`, which posts the document's intrinsic height: where the body's children end, not the frame's viewport. Auto Visualiser's own size report includes the viewport, so a short figure could never report less than the half it had been given.
+- A figure or HTML page runs in a sandboxed frame the panel cannot read. So the panel injects `utils/previewSize.ts`, which posts the document's intrinsic height: where the body's children end, not the frame's viewport. The HTML figure’s own size report includes the viewport, so a short figure could never report less than the half it had been given.
 - An image, a directory tree, a live page, a notebook and an error card cannot say, and get half.
 
 **The resize edge is the panel's sibling.** The panel clips its own paint, so an edge inside it could only lie over the preview's content. As a sibling, the grid places it on the seam: the panel's left 8px beside the conversation, and the transcript's 8px top padding under a sheet. It is drawn as a 1px `--border-strong` line on hover.

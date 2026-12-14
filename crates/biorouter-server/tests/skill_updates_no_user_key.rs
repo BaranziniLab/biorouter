@@ -153,6 +153,16 @@ async fn send(
 fn person_routes() -> Vec<(&'static str, Value, StatusCode)> {
     vec![
         (
+            "/skills/updates/check-selected",
+            json!({ "ids": ["not-a-tracked-skill"] }),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "/skills/updates/check-selected",
+            json!({ "ids": [] }),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
             "/skills/updates/apply",
             json!({ "ids": ["not-a-tracked-skill"] }),
             StatusCode::NOT_FOUND,

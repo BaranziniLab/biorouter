@@ -323,8 +323,8 @@ export default {
       brightWhite: '#e8e1d2',
     },
     mark: {
-      navy: '#18a3ac',
-      coral: '#b85a32',
+      navy: '#7697c9',
+      coral: '#d47a54',
       // Shared `border-subtle`, like the light track.
       track: '#302f2c',
     },

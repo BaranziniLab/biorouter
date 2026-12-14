@@ -66,13 +66,20 @@ export function CheckAllPopover({ rows, onCheck, disabled = false }: CheckAllPop
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
-        <Button type="button" disabled={disabled} data-testid="models-check-all">
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={disabled}
+          data-testid="models-check-all"
+        >
           {modelsPageCopy.checkAll}
         </Button>
       </PopoverTrigger>
       <PopoverContent
         side="bottom"
         align="end"
+        sideOffset={8}
         collisionPadding={CHECK_ALL_COLLISION_PADDING}
         className="br-check-all-popover"
         aria-label={checkAllCopy.title}

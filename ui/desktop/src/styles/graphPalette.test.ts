@@ -10,9 +10,8 @@
  * codeTheme.test.ts". A Vitest test over a generated TS module is the same
  * category of consumer, so this file sits beside that one.
  *
- * What stayed in `check-contrast.mjs` is what is a CSS FACT: the six-scope
- * `--background-muted` identity, which is the entire justification for emitting
- * one palette rather than three.
+ * Each generated credibility palette must agree with its resolved CSS ground.
+ * Family-independent node type ladders and ring shapes remain shared.
  *
  * TWO HONESTY CLAUSES, because a guard whose meaning is overstated is worse
  * than a weaker one:
@@ -33,8 +32,10 @@
  *      regression vectors against ONE palette and prove nothing about the
  *      implementation on their own.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { GRAPH_PALETTE } from './themes.generated';
+import { GRAPH_PALETTE, GRAPH_PALETTES, THEME_FAMILY_IDS } from './themes.generated';
 import type { GraphCredibilityKey } from './themes.generated';
 import type { GraphMode } from './graphPalette';
 import { contrastRatio, fnv1a, hashedFill, oklchToHex, solveHex, typeFill } from './graphPalette';
@@ -51,7 +52,13 @@ function composite(fg: string, bg: string, alpha: number): string {
   const mix = (i: number) => Math.round(alpha * ch(fg, i) + (1 - alpha) * ch(bg, i));
   return '#' + [1, 3, 5].map((i) => mix(i).toString(16).padStart(2, '0')).join('');
 }
-import { deltaE00, deltaE00Lab, simulateCvd } from '../../scripts/lib/theme-tokens.mjs';
+import {
+  buildScopes,
+  resolveHex,
+  deltaE00,
+  deltaE00Lab,
+  simulateCvd,
+} from '../../scripts/lib/theme-tokens.mjs';
 import type { Dichromacy, Lab } from '../../scripts/lib/theme-tokens.mjs';
 import { solveHex as solveHexGenerator } from '../../scripts/lib/graph-palette.mjs';
 import sharma from '../../scripts/lib/__fixtures__/ciede2000-sharma.json';
@@ -313,12 +320,25 @@ describe('(a) the node BOUNDARY carries SC 1.4.11, and the fill is therefore fre
 });
 
 describe('(b) credibility ring hues clear the same floor', () => {
-  it.each(MODES)('%s: all 7 ring hues are >= 3:1 on the ground', (mode) => {
-    const { credibility, ground } = GRAPH_PALETTE[mode];
-    expect(Object.keys(credibility)).toHaveLength(7);
-    for (const [tier, hex] of Object.entries(credibility)) {
-      expect(contrastRatio(hex, ground), `${mode} ${tier} ${hex}`).toBeGreaterThanOrEqual(3.0);
-    }
+  const scopes = buildScopes(readFileSync(join(__dirname, 'main.css'), 'utf8'));
+  describe.each(THEME_FAMILY_IDS)('%s', (family) => {
+    it.each(MODES)('%s: all 7 ring hues are >= 3:1 on the CSS ground', (mode) => {
+      const palette = GRAPH_PALETTES[family][mode];
+      const scope = scopes[`${family}:${mode}`];
+      expect(palette.ground).toBe(resolveHex('--background-muted', scope));
+      const ink = resolveHex('--text-default', scope)!;
+      expect(
+        contrastRatio(composite(ink, palette.ground, NODE_RING_ALPHA), palette.ground)
+      ).toBeGreaterThan(8);
+      expect(palette.types).toBe(GRAPH_PALETTE[mode].types);
+      expect(palette.ringArcs).toBe(GRAPH_PALETTE[mode].ringArcs);
+      expect(Object.keys(palette.credibility)).toHaveLength(7);
+      for (const [tier, hex] of Object.entries(palette.credibility)) {
+        expect(contrastRatio(hex, palette.ground), `${mode} ${tier} ${hex}`).toBeGreaterThanOrEqual(
+          3
+        );
+      }
+    });
   });
 
   // The ring is read against the GROUND, not against the fill it orbits, and

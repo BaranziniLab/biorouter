@@ -136,12 +136,12 @@ function Composer({ pane = false }) {
             />
           </form>
           <span className="br-composer-row__slot">
-            <Button id="mic" type="button" size="sm" shape="round" variant="ghost" aria-label="Dictate">
+            <Button id="mic" type="button" size="default" shape="round" variant="ghost" aria-label="Dictate">
               <Mic className="size-4" />
             </Button>
           </span>
           <span className="br-composer-row__slot">
-            <Button id="send" type="button" size="default" shape="round" variant="secondary" aria-label="Send" className="br-composer-send">
+            <Button id="send" type="button" size="default" shape="round" variant="secondary" aria-label="Send" disabled className="br-composer-send disabled:opacity-100">
               <ArrowUp className="size-4" />
             </Button>
           </span>
@@ -150,22 +150,22 @@ function Composer({ pane = false }) {
       <div id="footer" className="br-footline br-composer-footer">
         <div className="br-footline__side">
           <span id="folder" className="br-footline__item">
-            <Folder className="size-3.5" aria-hidden />
+            <Folder className="size-4" aria-hidden />
             <span className="br-footline__name">home-directory-with-a-long-name</span>
           </span>
         </div>
         <div className="br-footline__side" data-side="end">
+          {pane ? (
+            <>
+              <span id="cost" data-card="cost" className="br-footline__item">$0.42</span>
+              <span id="ring" data-card="context" className="br-footline__item">38% left</span>
+            </>
+          ) : null}
           <div className="br-footline__model">
             <button id="model" type="button" className="br-picker-chip" data-kind="model">
               <span className="br-picker-chip__name">GPT-5.6 Sol with a long model name · Deep</span>
             </button>
           </div>
-          {pane ? (
-            <>
-              <span id="ring" className="br-footline__item">38% left</span>
-              <span id="cost" className="br-footline__item">$0.42</span>
-            </>
-          ) : null}
         </div>
       </div>
     </div>

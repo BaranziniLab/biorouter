@@ -71,7 +71,9 @@
 //! ephemeral card leaves the registry (answered, dismissed, timed out, or withdrawn by the call
 //! that raised it, the turn's Stop or the chat closing) announces a [`CardEnded`] on
 //! [`PendingUserActions::subscribe_card_endings`], once for its home and once for each chat it
-//! was escalated into. It carries the card's ID and a [`CardEnding`] and nothing else: never a
+//! was escalated into. The agent's own confirmation waiter reports its visible prompts
+//! here too, without registering a second way to answer them.
+//! It carries the card's ID and a [`CardEnding`] and nothing else: never a
 //! value, a choice, or even whether an approval was allowed. The daemon's stream code turns it
 //! into a frame for the renderers, and a late observer is handed only the cards still parked
 //! ([`PendingUserActions::pending_cards_for_session`]).
@@ -643,13 +645,13 @@ impl PendingUserActions {
         self.endings.subscribe()
     }
 
-    /// Whether the card `id` was parked here and has ended (one of the last [`ENDED_MEMORY`]).
+    /// Whether this registry or the agent's confirmation waiter announced the end of
+    /// card `id` (one of the last [`ENDED_MEMORY`]).
     ///
     /// The card a call parks is queued for its chat's loop to draw, and the queue keeps it after
     /// the card ends, so the loop can draw a card that waits for nothing: answered from the chat
     /// it was escalated into, withdrawn by a call that saw the step done at once, dropped by a
-    /// call that failed. A stream asks this before it hands such a card to its client. A card the
-    /// agent's own loop raised was never parked here, so this is `false` for it.
+    /// call that failed. A stream asks this before it hands such a card to its client.
     pub fn has_ended(&self, id: &str) -> bool {
         self.ended
             .lock()
@@ -663,9 +665,23 @@ impl PendingUserActions {
     /// than a question (an elicitation, a changed host key's notice), whose stored row stays.
     /// Called after the entry left the map, never under the lock.
     fn announce_end(&self, id: &str, entry: &Entry, ending: CardEnding) {
-        if !request_is_ephemeral(&entry.request) {
-            return;
+        if request_is_ephemeral(&entry.request) {
+            self.announce_card_end(
+                id,
+                entry.session_id.iter().chain(&entry.escalated_to),
+                ending,
+            );
         }
+    }
+
+    /// Called once by the owner of a visible card after releasing its decision route.
+    /// The agent owns its own sender, but both kinds of card share the same stream.
+    pub(crate) fn announce_card_end<'a>(
+        &self,
+        id: &str,
+        sessions: impl Iterator<Item = &'a String>,
+        ending: CardEnding,
+    ) {
         {
             let mut ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
             if ended.ids.insert(id.to_string()) {
@@ -677,7 +693,7 @@ impl PendingUserActions {
                 }
             }
         }
-        for session_id in entry.session_id.iter().chain(&entry.escalated_to) {
+        for session_id in sessions {
             // No subscriber is an ordinary state: nobody is watching that chat.
             let _ = self.endings.send(CardEnded {
                 session_id: session_id.clone(),
@@ -2417,10 +2433,9 @@ mod tests {
             .await
             .is_allowed());
         assert_eq!(heard(&mut endings), [ended(&s, &id, CardEnding::Answered)]);
-        // Remembered, so a stream can leave out a copy its chat's loop draws later; a card that
-        // was never parked here (the agent's own loop raises some) is not.
+        // Remembered, so a stream can leave out a copy its chat's loop draws later.
         assert!(registry.has_ended(&id));
-        assert!(!registry.has_ended("a-card-the-agent-loop-raised"));
+        assert!(!registry.has_ended("an-unrelated-card"));
 
         let dismissed = registry.park(Some(&s), None, crew_sign_in());
         let id = dismissed.id().to_string();

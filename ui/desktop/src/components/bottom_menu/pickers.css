@@ -11,7 +11,7 @@
  */
 
 /*
- * A chip in the card's control row: ghost, 28px, 13/18, muted at rest.
+ * A chip in the card's control row: ghost, 28px, 14/20, muted at rest.
  *
  * Ghost, not filled: R-27 (fills before lines, design.md 9.11) turned OUTLINED
  * chips into fills, and these never had an outline. Since R-32 the composer card
@@ -193,7 +193,7 @@
   align-items: center;
 }
 
-/* A list row: the menu recipe (32px, 13/18), a name, then the switch. */
+/* A list row: the menu recipe (32px, 14/20), a name, then the switch. */
 .br-picker-row {
   height: auto;
   min-height: var(--control-md);
@@ -311,7 +311,7 @@
 }
 
 /*
- * Folder, ring and cost: 24px hit areas that read as text until hovered.
+ * Folder, ring and cost: 24px readouts with 28px hit areas.
  *
  * HOVER PEEKS, CLICK PINS (docs/desktop-ui/shared-controls.md, "Composer footer
  * cards"). The ring and the cost are disclosure triggers; the folder is a
@@ -346,11 +346,46 @@
   background: transparent;
   color: var(--text-muted);
   font: inherit;
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   transition:
-    background-color var(--dur-fast-min) var(--ease-out),
-    color var(--dur-fast-min) var(--ease-out);
+    opacity var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.br-footline__item[data-card] {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* Keep both readouts in the focus order and reserve their widths. Touch users
+   need the direct targets. Never conceal a warning or a card's open trigger. */
+@media (hover: hover) {
+  .br-composer-footer:not(:hover, :focus-within)
+    .br-footline__item[data-card]:not(
+      [aria-expanded='true'],
+      [data-pinned],
+      [data-low],
+      [data-limit-state='warn'],
+      [data-limit-state='paused']
+    ) {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+/* The extra hit area belongs below the readout. Extending it above would
+   intercept clicks on the composer's bottom edge. */
+button.br-footline__item,
+.br-footline__model .br-picker-chip {
+  position: relative;
+  min-width: var(--control-sm);
+}
+
+button.br-footline__item::before,
+.br-footline__model .br-picker-chip::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 calc(var(--control-compact) - var(--control-sm));
 }
 
 button.br-footline__item {
@@ -469,7 +504,7 @@ button.br-footline__item:focus-visible {
  * The footer's cards (`FooterCard.tsx`): the working folder, the context
  * window and the chat's cost, in ONE format. A popover surface, since they hold
  * buttons, a slider and a field; `PopoverContent` gives it the floating
- * hairline, shadow, 12px radius and `--background-default` ground. Sections are
+ * hairline, shadow, 6px radius and `--background-default` ground. Sections are
  * parted by air, not lines (R-27). These rules beat the primitive's `w-60` and
  * `p-1` utilities because this file is unlayered.
  */
@@ -514,7 +549,11 @@ button.br-footline__item:focus-visible {
   color: var(--text-default);
   font-size: var(--text-secondary);
   line-height: var(--text-secondary--line-height);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.br-footer-card__value[data-path] {
+  font-variant-numeric: lining-nums;
 }
 
 /* A folder (`FooterCardPath`): a reading like any other, in the card's own face
@@ -591,12 +630,11 @@ button.br-footline__item:focus-visible {
 
 /* A row's action (Revoke, an xs button) centres on the FIRST line of the row's
    value rather than hanging from its top: half the difference between the two
-   heights, -3px at 18px and 24px. It takes 3 of the 4px under a section label
-   and of the 8px between rows, so it still clears both. */
+   heights. */
 .br-footer-card__row-action {
   display: flex;
   flex: none;
-  margin-top: calc((var(--text-secondary--line-height) - var(--control-compact)) / 2);
+  margin-top: calc((var(--text-secondary--line-height) - var(--control-sm)) / 2);
 }
 
 /* The card's buttons: left-aligned, 8px apart, a little air above them. */
@@ -639,13 +677,7 @@ button.br-footline__item:focus-visible {
   min-width: 0;
 }
 
-/* A card's button (`FooterCardAction`: Choose folder…, Revoke, Compact chat)
-   reads at the card's reading size, 13/18 like the values beside it, keeping
-   the control role's weight. The shared xs button sets every rung in the 14/20
-   control role, which made a button's label the largest text in a card of 13px
-   readings and 12px labels. Only the type changes: the button keeps its 24px
-   height, which Revoke's offset above is derived from. Unlayered, so it beats
-   the button's `text-label` utility. */
+/* Keep the control weight while the label follows the values beside it. */
 .br-footer-card__action {
   font-size: var(--text-secondary);
   line-height: var(--text-secondary--line-height);
@@ -739,7 +771,7 @@ button.br-footline__item:focus-visible {
  * the popover's bottom segmented control (R-25); the list's `max-height`
  * still caps it.
  *
- * The trigger is a row in the menu recipe (32px, 13/18, the rows' 12px text
+ * The trigger is a row in the menu recipe (32px, 14/20, the rows' 12px text
  * inset and 8px trailing inset), in the muted ink of a section head. Its
  * chevron sits on the switches' trailing edge and turns a quarter when open,
  * with the shared disclosure timing. The rows inside are ordinary picker rows.

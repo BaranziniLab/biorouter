@@ -177,7 +177,7 @@ export default function PrivacyPanel() {
       <div className="biorouter-settings-section-header br-setting-section-header">
         <h2
           id={`${SETTINGS_SECTION_IDS.privacy}-title`}
-          className="br-setting-section-title text-caps text-text-muted"
+          className="br-setting-section-title text-section text-text-default"
         >
           Privacy
         </h2>
@@ -288,9 +288,7 @@ export default function PrivacyPanel() {
             "and can't reach your knowledge bases through the shell", which is false: the general
             filesystem read-deny did not ship, and the served disclosure above says so. A panel
             contradicting the disclosure it renders is worse than either statement alone.
-            Private is defined by the rule, not by naming a provider. The words are kept; only
-            their place moved, from a paragraph under the label into the row's InfoTip (spec
-            §3.13), which the switch also hears through `aria-describedby`. */}
+            The switch also hears this explanation through `aria-describedby`. */}
         {/* While the daemon has not answered, the row is already here with its switch held at its
             place and not painted (`StoredSwitch`). The panel used to stand in a 64px skeleton for
             the whole section and swap it for about 250px of header, statement and row when the
@@ -299,6 +297,7 @@ export default function PrivacyPanel() {
             renders in both positions, and only the strip, the "not being stopped" line and the
             switch's value depend on the answer. */}
         <SettingRow
+          helpDisplay="inline"
           data-setting-id="privacy.tiers"
           label={privacyRowCopy.label}
           help={privacyRowCopy.help}

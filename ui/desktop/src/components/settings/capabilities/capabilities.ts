@@ -1,11 +1,11 @@
+import { isA2uiName } from '../../../utils/a2uiName';
 import { nameToKey } from '../extensions/utils';
 import type { ExtensionConfig } from '../../../api/types.gen';
 
 /**
  * Built-in capabilities of Biorouter.
  *
- * These ship with Biorouter and are surfaced as first-class "Capabilities" in
- * Settings → Chat instead of being mixed with user-installed extensions.
+ * Their new-chat defaults live in Settings → Advanced or on each feature’s page.
  *
  * Keys are the normalized (whitespace-stripped, lower-cased) extension names,
  * matching `nameToKey(extension.name)`.
@@ -27,7 +27,7 @@ export interface CapabilityMeta {
   /**
    * The capability gives its key up to an extension of the person's own (Model setup's `models`,
    * a word an extension may already be named), as the daemon's configuration does: it is the
-   * capability only as the `platform` entry, and it is not offered while the person's own
+   * capability only as the expected type, and it is not offered while the person's own
    * extension holds the key ({@link yieldsToPersonsOwn}).
    */
   yieldsItsKey?: true;
@@ -66,10 +66,10 @@ export const CAPABILITIES: CapabilityMeta[] = [
     defaultEnabled: true,
   },
   {
-    key: 'autovisualiser',
-    label: 'Auto Visualiser',
-    description:
-      'Interactive charts, diagrams, networks, maps and scientific plots, shown in the side panel.',
+    key: 'a2ui',
+    yieldsItsKey: true,
+    label: 'A2UI',
+    description: 'Show interactive answers, scientific charts, and figures in chat.',
     defaultEnabled: true,
   },
   {
@@ -222,12 +222,33 @@ const CAPABILITIES_BY_KEY: ReadonlyMap<string, CapabilityMeta> = new Map(
 /** An extension as a caller knows it: its entry, or only its name. */
 type NamedExtension = { name: string; type?: string };
 
+export function capabilityEntryKey(extension: NamedExtension): string {
+  return isA2uiName(extension.name) &&
+    (extension.type === 'builtin' || extension.type === undefined)
+    ? 'a2ui'
+    : nameToKey(extension.name);
+}
+
+export function capabilityEntries<T extends NamedExtension & { enabled: boolean }>(
+  entries: readonly T[]
+) {
+  const byKey = new Map<string, T>();
+  for (const entry of entries) {
+    const key = capabilityEntryKey(entry);
+    if (key === 'a2ui' && byKey.get(key)?.enabled === false) continue;
+    byKey.set(key, entry);
+  }
+  return byKey;
+}
+
 /**
  * True when the given extension is one of the shipped capabilities. A capability that yields its
- * key is one only as the daemon's own `platform` entry, so an entry of another type under that
+ * key requires the daemon's own type, so an entry of another type under that
  * name is the person's. A caller with only a name gets the capability's answer.
  */
 export function isCapabilityExtension(extension: NamedExtension): boolean {
+  if (isA2uiName(extension.name))
+    return extension.type === undefined || extension.type === 'builtin';
   const capability = CAPABILITIES_BY_KEY.get(nameToKey(extension.name));
   if (!capability) return false;
   return !capability.yieldsItsKey || (extension.type ?? 'platform') === 'platform';
@@ -248,7 +269,7 @@ export function yieldsToPersonsOwn(
   configuration?: readonly NamedExtension[]
 ): boolean {
   if (capability.yieldsItsKey !== true) return false;
-  const holdsKey = (extension: NamedExtension) => nameToKey(extension.name) === capability.key;
+  const holdsKey = (extension: NamedExtension) => capabilityEntryKey(extension) === capability.key;
   const theirsByName = extensions.some(
     (extension) => holdsKey(extension) && !isCapabilityExtension(extension)
   );
@@ -260,5 +281,6 @@ export function yieldsToPersonsOwn(
 }
 
 export function isCapabilityDefaultEnabled(extension: { name: string } | ExtensionConfig): boolean {
-  return CAPABILITIES_BY_KEY.get(nameToKey(extension.name))?.defaultEnabled ?? false;
+  if (!isCapabilityExtension(extension)) return false;
+  return CAPABILITIES_BY_KEY.get(capabilityEntryKey(extension))?.defaultEnabled ?? false;
 }

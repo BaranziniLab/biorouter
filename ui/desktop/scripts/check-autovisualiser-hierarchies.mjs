@@ -142,6 +142,9 @@ function render(name, data) {
     applyPageTheme() {},
     applyScientificStyles() {},
     reportSize() {},
+    responsiveFigure(_svg, nativeWidth, draw) {
+      draw(nativeWidth);
+    },
     palette: ['#416b80', '#a46d48', '#527967'],
     colors: { text: '#222', surface: '#fff', muted: '#666' },
     dark: false,
@@ -375,6 +378,9 @@ if (process.argv.includes('--browser')) {
               return {
                 labels,
                 boundary,
+                sectors: [...svg.querySelectorAll('path')].map((sector) =>
+                  sector.getBoundingClientRect().toJSON()
+                ),
                 scrollWidth: document.documentElement.scrollWidth,
                 table: document.querySelector('#figureData').textContent,
                 injected: document.querySelectorAll('img').length,
@@ -395,6 +401,17 @@ if (process.argv.includes('--browser')) {
                 assert.equal(metrics.invalid, false);
                 assert.ok(metrics.scrollWidth <= width + 1);
                 assert.ok(metrics.table.includes(label));
+                if (name === 'sunburst') {
+                  const { left, right, top, bottom, height } = metrics.boundary;
+                  assert.ok(left >= 0 && right <= width);
+                  assert.equal(height, metrics.boundary.width);
+                  assert.equal(metrics.sectors.length, 2);
+                  for (const arc of metrics.sectors) {
+                    assert.ok(arc.width > 0 && arc.height > 0);
+                    assert.ok(arc.left >= left && arc.right <= right);
+                    assert.ok(arc.top >= top && arc.bottom <= bottom);
+                  }
+                }
                 metrics.labels.forEach((current, index) => {
                   assert.ok(current.size >= 14);
                   const box = current.box,
@@ -426,8 +443,27 @@ if (process.argv.includes('--browser')) {
                 path: `${process.env.AUTOVIS_SCREENSHOT_DIR}/${name}-${theme}-${width}.png`,
                 fullPage: true,
               });
+            if (name === 'sunburst' && width === 320) {
+              const region = page.getByRole('region', { name: 'Scientific figure' });
+              await page.getByRole('button', { name: 'Actual size' }).press('Enter');
+              await page.keyboard.press('Tab');
+              await page.keyboard.press('ArrowRight');
+              await page.waitForFunction(
+                () => document.querySelector('.figure-scroll').scrollLeft > 0
+              );
+              const full = await page.locator('#chart').boundingBox();
+              const focused = await region.evaluate((node) => node === document.activeElement);
+              check(`${name}/${theme}: actual size keeps keyboard scrolling`, () => {
+                assert.equal(full.width, 700);
+                assert.ok(focused);
+              });
+              await page.getByRole('button', { name: 'Fit to width' }).press('Enter');
+              const fitted = await region.evaluate((node) => node.scrollWidth <= node.clientWidth);
+              check(`${name}/${theme}: fits the full circle again`, () => assert.ok(fitted));
+            }
           }
           await page.setViewportSize({ width: 1200, height: 1000 });
+          if (name === 'sunburst') await page.locator('.figure-size').waitFor({ state: 'hidden' });
           const invariant = await page.evaluate((kind) => {
             const rows = [...document.querySelectorAll('#figureData tbody tr')].map((row) =>
               [...row.cells].map((cell) => cell.textContent)

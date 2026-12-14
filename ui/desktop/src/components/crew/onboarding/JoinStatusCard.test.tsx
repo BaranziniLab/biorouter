@@ -346,7 +346,7 @@ describe('JoinStatusCard', () => {
     expect(waiting).toHaveTextContent(joinStateCopy.waiting('Alice'));
     // No indeterminate progress for a wait on a person: no progress bar, no spinner, no sweep.
     expect(screen.queryByRole('progressbar')).toBeNull();
-    expect(document.querySelector('.crew-onboard-spinner')).toBeNull();
+    expect(document.querySelector('.crew-onboard-mark')).toBeNull();
     expect(document.querySelector('[class*="progress"]')).toBeNull();
     const when = new Intl.DateTimeFormat(undefined, {
       weekday: 'short',

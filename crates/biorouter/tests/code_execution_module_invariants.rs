@@ -61,7 +61,7 @@ async fn manager_with_the_bundled_extensions() -> (Arc<ExtensionManager>, Vec<&'
         "developer",
         "computercontroller",
         "webdocuments",
-        "autovisualiser",
+        "a2ui",
         "memory",
         "knowledge",
         "agent_drafter",
@@ -177,7 +177,7 @@ async fn every_bundled_tool_is_callable_through_every_documented_import_form() {
     // number of servers is met by the handful that cannot fail to load.
     //
     // The floor moved 90 -> 80 when the built-in surface was consolidated
-    // (Auto Visualiser 33 -> 3, plus six overlap merges). It is a
+    // (the original renderer went from 33 to 3, plus six overlap merges). It is a
     // fixture-did-not-load guard, not a budget: it must sit BELOW the real
     // count and follow it down, or it stops asking its question and starts
     // failing every deliberate reduction.

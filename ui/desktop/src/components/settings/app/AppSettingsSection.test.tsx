@@ -3,27 +3,41 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { renderToString } from 'react-dom/server';
 import { aboutCopy, appearanceCopy, generalCopy, serverCopy } from './copy';
 
-// The General rows are what this file is about; the rest of the App tab is
-// other sections' business and pulls in the API client, the theme registry and
-// the usage panel.
+vi.mock('../mode/ModeSection', () => ({
+  ModeSettingsProvider: ({ children }: { children: React.ReactNode }) => children,
+  ModeSection: ({ advanced }: { advanced?: boolean }) => (
+    <span>{advanced ? 'Max turns' : 'Approval mode'}</span>
+  ),
+}));
+vi.mock('../privacy/PrivacyPanel', () => ({ default: () => <h2>Privacy</h2> }));
+vi.mock('../chat/SpellcheckToggle', () => ({ SpellcheckRow: () => null }));
+vi.mock('../chat/BioRouterHintsSection', () => ({ ProjectHintsRow: () => null }));
+vi.mock('../chat/OpenLinksInRow', () => ({ OpenLinksInRow: () => null }));
+vi.mock('../chat/ChatSettingsSection', () => ({ default: () => null }));
+vi.mock('../config/ConfigSettings', () => ({ default: () => null }));
+vi.mock('../../serveUpdate/useServeUpdate', () => ({
+  useServeUpdate: () => ({ view: { status: null } }),
+}));
 vi.mock('./UpdateSection', () => ({ default: () => null }));
 vi.mock('../usage/UsageSection', () => ({
   default: ({ showCosts }: { showCosts?: boolean }) => (
     <div data-testid="usage-section" data-show-costs={String(showCosts)} />
   ),
 }));
-vi.mock('./ResetPanel', () => ({ default: () => null }));
+vi.mock('./ResetPanel', () => ({ default: () => <h2>Reset</h2> }));
 vi.mock('../../BioRouterSidebar/ThemeSelector', () => ({ default: () => null }));
 vi.mock('../../BioRouterSidebar/ThemeFamilySelector', () => ({ default: () => null }));
 vi.mock('./FontSizeSelector', () => ({ default: () => null }));
-vi.mock('../../ConfigContext', () => ({
-  useConfig: () => ({ read: vi.fn(async () => false), upsert: vi.fn(async () => undefined) }),
-}));
+vi.mock('../../ConfigContext', () => {
+  const config = { read: vi.fn(async () => false), upsert: vi.fn(async () => undefined) };
+  return { useConfig: () => config };
+});
 
 import AppSettingsSection from './AppSettingsSection';
 import { WINDOW_SETTING_CHANGED_EVENT } from '../../../settings/windowSettingChanged';
 
 beforeEach(() => {
+  sessionStorage.clear();
   Object.assign(window, {
     electron: {
       platform: 'darwin',
@@ -51,8 +65,6 @@ describe('General switches', () => {
     [generalCopy.menuBar],
     [generalCopy.dock],
     [generalCopy.preventSleep],
-    [generalCopy.announceOnly],
-    [generalCopy.openSubagentTabs],
     [generalCopy.showCosts],
   ])('names the "%s" switch by its label', async (name) => {
     render(<AppSettingsSection />);
@@ -78,23 +90,24 @@ describe('General switches', () => {
     expect(container.querySelectorAll('.biorouter-settings-row p')).toHaveLength(0);
   });
 
-  /**
-   * The two tab switches sit together, "Never open tabs automatically" first because it wins on
-   * the daemon over the one under it, and Show costs after both.
-   */
-  it('puts "Open subagent tabs automatically" right after "Never open tabs automatically"', async () => {
+  it('puts the combined tab preference before Show costs', async () => {
     render(<AppSettingsSection />);
-    await screen.findByRole('switch', { name: generalCopy.openSubagentTabs });
-    const labels = Array.from(document.querySelectorAll('[data-slot="setting-row"]')).map(
-      (row) => row.querySelector('label')?.textContent ?? ''
-    );
-    const never = labels.indexOf(generalCopy.announceOnly);
-    expect(never).toBeGreaterThanOrEqual(0);
-    expect(labels.slice(never, never + 3)).toEqual([
-      generalCopy.announceOnly,
-      generalCopy.openSubagentTabs,
-      generalCopy.showCosts,
-    ]);
+    const tabs = screen.getByTestId('automatic-tabs-trigger');
+    await waitFor(() => expect(tabs).toHaveTextContent('Not for subagents'));
+    const costs = screen.getByRole('switch', { name: generalCopy.showCosts });
+    expect(tabs.compareDocumentPosition(costs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('explains an icon restored to keep Biorouter reachable', async () => {
+    window.electron.getDockIconState = vi.fn().mockResolvedValue(false);
+    render(<AppSettingsSection />);
+    const dock = await screen.findByRole('switch', { name: generalCopy.dock });
+    expect(dock).not.toBeChecked();
+    fireEvent.click(await screen.findByRole('switch', { name: generalCopy.menuBar }));
+    expect(await screen.findByText(/keeps at least one icon/)).toBeInTheDocument();
+    expect(dock).toBeChecked();
+    expect(window.electron.setDockIcon).toHaveBeenCalledWith(true);
+    expect(window.electron.setMenuBarIcon).toHaveBeenCalledWith(false);
   });
 });
 
@@ -162,27 +175,20 @@ describe('switches read from the main process', () => {
     expect(await screen.findByRole('switch', { name: generalCopy.preventSleep })).toBeChecked();
   });
 
-  it('holds all five, Dock and both tab switches included, until each has been read', async () => {
+  it('holds the three desktop switches and the tab select until each has been read', async () => {
     render(<AppSettingsSection />);
-    expect(document.querySelectorAll('[data-pending]')).toHaveLength(5);
+    expect(document.querySelectorAll('[data-pending]')).toHaveLength(3);
+    const tabs = screen.getByTestId('automatic-tabs-trigger');
+    expect(tabs).toHaveAttribute('aria-busy', 'true');
     for (const name of [generalCopy.menuBar, generalCopy.dock, generalCopy.preventSleep]) {
       expect(await screen.findByRole('switch', { name })).toBeChecked();
     }
-    expect(await screen.findByRole('switch', { name: generalCopy.announceOnly })).not.toBeChecked();
-    expect(
-      await screen.findByRole('switch', { name: generalCopy.openSubagentTabs })
-    ).not.toBeChecked();
+    expect(tabs).toBeEnabled();
     expect(document.querySelectorAll('[data-pending]')).toHaveLength(0);
   });
 });
 
-/**
- * Settings mounts only the tab on screen, so every visit to App is a new mount. A switch that
- * starts from "not read yet" is held unpainted for the one or two frames the main process takes,
- * on every visit, and the column of switches fills in two steps (vision round 8, V4-R7-2). The
- * answer cannot have changed since the last visit, so a later one starts from it.
- */
-describe('a later visit to the App tab', () => {
+describe('a later visit to Settings', () => {
   /** The held switches never answer, so only a remembered value can paint them. */
   function hangIpc() {
     const never = () => new Promise<boolean>(() => {});
@@ -315,22 +321,72 @@ describe('Show costs', () => {
   });
 });
 
-describe('App tab sections', () => {
-  it('orders General, Appearance, About, then Server', async () => {
+describe('Single-page Settings', () => {
+  it('keeps Appearance, Chats, Privacy, local controls and Reset visible when Advanced is closed', async () => {
     render(<AppSettingsSection />);
     await screen.findByRole('switch', { name: generalCopy.menuBar });
     const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
-    // Usage and the Danger zone are mocked out above; Server sits between them (PR-29).
     expect(headings).toEqual([
-      generalCopy.section,
       appearanceCopy.section,
-      aboutCopy.section,
-      serverCopy.section,
+      'Chats',
+      'Privacy',
+      generalCopy.section,
+      'Advanced',
+      'Reset',
     ]);
+    expect(screen.getByRole('button', { name: 'Show advanced settings' })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+    expect(document.getElementById('settings-advanced-body')).toHaveAttribute('inert');
+    expect(screen.queryByRole('button', { name: generalCopy.openNotificationsMac })).toBeNull();
+  });
+
+  it('keeps the Advanced disclosure in this session across visits', async () => {
+    const first = render(<AppSettingsSection />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show advanced settings' }));
+    first.unmount();
+    render(<AppSettingsSection />);
+    const hide = screen.getByRole('button', { name: 'Hide advanced settings' });
+    expect(hide).toHaveAttribute('aria-expanded', 'true');
+    expect(
+      await screen.findByRole('button', { name: generalCopy.openNotificationsMac })
+    ).toBeInTheDocument();
+    fireEvent.click(hide);
+    expect(document.getElementById('settings-advanced-body')).toHaveAttribute(
+      'aria-hidden',
+      'true'
+    );
+  });
+
+  it('opens Advanced to reveal a deep link in the current view', async () => {
+    const { rerender } = render(<AppSettingsSection />);
+    rerender(<AppSettingsSection sectionId="settings-about" />);
+    expect(await screen.findByRole('heading', { name: aboutCopy.section })).toBeInTheDocument();
+  });
+
+  it('keeps desktop-only controls out of a served session', async () => {
+    document.documentElement.dataset.biorouterSurface = 'headless';
+    try {
+      render(<AppSettingsSection sectionId="settings-advanced" />);
+      await act(async () => {});
+      expect(window.electron.getDockIconState).not.toHaveBeenCalled();
+      for (const label of [
+        generalCopy.menuBar,
+        generalCopy.dock,
+        generalCopy.preventSleep,
+        serverCopy.useExternal,
+      ]) {
+        expect(screen.queryByRole('switch', { name: label })).toBeNull();
+      }
+      expect(screen.queryByRole('button', { name: generalCopy.openNotificationsMac })).toBeNull();
+    } finally {
+      delete document.documentElement.dataset.biorouterSurface;
+    }
   });
 
   it('opens the notification settings from a row button named by its own words', async () => {
-    render(<AppSettingsSection />);
+    render(<AppSettingsSection sectionId="settings-advanced" />);
     const open = await screen.findByRole('button', { name: generalCopy.openNotificationsMac });
     open.click();
     expect(window.electron.openNotificationsSettings).toHaveBeenCalledTimes(1);
@@ -340,19 +396,17 @@ describe('App tab sections', () => {
     (window.appConfig.get as ReturnType<typeof vi.fn>).mockImplementation((key: string) =>
       key === 'BIOROUTER_VERSION' ? '1.92.1' : undefined
     );
-    render(<AppSettingsSection />);
+    render(<AppSettingsSection sectionId="settings-advanced" />);
     expect(await screen.findByText('1.92.1')).toBeInTheDocument();
-    // About draws no logo today. The only one it may ever show is the Biorouter wordmark
-    // (R-29; its svg is `role="img"` named "BioRouter"), so an image of any other name fails.
     for (const logo of screen.queryAllByRole('img')) {
-      expect(logo).toHaveAccessibleName('BioRouter');
+      expect(logo).toHaveAccessibleName('Biorouter');
     }
   });
 });
 
 /**
  * Report a bug and Request a feature send the person to GitHub in their default browser, so they
- * say so the way every other exit in Settings does (vision V4-R6-2): the 14px external-link glyph
+ * say so the way every other exit in Settings does (vision V4-R6-2): the 16px external-link glyph
  * after the label, and the description "Opens in your browser" for a person who cannot see it.
  * jsdom lays nothing out, so the glyph's size, place and ink are read in Chromium by
  * `FeedbackLinks.browser.test.tsx`.
@@ -364,7 +418,7 @@ describe('Feedback exits', () => {
   ] as const;
 
   it.each(exits)('marks "%s" as leaving the app, by name and by description', async (name) => {
-    render(<AppSettingsSection />);
+    render(<AppSettingsSection sectionId="settings-advanced" />);
     const exit = await screen.findByRole('button', { name });
     // The glyph is decoration, so the name is still the visible words and nothing more.
     expect(exit).toHaveAccessibleName(name);
@@ -374,14 +428,13 @@ describe('Feedback exits', () => {
     expect(glyph).toHaveAttribute('aria-hidden', 'true');
     // After the label, not before it.
     expect(exit.lastElementChild).toBe(glyph);
-    // `size-` keeps the button primitive from drawing it at 16px.
-    expect(glyph!.getAttribute('class')).toMatch(/\bsize-3\.5\b/);
+    expect(glyph).toHaveClass('size-4');
   });
 
   it.each(exits)('still opens the right GitHub form from "%s"', async (name, template) => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     try {
-      render(<AppSettingsSection />);
+      render(<AppSettingsSection sectionId="settings-advanced" />);
       fireEvent.click(await screen.findByRole('button', { name }));
       expect(open).toHaveBeenCalledTimes(1);
       expect(open.mock.calls[0][0]).toContain(template);
@@ -392,14 +445,14 @@ describe('Feedback exits', () => {
   });
 
   it("names the in-chat reporter, /bug, behind the Feedback row's InfoTip", async () => {
-    render(<AppSettingsSection />);
+    render(<AppSettingsSection sectionId="settings-advanced" />);
     const tip = await screen.findByRole('button', { name: `About ${aboutCopy.feedback}` });
     expect(tip).toHaveAccessibleDescription(aboutCopy.feedbackHelp);
     expect(aboutCopy.feedbackHelp).toContain('/bug');
   });
 
   it('keeps the group the row names, with one hidden description for both exits', async () => {
-    const { container } = render(<AppSettingsSection />);
+    const { container } = render(<AppSettingsSection sectionId="settings-advanced" />);
     const reportBug = await screen.findByRole('button', { name: aboutCopy.reportBug });
     expect(reportBug.closest('[role="group"]')).toHaveAccessibleName(aboutCopy.feedback);
     // Hidden, so it takes no room in the row and is not read as a line of text.
@@ -411,8 +464,8 @@ describe('Feedback exits', () => {
 });
 
 describe('external backend Settings mount', () => {
-  it('puts Use external server in the actual App tab, with its explanation as help', async () => {
-    render(<AppSettingsSection />);
+  it('puts Use external server in Advanced, with its explanation as help', async () => {
+    render(<AppSettingsSection sectionId="settings-advanced" />);
     const external = await screen.findByRole('switch', { name: serverCopy.useExternal });
     expect(external).toBeVisible();
     expect(external).toHaveAccessibleDescription(serverCopy.useExternalHelp);

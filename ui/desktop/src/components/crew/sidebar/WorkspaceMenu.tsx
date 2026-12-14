@@ -7,7 +7,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
 } from 'react';
-import { Check, Copy, LoaderCircle } from '../../icons/app-icons';
+import { Check, Copy } from '../../icons/app-icons';
 import {
   DropdownMenuContent,
   DropdownMenuGroup,
@@ -274,11 +274,7 @@ export function WorkspaceMenu({
         </span>
         {presentation && (
           <span className="flex min-w-0 items-center gap-1.5 text-supporting text-text-muted">
-            {presentation.spinner ? (
-              <LoaderCircle className="crew-sidebar-spinner" aria-hidden="true" />
-            ) : (
-              <StatusDot tone={presentation.tone} />
-            )}
+            <StatusDot tone={presentation.tone} className="crew-sidebar-status-dot" />
             <span className="crew-sidebar-truncate">
               {presentation.srText ?? presentation.word}
             </span>
@@ -327,6 +323,12 @@ export function WorkspaceMenu({
         </p>
       )}
       <DropdownMenuGroup aria-describedby={reason ? reasonId : undefined}>
+        <DropdownMenuItem
+          disabled={!snapshotReady}
+          onSelect={() => crew.openDialog({ kind: 'workspace-settings', tab: 'general' })}
+        >
+          {copy.general}
+        </DropdownMenuItem>
         {/* The host invites; in an open workspace every member does (OW-2). */}
         {(isHost || isOpenWorkspace(crew.snapshot)) && (
           <DropdownMenuItem

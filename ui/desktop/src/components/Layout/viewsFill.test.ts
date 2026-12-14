@@ -86,12 +86,19 @@ describe('Views-A under the fill rule: source guards', () => {
       }
     }
     expect(missing).toEqual([]);
-    // And the lists are really there to check.
-    const shells = sources.reduce(
-      (n, s) => n + (code(s.text).match(/\bbiorouter-list-shell\b/g)?.length ?? 0),
-      0
-    );
-    expect(shells).toBeGreaterThanOrEqual(8);
+    for (const file of [
+      'applications/ApplicationsView.tsx',
+      'schedule/SchedulesView.tsx',
+      'schedule/ScheduleDetailView.tsx',
+    ]) {
+      const shell = sources.find(({ name }) => name === file)!;
+      expect(code(shell.text).match(/\bbiorouter-list-shell\b/g), file).toHaveLength(2);
+    }
+    const workflows = sources.find(({ name }) => name === 'workflows/WorkflowsView.tsx')!;
+    expect(code(workflows.text)).toContain('<LibraryPage');
+    const library = readFileSync(resolve(COMPONENTS, 'library/LibraryPage.tsx'), 'utf8');
+    expect(code(library)).toContain('<ul role="list" className="br-library-grid">');
+    expect(code(library)).not.toMatch(/\bbiorouter-list-shell\b|\bdivide-y\b/);
   });
 
   it('takes the band’s ground from the shared recessed class and the flat rows’ rule from the shared rows block', () => {

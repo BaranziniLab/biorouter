@@ -4,7 +4,7 @@
 > **Status:** Current.
 > **Audience:** People who want to change a setting by asking, and maintainers of the capability.
 
-Settings is on for new chats. Its switch is in **Settings > Chat > Capabilities**, and existing chats keep the tools they started with. If you already have an extension of your own named `settings`, it keeps working as it did and this capability is not offered. It gives a chat two tools:
+Settings is on for new chats. Its switch is in **Settings > Advanced > New chats start with**, and existing chats keep the tools they started with. If you already have an extension of your own named `settings`, it keeps working as it did and this capability is not offered. It gives a chat two tools:
 
 - `settings__read` finds and reads settings. Reading changes nothing.
 - `settings__change` changes them. A cosmetic change applies at once; a change that loosens a safeguard waits for you on a card in the chat.
@@ -43,7 +43,7 @@ How a change is made depends on what it does:
 - **At once.** A cosmetic change (the theme, text size, the terminal's colours) and a change that tightens a safeguard (a lower turn limit, a stricter approval mode) apply when the agent asks.
 - **On a card.** A change that loosens a safeguard or changes how the agent runs (a looser approval mode, a tool's permission, a higher spending limit) opens a card in the chat. The card says what changes, from what to what, and what it reaches. Nothing changes until you choose **Allow**; **Deny** leaves everything as it was.
 - **On a card and your computer's sign-in.** Turning privacy protection off opens a card, and after **Allow** your computer asks for your password.
-- **Only in Settings.** A few choices are yours alone, such as resetting Biorouter's data (**Settings > App > Danger zone**). For those the agent tells you where to make the change, and the read's row in the chat has **Open in Settings**.
+- **Only in Settings.** A few choices are yours alone, such as resetting Biorouter's data (**Settings > Reset**). For those the agent tells you where to make the change, and the read's row in the chat has **Open in Settings**.
 
 The approval-mode card counts what it reaches: this chat at once, new chats, and your enabled scheduled runs and background watches from their next run. Other open chats keep their own mode. Local models and the desktop's file previews follow the new mode from their next request.
 

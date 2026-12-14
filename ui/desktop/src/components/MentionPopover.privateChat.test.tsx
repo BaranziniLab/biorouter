@@ -155,7 +155,7 @@ describe('the / palette in a private chat', () => {
 
   it('keeps the American visualizer spelling searchable without a duplicate command', async () => {
     renderPalette('ext:autovisualizer');
-    expect(await screen.findByText('ext:Auto Visualiser')).toBeInTheDocument();
+    expect(await screen.findByText('ext:A2UI')).toBeInTheDocument();
   });
 
   /**

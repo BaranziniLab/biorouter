@@ -1,3 +1,4 @@
+import type { Prompt } from '../a2ui/protocol';
 import { withSteerRecoveries, type SteerRecovery } from '../utils/steerRecovery';
 /**
  * ProgressiveMessageList Component
@@ -96,6 +97,8 @@ interface ProgressiveMessageListProps {
     elicitationId: string,
     userData: Record<string, unknown> | null
   ) => Promise<void>;
+  onA2UIPrompt?: Prompt;
+  quoteScope?: string;
   onOpenArtifact: (artifact: ArtifactSource) => void;
   workingDir?: string;
   /**
@@ -140,6 +143,8 @@ export default function ProgressiveMessageList({
   onMessageUpdate,
   onRenderingComplete,
   submitElicitationResponse,
+  onA2UIPrompt,
+  quoteScope,
   onOpenArtifact,
   onRunInTerminal,
   workingDir,
@@ -338,7 +343,7 @@ export default function ProgressiveMessageList({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isLoading, rememberEnd]);
 
-  // One gap per row (24px between turns, 8px between blocks, 4px between tool
+  // One gap per row (24px between turns, 8px between blocks, 2px between tool
   // rows), and the `.br-enter` entrance only for rows appended live: a history
   // load, a tab switch and a reload draw at rest (spec 3.6).
   //
@@ -475,6 +480,11 @@ export default function ProgressiveMessageList({
             {isUser ? (
               !isToolResponseOnly(message) && (
                 <UserMessage
+                  quoteTarget={
+                    liveChat && onA2UIPrompt
+                      ? { sessionId: chat.sessionId, scope: quoteScope }
+                      : undefined
+                  }
                   sessionIncarnation={sessionIncarnation}
                   message={message}
                   onMessageUpdate={recoveryIds.has(message.id) ? undefined : onMessageUpdate}
@@ -502,6 +512,8 @@ export default function ProgressiveMessageList({
                 workingDir={workingDir}
                 live={live}
                 liveChat={liveChat}
+                onA2UIPrompt={liveChat ? onA2UIPrompt : undefined}
+                quoteScope={quoteScope}
               />
             )}
           </div>
@@ -520,6 +532,8 @@ export default function ProgressiveMessageList({
     isStreamingMessage,
     onMessageUpdate,
     submitElicitationResponse,
+    onA2UIPrompt,
+    quoteScope,
     onOpenArtifact,
     onRunInTerminal,
     workingDir,

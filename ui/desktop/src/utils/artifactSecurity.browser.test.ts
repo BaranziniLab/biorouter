@@ -6,34 +6,21 @@
  * jsdom cannot answer this: it neither evaluates CSP nor implements the
  * inheritance rule that caused the bug (a `srcdoc` document enforces its
  * parent's policy list as well as its own). The figure is a real CDN-mode
- * `render_mermaid` document with the real library spliced in; only the network
- * is stubbed, which is also what production does.
+ * `render_mermaid` document restored by the same bundled code as production.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { inlineArtifactCdnAssets } from './artifactCdnAssets';
+import { prepareArtifactHtml } from './offlineArtifact';
 import { ARTIFACT_WRAPPER_CSP, wrapArtifactForBrowser } from './artifactSecurity';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(here, '../../../..');
-
-const MERMAID_CDN_URL = 'https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js';
-const VENDORED_MERMAID = resolve(
-  repoRoot,
-  'crates/biorouter-mcp/src/autovisualiser/templates/assets/mermaid.min.js'
-);
 const CDN_FIXTURE = resolve(here, '__fixtures__/autovis-mermaid-cdn.html');
 
 /** The policy this page carried before the fix, kept as a negative control. */
 const PRE_FIX_WRAPPER_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'";
-
-const fetchVendored = async (url: string): Promise<string> => {
-  if (url !== MERMAID_CDN_URL) throw new Error(`unexpected asset request: ${url}`);
-  return readFileSync(VENDORED_MERMAID, 'utf-8');
-};
 
 /** Launch whichever Chromium build this machine downloaded (full or headless shell). */
 const launchChromium = async (): Promise<Browser | null> => {
@@ -60,7 +47,7 @@ describe('a figure inside the standalone wrapper page', () => {
           'Run `npx playwright install chromium` to enable them.'
       );
     }
-    figure = await inlineArtifactCdnAssets(readFileSync(CDN_FIXTURE, 'utf-8'), fetchVendored);
+    figure = await prepareArtifactHtml(readFileSync(CDN_FIXTURE, 'utf-8'));
   }, 120_000);
 
   // An explicit budget: tearing down a browser that parsed 3.3 MB of library
@@ -72,11 +59,16 @@ describe('a figure inside the standalone wrapper page', () => {
 
   const openWrapped = async (wrapperCsp: string) => {
     const page = await browser!.newPage();
-    await page.route('**/cdn.jsdelivr.net/**', (route) => route.abort());
+    const requests: string[] = [];
+    await page.route(/^https?:/, (route) => {
+      requests.push(route.request().url());
+      return route.abort();
+    });
     await page.setContent(
       wrapArtifactForBrowser(figure).replace(ARTIFACT_WRAPPER_CSP, wrapperCsp),
       { waitUntil: 'load' }
     );
+    expect(requests).toEqual([]);
     return page;
   };
 

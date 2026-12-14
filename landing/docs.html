@@ -46,10 +46,10 @@
 <link rel="icon" href="icon-transparent.svg" type="image/svg+xml">
 <link rel="icon" href="icon-transparent-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)">
 <script>document.documentElement.classList.add('js');window.addEventListener('load',function(){var c=document.documentElement.classList;if(!c.contains('site-ready'))c.remove('js')});</script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@600&text=Biorouter&display=swap">
+<link rel="preload" href="assets/fonts/files/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/files/source-serif-4-latin-standard-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="site-tables.css">
 <link rel="stylesheet" href="docs.css">
 </head>
 <body>
@@ -57,7 +57,7 @@
 
 <header class="site-header">
   <div class="wrap">
-    <a class="brand" href="./" aria-label="Biorouter home"><img src="icon-transparent.svg" alt="" width="30" height="30"><span class="word">Biorouter</span></a>
+    <a class="brand" href="./" aria-label="Biorouter home"><img src="brand-header.svg" alt="" width="24" height="30"></a>
     <a class="slack-link header-slack" href="https://join.slack.com/t/ucsfbiorouter/shared_invite/zt-41rw0wjnm-0ENbObXPsUJWObnvTp4v6A"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 9.5a1.5 1.5 0 0 1-1.5 1.5H5.5L2.5 14V3.5A1.5 1.5 0 0 1 4 2h8a1.5 1.5 0 0 1 1.5 1.5z"/></svg><span>Slack</span></a>
     <button class="menu-btn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="site-nav"><span></span><span></span><span></span></button>
     <nav class="nav" id="site-nav" aria-label="Site">
@@ -117,14 +117,39 @@
 
 <h2 id="getstarted-install">Install</h2>
 <p>Download the file for your computer from the <a href="download.html">Download page</a> or from <a href="https://github.com/BaranziniLab/biorouter/releases">GitHub Releases</a>.</p>
-<ul>
-  <li><strong>Windows x64.</strong> <code>Biorouter-Setup-*.exe</code> is the installer. A later one upgrades in place and keeps your shortcuts. A <code>.zip</code> of the same build is also published.</li>
-  <li><strong>macOS.</strong> For macOS 12 (Monterey) or newer. Open the <code>.dmg</code> for your Mac, <code>arm64</code> for Apple silicon or <code>x64</code> for Intel, and drag Biorouter to Applications.</li>
-  <li><strong>Linux, Debian and Ubuntu.</strong> Run this in the folder that holds the file:
-<pre><code>sudo apt install ./biorouter_*.deb</code></pre></li>
-  <li><strong>Linux, Fedora and RHEL.</strong> Run this in the folder that holds the file:
-<pre><code>sudo dnf install ./Biorouter-*.rpm</code></pre></li>
-  <li><strong>Linux server.</strong> The <code>biorouter-cli</code> packages, one <code>.deb</code> and one <code>.rpm</code>, install the command line, the background service and the browser interface with no desktop app. Install one the same way. See <a href="#cli">Command line</a>.</li>
+<ul class="tl-install">
+  <li><strong>Windows x64.</strong>
+    <div class="tl-install-body">
+      <div class="tl-install-get"><a class="tl-link tl-link--wrap" href="download.html#platforms"><span class="tl-link-label">Go to the Download page for the .exe</span><span class="tl-arrow" aria-hidden="true">→</span></a></div>
+      <code>Biorouter-Setup-*.exe</code> is the installer. A later one upgrades in place and keeps your shortcuts. A <code>.zip</code> of the same build is also published.
+    </div>
+  </li>
+  <li><strong>macOS.</strong>
+    <div class="tl-install-body">
+      <div class="tl-install-get"><a class="tl-link tl-link--wrap" href="download.html#platforms"><span class="tl-link-label">Go to the Download page for the .dmg</span><span class="tl-arrow" aria-hidden="true">→</span></a></div>
+      For macOS 12 (Monterey) or newer. Open the <code>.dmg</code> for your Mac, <code>arm64</code> for Apple silicon or <code>x64</code> for Intel, and drag Biorouter to Applications.
+    </div>
+  </li>
+  <li><strong>Linux, Debian and Ubuntu.</strong>
+    <div class="tl-install-body">
+      <div class="tl-install-get"><a class="tl-link tl-link--wrap" href="download.html#platforms"><span class="tl-link-label">Go to the Download page for the .deb</span><span class="tl-arrow" aria-hidden="true">→</span></a></div>
+      Run this in the folder that holds the file:
+<pre><code>sudo apt install ./biorouter_*.deb</code></pre>
+    </div>
+  </li>
+  <li><strong>Linux, Fedora and RHEL.</strong>
+    <div class="tl-install-body">
+      <div class="tl-install-get"><a class="tl-link tl-link--wrap" href="download.html#platforms"><span class="tl-link-label">Go to the Download page for the .rpm</span><span class="tl-arrow" aria-hidden="true">→</span></a></div>
+      Run this in the folder that holds the file:
+<pre><code>sudo dnf install ./Biorouter-*.rpm</code></pre>
+    </div>
+  </li>
+  <li><strong>Linux server.</strong>
+    <div class="tl-install-body">
+      <div class="tl-install-get"><a class="tl-link tl-link--wrap" href="download.html#platforms"><span class="tl-link-label">Go to the Download page for the biorouter-cli packages</span><span class="tl-arrow" aria-hidden="true">→</span></a></div>
+      The <code>biorouter-cli</code> packages, one <code>.deb</code> and one <code>.rpm</code>, install the command line, the background service and the browser interface with no desktop app. Install one the same way. See <a href="#cli">Command line</a>.
+    </div>
+  </li>
 </ul>
 <p>The app checks for new releases and tells you when one is ready. <strong>Settings&nbsp;→&nbsp;App&nbsp;→&nbsp;About</strong> shows the version and where an update stands.</p>
 <div class="note"><p>When it starts, the app checks for Git, Python, uv and npm, which some extensions use, and offers to install any that are missing. The app itself runs without them. Local models in Llama Server need macOS 13.3 or newer on a Mac, and Debian 12, Ubuntu 22.04 or newer on Linux. <a href="#app-dictation">Local dictation</a> needs Apple silicon or an x86 processor with AVX2, FMA, F16C and BMI2; the Intel build running under Rosetta needs macOS 15 or newer for it.</p></div>
@@ -188,7 +213,7 @@
 <h3 id="app-panel">The side panel</h3>
 <p>Each item you open is a tab in the panel. Drag the panel's edge to resize it. A bar above the preview names the item and has <strong>Copy</strong>, plus a view switch where one applies: <strong>Preview</strong> or <strong>Raw</strong> for Markdown, <strong>Table</strong> or <strong>Raw</strong> for CSV and TSV files.</p>
 <p>The panel shows web pages, images, PDF files, Word documents, workbooks (with a <strong>Sheet</strong> menu), presentations, notebooks, Markdown, tables, source code with syntax colors, and folders with a <strong>Filter files…</strong> box. A table shows its first 500 rows; switch to <strong>Raw</strong> for the rest. <strong>Open externally</strong> opens a file or page outside Biorouter.</p>
-<p>Select text in a preview and choose <strong>Quote selection</strong> to put it in the composer. <strong>Send a region to the chat</strong> lets you drag over part of the preview, and a picture of it joins your message. For a file it sits in the <strong>⋯</strong> menu, beside <strong>Reveal in Finder</strong> (<strong>Show in folder</strong> on Windows and Linux). On a figure, report, app or web page it is the camera button in the panel's header. A <code>biorouter serve</code> browser cannot send a region.</p>
+<p>Select text in a preview and choose <strong>Ask about it</strong> to add it to the composer. This also works before the first message in that tab. <strong>Send a region to the chat</strong> lets you drag over part of the preview, and a picture of it joins your message. For a file it sits in the <strong>⋯</strong> menu, beside <strong>Reveal in Finder</strong> (<strong>Show in folder</strong> on Windows and Linux). On a figure, report, app or web page it is the camera button in the panel's header. A <code>biorouter serve</code> browser cannot send a region.</p>
 <p>A file path in a reply is a link when the panel can open the file; choose it to open the file in the panel. In the desktop app, a path the panel cannot open, because the file is gone or out of reach, shows as plain text. The panel reaches your home folder, the temporary folders and the folder the window was opened on, and in Autonomous mode every other folder too. Folders that hold credentials or the system, such as <code>~/.ssh</code>, <code>~/.aws</code>, browser profiles and <code>/etc</code>, stay closed in every mode, even when a chat works in one.</p>
 
 <h2 id="app-sidebar">The sidebar</h2>
@@ -249,7 +274,8 @@
   <li><strong>Copy</strong> is on every message.</li>
   <li><strong>Edit</strong> on your own message opens it in an editor. <strong>Save</strong> changes the message and continues the chat from there. <strong>Save as new chat</strong> starts a new chat from the edited message and leaves this one as it was.</li>
   <li><strong>Diverge</strong> on a reply opens a new window holding a new chat with the full history up to that point. The original stays as it was.</li>
-  <li>Select text in a reply, right click, and choose <strong>Ask about it</strong> or <strong>Quote it</strong> to put the passage in the composer as a quotation.</li>
+  <li>Right-click selected text in a reply. Choose <strong>Ask about it</strong> to quote the passage in the composer or <strong>Copy</strong> to copy it.</li>
+  <li>In an interactive answer, sort a table or zoom in on a figure. Right-click or press and hold a point, cell or caption. Choose <strong>Ask about it</strong> to edit a question with the selected value and view details. Choose <strong>Add to draft</strong> or <strong>Send</strong> when ready. Exploring a view on its own stays local.</li>
   <li>A message of yours longer than 10 lines or 600 characters is folded. <strong>Show more</strong> opens it, and the count beside it says how long it is.</li>
 </ul>
 <h3 id="app-bug-report">Reporting a bug</h3>
@@ -832,7 +858,7 @@ biorouter serve url --port 9000</code></pre>
     <tr><td><code>project</code></td><td>Continue in your last project folder. <code>projects</code> lists recent ones to pick from.</td></tr>
     <tr><td><code>apps</code></td><td>Open an application the agent built in your browser: <code>apps list</code>, then <code>apps open ID</code> or <code>apps serve ID</code>. See <a href="#apps">Applications</a>.</td></tr>
     <tr><td><code>crew</code></td><td>Crew workspaces from a terminal. See <a href="#crew">Crew</a>.</td></tr>
-    <tr><td><code>mcp</code></td><td>A bundled MCP server over standard input and output, for a host to start: <code>autovisualiser</code>, <code>computercontroller</code>, <code>webdocuments</code>, <code>developer</code> or <code>memory</code>. Started this way, <code>memory</code> refuses global memory, because nothing in front of it can ask you to approve; memory for one project works as usual.</td></tr>
+    <tr><td><code>mcp</code></td><td>Starts a bundled MCP server over standard input and output. Choose <code>a2ui</code> (formerly <code>autovisualiser</code>), <code>computercontroller</code>, <code>webdocuments</code>, <code>developer</code> or <code>memory</code>. Started this way, <code>memory</code> refuses global memory, because nothing in front of it can ask you to approve; memory for one project works as usual.</td></tr>
     <tr><td><code>acp</code></td><td>An Agent Client Protocol server for editors such as Zed. <code class="code-token">--ws</code> serves a WebSocket on <code>127.0.0.1:11577</code>.</td></tr>
     <tr><td><code>completion</code></td><td>A completion script for bash, zsh, fish, powershell or elvish.</td></tr>
     <tr><td><code>bench</code></td><td>Benchmark a model setup on a set of tasks.</td></tr>
@@ -929,9 +955,9 @@ biorouter models local list</code></pre>
   </tbody>
 </table></div>
 <p>The Claude Code picker lists Claude Opus 5.5 (the default), Sonnet 5.5, Haiku 5.5, Fable 5.2, Fable 5.1, Sonnet 5 and Haiku 4.5. Older models such as <code>claude-opus-5</code> are not listed but still work: choose <strong>Enter a model not listed…</strong> and type the name. Some newer models need a newer <code>claude</code> than the default does: Sonnet 5.5 needs 2.1.284, Haiku 5.5 needs 2.1.293 and Fable 5.2 needs 2.1.321. An older <code>claude</code> refuses such a model, and Biorouter shows that refusal as Claude Code wrote it.</p>
-<p>The Codex picker shows every model your ChatGPT account offers, read from <code>codex</code> itself, with GPT-6.2 Sol first when your account lists it and Codex's own default first when it does not. If it cannot read them, it shows the list from your last sign-in, or else a built-in list read from <code>codex-cli</code> 0.174.0: GPT-6.2 Sol (the default), GPT-6.2 Astra, GPT-6.1 Terra, GPT-6.1 Sol, GPT-6 Astra, GPT-6 Sol, GPT-6 Luna and GPT-5.6 Luna. Newer models arrive with a newer <code>codex</code>: the <strong>Update</strong> button on the Codex row runs <code>codex update</code> after you approve it, and the picker then reads the new list. GPT-6 Sol and GPT-6 Luna need <code>codex-cli</code> 0.156.1 or newer. An older one refuses them as if the account could not use them, so Biorouter adds the version they need to that message.</p>
+<p>The Codex picker reads the models your signed-in account offers from <code>codex</code>. Biorouter puts GPT-6.2 Sol first if available and marks Codex's own default. Choose <strong>Refresh models</strong> beside Model to check again without changing your selection. The picker updates when a background check finishes. If Codex cannot list models, Biorouter shows the last signed-in list or its built-in fallback from <code>codex-cli</code> 0.177.4. The fallback includes GPT-6.3 Astra, GPT-6.2 Sol and Astra, GPT-6.1 Terra and Sol, GPT-6 Astra, Sol and Luna, and GPT-5.6 Luna. The <strong>Update</strong> button on the Codex row runs <code>codex update</code> after you approve it. GPT-6 Sol and GPT-6 Luna require <code>codex-cli</code> 0.156.1 or newer.</p>
 <ol class="steps">
-  <li><strong>Install the tool yourself</strong> Biorouter shows the command for your system but does not run it. The Claude Code default needs <code>claude</code> 2.1.280 or newer. The Codex default, GPT-6.2 Sol, was checked on <code>codex-cli</code> 0.174.0; if an older <code>codex</code> does not offer it, update the CLI.
+  <li><strong>Install the tool yourself</strong> Biorouter shows the command for your system but does not run it. The Claude Code default needs <code>claude</code> 2.1.280 or newer. Codex 0.177.4 listed GPT-6.3 Astra as its default in our check. If an older <code>codex</code> is missing a model, update the CLI.
 <pre><code># Claude Code on macOS and Linux
 curl -fsSL https://claude.ai/install.sh | bash
 # Claude Code on Windows
@@ -1373,7 +1399,7 @@ biorouter run --provider versa_azure -t "Summarize ./notes.md"</code></pre>
     <tr><td><strong>Biorouter Copilot</strong></td><td>On</td><td>Looks at and operates the apps on your desktop, including drag and drop. It asks you first for each request, to look and control or only to look, and Stop ends it. Web pages go to the Biorouter Browser instead. See <a href="#extensions-copilot">Biorouter Copilot</a>.</td></tr>
     <tr><td><strong>Biorouter Browser</strong></td><td>On</td><td>Lets the agent open, read and use web pages in the browser in the chat's side panel, once you allow it. Desktop app only. See <a href="#extensions-browser">Biorouter Browser</a>.</td></tr>
     <tr><td><strong>Web &amp; Documents</strong></td><td>On</td><td>Reads web pages and works with spreadsheets, Word documents and PDFs.</td></tr>
-    <tr><td><strong>Auto Visualiser</strong></td><td>On</td><td>Draws interactive figures from data: 32 kinds of chart, scientific plot, network, diagram and map, including volcano, Manhattan, Kaplan-Meier and forest plots. Several figures can form one report. Each opens in the side panel.</td></tr>
+    <tr><td><strong>A2UI</strong></td><td>On</td><td>Shows interactive plots, tables, forms and code inside the answer. Select a value or a caption to draft a follow-up, then review it before sending. Biorouter reads A2UI Express locally and bundles its display components. Text clients get a summary. A2UI also supports the 32 figure types and reports from Auto Visualiser in earlier releases.</td></tr>
     <tr><td><strong>Code Execution</strong></td><td>On</td><td>Lets the model write one short JavaScript program that makes many tool calls at once, so the steps in between do not fill the conversation.</td></tr>
     <tr><td><strong>Extension Manager</strong></td><td>On</td><td>Lets the agent attach or detach an extension during a chat, search BAAM, and install or delete an extension package once you approve.</td></tr>
     <tr><td><strong>Skills</strong></td><td>On</td><td>Finds and loads the skill a task needs. It can install skills too, and each install waits for your approval in the app.</td></tr>
@@ -1416,14 +1442,14 @@ biorouter run --provider versa_azure -t "Summarize ./notes.md"</code></pre>
 <h2 id="extensions-add">Add an extension</h2>
 <h3>From BAAM</h3>
 <ol class="steps">
-  <li><strong>Open the marketplace</strong> Choose <strong>Extensions</strong> in the sidebar, then <strong>Add → Browse marketplace</strong>.</li>
-  <li><strong>Choose Add</strong> Biorouter downloads the extension and shows its name, publisher, version, privacy tier and what it contains. Nothing is installed yet.</li>
+  <li><strong>Open the marketplace</strong> Choose <strong>Extensions</strong> in the sidebar, then <strong>Add → Browse marketplace</strong>. If the page already has a <strong>Marketplace</strong> section, find the extension there.</li>
+  <li><strong>Review the extension</strong> Choose <strong>Add</strong> beside the extension or <strong>Install</strong> in its Marketplace listing. Biorouter downloads the extension and shows its name, publisher, version, privacy tier and what it contains. Nothing is installed yet.</li>
   <li><strong>Enter any credentials, then install</strong> If the extension needs a key, passcode or login, the next step asks for it. Values it marks as secret are kept with your model keys; see <a href="#vaulting">Security</a>. Choose <strong>Install extension</strong> to finish.</li>
 </ol>
 <div class="note"><p>Never paste a credential into a chat. A credential typed there is not used to set anything up, and every model that reads the chat would see it.</p></div>
-<p>Search in <strong>Browse marketplace</strong>, for extensions and for skills, reads your query word by word and skips common words such as “for” and “the”. An entry that matches any word is listed. Entries holding your words as you wrote them come first, then those that match the most words. A word shorter than three letters matches only a whole word, so <code>R</code> finds the R language and not every entry with the letter in it. On <a href="baam.html">BAAM</a> itself, search works the same way, <strong>Private</strong> and <strong>Public</strong> filter the extensions, and a search for an extension or skill that moved or was retired says what became of it, from the list under <strong>Moved and retired</strong>.</p>
+<p>Marketplace search for extensions and skills reads your query word by word and skips common words such as “for” and “the”. An entry that matches any word is listed. Entries holding your words as you wrote them come first, then those that match the most words. A word shorter than three letters matches only a whole word, so <code>R</code> finds the R language and not every entry with the letter in it. On <a href="baam.html">BAAM</a> itself, search works the same way, <strong>Private</strong> and <strong>Public</strong> filter the extensions, and a search for an extension or skill that moved or was retired says what became of it, from the list under <strong>Moved and retired</strong>.</p>
 <p>The app reads the marketplace live from <code>biorouter.ucsf.edu/registry.json</code>, so a new listing shows up without an app update. When the site cannot be reached, the desktop app shows the last list it fetched, with its date, or else the list that came with the app.</p>
-<p>You can also download a <code>.brxt</code> file from <a href="baam.html">BAAM</a> and add it with <strong>Extensions → Add → Install from file (.brxt)</strong>, which also takes the file dropped on it. In a terminal, the first command below installs one and asks for its credentials, hiding what you type for any value marked secret. The second asks for them again later.</p>
+<p>You can also download a <code>.brxt</code> file from <a href="baam.html">BAAM</a>. In <strong>Extensions</strong>, open <strong>Add</strong> or <strong>Add extension</strong>, choose <strong>Install from file (.brxt)</strong> and drop in the file. In a terminal, the first command below installs one and asks for its credentials, hiding what you type for any value marked secret. The second asks for them again later.</p>
 <pre><code>biorouter extension install \
   ./cdwagent.brxt
 
@@ -1436,7 +1462,7 @@ biorouter extension configure cdw</code></pre>
 <p>Every marketplace extension says where it came from and who made it: on its card on BAAM, and in an info tip beside its name in the app's marketplace and on the <strong>Extensions</strong> page.</p>
 
 <h3>A custom extension</h3>
-<p>Choose <strong>Extensions → Add → Custom extension…</strong> and pick a type, <strong>Command</strong> or <strong>HTTP</strong>.</p>
+<p>In <strong>Extensions</strong>, open <strong>Add</strong> or <strong>Add extension</strong>, choose <strong>Custom extension…</strong> and pick a type, <strong>Command</strong> or <strong>HTTP</strong>.</p>
 <ul>
   <li><strong>Command</strong>, which is standard IO (STDIO), is a program Biorouter starts on this computer, usually an MCP server run with <code>npx</code> or <code>uvx</code>. Enter the command with its arguments, and any environment variables it needs.</li>
   <li><strong>HTTP</strong>, which is streamable HTTP, is a server that already runs somewhere else. Enter its endpoint URL, and any request headers.</li>
@@ -1512,8 +1538,9 @@ description: RNA-seq quality checks.
 <p>The agent reads each skill's description and loads the whole skill when a request matches it. To pick one yourself, type <code>/skill:</code> in the composer and choose it from the list. A skill is known by the <code>name</code> in its header, not by its folder's name.</p>
 
 <h3>Install a skill</h3>
+<p>On the Skills page, the <strong>Add</strong> menu may be labeled <strong>Add skill</strong>.</p>
 <ul>
-  <li><strong>From BAAM.</strong> Choose <strong>Skills</strong> in the sidebar, then <strong>Add → Browse marketplace</strong>. Tick the ones you want and choose the install button, which shows the count, such as <strong>Install 3 skills</strong>. BAAM publishes more than 120 skills in three groups: core, developer and biomedical.</li>
+  <li><strong>From BAAM.</strong> Choose <strong>Skills</strong> in the sidebar, then <strong>Add → Browse marketplace</strong>. Tick the ones you want and choose the install button, which shows the count, such as <strong>Install 3 skills</strong>. If the page has a <strong>Marketplace</strong> section, open a skill there and choose <strong>Install</strong>. BAAM publishes more than 120 skills in three groups: core, developer and biomedical.</li>
   <li><strong>From a repository or a .zip.</strong> Choose <strong>Skills → Add → From a repository or .zip…</strong>. Paste a repository URL and choose <strong>Look up</strong>, or drop a <code>.zip</code>.</li>
   <li><strong>Write your own.</strong> Choose <strong>Skills → Add → Write a skill…</strong>, fill in the <code>SKILL.md</code> it opens, and save. It goes in Biorouter's skills folder.</li>
   <li><strong>From a terminal.</strong> Run <code>biorouter skill install</code> with a repository URL or the path to a <code>.zip</code>.</li>
@@ -1630,7 +1657,7 @@ biorouter workflow install review.yaml     # add it to the library
 biorouter workflow list</code></pre>
 
 <h3>Share a workflow</h3>
-<p>Send the file, or send a link. In <strong>Workflows</strong>, a workflow's <strong>⋯</strong> menu has <strong>Copy link</strong>, <strong>Copy YAML</strong> and <strong>Export to file…</strong>. The person who receives a file adds it with <strong>Import workflow</strong>, or runs it with the <code>biorouter run</code> command above. From a terminal, make a link that fills in parameters for them:</p>
+<p>Send the file, or send a link. In <strong>Workflows</strong>, a workflow's <strong>⋯</strong> menu has <strong>Copy link</strong>, <strong>Copy YAML</strong> and <strong>Export to file…</strong>. To open a file someone sent you, use the <strong>Import workflow</strong> icon beside <strong>New workflow</strong>, or choose <strong>Add workflow → Import workflow…</strong> if you have that menu. You can also run the file with the <code>biorouter run</code> command above. From a terminal, make a link that fills in parameters for them:</p>
 <pre><code>biorouter workflow deeplink review.yaml --param study=MS-2107</code></pre>
 <p>Opening the link opens Biorouter with the workflow loaded. A link encodes the workflow into a <code>biorouter://workflow</code> address, plus any parameter values you gave it. It does not carry files that sit next to the workflow, so send those with the file.</p>
 
@@ -1883,7 +1910,7 @@ biorouter knowledge lint</code></pre>
     <tr><td><code>ui_describe</code></td><td>Lists the page's regions, panels, declared actions and signals, and state. The agent calls it first.</td></tr>
     <tr><td><code>ui_panel</code>, <code>ui_render</code></td><td>Open a panel, or render widgets (cards, tables, stats, forms, Markdown) into a target.</td></tr>
     <tr><td><code>ui_patch</code></td><td>Change rendered widgets in place by id, keeping scroll position and typed input.</td></tr>
-    <tr><td><code>ui_chart</code>, <code>ui_graph</code>, <code>ui_figure</code></td><td>Draw a chart, a network graph, or an Auto Visualiser figure such as a volcano plot or a survival curve.</td></tr>
+    <tr><td><code>ui_chart</code>, <code>ui_graph</code>, <code>ui_figure</code></td><td>Draw a chart, a network graph, or a scientific figure such as a volcano plot or a survival curve.</td></tr>
     <tr><td><code>ui_html</code></td><td>Render HTML that Biorouter has cleaned of scripts and forms. Off unless the application allows it.</td></tr>
     <tr><td><code>ui_highlight</code>, <code>ui_notify</code>, <code>ui_suggest</code></td><td>Point at a region, show a short message, or offer up to five next steps the user can choose or ignore.</td></tr>
     <tr><td><code>ui_theme</code>, <code>ui_layout</code></td><td>Switch the theme pack, accent, light or dark mode and density, or rearrange the layout.</td></tr>
@@ -2920,7 +2947,7 @@ BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
     <tr><td><strong>Agent library</strong></td><td><code>biorouter</code> holds the loop, model providers, chats, privacy, workflows and schedules, decision models and usage limits, and capabilities such as Code Execution, Skills, Todo, Chat Recall, Workspace, Decisions and Dictionary.</td></tr>
     <tr><td><strong>Background service</strong></td><td><code>biorouter-server</code> builds <code>biorouterd</code> and its HTTP and WebSocket API.</td></tr>
     <tr><td><strong>Command line</strong></td><td><code>biorouter-cli</code> builds <code>biorouter</code>.</td></tr>
-    <tr><td><strong>Bundled extensions</strong></td><td><code>biorouter-mcp</code> holds Developer, Biorouter Copilot, Web &amp; Documents, Memory, Auto Visualiser, Knowledge and Application Drafter, plus the data, files and compute servers that applications use.</td></tr>
+    <tr><td><strong>Bundled extensions</strong></td><td><code>biorouter-mcp</code> holds Developer, Biorouter Copilot, Web &amp; Documents, Memory, A2UI, Knowledge and Application Drafter, plus the data, files and compute servers that applications use.</td></tr>
     <tr><td><strong>Shell sandbox</strong></td><td><code>biorouter-sandbox</code>. See <a href="#vaulting-sandbox">Shell sandbox</a>.</td></tr>
     <tr><td><strong>Crew broker</strong></td><td><code>biorouter-crew</code> builds the <code>biorouter-crew</code> program for Linux.</td></tr>
     <tr><td><strong>Editor support</strong></td><td><code>biorouter-acp</code> adds Agent Client Protocol support, so programs such as code editors can drive Biorouter through <code>biorouter acp</code>.</td></tr>
@@ -2948,7 +2975,7 @@ BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
 <footer class="site-footer">
   <div class="wrap">
     <div class="foot-brand">
-      <a class="brand" href="./"><img src="icon-transparent.svg" alt="" width="26" height="26"><span class="word">Biorouter</span></a>
+      <a class="brand" href="./" aria-label="Biorouter home"><img src="brand-footer.svg" alt="" width="23" height="26"></a>
       <span>A research environment for biomedical AI, from the Baranzini Lab at UCSF.</span>
     </div>
     <div><h3>Product</h3><ul><li><a href="download.html">Download</a></li><li><a href="docs.html">Docs</a></li><li><a href="baam.html">BAAM</a></li><li><a href="https://github.com/BaranziniLab/biorouter/releases">Release notes</a></li></ul></div>
@@ -2960,6 +2987,7 @@ BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
 </footer>
 
 <script src="site.js"></script>
+<script src="site-tables.js"></script>
 <script>
 (function () {
   'use strict';
@@ -3126,5 +3154,6 @@ BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
   resolveHash();
 })();
 </script>
+<script src="docs.js"></script>
 </body>
 </html>

@@ -1,3 +1,4 @@
+pub(crate) mod a2ui;
 mod builder;
 mod completion;
 mod elicitation;
@@ -49,6 +50,7 @@ use tokio::signal::ctrl_c;
 use tokio_util::task::AbortOnDropHandle;
 
 pub use self::export::message_to_markdown;
+pub(crate) use self::export::transcript_markdown;
 use crate::commands::run_report::{
     missing_required_files, DeliverablesMissing, RunReport, StoreIncomplete,
 };
@@ -880,6 +882,14 @@ impl CliSession {
 
     /// Start an interactive session, optionally with an initial message
     pub async fn interactive(&mut self, prompt: Option<String>) -> Result<()> {
+        self.interactive_with_history(prompt, false).await
+    }
+
+    pub(crate) async fn interactive_with_history(
+        &mut self,
+        prompt: Option<String>,
+        history: bool,
+    ) -> Result<()> {
         // Default to the full-screen TUI on a real terminal; the classic
         // readline REPL remains available via BIOROUTER_CLI_CLASSIC=1 (and is
         // used automatically when stdout is not a TTY).
@@ -887,11 +897,14 @@ impl CliSession {
             std::env::var("BIOROUTER_CLI_CLASSIC").is_ok() || !std::io::stdout().is_terminal();
         if !use_classic {
             self.update_completion_cache().await?;
-            let result = tui::run(self, prompt).await;
+            let result = tui::run(self, prompt, history).await;
             self.end_session("exit").await;
             return result;
         }
 
+        if history {
+            self.render_message_history();
+        }
         if let Some(prompt) = prompt {
             let msg = Message::user().with_text(&prompt);
             // #40: this is a genuinely interactive session whose FIRST turn
@@ -2076,6 +2089,7 @@ impl CliSession {
         // Merge per-token assistant text deltas into whole messages before
         // rendering. `stream-json` consumers want the raw event granularity,
         // so only coalesce for human-facing output.
+        let mut views = a2ui::ToolCalls::default();
         let mut stream = if is_stream_json_mode {
             reply_stream
         } else {
@@ -2092,6 +2106,7 @@ impl CliSession {
         // cancel is the person's (Ctrl-C, or Cancel at a prompt the turn waits
         // on), and only that one leaves the cancel note.
         let mut ended_by_failure = false;
+        let mut cancelled_confirmation = None;
         let mut computer_use_challenge = None;
         let mut computer_use_poll = tokio::time::interval(std::time::Duration::from_millis(500));
 
@@ -2132,7 +2147,7 @@ impl CliSession {
                     match result {
                         Some(Ok(AgentEvent::Message(message))) => {
                             self.follow_settings_mode();
-                            if let Some((id, security_prompt)) = find_tool_confirmation(&message) {
+                            if let Some((ids, security_prompt)) = find_tool_confirmation(&message, |id| self.agent.confirmation_tool_request_id(id)) {
                                 // #40: a confirmation prompt cannot be answered in a
                                 // headless/structured/pipe run — cliclack would pollute
                                 // stdout and block ~forever (or die as the opaque
@@ -2169,7 +2184,7 @@ impl CliSession {
                                     self.agent
                                         .handle_confirmation_for_session(
                                             &self.session_id,
-                                            id,
+                                            ids.card_id,
                                             PermissionConfirmation {
                                                 principal_type: PrincipalType::Tool,
                                                 permission,
@@ -2195,16 +2210,7 @@ impl CliSession {
                                     // The person cancelled the turn here. The cancel
                                     // note the turn's end stores is the one line
                                     // about it.
-                                    let mut response_message = Message::user();
-                                    response_message.content.push(MessageContent::tool_response(
-                                        id,
-                                        Err(ErrorData {
-                                            code: ErrorCode::INVALID_REQUEST,
-                                            message: std::borrow::Cow::from("Tool call cancelled by user"),
-                                            data: None,
-                                        }),
-                                    ));
-                                    self.messages.push(response_message);
+                                    cancelled_confirmation = Some(ids);
                                     cancel_token_clone.cancel();
                                     drop(stream);
                                     break;
@@ -2212,7 +2218,7 @@ impl CliSession {
                                 let outcome = self.agent
                                     .handle_confirmation_for_session(
                                         &self.session_id,
-                                        id,
+                                        ids.card_id,
                                         PermissionConfirmation {
                                             principal_type: PrincipalType::Tool,
                                             permission,
@@ -2374,7 +2380,7 @@ impl CliSession {
                                 if is_stream_json_mode {
                                     emit_stream_event(&StreamEvent::Message { message: message.clone() });
                                 } else if !is_json_mode && !echoed {
-                                    output::render_message(&message, self.debug);
+                                    output::render_message_with_calls(&message, self.debug, &mut views);
                                 }
 
                                 // Issue #56 Gate B, at the terminal. The daemon's
@@ -2540,7 +2546,10 @@ impl CliSession {
                 //
                 // Field by field: on some paths the stream still borrows
                 // `self.agent` here.
-                answer_interrupted_tool_calls(&mut self.messages);
+                match cancelled_confirmation {
+                    Some(ids) => ids.cancel(&mut self.messages),
+                    None => answer_interrupted_tool_calls(&mut self.messages, None),
+                }
                 if interactive {
                     output::hide_thinking();
                 }
@@ -2804,8 +2813,9 @@ impl CliSession {
         );
 
         // Render each message
+        let mut views = a2ui::ToolCalls::default();
         for message in self.messages.iter() {
-            output::render_message(message, self.debug);
+            output::render_message_with_calls(message, self.debug, &mut views);
         }
 
         // Add a visual separator after restored messages
@@ -2933,34 +2943,50 @@ async fn record_cancelled_turn_in(
 /// them in the chat's copy of the conversation, so the copy stays one a
 /// provider would take (every tool request has its result). The cancel note is
 /// the one line about the cancel, so nothing is printed or added here.
-fn answer_interrupted_tool_calls(messages: &mut Conversation) {
-    let ids: Vec<String> = messages
-        .last()
+fn answer_interrupted_tool_calls(messages: &mut Conversation, cancelled: Option<&str>) {
+    // Only the pending batch belongs to this turn. Providers may reuse IDs later.
+    let mut tail = messages.iter().rev().peekable();
+    let mut answered = std::collections::HashSet::new();
+    if cancelled.is_some() {
+        while let Some(reply) = tail.next_if(|message| message.is_tool_response()) {
+            answered.extend(reply.get_tool_response_ids());
+        }
+    }
+    let Some(batch) = tail
+        .next()
         .filter(|msg| msg.role == rmcp::model::Role::Assistant)
-        .map_or(Vec::new(), |msg| {
-            msg.content
-                .iter()
-                .filter_map(|content| match content {
-                    MessageContent::ToolRequest(req) => Some(req.id.clone()),
-                    _ => None,
-                })
-                .collect()
-        });
-    if ids.is_empty() {
+    else {
         return;
+    };
+    if let Some(id) = cancelled {
+        if answered.contains(id) || !batch.get_tool_request_ids().contains(id) {
+            return;
+        }
     }
     let mut response = Message::user();
-    for id in ids {
+    for content in &batch.content {
+        let MessageContent::ToolRequest(request) = content else {
+            continue;
+        };
+        if !answered.insert(request.id.as_str()) {
+            continue;
+        }
+        let (code, reason) = if cancelled == Some(request.id.as_str()) {
+            (ErrorCode::INVALID_REQUEST, "Tool call cancelled by user")
+        } else {
+            (
+                ErrorCode::INTERNAL_ERROR,
+                "Cancelled by the person before it finished",
+            )
+        };
         response.content.push(MessageContent::tool_response(
-            id,
-            Err(ErrorData {
-                code: ErrorCode::INTERNAL_ERROR,
-                message: std::borrow::Cow::from("Cancelled by the person before it finished"),
-                data: None,
-            }),
+            request.id.clone(),
+            Err(ErrorData::new(code, reason, None)),
         ));
     }
-    messages.push(response);
+    if !response.content.is_empty() {
+        messages.push(response);
+    }
 }
 
 /// The words of a stored cancel note, whichever way the agent stores it: as
@@ -3437,16 +3463,38 @@ pub(crate) fn late_confirmation_note(
     matches!(outcome, biorouter::agents::ConfirmationOutcome::Unknown).then_some(APPROVAL_EXPIRED)
 }
 
-/// Extract tool confirmation request from a message
-fn find_tool_confirmation(message: &Message) -> Option<(String, Option<String>)> {
-    message.content.iter().find_map(|content| {
+struct ConfirmationIds {
+    card_id: String,
+    tool_request_id: Option<String>,
+}
+
+impl ConfirmationIds {
+    fn cancel(self, messages: &mut Conversation) {
+        // Bridged cards have no local provider call to answer.
+        if let Some(id) = self.tool_request_id {
+            answer_interrupted_tool_calls(messages, Some(&id));
+        }
+    }
+}
+
+// Snapshot the association before the person answers: the waiter can expire
+// while the prompt is open, and stopping the stream removes it.
+fn find_tool_confirmation(
+    message: &Message,
+    tool_request_id: impl FnOnce(&str) -> Option<String>,
+) -> Option<(ConfirmationIds, Option<String>)> {
+    for content in &message.content {
         if let MessageContent::ActionRequired(action) = content {
             if let ActionRequiredData::ToolConfirmation { id, prompt, .. } = &action.data {
-                return Some((id.clone(), prompt.clone()));
+                let ids = ConfirmationIds {
+                    card_id: id.clone(),
+                    tool_request_id: tool_request_id(id),
+                };
+                return Some((ids, prompt.clone()));
             }
         }
-        None
-    })
+    }
+    None
 }
 
 /// Extract elicitation request from a message
@@ -3940,6 +3988,88 @@ mod tests {
         )
     }
 
+    fn pending_approval_batch() -> super::Conversation {
+        let tool = || {
+            Ok(rmcp::model::CallToolRequestParams {
+                name: "developer__shell".into(),
+                arguments: None,
+                meta: None,
+                task: None,
+            })
+        };
+        super::Conversation::new_unvalidated([
+            super::Message::user().with_text("Check the files."),
+            super::Message::assistant()
+                .with_tool_request("provider-42", tool())
+                .with_tool_request("sibling", tool()),
+        ])
+    }
+
+    #[test]
+    fn cancelled_approval_answers_the_provider_call_before_continuation() {
+        let card = confirmation_card("developer__shell", serde_json::json!({}));
+        let mut pending = std::collections::HashMap::from([("req-1", "provider-42".to_owned())]);
+        let (ids, _) = super::find_tool_confirmation(&card, |id| pending.get(id).cloned()).unwrap();
+        assert_eq!(ids.card_id, "req-1");
+        pending.clear();
+        let mut messages = pending_approval_batch();
+        ids.cancel(&mut messages);
+        let reply = messages.last().unwrap();
+        assert_eq!(reply.content.len(), 2);
+        assert_eq!(
+            reply.get_tool_response_ids(),
+            std::collections::HashSet::from(["provider-42", "sibling"])
+        );
+        let super::MessageContent::ToolResponse(result) = &reply.content[0] else {
+            panic!("expected the first tool's cancellation");
+        };
+        assert_eq!(result.id, "provider-42");
+        assert_eq!(
+            result.tool_result.as_ref().unwrap_err().code,
+            super::ErrorCode::INVALID_REQUEST
+        );
+        messages.push(super::Message::assistant().with_text("Stopped."));
+        messages.push(super::Message::user().with_text("Continue."));
+        super::Conversation::new(messages.into_messages())
+            .expect("no orphaned tool calls or responses");
+    }
+
+    #[test]
+    fn cancelled_approval_does_not_duplicate_a_completed_sibling() {
+        let mut messages = pending_approval_batch();
+        messages.push(
+            super::Message::user()
+                .with_tool_response("sibling", Ok(rmcp::model::CallToolResult::success(vec![]))),
+        );
+        let card = confirmation_card("developer__shell", serde_json::json!({}));
+        let (completed, _) =
+            super::find_tool_confirmation(&card, |_| Some("sibling".into())).unwrap();
+        completed.cancel(&mut messages);
+        assert_eq!(messages.len(), 3);
+
+        let (ids, _) =
+            super::find_tool_confirmation(&card, |_| Some("provider-42".into())).unwrap();
+        ids.cancel(&mut messages);
+        assert_eq!(messages.len(), 4);
+        assert_eq!(
+            messages.last().unwrap().get_tool_response_ids(),
+            std::collections::HashSet::from(["provider-42"])
+        );
+    }
+
+    #[test]
+    fn cancelled_approval_without_a_local_waiter_leaves_other_calls_alone() {
+        let (card, _) = settings_card_message();
+        for mapping in [None, Some("unrelated".to_owned())] {
+            let mut messages = pending_approval_batch();
+            let (ids, _) = super::find_tool_confirmation(&card, |_| mapping).unwrap();
+            assert_eq!(ids.card_id, "req-settings");
+            ids.cancel(&mut messages);
+            assert_eq!(messages.len(), 2);
+            assert!(messages.last().unwrap().get_tool_response_ids().is_empty());
+        }
+    }
+
     /// An answer that reached no waiting call is said as an expiry, the one
     /// state the desktop card shows; a delivered or refused one adds nothing.
     #[test]
@@ -3981,8 +4111,8 @@ mod tests {
         assert!(artefact.contains("Title: Chart panel is blank for one row"));
         assert!(artefact.contains("**Describe the bug**\n\nThe panel is blank.\n"));
         // The card's id and prompt still come from the same message.
-        let (id, prompt) = super::find_tool_confirmation(&card).unwrap();
-        assert_eq!(id, "req-1");
+        let (ids, prompt) = super::find_tool_confirmation(&card, |_| None).unwrap();
+        assert_eq!(ids.card_id, "req-1");
         assert!(prompt.is_some());
     }
 
@@ -4026,8 +4156,8 @@ mod tests {
     fn the_classic_prompt_shows_a_settings_card_whole_with_allow_and_deny() {
         let (message, summary) = settings_card_message();
         assert!(super::is_settings_card(&message));
-        let (id, prompt) = super::find_tool_confirmation(&message).unwrap();
-        assert_eq!(id, "req-settings");
+        let (ids, prompt) = super::find_tool_confirmation(&message, |_| None).unwrap();
+        assert_eq!(ids.card_id, "req-settings");
         assert_eq!(prompt.as_deref(), Some(summary.as_str()));
         assert!(summary.contains("shown in full below"), "{summary}");
         let below = super::confirmation_artefact(&message).expect("the value is shown");

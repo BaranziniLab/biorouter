@@ -55,7 +55,6 @@ function renderStrip(over: Partial<ChatTabStripProps> = {}) {
     onClose: vi.fn(),
     onReorder: vi.fn(),
     reserveTitlebar: false,
-    isCompactSidebarOverlayOpen: false,
     endSlot: (
       <button type="button" data-testid="new-tab">
         +
@@ -66,12 +65,23 @@ function renderStrip(over: Partial<ChatTabStripProps> = {}) {
   return { ...render(<ChatTabStrip {...props} />), props };
 }
 
-/** The scroll box — the element whose own background IS the empty band. */
+/** The scroll box includes the gaps between tabs. */
 function band() {
   return screen.getByTestId('chat-tab-strip');
 }
 
 describe('ChatTabStrip — the empty band drags the window', () => {
+  it('keeps the space after New chat available to window drags and tab merges', () => {
+    renderStrip({ groupId: 'group-1' });
+    const row = screen.getByTestId('chat-tab-strip-reserve');
+    expect(row).toHaveAttribute('data-tab-strip-group', 'group-1');
+    expect(row).toContainElement(screen.getByTestId('new-tab'));
+    fireEvent.pointerDown(row, { button: 0, pointerId: 1 });
+    fireEvent.pointerUp(row, { pointerId: 1 });
+    expect(bridge.windowDragStart).toHaveBeenCalledTimes(1);
+    expect(bridge.windowDragEnd).toHaveBeenCalledTimes(1);
+  });
+
   it('starts a window drag on a press with nothing under it', () => {
     renderStrip();
     fireEvent.pointerDown(band(), { button: 0, pointerId: 1, detail: 0 });

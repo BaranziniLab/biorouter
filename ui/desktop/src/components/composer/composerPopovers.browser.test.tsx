@@ -119,6 +119,7 @@ function App() {
         <ComposerPlusMenu
           sessionId="chat-1"
           onAttachFiles={() => {}}
+          onQuoteFile={() => {}}
           onInsertTrigger={() => {}}
           onOpenDecisionMonitors={() => {}}
         />
@@ -323,7 +324,7 @@ describe('the composer’s two popovers', () => {
       await openPlus(tab);
       const plus = await rows(tab, PLUS_POPOVER, '[role="menuitem"]', '.br-plus-add__separator');
       expect(model.rows.length, 'the model menu has a row').toBeGreaterThan(0);
-      expect(plus.rows.length, 'Add has its four rows').toBe(4);
+      expect(plus.rows.length, 'Add has its five rows').toBe(5);
       const [reference] = model.rows;
       for (const row of plus.rows) {
         expect(Math.abs(row.height - reference.height), 'the same row height').toBeLessThan(0.5);
@@ -436,8 +437,7 @@ describe('the composer’s two popovers', () => {
             'to the track’s end'
           ).toBeLessThan(1);
           expect(Math.max(...lefts) - Math.min(...lefts), `${size}: even spacing`).toBeLessThan(1);
-          // At least 4px of air either side of every label at the standard size, which is the
-          // segment's own padding; the leftover room only adds to it.
+          // At least 4px of air either side of every label at the standard size.
           if (size === 'standard') expect(Math.min(...lefts)).toBeGreaterThanOrEqual(4);
           // The thumb sits under the chosen segment, at its width.
           const chosen = first.segments.find((segment) => segment.checked)!;
@@ -463,6 +463,27 @@ describe('the composer’s two popovers', () => {
           expect(knowledge.checked).toBe(true);
           expect(Math.abs(after.thumb.left - knowledge.box.left)).toBeLessThan(1);
           expect(Math.abs(after.thumb.width - knowledge.box.width)).toBeLessThan(1);
+
+          // The desktop loads Schibsted separately from main.css. Check its wider
+          // labels at Large as well as the system fallback measured above.
+          if (size === 'large') {
+            const font = 'schibsted-grotesk-latin-wght-normal.woff2';
+            const bytes = readFileSync(resolve(here, '../../../public/fonts/files', font));
+            await tab.evaluate(
+              async (source) => {
+                const face = new FontFace('Schibsted Grotesk', source);
+                document.fonts.add(await face.load());
+                await document.fonts.ready;
+              },
+              `url(data:font/woff2;base64,${bytes.toString('base64')})`
+            );
+            const loaded = await measure();
+            for (const segment of loaded.segments) {
+              expect(segment.clipped, segment.name).toBe(false);
+              expect(segment.label.left - segment.box.left, segment.name).toBeGreaterThan(2);
+              expect(segment.box.right - segment.label.right, segment.name).toBeGreaterThan(2);
+            }
+          }
         } finally {
           await tab.close();
         }

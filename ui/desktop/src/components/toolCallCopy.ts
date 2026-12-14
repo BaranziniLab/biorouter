@@ -458,6 +458,8 @@ export const FIGURE_NAMES: Readonly<Record<string, string>> = {
 };
 
 export const FIGURE_COPY = {
+  present: 'Presenting an interactive view',
+  catalog: 'Checking available components',
   render: (figure: string) => `Rendering ${figure}`,
   renderAny: 'Rendering a figure',
   describe: (figure: string) => `Checking the ${figure} format`,

@@ -94,9 +94,11 @@ const REAL_TOOLS: Record<ToolGlyphKind, string[]> = {
     'workspace__workspace_capture_panel',
   ],
   figure: [
-    'autovisualiser__render_figure',
-    'autovisualiser__describe_figure',
-    'autovisualiser__render_dashboard',
+    'a2ui__present_surface',
+    'a2ui__describe_catalog',
+    'a2ui__render_figure',
+    'a2ui__describe_figure',
+    'a2ui__render_dashboard',
   ],
   copilot: [
     'computercontroller__list_apps',
@@ -363,7 +365,7 @@ describe('one glyph per concept', () => {
       ['knowledge__kb_search'],
       ['crew__request'],
       ['todo__todo_write'],
-      ['autovisualiser__render_figure'],
+      ['a2ui__present_surface'],
       ['workspace__workspace_list'],
       ['spokeagent__query_graph'],
     ];
@@ -374,7 +376,7 @@ describe('one glyph per concept', () => {
   });
 
   it("draws an extension's card with the glyph its tool rows draw", () => {
-    for (const key of ['knowledge', 'computercontroller', 'datasql', 'memory', 'autovisualiser']) {
+    for (const key of ['knowledge', 'computercontroller', 'datasql', 'memory', 'a2ui']) {
       expect(extensionGlyphFor(key).Icon, key).toBe(TOOL_GLYPHS[toolGlyphKind(`${key}__x`)]);
     }
     // Toolboxes draw their default action.
@@ -382,7 +384,20 @@ describe('one glyph per concept', () => {
     expect(extensionGlyphFor('webdocuments').kind).toBe('web');
   });
 
+  it('keeps the figure glyph on saved calls without giving it to unrelated extensions', () => {
+    for (const key of ['autovisualiser', 'autovisualizer']) {
+      for (const tool of ['render_figure', 'describe_figure', 'render_dashboard']) {
+        const call = `mcp__biorouter__${key}__${tool}`;
+        expect(parseToolName(call)).toEqual({ extension: key, tool });
+        expect(toolGlyphFor(call).Icon).toBe(extensionGlyphFor('A2UI').Icon);
+      }
+    }
+    expect(toolGlyphKind('external__present_surface')).toBe('extension');
+    expect(toolGlyphKind('a2ui_plugin__render_figure')).toBe('extension');
+  });
+
   it('finds a built-in card by its display name', () => {
+    expect(extensionGlyphFor('A2UI').kind).toBe('figure');
     expect(extensionGlyphFor('Biorouter Copilot').kind).toBe('copilot');
     expect(extensionGlyphFor('Web & Documents').kind).toBe('web');
     expect(extensionGlyphFor('Auto Visualiser').kind).toBe('figure');
@@ -512,7 +527,8 @@ describe('every built-in server tool has a real glyph', () => {
     knowledge: 'knowledge',
     memory: 'memory',
     webdocuments: 'webdocuments',
-    autovisualiser: 'autovisualiser',
+    a2ui: 'a2ui',
+    autovisualiser: 'a2ui',
     agent_drafter: 'agent_drafter',
     datasql: 'datasql',
     files_server: 'files',

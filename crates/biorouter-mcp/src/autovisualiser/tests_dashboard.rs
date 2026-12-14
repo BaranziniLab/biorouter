@@ -1422,7 +1422,7 @@ async fn dump_sample_dashboard() {
 }
 
 // ---------------------------------------------------------------------------
-// The consolidation guards: 33 declared tools became 3, and nothing was lost
+// The two native A2UI tools and three public figure tools share one router.
 // ---------------------------------------------------------------------------
 
 /// The ceiling this consolidation exists for. Azure and OpenAI reject a
@@ -1431,7 +1431,7 @@ async fn dump_sample_dashboard() {
 /// `#[tool]` attribute to a figure method fails here rather than silently
 /// re-inflating the surface and killing every turn on those providers.
 #[test]
-fn exactly_three_tools_are_advertised() {
+fn exactly_five_a2ui_tools_are_advertised() {
     let router = AutoVisualiserRouter::new();
     let mut advertised: Vec<String> = router
         .tool_router
@@ -1442,8 +1442,14 @@ fn exactly_three_tools_are_advertised() {
     advertised.sort();
     assert_eq!(
         advertised,
-        ["describe_figure", "render_dashboard", "render_figure"],
-        "the advertised Auto Visualiser surface changed"
+        [
+            "describe_catalog",
+            "describe_figure",
+            "present_surface",
+            "render_dashboard",
+            "render_figure"
+        ],
+        "the advertised A2UI surface changed"
     );
 }
 
@@ -1757,7 +1763,7 @@ fn per_kind_documentation_stays_out_of_the_declarations() {
         .sum();
     assert!(
         total <= 4_096,
-        "the advertised Auto Visualiser descriptions total {total} bytes; per-kind \
+        "the advertised A2UI descriptions total {total} bytes; per-kind \
          schemas and examples belong in describe_figure's result, which is not sent \
          on every turn"
     );

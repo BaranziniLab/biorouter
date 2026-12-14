@@ -637,29 +637,38 @@ pub(crate) fn secure_attribute(
     }
 }
 
+const STANDALONE_HEAD: &str = include_str!("standalone-head.html");
+
 /// `mount` is a [`mount_href`], only `.` and `..` segments, so it needs no
 /// escaping in an attribute.
 fn exchange_bounce_html(mount: &str) -> String {
     format!(
-        "<!doctype html><meta charset=utf-8>\
-         <meta http-equiv=\"refresh\" content=\"0;url={mount}\">\
-         <title>Opening Biorouter</title>\
-         <body style=\"font:15px system-ui;margin:3rem auto;max-width:32rem\">\
-         <p>Opening Biorouter. If nothing happens, <a href=\"{mount}\">continue here</a>.</p>"
+        r#"<!doctype html><html lang="en"><head>{STANDALONE_HEAD}
+         <meta http-equiv="refresh" content="0;url={mount}">
+         <title>Opening Biorouter</title></head><body>
+         <h1>Opening Biorouter</h1>
+         <p>If nothing happens, <a href="{mount}">continue here</a>.</p></body></html>"#
     )
 }
+
+const ADDRESS_HELP: &str = "<p class=\"help\">If the address is missing the token, run \
+    <code>biorouter serve url</code> on the host as the account that started Biorouter. \
+    For a different port, replace <code>PORT</code> in \
+    <code>biorouter serve url --port PORT</code> with the port number.</p>";
 
 /// Refuse without saying anything a caller does not already know.
 fn unauthorized() -> Response<Body> {
     (
         StatusCode::UNAUTHORIZED,
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        "<!doctype html><meta charset=utf-8><title>Biorouter</title>\
-         <body style=\"font:15px system-ui;margin:3rem auto;max-width:32rem\">\
-         <h1 style=\"font-size:1.2rem\">This link needs its access token</h1>\
-         <p>Open the full address <code>biorouter serve</code> printed, including \
-         the <code>?t=</code> part. It works until this <code>biorouter serve</code> \
-         stops.</p>",
+        format!(
+            r#"<!doctype html><html lang="en"><head>{STANDALONE_HEAD}
+             <title>Biorouter</title></head><body>
+             <h1>This link needs its access token</h1>
+             <p>Open the full launch address, including the <code>?t=</code> part.
+             It works until this <code>biorouter serve</code> stops.</p>
+             {ADDRESS_HELP}</body></html>"#
+        ),
     )
         .into_response()
 }
@@ -683,14 +692,15 @@ fn wrong_address(public: &super::PublicUrl) -> Response<Body> {
             (header::CACHE_CONTROL, "no-store"),
         ],
         format!(
-            "<!doctype html><meta charset=utf-8><title>Biorouter</title>\
-             <body style=\"font:15px system-ui;margin:3rem auto;max-width:32rem\">\
-             <h1 style=\"font-size:1.2rem\">This is not the address Biorouter was started with</h1>\
-             <p>The access token was accepted, but Biorouter was started for \
-             <code>{address}</code>, and its access cookie works only there.</p>\
-             <p>Open that address with the <code>?t=</code> part \
-             <code>biorouter serve</code> printed. To use this address instead, \
-             restart <code>biorouter serve</code> with <code>--public-url</code> set to it.</p>"
+            r#"<!doctype html><html lang="en"><head>{STANDALONE_HEAD}
+             <title>Biorouter</title></head><body>
+             <h1>This is not the address Biorouter was started with</h1>
+             <p>The access token was accepted, but Biorouter was started for
+             <code>{address}</code>, and its access cookie works only there.</p>
+             <p>Open that address with the <code>?t=</code> part of the launch address.
+             To use this address instead, restart <code>biorouter serve</code> with
+             <code>--public-url</code> set to it.</p>
+             {ADDRESS_HELP}</body></html>"#
         ),
     )
         .into_response()
@@ -917,6 +927,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn opening_document_preserves_the_relative_fallback_and_loads_no_assets() {
+        let html = exchange_bounce_html("../../");
+        assert!(html.contains(r#"content="0;url=../../""#));
+        assert!(html.contains(r#"href="../../""#));
+        assert!(html.contains(STANDALONE_HEAD));
+        for resource in ["<script", "<link", "<img", "url(", "@import"] {
+            assert!(!html.contains(resource));
+        }
+    }
+
     /// W1-36: the page used to say the address "is shown once per launch",
     /// which reads as single use. The token works until the daemon stops
     /// (SD-9), so the page says that.
@@ -929,6 +950,11 @@ mod tests {
             "{body}"
         );
         assert!(body.contains("<code>?t=</code>"), "{body}");
+        assert!(body.contains(STANDALONE_HEAD));
+        assert!(body.contains("<code>biorouter serve url</code>"));
+        assert!(body.contains("<code>biorouter serve url --port PORT</code>"));
+        assert!(!body.contains("<form"));
+        assert!(!body.contains("<script"));
     }
 
     /// The daemon secret rides in the document. A cache anywhere between the
@@ -1504,6 +1530,8 @@ mod tests {
             "{body}"
         );
         assert!(!body.contains("c0ffee5ecre7"), "{body}");
+        assert!(body.contains(STANDALONE_HEAD));
+        assert!(body.contains(ADDRESS_HELP));
 
         // A marker of another daemon run, or none, gets the usual answer.
         for cookie in [Some("biorouter_exchanged=another"), None] {

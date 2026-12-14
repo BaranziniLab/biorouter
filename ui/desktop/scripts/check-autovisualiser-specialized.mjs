@@ -175,12 +175,20 @@ if (process.argv.includes('--browser')) {
       ].map(async (name) => [name, await readFile(new URL(`assets/${name}`, templates), 'utf8')])
     )
   );
+
+  const land = await readFile(new URL('assets/ne_110m_land.geojson', templates), 'utf8');
+  const mapScript = await readFile(new URL('_map.js', templates), 'utf8');
+  assets['_map.js'] = 'const offlineLand = ' + land + ';\n' + mapScript;
+  assets['leaflet.min.css'] = assets['leaflet.min.css'].replace(
+    /url\(images\/(?:layers(?:-2x)?|marker-icon)\.png\)/g,
+    'none'
+  );
   const longLabel =
     'Δοκιμή 東京🧬 — prolonged observation and follow-up <img src=x onerror=alert(1)>';
   const fixtures = {
     map: {
       token: 'MAP_DATA',
-      assets: ['leaflet.min.css', 'leaflet.min.js', 'leaflet.markercluster.min.js'],
+      assets: ['leaflet.min.css', 'leaflet.min.js', 'leaflet.markercluster.min.js', '_map.js'],
       rows: 2,
       data: {
         title: 'Synthetic mapped observations',
@@ -292,19 +300,9 @@ if (process.argv.includes('--browser')) {
           errors.push('Unexpected script dialog');
           await dialog.dismiss();
         });
-        await page.route('https://**/*', async (route) => {
-          if (/tile\.|arcgisonline/.test(route.request().url())) {
-            await route.fulfill({
-              contentType: 'image/png',
-              body: Buffer.from(
-                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=',
-                'base64'
-              ),
-            });
-          } else {
-            errors.push('Unexpected external request');
-            await route.abort();
-          }
+        await page.route('**/*', async (route) => {
+          errors.push('Unexpected request for ' + route.request().resourceType());
+          await route.abort();
         });
         const html = sources
           .get(name)
@@ -499,17 +497,17 @@ if (process.argv.includes('--browser')) {
           const fit = await page.evaluate(() =>
             mapData.markers.every((point) => map.getBounds().contains([point.lat, point.lng]))
           );
-          if (!fit) {
-            await page.close();
-            continue;
-          }
+          assert.ok(fit);
           await page.locator('.leaflet-marker-icon').first().click();
           const popup = await page.locator('.leaflet-popup-content').textContent();
-          check(`map/${theme} bounds, popup and layer control`, () => {
+          check(`map/${theme} bounds, text popup and offline geography`, () => {
             assert.ok(fit);
             assert.ok(popup.includes(longLabel));
           });
-          assert.equal(await page.locator('.leaflet-control-layers').count(), 1);
+          assert.equal(await page.locator('.leaflet-control-layers,img.leaflet-tile').count(), 0);
+          assert.equal(await page.locator('.leaflet-popup-content img').count(), 0);
+          assert.ok((await page.locator('.leaflet-coast-pane path').count()) > 0);
+          assert.ok(await page.locator('.leaflet-control-scale').isVisible());
           await page.evaluate(() => {
             mapData.autoFit = false;
             map.setView([10, 20], 7, { animate: false });
@@ -563,6 +561,7 @@ if (process.argv.includes('--browser')) {
             });
           }
         }
+        check(name + '/' + theme + ' completes offline', () => assert.deepEqual(errors, []));
         await page.close();
       }
     }

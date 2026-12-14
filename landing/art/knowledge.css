@@ -61,7 +61,7 @@
 /* ── The dropped paper, as a card ─────────────────────── */
 [data-art="knowledge"] .kn-card {
   position: absolute;
-  border: 1px solid transparent; border-radius: var(--r-element);
+  border: 1px solid transparent; border-radius: var(--r-container);
   background: var(--fill);
 }
 [data-art="knowledge"] .kn-file { position: absolute; width: 16px; height: 16px; color: var(--muted); }
@@ -106,13 +106,13 @@
   transition: opacity var(--dur-med) var(--ease), transform var(--dur-slow) var(--ease);
 }
 [data-art="knowledge"] .kn-node.on { opacity: 1; transform: none; }
-[data-art="knowledge"] .kn-dot { stroke: var(--kn-outline); stroke-width: 1; }
+[data-art="knowledge"] .kn-dot { stroke: var(--kn-outline); stroke-width: 1.25; }
 [data-art="knowledge"] .kn-molecule .kn-dot { fill: var(--kn-molecule); }
 [data-art="knowledge"] .kn-disease .kn-dot { fill: var(--kn-disease); }
 [data-art="knowledge"] .kn-gene .kn-dot { fill: var(--kn-gene); }
 /* Publication is in the Provenance & context family: an open ring in its
    type colour, on the ground, with no ink outline (isHollow in nodeMark.ts). */
-[data-art="knowledge"] .kn-pub .kn-dot { fill: var(--paper); stroke: var(--kn-pub); stroke-width: 1.7; }
+[data-art="knowledge"] .kn-pub .kn-dot { fill: var(--paper); stroke: var(--kn-pub); stroke-width: 2; }
 
 /* ── Labels: always on, 6px from the mark ─────────────── */
 [data-art="knowledge"] .kn-lab {
@@ -145,7 +145,7 @@
 [data-art="knowledge"] .kn.src .kn-swap .kn-b,
 [data-art="knowledge"] .kn.src .kn-tier { opacity: 1; transition: opacity var(--dur-med) var(--ease) var(--dur-menu); }
 [data-art="knowledge"] .kn-cred { width: 10px; height: 10px; flex: none; overflow: visible; }
-[data-art="knowledge"] .kn-cred path { fill: none; stroke: var(--kn-peer); stroke-width: 1.6; stroke-linecap: butt; }
+[data-art="knowledge"] .kn-cred path { fill: none; stroke: var(--kn-peer); stroke-width: 1.75; stroke-linecap: butt; }
 
 [data-art="knowledge"] .kn-pred {
   position: absolute; transform: translateX(-50%);

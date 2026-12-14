@@ -3234,7 +3234,7 @@ impl std::fmt::Display for ScheduledRunLimited {
         f.write_str(
             "a usage limit stopped this run before it finished, so the schedule's last-run \
              cursor was not advanced. To let it finish, raise or lift the limit in \
-             Settings > App > Usage.",
+             Settings > Advanced > Usage.",
         )
     }
 }

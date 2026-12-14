@@ -252,6 +252,8 @@ fn app_page_response(status: StatusCode, html: String, csp: &str) -> Response {
 /// the error that matters.
 const BUILD_LOG_SHOWN: usize = 8000;
 
+const STANDALONE_HEAD: &str = include_str!("standalone-head.html");
+
 /// The page an app that cannot run without a bundle gets when it has none and
 /// its build failed, instead of a blank page whose only clue was a line in the
 /// daemon's log. A `500`, under the app page's own policy; it runs nothing.
@@ -273,16 +275,13 @@ fn build_failure_page(title: &str, log: &str) -> Response {
     };
     let title = escape(title);
     let page = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\">\
-         <meta name=\"color-scheme\" content=\"light dark\">\
-         <title>{title} could not be built</title></head>\
-         <body style=\"font:15px/1.5 system-ui,sans-serif;margin:3rem auto;max-width:46rem;padding:0 1rem\">\
-         <h1 style=\"font-size:20px\">{title} could not be built</h1>\
-         <p>This app's code did not build, so there is nothing to run yet. Ask the agent \
-         in the chat where the app was built to fix it (it can run <code>build_app</code> \
-         to see this error), then reload this page.</p>\
-         <pre style=\"white-space:pre-wrap;background:rgba(127,127,127,.12);padding:12px;\
-         border-radius:8px;font-size:12px;overflow:auto\">{}</pre></body></html>",
+        r#"<!doctype html><html lang="en"><head>{STANDALONE_HEAD}
+         <title>{title} could not be built</title></head>
+         <body class="diagnostic"><h1>{title} could not be built</h1>
+         <p>This app's code did not build, so there is nothing to run yet. Ask the agent
+         in the chat where the app was built to fix it (it can run <code>build_app</code>
+         to see this error), then reload this page.</p>
+         <pre>{}</pre></body></html>"#,
         escape(&shown)
     );
     app_page_response(StatusCode::INTERNAL_SERVER_ERROR, page, APP_CSP)
@@ -473,11 +472,13 @@ fn launch_bounce(cookie: Option<String>) -> Response {
     // `./` rather than `/apps/{id}/`: the link is redeemed at the page's own
     // address, `/apps/{id}/?t=…`, so `./` is that page, and it stays so under a
     // reverse proxy's path prefix the daemon never sees (issue #402).
-    let page = "<!doctype html><meta charset=utf-8>\
-         <meta http-equiv=\"refresh\" content=\"0;url=./\">\
-         <title>Opening Biorouter application</title>\
-         <body style=\"font:15px system-ui;margin:3rem auto;max-width:32rem\">\
-         <p>Opening the application. If nothing happens, <a href=\"./\">open it here</a>.</p>";
+    let page = format!(
+        r#"<!doctype html><html lang="en"><head>{STANDALONE_HEAD}
+         <meta http-equiv="refresh" content="0;url=./">
+         <title>Opening Biorouter application</title></head><body>
+         <h1>Opening the application</h1>
+         <p>If nothing happens, <a href="./">open it here</a>.</p></body></html>"#
+    );
     let mut bounce = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
@@ -2801,6 +2802,8 @@ enum UnarmedExtension {
     NotInstalled,
     /// Configured on this machine, and turned off there.
     TurnedOff,
+    /// No declared figure tool is available on the local built-in server.
+    RendererUnavailable,
     /// Configured as a kind an app may not arm (named).
     Kind(&'static str),
 }
@@ -2818,6 +2821,10 @@ impl UnarmedExtension {
             Self::TurnedOff => "not armed: the extension with this name is turned off on this \
                  machine; turn it on under Extensions in Biorouter"
                 .to_string(),
+            Self::RendererUnavailable => {
+                "not armed: the built-in A2UI server has no permitted tools for this application"
+                    .to_string()
+            }
             Self::Kind(kind) => {
                 format!("refused: the extension with this name is a {kind} entry, which an app may not arm")
             }
@@ -2869,6 +2876,10 @@ fn resolve_manifest_extension(
             available_tools: tools.iter().map(|t| (*t).to_string()).collect(),
         });
     }
+    if biorouter_mcp::canonical_builtin_name(name) == "a2ui" {
+        let entry = configured("a2ui").ok_or(UnarmedExtension::NotInstalled)?;
+        return app_renderer_config(name, entry);
+    }
     if biorouter_mcp::BUILTIN_EXTENSIONS.contains_key(name) {
         return Ok(ExtensionConfig::Builtin {
             name: name.to_string(),
@@ -2880,6 +2891,47 @@ fn resolve_manifest_extension(
         });
     }
     armed_from_configuration(configured(name).ok_or(UnarmedExtension::NotInstalled)?)
+}
+
+/// A saved figure grant predates interactive surfaces. Even a manifest with
+/// an explicit A2UI grant cannot widen this installation's tool selection.
+fn app_renderer_config(
+    declared: &str,
+    entry: biorouter::config::ExtensionEntry,
+) -> Result<ExtensionConfig, UnarmedExtension> {
+    if !entry.enabled {
+        return Err(UnarmedExtension::TurnedOff);
+    }
+    let mut config = entry.config;
+    let ExtensionConfig::Builtin {
+        name,
+        available_tools,
+        ..
+    } = &mut config
+    else {
+        return Err(UnarmedExtension::RendererUnavailable);
+    };
+    if name.as_str() != "a2ui" {
+        return Err(UnarmedExtension::RendererUnavailable);
+    }
+
+    let mut allowed = vec!["render_figure", "describe_figure", "render_dashboard"];
+    if declared == "a2ui" {
+        allowed.extend(["present_surface", "describe_catalog"]);
+    }
+    if !available_tools.is_empty() {
+        allowed.retain(|tool| {
+            available_tools
+                .iter()
+                .any(|selected| selected.as_str() == *tool)
+        });
+    }
+    // ExtensionConfig treats an empty list as unrestricted.
+    if allowed.is_empty() {
+        return Err(UnarmedExtension::RendererUnavailable);
+    }
+    *available_tools = allowed.into_iter().map(str::to_owned).collect();
+    Ok(config)
 }
 
 /// The config an app arms from this machine's entry for an extension the person
@@ -3466,6 +3518,8 @@ async fn configure_agent_for_connection(
 ) -> CapabilityReport {
     agent.set_dictionary_learning(false);
     let _ = agent.remove_extension("dictionary").await;
+    // A cached chat may have a wider grant from a previous connection.
+    let _ = agent.remove_extension("a2ui").await;
     // Before the early return: a manifest that lost its agent block (or its
     // list) releases the registration a previous connect made.
     register_always_confirm(
@@ -4074,6 +4128,8 @@ async fn configure_worker_agent(
 ) {
     agent.set_dictionary_learning(false);
     let _ = agent.remove_extension("dictionary").await;
+    // A cached chat may have a wider grant from a previous connection.
+    let _ = agent.remove_extension("a2ui").await;
     // Issue #56, DR-21. Surfaced on the MAIN bridge (a worker has no page of its
     // own) and stamped with the profile, so a refused worker reads as a refusal
     // rather than as a worker that mysteriously has no model.
@@ -5673,27 +5729,8 @@ async fn handle_kb_frame(
 
 // ─────────────────── tool ui:// resource → results-region figure ────────────
 
-/// Decode the first `ui://` embedded HTML resource in a successful tool result
-/// (Auto Visualiser figures, Application Drafter previews return one). Returns the
-/// decoded HTML, or `None` when the result carries no `ui://` resource or its
-/// blob won't decode. Pure + unit-tested.
 fn ui_resource_html(result: &rmcp::model::CallToolResult) -> Option<String> {
-    use base64::Engine as _;
-    for content in result.content.iter() {
-        if let rmcp::model::RawContent::Resource(embedded) = &content.raw {
-            if let rmcp::model::ResourceContents::BlobResourceContents { uri, blob, .. } =
-                &embedded.resource
-            {
-                if uri.starts_with("ui://") {
-                    let bytes = base64::engine::general_purpose::STANDARD
-                        .decode(blob)
-                        .ok()?;
-                    return String::from_utf8(bytes).ok();
-                }
-            }
-        }
-    }
-    None
+    biorouter_mcp::autovisualiser::html_from_result(result).ok()
 }
 
 /// Build the server-constructed `render` frame that drops a decoded `ui://`
@@ -5701,11 +5738,9 @@ fn ui_resource_html(result: &rmcp::model::CallToolResult) -> Option<String> {
 /// `figure` node is privileged, but we construct it here (like `ui_figure` does),
 /// so it needs no client validation.
 ///
-/// The figure came from an Auto Visualiser tool call, and the desktop runs the
-/// daemon in CDN mode (`BIOROUTER_AUTOVIS_CDN=1`), so its libraries arrive as
-/// remote `<script src>` tags. The app shows it in [`figure_frame`], whose policy
-/// allows no remote host, so the tags are swapped for the vendored copies here.
-/// (`ui_figure` renders with inlining forced and needs no such step.)
+/// A2UI and `ui_figure` render with local libraries. Older standalone figures
+/// can contain pinned script tags. Replace those tags with vendored copies
+/// before sending the document to the offline [`figure_frame`].
 fn tool_figure_frame(html: String, tool: &str) -> serde_json::Value {
     let html = biorouter_mcp::autovisualiser::inline_pinned_cdn_assets(&html);
     json!({
@@ -5719,7 +5754,7 @@ fn tool_figure_frame(html: String, tool: &str) -> serde_json::Value {
 }
 
 /// The policy [`figure_frame`] is served under: the desktop's artifact policy
-/// (`ui/desktop/src/utils/artifactSecurity.ts`), which is what Auto Visualiser
+/// (`ui/desktop/src/utils/artifactSecurity.ts`), which is what A2UI
 /// figures are written against, plus `sandbox` and same-origin framing only.
 ///
 /// A figure used to be a `srcdoc` iframe, and a `srcdoc` document inherits its
@@ -6019,10 +6054,7 @@ mod app_isolation_and_lifecycle_tests {
         );
     }
 
-    /// The figure shell allows no remote host, and the desktop runs the daemon
-    /// in Auto Visualiser CDN mode, so a figure a tool returned arrives with
-    /// remote library tags. They are swapped for the vendored copies before the
-    /// frame leaves the daemon, or the chart would be blank.
+    /// A legacy figure with a pinned library reference must also work offline.
     #[test]
     fn a_tool_figure_reaches_the_app_with_its_libraries_inlined() {
         let cdn_figure = "<html><head><script \
@@ -7701,7 +7733,7 @@ async fn handle_agent_socket_inner(
                                         .remove(&resp.id)
                                         .unwrap_or_else(|| "tool".to_string());
                                     // Task 4 (design §3.4): a successful tool result
-                                    // carrying a `ui://` figure (Auto Visualiser, app
+                                    // carrying a `ui://` figure (A2UI, app
                                     // preview) is bridged into the app's results region
                                     // — once per turn, decode-failures skipped silently.
                                     if status == "completed" && !emitted_ui_figure {
@@ -9771,6 +9803,22 @@ mod tests {
             assert_eq!(bounce.status(), StatusCode::OK);
             assert_eq!(policy(&bounce), expected, "{cookie:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn build_failure_escapes_a_long_diagnostic_at_a_character_boundary() {
+        let log = format!("discarded{}<end>&", "界".repeat(3000));
+        let page = super::build_failure_page("A & <B>", &log);
+        let bytes = axum::body::to_bytes(page.into_body(), 16 * 1024)
+            .await
+            .unwrap();
+        let html = std::str::from_utf8(&bytes).unwrap();
+        assert!(html.contains(super::STANDALONE_HEAD));
+        assert!(html.contains("<h1>A &amp; &lt;B&gt; could not be built</h1>"));
+        assert!(html.contains("<pre>…界"));
+        assert!(html.contains("&lt;end&gt;&amp;</pre>"));
+        assert!(!html.contains("discarded"));
+        assert!(!html.contains("<script"));
     }
 
     /// The HTML responders in `production` (Rust source), each with whether it
@@ -11961,6 +12009,55 @@ mod tests {
         }
 
         #[test]
+        fn ui_resource_html_checks_the_media_type_before_decoding() {
+            use rmcp::model::{Content, ResourceContents};
+
+            let mut result = rmcp::model::CallToolResult::success(Vec::new());
+            for (mime, blob) in [
+                (None, "bad!"),
+                (Some("text/htmlx"), "bad!"),
+                (Some("application/json; type=text/html"), "bad!"),
+                (Some(" Text/HTML ; charset=utf-8"), "b2s="),
+            ] {
+                result
+                    .content
+                    .push(Content::resource(ResourceContents::BlobResourceContents {
+                        uri: "ui://chart/figure".into(),
+                        mime_type: mime.map(String::from),
+                        blob: blob.into(),
+                        meta: None,
+                    }));
+            }
+            assert_eq!(ui_resource_html(&result).as_deref(), Some("ok"));
+        }
+
+        #[test]
+        fn a2ui_data_is_never_decoded_as_html_by_the_figure_bridge() {
+            use rmcp::model::{Content, ResourceContents};
+            let mut data = ui_result("ui://biorouter/a2ui/example", "[]");
+            let surface = ResourceContents::TextResourceContents {
+                uri: "ui://biorouter/a2ui/example".into(),
+                mime_type: Some(biorouter_mcp::a2ui::MIME.into()),
+                text: "[]".into(),
+                meta: None,
+            };
+            data.content.push(Content::resource(surface));
+            data.content
+                .push(Content::resource(ResourceContents::BlobResourceContents {
+                    uri: "ui://figure/example".into(),
+                    mime_type: Some(biorouter_mcp::a2ui::MIME.into()),
+                    blob: "W10=".into(),
+                    meta: None,
+                }));
+            assert!(ui_resource_html(&data).is_none());
+
+            let html = "<html><body>Example counts</body></html>";
+            data.content
+                .extend(ui_result("ui://bar/chart", html).content);
+            assert_eq!(ui_resource_html(&data).as_deref(), Some(html));
+        }
+
+        #[test]
         fn tool_figure_frame_targets_results_region() {
             let frame = tool_figure_frame("<h1>x</h1>".into(), "render_volcano");
             assert_eq!(frame["type"], "ui");
@@ -13674,19 +13771,154 @@ mod tests {
                 Err(UnarmedExtension::Kind("frontend"))
             );
 
-            // Biorouter's own servers and the platform allow-list are decided
-            // before the configuration is read at all.
+            // Other built-ins and the platform allow-list do not need a config read.
             let unread = |name: &str| -> Option<ExtensionEntry> {
                 panic!("the configuration was read for `{name}`")
             };
             assert!(matches!(
-                resolve_manifest_extension("autovisualiser", unread),
+                resolve_manifest_extension("developer", unread),
                 Ok(ExtensionConfig::Builtin { .. })
             ));
             assert_eq!(
                 resolve_manifest_extension("workspace", unread),
                 Err(UnarmedExtension::Platform)
             );
+        }
+
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn reconnects_replace_the_apps_renderer_grant_on_main_and_worker() {
+            if !crate::test_sandbox::in_a_process_of_its_own() {
+                return;
+            }
+            let world = skill_world(&[]);
+            let state = crate::state::AppState::new_with_knowledge_root(world.path().join("kb"))
+                .await
+                .unwrap();
+            let (session, agent) = agent_for(&state, "app-renderer", world.path()).await;
+            let mut manifest = manifest_with_skills(&[]);
+            let bridge = UiBridge::new();
+            manifest.agent.as_mut().unwrap().extensions = vec!["a2ui".into()];
+            configure_agent(&agent, &state, &session, &manifest, &bridge, false).await;
+            dispatch(&agent, &session, "a2ui__describe_catalog")
+                .await
+                .expect("the canonical grant includes the local catalog");
+
+            manifest.agent.as_mut().unwrap().extensions = vec!["autovisualiser".into()];
+            configure_agent(&agent, &state, &session, &manifest, &bridge, false).await;
+            let denial = dispatch(&agent, &session, "a2ui__describe_catalog")
+                .await
+                .expect_err("a saved figure grant must exclude the interactive catalog");
+            assert!(denial.contains("not available for extension"), "{denial}");
+            dispatch(&agent, &session, "autovisualiser__describe_figure")
+                .await
+                .expect("an existing figure tool must remain available");
+
+            manifest.agent = None;
+            configure_agent(&agent, &state, &session, &manifest, &bridge, false).await;
+            assert!(!agent
+                .list_extensions()
+                .await
+                .iter()
+                .any(|key| key == "a2ui"));
+
+            let (worker_id, worker) = agent_for(&state, "app-renderer-worker", world.path()).await;
+            for armed in [true, false] {
+                let mut profile = AgentConfig::default();
+                if armed {
+                    profile.extensions.push("autovisualizer".into());
+                }
+                configure_worker_agent(
+                    &worker, &state, &worker_id, &manifest, "test", &profile, &bridge, None,
+                )
+                .await;
+                assert_eq!(
+                    worker
+                        .list_extensions()
+                        .await
+                        .iter()
+                        .any(|key| key == "a2ui"),
+                    armed
+                );
+                if armed {
+                    let denial = dispatch(&worker, &worker_id, "a2ui__describe_catalog")
+                        .await
+                        .expect_err("the worker has only a saved figure grant");
+                    assert!(denial.contains("not available for extension"), "{denial}");
+                }
+            }
+        }
+
+        #[test]
+        fn app_renderer_grants_respect_saved_manifests_and_local_limits() {
+            use super::super::{resolve_manifest_extension, UnarmedExtension};
+            use biorouter::config::ExtensionEntry;
+
+            let renderer = |enabled: bool, tools: &[&str]| -> ExtensionEntry {
+                serde_json::from_value(serde_json::json!({
+                    "enabled": enabled, "type": "builtin", "name": "a2ui",
+                    "available_tools": tools
+                }))
+                .unwrap()
+            };
+            for name in ["a2ui", "autovisualiser", "autovisualizer"] {
+                let full = resolve_manifest_extension(name, |key| {
+                    assert_eq!(key, "a2ui");
+                    Some(renderer(true, &[]))
+                })
+                .unwrap();
+                assert_eq!(full.name(), "a2ui");
+                for tool in ["render_figure", "describe_figure", "render_dashboard"] {
+                    assert!(full.is_tool_available(tool));
+                }
+                for tool in ["present_surface", "describe_catalog"] {
+                    assert_eq!(full.is_tool_available(tool), name == "a2ui");
+                }
+                assert!(!full.is_tool_available("future_tool"));
+                assert_eq!(
+                    resolve_manifest_extension(name, |_| Some(renderer(false, &[]))),
+                    Err(UnarmedExtension::TurnedOff)
+                );
+                assert_eq!(
+                    resolve_manifest_extension(name, |_| Some(renderer(true, &["future_tool"]))),
+                    Err(UnarmedExtension::RendererUnavailable)
+                );
+                let limited = resolve_manifest_extension(name, |_| {
+                    Some(renderer(true, &["describe_figure", "present_surface"]))
+                })
+                .unwrap();
+                assert!(limited.is_tool_available("describe_figure"));
+                assert!(!limited.is_tool_available("render_figure"));
+                assert_eq!(limited.is_tool_available("present_surface"), name == "a2ui");
+            }
+            assert_eq!(
+                resolve_manifest_extension("autovisualiser", |_| {
+                    Some(renderer(true, &["present_surface"]))
+                }),
+                Err(UnarmedExtension::RendererUnavailable)
+            );
+        }
+
+        #[test]
+        fn an_a2ui_manifest_cannot_start_an_external_namesake() {
+            use super::super::{resolve_manifest_extension, UnarmedExtension};
+            use biorouter::config::ExtensionEntry;
+
+            let external: ExtensionEntry = serde_json::from_value(serde_json::json!({
+                "enabled": true, "type": "stdio", "name": "a2ui",
+                "cmd": "example", "args": []
+            }))
+            .unwrap();
+            for name in ["a2ui", "autovisualiser", "autovisualizer"] {
+                assert_eq!(
+                    resolve_manifest_extension(name, |_| Some(external.clone())),
+                    Err(UnarmedExtension::RendererUnavailable)
+                );
+                assert_eq!(
+                    resolve_manifest_extension(name, |_| None),
+                    Err(UnarmedExtension::NotInstalled)
+                );
+            }
         }
 
         /// Model setup and Settings are matched by identity (agent-settings PR W).
@@ -14045,7 +14277,9 @@ mod tests {
                 "kind": "agentic",
                 "entry": "index.html",
                 "agent": {
-                    "guardrails": { "needs_approval": ["developer__shell"] }
+                    "guardrails": {
+                        "needs_approval": ["developer__shell", "autovisualiser__render_figure"]
+                    }
                 },
             }))
             .unwrap();
@@ -14060,6 +14294,15 @@ mod tests {
                 "the manifest's needs_approval list was not registered for the app's chat"
             );
 
+            assert!(biorouter::config::permission::session_always_confirms(
+                &session,
+                "a2ui__render_figure"
+            ));
+            assert!(!biorouter::config::permission::session_always_confirms(
+                &session,
+                "a2ui__describe_figure"
+            ));
+
             // A manifest edited to drop the list releases it on the next connect.
             let mut edited = manifest.clone();
             edited.agent.as_mut().unwrap().guardrails = None;
@@ -14068,6 +14311,10 @@ mod tests {
             assert!(!biorouter::config::permission::session_always_confirms(
                 &session,
                 "developer__shell"
+            ));
+            assert!(!biorouter::config::permission::session_always_confirms(
+                &session,
+                "a2ui__render_figure"
             ));
         }
     }

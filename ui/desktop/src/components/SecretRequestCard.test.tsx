@@ -261,8 +261,14 @@ describe('SecretRequestCard shape (spec 3.6 cards)', () => {
         actionRequiredContent={card([{ key: 'PASSCODE', label: 'PASSCODE', required: true }])}
       />
     );
-    const root = container.querySelector('.biorouter-message-content')!;
+    const root = container.querySelector<HTMLElement>('.biorouter-message-content')!;
     expect(root).toHaveClass('br-action-card');
+    expect(screen.getByRole('group', { name: 'Private setup' })).toContainElement(root);
+    expect(screen.getByRole('button', { name: 'Save and continue' })).toHaveAttribute(
+      'data-a2ui-component',
+      'Button'
+    );
+    expect(screen.getByLabelText('PASSCODE')).not.toHaveAttribute('data-a2ui-component');
     // A filled card (R-27): its fields step back to the page ground.
     expect(root).toHaveClass('br-fill-surface');
     expect(root.className).not.toContain('rounded-2xl');

@@ -21,13 +21,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const landing = join(dirname(fileURLToPath(import.meta.url)), '..');
-const PAGE_CSS = ['site.css', 'home.css', 'download.css', 'docs.css', 'baam.css', 'about.css', 'guides.css'];
+const PAGE_CSS = ['site.css', 'site-tables.css', 'home.css', 'download.css', 'docs.css', 'baam.css', 'about.css', 'guides.css'];
 const ART_CSS = readdirSync(join(landing, 'art')).filter((f) => f.endsWith('.css')).map((f) => `art/${f}`);
 const read = (f) => readFileSync(join(landing, f), 'utf8');
 
 /** Every rule as { selector, body }, with comments removed and @media flattened. */
 function rules(css) {
-  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@import\s+[^;]+;/g, '');
   const out = [];
   for (const m of bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     out.push({ selector: m[1].trim().replace(/\s+/g, ' '), body: m[2] });
@@ -43,11 +43,44 @@ const decls = (body) =>
 const ART_SIZES = new Set(['12px', '13px', '14px']);
 // Selectors that may use --faint: the soft second line of a large headline, icons,
 // decorative glyphs and disabled rows. Small readable text uses --subtle.
-const FAINT_OK = /\.soft\b|row-toggle|baam-search-wrap svg|docs-search svg|hub-prow\.off|wall-barred|crew-hash|crew-chan svg|sk-send|i-pending/;
+const FAINT_OK = /\.soft\b|row-toggle|baam-search-wrap svg|docs-search svg|hub-prow\.off|wall-barred|i-pending/;
 // Heights the redesign retired from controls. 44px stays for touch targets and avatars.
 const RETIRED_HEIGHTS = new Set(['34px', '36px', '42px', '48px']);
 const DIAGRAM = /arrow/;
-const TOUCH_44 = /menu-btn|avatar/;
+const TOUCH_44 = new Set([
+  '.menu-btn', '.docs-menu-btn', '.avatar', '.tl-more, .tl-cmd .copy-btn',
+  '.community .btn', '.header-slack::before', ':is(#get-primary, #get-second)',
+]);
+
+// Intermediate weights belong to specific text roles. Keep these selectors
+// scoped to their stylesheet so adding the same weight elsewhere still fails.
+const FIELD_WEIGHTS = {
+  'site-tables.css': {
+    'a.tl-dl': '500',
+    '.tl-cmd .copy-btn': '500',
+    '.tl-here': '600',
+    '.tl-table > thead > tr > th:not(.sr-only)': '600',
+    '.tl-table > tbody > tr > th[scope="row"], .tl-table > tbody > tr > .tl-rowhead': '600',
+  },
+  'download.css': {
+    '.dl-table .group th': '600',
+    '.dl-table td.c-os': '600',
+    '.dl-table .c-how::before': '600',
+  },
+  'docs.css': {
+    '.doc-page .tl-table > caption.tl-caption': '600',
+    '.doc-page .tl-table > tbody > tr > th[scope="row"]': '600',
+    '.doc-page .tl-table > tbody > tr > th[scope="row"] code': '500',
+    '.doc-page .tl-install > li > strong': '600',
+    '.doc-page .tl-stack > tbody > tr > :is(th[scope="row"], td)::before': '600',
+  },
+  'art/access-serve.css': {
+    '[data-art="access-serve"] .acs-label': '600',
+  },
+  'art/access-tui.css': {
+    '[data-art="access-tui"] :is(.acc-tui-tag, .acc-tui-bar, .acc-tui-prompt)': '600',
+  },
+};
 // Fills before lines (owner message 13, R-27): a card, a field, a button or a chip rests on the
 // subtle fill with a TRANSPARENT 1px edge, never a drawn outline. What may still draw one: the
 // floating surfaces the animations show (a menu, a picker, a dialog keep a hairline and a
@@ -87,6 +120,10 @@ const PAIRS = [
   // The animations set small words in --faint (a barred model, a channel's #). On the dark ground the
   // light value read 4.49:1, so dark holds it to the text floor; a sixth field names the one scheme.
   ['faint', 'paper', null, AA_TEXT, 'small faint words in the animations', 'dark'],
+  ['mark-b', 'paper', null, AA_GRAPHIC, 'the left initial'],
+  ['mark-r', 'paper', null, AA_GRAPHIC, 'the right initial'],
+  ['mark-plate-b', 'mark-plate', null, AA_GRAPHIC, 'the plated left initial'],
+  ['mark-plate-r', 'mark-plate', null, AA_GRAPHIC, 'the plated right initial'],
   ['coral', 'paper', null, AA_TEXT, 'a coral link'],
   ['coral', 'fill', null, AA_GRAPHIC, 'a coral icon on a card'],
   ['coral-ink', 'paper', null, AA_TEXT, 'a coral label'],
@@ -130,7 +167,7 @@ const ratio = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x,
 
 /** The colour scheme violations of site.css: a missing dark block, a token it forgets, a pair below AA. */
 export function schemeViolations(css) {
-  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@import\s+[^;]+;/g, '');
   const found = [];
   const lightBody = bare.match(/:root\s*\{([^{}]*)\}/);
   const darkBody = bare.match(DARK_BLOCK);
@@ -212,7 +249,7 @@ export const paintsLiteral = (value) => {
 
 /** The literal colour violations of one stylesheet. */
 export function literalColourViolations(file, css) {
-  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@import\s+[^;]+;/g, '');
   // Where each dark block starts and ends, by counting braces from its opening one.
   const dark = [];
   for (const m of bare.matchAll(DARK_MEDIA)) {
@@ -337,8 +374,10 @@ export function violations(files) {
           found.push(`${at}: art text is 12, 13 or 14px`);
         }
         if (prop === 'font-weight' && !['400', '700'].includes(value)) {
-          // Inter 600 sets the wordmark and nothing else.
-          if (!(value === '600' && /--brand-font/.test(body))) found.push(`${at}: weights are 400, and 700 for strong`);
+          if (file === 'site.css' && value === '500' && selector.endsWith(') h3') &&
+              all.some(([p, v]) => p === 'font-family' && v === 'var(--heading)') &&
+              all.some(([p, v]) => p === 'font-size' && v === 'var(--fs-card)')) continue;
+          if (FIELD_WEIGHTS[file]?.[selector] !== value) found.push(`${at}: unexpected weight for this role`);
         }
         if (prop === 'letter-spacing' && !(/^var\(--tr-[a-z]+\)$/.test(value) || value === '0')) {
           found.push(`${at}: tracking takes a --tr-* token`);
@@ -352,7 +391,7 @@ export function violations(files) {
         }
         if (!art && (prop === 'height' || prop === 'min-height') && /^[\d]+px$/.test(value)) {
           if (RETIRED_HEIGHTS.has(value) && !DIAGRAM.test(selector)) found.push(`${at}: controls are 32 or 40px`);
-          if (value === '44px' && !TOUCH_44.test(selector)) found.push(`${at}: 44px is for touch targets`);
+          if (value === '44px' && !TOUCH_44.has(selector)) found.push(`${at}: 44px is for touch targets`);
         }
       }
     }
@@ -373,12 +412,35 @@ test('the site stylesheets keep the look rules', () => {
   assert.deepEqual(violations(real()), []);
 });
 
+test('Field declares only local, licensed, variable text faces', () => {
+  const records = rules(read('assets/fonts/Field.css'));
+  const names = new Set();
+  for (const { selector, body } of records) {
+    assert.equal(selector, '@font-face');
+    const face = Object.fromEntries(decls(body));
+    const family = face['font-family'];
+    names.add(family);
+    assert.equal(face['font-display'], 'swap');
+    assert.equal(face['font-weight'], family === "'JetBrains Mono'" ? '400 600' : '400 700');
+    assert.match(face.src, /^url\(\.\/files\/[a-z0-9-]+\.woff2\) format\('woff2'\)$/);
+    assert.match(face['unicode-range'], /^U\+/);
+  }
+  assert.deepEqual(names, new Set(["'Schibsted Grotesk'", "'Source Serif 4'", "'JetBrains Mono'"]));
+});
+
 // Mutants: each edit must produce at least one violation.
 const mutants = {
   'a page text size off the scale': ['home.css', (s) => s + '\n.x { font-size: 15px; }'],
   'a page text size in em': ['docs.css', (s) => s + '\n.x { font-size: 0.86em; }'],
-  'a weight Arial cannot draw': ['about.css', (s) => s + '\n.x { font-weight: 500; }'],
-  'a heading in 600 outside the wordmark': ['site.css', (s) => s + '\n.x { font-weight: 600; }'],
+  'a non-heading in medium weight': ['about.css', (s) => s + '\n.x { font-weight: 500; }'],
+  'an unrelated table control at 500': ['site-tables.css', (s) => s + '\n.tl-other { font-weight: 500; }'],
+  'a download control at the header weight': ['site-tables.css', (s) => s + '\na.tl-dl { font-weight: 600; }'],
+  'a table label with the touch-target height': ['site-tables.css', (s) => s + '\n.tl-here { height: 44px; }'],
+  'a download paragraph at the platform weight': ['download.css', (s) => s + '\n.dl-table p { font-weight: 600; }'],
+  'a regular docs cell in medium weight': ['docs.css', (s) => s + '\n.doc-page .tl-table td { font-weight: 500; }'],
+  'an unrelated browser label at 600': ['art/access-serve.css', (s) => s + '\n.acs-other { font-weight: 600; }'],
+  'an arbitrary terminal label at 600': ['art/access-tui.css', (s) => s + '\n.acc-tui-other { font-weight: 600; }'],
+  'an unrelated heading at 600': ['site.css', (s) => s + '\n.x { font-weight: 600; }'],
   'tracking written by hand': ['site.css', (s) => s + '\n.x { letter-spacing: -0.05em; }'],
   'a caps label': ['baam.css', (s) => s + '\n.x { text-transform: uppercase; }'],
   'a bare ease on a hover': ['download.css', (s) => s + '\n.x { transition: color 125ms ease; }'],
@@ -406,7 +468,7 @@ const mutants = {
   'an outlined box beside the mention menu': ['art/access-jupyter.css', (s) => s + '\n[data-art="access-jupyter"] .acc-field { border: 1px solid var(--line); border-radius: var(--r-element); }'],
   'a terminal size off the scale': ['art/access-cli.css', (s) => s.replace('font-size: 12px;', 'font-size: 11px;')],
   'a bare ease in an access tile': ['art/access-serve.css', (s) => s + '\n.x { transition: opacity 300ms ease-out; }'],
-  'a weight Arial cannot draw in an access tile': ['art/access-jupyter.css', (s) => s.replace('font-weight: 700; color: var(--ink); white-space: nowrap;', 'font-weight: 600; color: var(--ink); white-space: nowrap;')],
+  'a Jupyter label at the terminal weight': ['art/access-jupyter.css', (s) => s.replace('font-weight: 700; color: var(--ink); white-space: nowrap;', 'font-weight: 600; color: var(--ink); white-space: nowrap;')],
   // Light and dark (owner ruling, 2026-12-03).
   'a dark subtle too dim to read': ['site.css', (s) => s.replace('--subtle: #9c937b;', '--subtle: #5c5a55;')],
   'white text on the dark coral': ['site.css', (s) => s.replace('--on-coral: #16120c;', '--on-coral: #ffffff;')],
@@ -440,12 +502,35 @@ for (const [name, [file, edit]] of Object.entries(mutants)) {
 // The six guide pages (guides.css) and the 404 page, which GitHub Pages serves at any missing address.
 const GUIDES = ['faq.html', 'local-models.html', 'mcp-client.html', 'browser-access.html', 'knowledge-bases.html', 'r-and-python.html'];
 const PAGES = ['index.html', 'download.html', 'about.html', 'baam.html', 'docs.html', 'skills.html', 'intro.html', ...GUIDES, '404.html'];
-const SCRIPTS = ['site.js', 'home.js', 'download.js', 'baam.js', 'baam-details.js', 'marketplace-search.js',
+const SCRIPTS = ['site.js', 'site-tables.js', 'docs.js', 'home.js', 'download.js', 'baam.js', 'baam-details.js', 'marketplace-search.js',
   ...readdirSync(join(landing, 'art')).filter((f) => f.endsWith('.js')).map((f) => `art/${f}`)];
 const markup = () => Object.fromEntries([...PAGES, ...SCRIPTS].map((f) => [f, read(f)]));
 
 test('no page or animation paints a literal colour', () => {
   assert.deepEqual(markupColourViolations(markup()), []);
+});
+
+test('both home links use only the named B1 mark on every full page', () => {
+  for (const file of PAGES.filter((f) => !['intro.html', 'skills.html'].includes(f))) {
+    const html = read(file);
+    const root = file === '404.html' ? '/' : '';
+    const home = root || './';
+    const marks = html.match(/<a class="brand"[^>]*>[\s\S]*?<\/a>/g) || [];
+    assert.deepEqual(marks, [
+      '<a class="brand" href="' + home + '" aria-label="Biorouter home"><img src="' + root + 'brand-header.svg" alt="" width="24" height="30"></a>',
+      '<a class="brand" href="' + home + '" aria-label="Biorouter home"><img src="' + root + 'brand-footer.svg" alt="" width="23" height="26"></a>',
+    ], file);
+    assert.doesNotMatch(html, /fonts\.(?:googleapis|gstatic)\.com/);
+  }
+  for (const name of ['brand-header.svg', 'brand-footer.svg']) {
+    const svg = read(name);
+    assert.doesNotMatch(svg, /<text\b|@font-face/);
+    assert.equal(svg.match(/<path\b/g)?.length, 2);
+    assert.equal(svg.match(/<rect\b/g)?.length, 2);
+    for (const color of ['#052049', '#b85a32', '#7697c9', '#d47a54', 'CanvasText']) {
+      assert.ok(svg.includes(color), name + ' needs ' + color);
+    }
+  }
 });
 
 test('every page names its own ground as the browser theme colour in both schemes', () => {

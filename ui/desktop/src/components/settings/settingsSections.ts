@@ -1,41 +1,13 @@
 /**
- * Settings sections a deep link can land on, and the keys callers pass.
- *
- * This is the WS-SETTINGS-A wave-0 contract (codex simplicity redesign, spec
- * §3.13 and §3.19). Every section listed here renders its root with
- * `id={SETTINGS_SECTION_IDS.<key>}`, normally through
- * `<SettingSection id={SETTINGS_SECTION_IDS.<key>} …>`. `SettingsView`
- * resolves `viewOptions.section` with {@link resolveSettingsDeepLink}, selects
- * the tab, then scrolls the section into view and highlights it.
- *
- * Owners of the sections that live outside WS-SETTINGS-A's files:
- * - `defaultModel`, `localModels`, `modelsDangerZone`: WS-SETTINGS-M
- *   (`settings/models/**`, `settings/reset_provider/**`).
- * - `dictation`: local dictation's Speech models (`settings/models/SpeechModelSection.tsx`,
- *   DD-66 in `docs/history/local-dictation-2026-11/implementation-plan.md`).
- * - `dictionary`: the dictionary's rows inside Speech models
- *   (`settings/models/DictionarySettingsRows.tsx`), a group of rows rather than a section.
- * - `dictation-history` ({@link SETTINGS_GROUPS}): the dictation history's rows at the end of
- *   Speech models (`settings/models/DictationHistorySettingsRows.tsx`).
- * - `memory`, `configuration`: WS-SETTINGS-B (`settings/memory/**`,
- *   `settings/config/**`).
- * - `usage`: WS-USAGE (`settings/usage/**`).
- * Every other id is rendered by WS-SETTINGS-A (`SettingsView`,
- * `settings/{app,chat,mode,privacy}/**`).
- *
- * ⚠ The deep-link KEYS in {@link SETTINGS_DEEP_LINKS} are an API: callers pass
- * them in route state or the `?section=` query (`PrivacyTiersOffNote.tsx`,
- * `ConfigureProvidersRoute.tsx`, `IngestModelPicker.tsx`, Crew's
- * `AgentTaskPane.tsx`, the main process's `set-view` for `update` and
- * `models`). Never rename or drop one; add a key instead.
+ * Deep-link keys outlive their original tabs. Keep the legacy group on each target for
+ * existing callers, but place advanced rows by their actual destination on the single page.
  */
-
 export type SettingsTab = 'models' | 'chat' | 'app';
 
-/** Tab order, left to right. The names are pinned by daemon copy (§3.13). */
+/** Legacy names used by deep links and integrations. */
 export const SETTINGS_TABS: readonly SettingsTab[] = ['models', 'chat', 'app'];
 
-/** Each section's DOM id and the tab that holds it. */
+/** Each section’s DOM id and original deep-link group. */
 export const SETTINGS_SECTIONS = {
   // Models tab
   defaultModel: { id: 'settings-default-model', tab: 'models' },
@@ -54,7 +26,14 @@ export const SETTINGS_SECTIONS = {
   contexts: { id: 'settings-contexts', tab: 'chat' },
   appSdk: { id: 'settings-app-sdk', tab: 'chat' },
   project: { id: 'settings-project', tab: 'chat' },
+  automaticTabs: { id: 'settings-automatic-tabs', tab: 'chat' },
+  maxTurns: { id: 'settings-max-turns', tab: 'chat' },
+  toolPermissions: { id: 'settings-tool-permissions', tab: 'chat' },
   // App tab
+  advanced: { id: 'settings-advanced', tab: 'app' },
+  textSize: { id: 'settings-text-size', tab: 'app' },
+  notifications: { id: 'settings-notifications', tab: 'app' },
+  externalServer: { id: 'external-backend', tab: 'app' },
   configuration: { id: 'settings-configuration', tab: 'app' },
   privacy: { id: 'settings-privacy', tab: 'app' },
   general: { id: 'settings-general', tab: 'app' },
@@ -115,8 +94,8 @@ export const SETTINGS_DEEP_LINKS: Readonly<Record<string, SettingsDeepLinkTarget
   modes: { tab: 'chat', sectionId: SETTINGS_SECTIONS.approvals.id },
   styles: { tab: 'chat', sectionId: SETTINGS_SECTIONS.display.id },
   tools: { tab: 'chat', sectionId: SETTINGS_SECTIONS.capabilities.id },
-  app: { tab: 'app' },
-  chat: { tab: 'chat' },
+  app: { tab: 'app', sectionId: SETTINGS_SECTION_IDS.appearance },
+  chat: { tab: 'chat', sectionId: SETTINGS_SECTION_IDS.approvals },
   // Privacy used to be a tab of its own. It is a section of App now, so an
   // old link still lands somewhere that exists.
   privacy: { tab: 'app', sectionId: SETTINGS_SECTIONS.privacy.id },
@@ -126,7 +105,7 @@ export const SETTINGS_DEEP_LINKS: Readonly<Record<string, SettingsDeepLinkTarget
  * Resolve a `section` key to the tab and section it names. A legacy key wins;
  * otherwise any {@link SettingsSectionKey} (`memory`, `usage`, …) works too, and
  * then any {@link SettingsGroupKey} (`dictation-history`).
- * Unknown keys return null, so the view stays on its current tab.
+ * Unknown keys leave the page in place.
  */
 export function resolveSettingsDeepLink(
   section: string | null | undefined
@@ -159,8 +138,7 @@ export const MODELS_PAGE_SECTIONS = {
 /**
  * The Models page (`/models`, models page design PR 2): the default model rows, local models and
  * speech models moved there from the Models tab, and kept their DOM ids, so every deep-link key
- * that named one still lands on it. {@link MODELS_PAGE_SECTIONS} are the page's own. Settings' Models tab keeps only the link to the page and the
- * danger zone (`modelsDangerZone`, which is NOT here and stays in Settings).
+ * that named one still lands on it. {@link MODELS_PAGE_SECTIONS} are the page's own. The provider reset remains in Settings.
  *
  * ⚠ Every key here is a key callers pass (see {@link SETTINGS_DEEP_LINKS}). Never drop
  * one: a link to Settings with one of these keys is redirected by `SettingsRoute` (App.tsx) to
@@ -184,7 +162,7 @@ function isModelsPageKey(section: string): boolean {
 /**
  * Where a Settings deep link goes now that its section lives on the Models page: `/models` for
  * the old tab, `/models?section=<key>` for a section on it, or `null` for every key that still
- * lands in Settings (the danger zone, the Chat and App tabs).
+ * lands in Settings.
  */
 export function modelsPageRedirect(section: string | null | undefined): string | null {
   if (!section || !isModelsPageKey(section)) return null;
@@ -200,4 +178,41 @@ export function modelsPageRedirect(section: string | null | undefined): string |
 export function resolveModelsPageSection(section: string | null | undefined): string | null {
   if (!section || !isModelsPageKey(section)) return null;
   return MODELS_PAGE_LINKS[section];
+}
+
+const ADVANCED_IDS = new Set<string>([
+  SETTINGS_SECTION_IDS.advanced,
+  SETTINGS_SECTION_IDS.maxTurns,
+  SETTINGS_SECTION_IDS.toolPermissions,
+  SETTINGS_SECTION_IDS.project,
+  SETTINGS_SECTION_IDS.externalServer,
+  SETTINGS_SECTION_IDS.capabilities,
+  SETTINGS_SECTION_IDS.memory,
+  SETTINGS_SECTION_IDS.contexts,
+  SETTINGS_SECTION_IDS.appSdk,
+  SETTINGS_SECTION_IDS.configuration,
+  SETTINGS_SECTION_IDS.textSize,
+  SETTINGS_SECTION_IDS.notifications,
+  SETTINGS_SECTION_IDS.browser,
+  SETTINGS_SECTION_IDS.usage,
+  SETTINGS_SECTION_IDS.about,
+]);
+
+export function isAdvancedSection(sectionId: string | undefined): boolean {
+  return sectionId !== undefined && ADVANCED_IDS.has(sectionId);
+}
+
+export const CAPABILITY_PAGES: Readonly<Record<string, string>> = {
+  skillsCapability: '/skills',
+  extensionManagerCapability: '/extensions',
+  knowledgeCapability: '/knowledge',
+  applicationDrafterCapability: '/applications',
+  crewCapability: '/crew',
+};
+
+export function settingsPageRedirect(section: string | null | undefined): string | null {
+  if (section && Object.prototype.hasOwnProperty.call(CAPABILITY_PAGES, section)) {
+    return `${CAPABILITY_PAGES[section]}?section=${encodeURIComponent(section)}`;
+  }
+  return modelsPageRedirect(section);
 }

@@ -85,9 +85,9 @@ test.describe('Biorouter App', () => {
       // Settings sits outside the `Components` disclosure, so it needs no expand.
       await openSidebarEntry(mainWindow, 'Settings');
 
-      const appTab = mainWindow.getByTestId('settings-app-tab');
-      await expect(appTab).toBeVisible({ timeout: 10_000 });
-      await appTab.click();
+      await expect(mainWindow.getByRole('heading', { name: 'Appearance' })).toBeVisible({
+        timeout: 10_000,
+      });
 
       const darkModeButton = mainWindow.getByTestId('dark-mode-button');
       const lightModeButton = mainWindow.getByTestId('light-mode-button');

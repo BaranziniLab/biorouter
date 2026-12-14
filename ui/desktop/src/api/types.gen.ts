@@ -4,6 +4,25 @@ export type ClientOptions = {
     baseUrl: `${string}://${string}` | (string & {});
 };
 
+export type A2UiDiscovery = {
+    /**
+     * A2UI agent_capabilities.json, keyed by protocol version.
+     */
+    a2uiAgentCapabilities: {
+        [key: string]: unknown;
+    };
+    /**
+     * Built-in catalog_definition.json. Its ID is an identifier, not a URL to fetch.
+     */
+    catalog: {
+        [key: string]: unknown;
+    };
+    /**
+     * Media type of an embedded A2UI resource in a tool response.
+     */
+    mimeType: string;
+};
+
 export type AbandonContinuationLeaseRequest = {
     continuation_lease: string;
     session_id: string;
@@ -1029,13 +1048,11 @@ export type ChatRequest = {
      */
     continuation_lease?: string | null;
     /**
-     * The client's own copy of the session's history, which REPLACES what the
-     * server has stored.
-     *
-     * DEPRECATED as an authoritative overwrite (#51 W5). It is now conditional:
-     * the copy must already contain every message the server holds, and the
-     * request is refused with 409 if it does not. See
-     * [`apply_client_writeback`]. The desktop app has never sent this field.
+     * Deprecated history write-back. Supply an exact copy of stored messages
+     * in order, optionally followed by ordinary user input. Missing stored IDs
+     * return 409. Modified history and new non-user rows return 400.
+     * With a continuation lease, omit the field or send an exact copy
+     * without additions. The desktop app does not send this field.
      *
      * On a chat whose Crew access has ended the copy is refused with 403, and nothing is
      * written: the turn it would seed is refused anyway.
@@ -1155,6 +1172,13 @@ export type CheckProviderResponse = {
      * `live`.
      */
     unreachable: boolean;
+};
+
+export type CheckSelectedSkillUpdatesRequest = {
+    /**
+     * Nonempty list of install folder names, never registry ids.
+     */
+    ids: Array<string>;
 };
 
 /**
@@ -7192,7 +7216,7 @@ export type PrivacyDisclosureResponse = {
     long: string;
     settings: string;
     /**
-     * Settings > App > Privacy's heading and long form: about non-private
+     * Settings > Privacy's heading and long form: about non-private
      * models as a class, never "this model" or "this chat" (W2-PRV-14). The
      * panel shows it whatever model is bound, beside that model's tier.
      */
@@ -11120,6 +11144,33 @@ export type WritePageBody = {
     content: string;
 };
 
+export type GetA2UiData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/a2ui';
+};
+
+export type GetA2UiErrors = {
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Invalid built-in catalog
+     */
+    500: unknown;
+};
+
+export type GetA2UiResponses = {
+    /**
+     * Supported A2UI protocol and built-in catalog
+     */
+    200: A2UiDiscovery;
+};
+
+export type GetA2UiResponse = GetA2UiResponses[keyof GetA2UiResponses];
+
 export type DismissCrewStepData = {
     body: CrewStepResponseRequest;
     path?: never;
@@ -13126,7 +13177,7 @@ export type RemoveConfigData = {
 
 export type RemoveConfigErrors = {
     /**
-     * Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be changed from Settings > App > Privacy, never removed, and (issue #56, DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, or the `usage` limits section was removed without proof the request came from the user, or removing a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would loosen it without that proof
+     * Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be changed from Settings > Privacy, never removed, and (issue #56, DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, or the `usage` limits section was removed without proof the request came from the user, or removing a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would loosen it without that proof
      */
     403: unknown;
     /**
@@ -13245,7 +13296,7 @@ export type UpsertConfigErrors = {
      */
     400: unknown;
     /**
-     * Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > App > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user, or a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would be loosened without that proof
+     * Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user, or a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would be loosened without that proof
      */
     403: unknown;
     /**
@@ -18543,6 +18594,10 @@ export type ReplyData = {
 
 export type ReplyErrors = {
     /**
+     * A new turn supplied privileged content or attempted to rewrite stored history
+     */
+    400: unknown;
+    /**
      * Refused by a privacy boundary (issue #56 Task 58 / #47): the named chat is private (or absent, and an unproven caller is told the same thing for both) and the request carried no proof it came from the user (body = plain text). Or the request carried `conversation_so_far` for a chat whose Crew access has ended: nothing was written, and the body is the plain sentence the chat's next turn would be refused with
      */
     403: unknown;
@@ -20902,6 +20957,45 @@ export type CheckSkillUpdatesResponses = {
 };
 
 export type CheckSkillUpdatesResponse = CheckSkillUpdatesResponses[keyof CheckSkillUpdatesResponses];
+
+export type CheckSelectedSkillUpdatesData = {
+    body: CheckSelectedSkillUpdatesRequest;
+    path?: never;
+    query?: never;
+    url: '/skills/updates/check-selected';
+};
+
+export type CheckSelectedSkillUpdatesErrors = {
+    /**
+     * Empty selection or invalid update
+     */
+    400: unknown;
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+    /**
+     * Needs the person at Biorouter (body = plain text)
+     */
+    403: unknown;
+    /**
+     * Not a skill Biorouter tracks from BAAM
+     */
+    404: unknown;
+    /**
+     * Another Biorouter is updating skills
+     */
+    409: unknown;
+};
+
+export type CheckSelectedSkillUpdatesResponses = {
+    /**
+     * Checked the selection
+     */
+    200: SkillUpdateCheckResponse;
+};
+
+export type CheckSelectedSkillUpdatesResponse = CheckSelectedSkillUpdatesResponses[keyof CheckSelectedSkillUpdatesResponses];
 
 export type SkillUpdateHistoryData = {
     body?: never;

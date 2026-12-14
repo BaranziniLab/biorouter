@@ -1,3 +1,6 @@
+import { A2UIAnswer } from '../a2ui/Answer';
+import { assistantAnswer } from '../a2ui/assistantMessage';
+import type { Prompt } from '../a2ui/protocol';
 import { QuotedTextSelection, useTextSelection } from './QuotedTextSelection';
 import { useContext, useMemo, useRef, useState } from 'react';
 import ImagePreview from './ImagePreview';
@@ -9,7 +12,7 @@ import ToolCallWithResponse from './ToolCallWithResponse';
 import { ToolCallRows } from './ToolCallRows';
 import {
   getToolRequests,
-  getToolResponses,
+  getToolResponsePairs,
   getToolConfirmationContent,
   getElicitationContent,
   getSecretRequestContent,
@@ -96,6 +99,8 @@ interface BioRouterMessageProps {
    * such as a settings change's Undo. See `ToolCallWithResponse`'s prop.
    */
   liveChat?: boolean;
+  onA2UIPrompt?: Prompt;
+  quoteScope?: string;
 }
 
 export default function BioRouterMessage({
@@ -112,6 +117,8 @@ export default function BioRouterMessage({
   workingDir,
   live = false,
   liveChat = false,
+  onA2UIPrompt,
+  quoteScope,
 }: BioRouterMessageProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
   // Collapsed by default and sticky per message while it is mounted — a thought
@@ -123,7 +130,10 @@ export default function BioRouterMessage({
   // reads, so the two can never disagree about whether a message starts with
   // prose.
   const { visibleText, cotText } = splitAssistantText(message);
-  const toolRequests = getToolRequests(message);
+  const toolRequests = useMemo(
+    () => (message.role === 'assistant' ? getToolRequests(message) : []),
+    [message]
+  );
   const toolConfirmationContent = getToolConfirmationContent(message);
   const elicitationContent = getElicitationContent(message);
   const secretRequestContent = getSecretRequestContent(message);
@@ -151,9 +161,12 @@ export default function BioRouterMessage({
     ) : (
       thoughtTook(thought.tookMs)
     );
-  const imagePaths = extractImagePaths(visibleText);
+  const answer = useMemo(() => assistantAnswer(message, visibleText), [message, visibleText]);
+  const imagePaths = extractImagePaths(answer?.prose ?? visibleText);
   const displayText =
-    imagePaths.length > 0 ? removeImagePathsFromText(visibleText, imagePaths) : visibleText;
+    !answer && imagePaths.length > 0
+      ? removeImagePathsFromText(visibleText, imagePaths)
+      : visibleText;
 
   // Extract structured ImageContent blocks (new sessions only; pre-v-next sessions have no image blocks)
   const imageContentBlocks = useMemo(
@@ -181,6 +194,22 @@ export default function BioRouterMessage({
     () => filePathLookupFromPaths(knownFilePathsKey ? knownFilePathsKey.split('\0') : []),
     [knownFilePathsKey]
   );
+  const renderMarkdown = (markdown: string, key?: string) => (
+    <MarkdownContent
+      key={key}
+      content={
+        answer && imagePaths.length ? removeImagePathsFromText(markdown, imagePaths) : markdown
+      }
+      onOpenArtifact={isStreaming ? undefined : onOpenArtifact}
+      workingDir={workingDir}
+      knownFilePaths={knownFilePaths}
+      onRunInTerminal={isStreaming ? undefined : (onRunInTerminal ?? undefined)}
+    />
+  );
+  const prompt =
+    liveChat && message.role === 'assistant' && !message.metadata?.provenance
+      ? onA2UIPrompt
+      : undefined;
   const hasToolConfirmation = toolConfirmationContent !== undefined;
   const confirmationCancelled =
     hasToolConfirmation && messageTurnWasStopped(messages, messageIndex);
@@ -223,29 +252,15 @@ export default function BioRouterMessage({
     return 'waiting';
   }, [elicitationId, messageIndex, messages]);
 
-  const toolResponsesMap = useMemo(() => {
-    const responseMap = new Map();
+  const { responses: toolResponsesMap, surfaceRequests } = useMemo(
+    () => getToolResponsePairs(messages, messageIndex, toolRequests),
+    [messages, messageIndex, toolRequests]
+  );
 
-    // BR-53: a message with no tool requests can never match a later tool
-    // response, so skip the whole-conversation scan entirely. This memo ran
-    // once per text-only message on every streamed token — O(n²) per frame —
-    // purely to build an empty map. Guard on `toolRequests` first so the common
-    // text-only message pays nothing.
-    if (toolRequests.length > 0 && messageIndex !== undefined && messageIndex >= 0) {
-      const requestIds = new Set(toolRequests.map((req) => req.id));
-      for (let i = messageIndex + 1; i < messages.length; i++) {
-        for (const response of getToolResponses(messages[i])) {
-          if (requestIds.has(response.id)) {
-            responseMap.set(response.id, response);
-          }
-        }
-      }
-    }
-
-    return responseMap;
-  }, [messages, messageIndex, toolRequests]);
-
-  const quotedSelection = useTextSelection(contentRef, `${sessionId}:${message.id}`);
+  const quotedSelection = useTextSelection(
+    contentRef,
+    JSON.stringify([sessionId, quoteScope, message.id])
+  );
 
   // A decision chat's reply (its chat's main model is a decision model): one
   // card drawn from its decision-log row, with the reply's own words while the
@@ -357,7 +372,11 @@ export default function BioRouterMessage({
               <MessageActions timestamp={timestamp}>
                 {message.content.every((content) => content.type === 'text') && (
                   <>
-                    <MessageCopyLink text={displayText} contentRef={contentRef} />
+                    <MessageCopyLink
+                      text={answer?.prose ?? displayText}
+                      renderedAnswer={!!answer}
+                      contentRef={contentRef}
+                    />
                     <MessageDivergeLink
                       sessionId={sessionId}
                       truncateAfterMs={message.created}
@@ -368,24 +387,27 @@ export default function BioRouterMessage({
               </MessageActions>
             )}
             <QuotedTextSelection
+              readOnly={!prompt}
               source={{
                 sessionId,
+                scope: quoteScope,
                 title: 'Agent response',
                 locator: `conversation:${sessionId}/message:${message.id}`,
               }}
               selection={quotedSelection}
             >
               <div ref={contentRef} className="w-full">
-                <MarkdownContent
-                  content={displayText}
-                  onOpenArtifact={isStreaming ? undefined : onOpenArtifact}
-                  workingDir={workingDir}
-                  knownFilePaths={knownFilePaths}
-                  // Withheld while the message is still streaming, exactly as
-                  // onOpenArtifact is: a code fence that has not closed yet holds
-                  // half a command, and half a command is a different command.
-                  onRunInTerminal={isStreaming ? undefined : (onRunInTerminal ?? undefined)}
-                />
+                {answer ? (
+                  <A2UIAnswer
+                    key={JSON.stringify([sessionId, quoteScope, message.id, messageIndex])}
+                    text={answer.text}
+                    renderText={renderMarkdown}
+                    streaming={isStreaming}
+                    onPrompt={prompt}
+                  />
+                ) : (
+                  renderMarkdown(displayText)
+                )}
               </div>
             </QuotedTextSelection>
 
@@ -415,25 +437,34 @@ export default function BioRouterMessage({
           </div>
         )}
 
-        {/* Tool rows are lines 4px apart (a 32px pitch for 28px rows), and the
+        {/* Tool rows are lines 2px apart (a 30px pitch for 28px rows), and the
             block sits 8px under any prose above it. A tool-only message keeps
             no time row of its own: the answer that ends the turn carries it. */}
         {toolRequests.length > 0 && (
-          <div className={cn('flex w-full flex-col gap-1', displayText && 'mt-2')}>
+          <div className={cn('flex w-full flex-col gap-0.5', displayText && 'mt-2')}>
             <ToolCallRows
               toolRequests={toolRequests}
               toolResponses={toolResponsesMap}
               turnActive={turnActive}
               renderCall={(toolRequest) => (
                 <ToolCallWithResponse
+                  key={JSON.stringify([
+                    sessionId,
+                    quoteScope,
+                    message.id,
+                    messageIndex,
+                    toolRequest.id,
+                  ])}
                   sessionId={sessionId}
                   isCancelledMessage={false}
                   toolRequest={toolRequest}
+                  allowA2UI={surfaceRequests.has(toolRequest)}
                   toolResponse={toolResponsesMap.get(toolRequest.id)}
                   notifications={toolCallNotifications.get(toolRequest.id)}
                   isStreamingMessage={isStreaming}
                   turnActive={turnActive}
                   liveChat={liveChat}
+                  onA2UIPrompt={prompt}
                   onOpenArtifact={onOpenArtifact}
                   workingDir={workingDir}
                 />

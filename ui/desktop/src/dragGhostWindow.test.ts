@@ -6,6 +6,7 @@ import {
   DEFAULT_GHOST_STYLE,
   DragGhostWindowController,
   GHOST_MAX_WIDTH,
+  GHOST_MIN_WIDTH,
   GHOST_OPAQUE_INSET,
   GHOST_PROBE_SCRIPT,
   GHOST_TRANSPARENT_INSET,
@@ -196,7 +197,7 @@ describe('sanitizeGhostSpec', () => {
 
   it('clamps a measurement to .br-tab’s own width band', () => {
     expect(sanitizeGhostSpec({ width: 4000, height: 30 }).width).toBe(GHOST_MAX_WIDTH);
-    expect(sanitizeGhostSpec({ width: 1, height: 30 }).width).toBe(88);
+    expect(sanitizeGhostSpec({ width: 1, height: 30 }).width).toBe(GHOST_MIN_WIDTH);
   });
 
   it('replaces NaN and Infinity rather than propagating them into a window rect', () => {
@@ -213,8 +214,8 @@ describe('sanitizeGhostSpec', () => {
   });
 
   it('keeps the grab offset inside the chip', () => {
-    const spec = sanitizeGhostSpec({ width: 100, height: 30, grabOffsetX: 900, grabOffsetY: -5 });
-    expect(spec.grabOffset.x).toBeLessThanOrEqual(100);
+    const spec = sanitizeGhostSpec({ width: 144, height: 30, grabOffsetX: 900, grabOffsetY: -5 });
+    expect(spec.grabOffset.x).toBeLessThanOrEqual(144);
     expect(spec.grabOffset.y).toBeGreaterThanOrEqual(0);
   });
 
@@ -741,11 +742,21 @@ describe('the main-process half, read from main.ts', () => {
 
 /**
  * Spec 2.1 and 3.16: the ghost's fallback look speaks the app's one UI stack
- * (`--font-body`, the website's Arial-first stack) and draws the app's chat
+ * (`--font-body`, also used by the website) and draws the app's chat
  * glyph, so a torn-off tab does not change face or icon the moment the probe
  * comes back empty.
  */
 describe('the ghost fallback matches the app', () => {
+  it('keeps the drag geometry and type aligned with the real tab even before the style probe', () => {
+    const css = readFileSync(join(__dirname, 'styles/main.css'), 'utf8');
+    expect(css).toContain(`--tab-min-width: ${GHOST_MIN_WIDTH}px;`);
+    expect(css).toContain(`--tab-height: ${DEFAULT_GHOST_SPEC.height}px;`);
+    expect(css).toContain(`--shape-control: ${DEFAULT_GHOST_STYLE.radius};`);
+    expect(css).toContain(`--text-secondary: ${DEFAULT_GHOST_STYLE.fontSize};`);
+    const tab = css.match(/\.br-tab\s*\{([^}]+)\}/)?.[1];
+    expect(tab).toContain(`padding: 0 ${DEFAULT_GHOST_STYLE.paddingX};`);
+  });
+
   it('uses the --font-body stack from main.css, byte for byte (whitespace aside)', () => {
     const css = readFileSync(join(__dirname, 'styles/main.css'), 'utf8');
     const match = css.match(/--font-body:\s*([^;]+);/);
@@ -763,7 +774,8 @@ describe('the ghost fallback matches the app', () => {
       { ...DEFAULT_GHOST_SPEC, title: 'Cohort query' },
       { transparent: true }
     );
-    expect(html).toContain('stroke-width="1.5"');
+    expect(html).toContain('stroke-width="1.25"');
+    expect(html).toContain('<path vector-effect="non-scaling-stroke"');
     expect(html).toContain('M3 8a3.5 3.5 0 0 1 3.5-3.5h11A3.5 3.5 0 0 1 21 8v5.5');
   });
 });

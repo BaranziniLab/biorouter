@@ -333,8 +333,7 @@ describe('the provider page band (V4-14)', () => {
     if (!browser) return ctx.skip();
     const mac = await open('light', { platform: 'darwin' });
     try {
-      // The window controls end near x=72 (`trafficLightPosition` x 20, three 12px buttons 8px
-      // apart); the band's first control is the one the chat header's collapsed sidebar starts at.
+      // Setup keeps its own inset clear of the native controls, independent of the rail.
       expect((await measure(mac)).backLeft).toBe(100);
     } finally {
       await mac.close();

@@ -1,8 +1,4 @@
-import {
-  getSessionCompaction,
-  putSessionCompaction,
-  type SessionCompactionResponse,
-} from '../api';
+import { getSessionCompaction, putSessionCompaction, type SessionCompactionResponse } from '../api';
 import { userActionHeaders } from './userAction';
 
 const pendingWrites = new Map<string, Promise<SessionCompactionResponse>>();

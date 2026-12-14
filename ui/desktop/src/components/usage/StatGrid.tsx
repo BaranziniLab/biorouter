@@ -31,6 +31,8 @@ export interface StatItem {
   label: string;
   /** The figure. */
   value: React.ReactNode;
+  /** A model name keeps its proportional digits and punctuation. */
+  valueKind?: 'number' | 'name';
   /**
    * The exact figure as a hover tooltip, for a compact or truncatable value
    * ("87.9B" → "87,912,345,678"). Never help text: that is `help`.
@@ -77,6 +79,7 @@ export function StatGrid({
             <dd
               key={`${animateKey ?? ''}:${item.key}`}
               className="br-stat-value text-title text-text-default"
+              data-numeric={item.valueKind === 'name' ? undefined : 'true'}
               data-animate={animate ? '' : undefined}
             >
               <span className="br-stat-figure" title={item.title}>

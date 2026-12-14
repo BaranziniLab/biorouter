@@ -185,6 +185,7 @@ Frame types: `system/init` 1, `system/status` 1, `assistant` 1, `result` 1.
 | `turn-failed.ndjson` | bb `codex/auth-failure` | codex-cli 0.149.0 | 25 |
 | `model-list-0.174.0-signed-in.json` | local capture | codex-cli 0.174.0 | 1 |
 | `model-list-0.174.0-signed-out.json` | local capture | codex-cli 0.174.0 | 1 |
+| `model-list-0.177.4-signed-in.json` | local capture | codex-cli 0.177.4 | 1 |
 
 **`codex/model-list-0.174.0-*.json`: the `model/list` result, signed in and signed out.**
 Captured on 2026-12-05 from a throwaway install of codex-cli 0.174.0 with an isolated
@@ -192,10 +193,19 @@ Captured on 2026-12-05 from a throwaway install of codex-cli 0.174.0 with an iso
 `codex app-server`. Unlike the NDJSON cells, each file is one pretty-printed JSON object: the
 `result` of the `model/list` response (`data` and `nextCursor`), not the whole stream. Every
 account and path field was removed before committing, and neither file contains an `@`. Signed in,
-the answer is eight rows with `gpt-6.2-sol` as `isDefault`; Biorouter's bundled Codex list is
-those rows, and `the_bundled_list_is_the_fixtures_visible_rows` in `providers/codex.rs` holds the
-two together. Signed out, the CLI answers too, with the same eight plus four older models that carry
-an `upgrade` pointer; Biorouter never stores that answer.
+the CLI returned eight rows with `gpt-6.2-sol` as `isDefault`. Signed out, it returned the same
+eight plus four older models with `upgrade` pointers. Biorouter only stores signed-in catalogues.
+
+**`codex/model-list-0.177.4-signed-in.json` holds the current bundled catalogue.**
+Captured on 2026-12-13 with `codex app-server --strict-config` and an isolated `CODEX_HOME` that
+linked only `auth.json`. The capture sent `initialize`, `initialized`, `account/read` and
+`model/list` with `includeHidden: false`, without starting a thread or turn. The fixture holds
+only the listing result, omitting access programs, identity and path fields. Codex returned nine visible
+rows, with `gpt-6.3-astra` first and marked `isDefault`. Its row lists text, image and audio
+inputs, `medium` as the default effort, and the usual levels from `low` through `max` plus
+`ultra` and `persistent`. The other eight rows follow in the same order as in 0.174.0.
+`the_bundled_list_is_the_fixtures_visible_rows` in `providers/codex.rs` checks the bundled rows
+against this capture. Biorouter still prefers `gpt-6.2-sol` when the account offers it.
 
 **`codex/turn-text.ndjson` — agent-message deltas.**
 From bb's `codex/plan-mode` cell. It is sourced from the plan-mode lane for one reason: across

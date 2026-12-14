@@ -1038,6 +1038,27 @@ mod tests {
     // -- classifier -------------------------------------------------------
 
     #[test]
+    fn a2ui_self_test_allows_its_single_display_call_without_a_checklist() {
+        use crate::workflow::build_workflow::build_workflow_from_template;
+        let workflow = build_workflow_from_template(
+            include_str!("../../../../biorouter-self-test.yaml").to_owned(),
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+            vec![
+                ("test_phases".to_owned(), "a2ui".to_owned()),
+                ("parallel_tests".to_owned(), "false".to_owned()),
+                ("cleanup_after".to_owned(), "false".to_owned()),
+                ("workspace_dir".to_owned(), "/tmp/selftest-qa".to_owned()),
+            ],
+            None::<fn(&str, &str) -> anyhow::Result<String>>,
+        )
+        .unwrap();
+        let prompt = workflow.prompt.expect("A2UI fixture");
+        assert!(prompt.contains("a2ui__present_surface"));
+        assert!(prompt.contains("Do not call any other tool"));
+        assert_eq!(classify_request(&prompt), None);
+    }
+
+    #[test]
     fn the_classifier_recognises_requests_that_have_several_steps() {
         let cases: &[(&str, MultiStep)] = &[
             (

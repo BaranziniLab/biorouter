@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import { BrxtInstallModal } from '../BrxtInstallModal';
@@ -9,7 +9,7 @@ import {
   type BaamRegistry,
   type RegistryExtension,
 } from './registry';
-import { registryCredit, useMarketplaceCredits } from './credits';
+import { registryCredit, useMarketplaceCredits, type CreditsView } from './credits';
 import { MarketplaceDialog, MarketplaceRow } from './MarketplaceDialog';
 import { BROWSE_EXTENSIONS_COPY, MARKETPLACE_COPY } from './copy';
 import { PrivacyBadge } from '../ui/PrivacyBadge';
@@ -58,7 +58,10 @@ export default function BrowseExtensionsModal({
   const [fetchedAt, setFetchedAt] = useState<string | undefined>(undefined);
   const [loadError, setLoadError] = useState(false);
   const [search, setSearch] = useState('');
-  const [pending, setPending] = useState<PendingInstall | null>(null);
+  const { install: handleAdd, installer } = useMarketplaceInstaller(registry, credits, () => {
+    onInstalled();
+    onClose();
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -88,92 +91,7 @@ export default function BrowseExtensionsModal({
     return rankExtensions(registry.extensions, search).hits.map((hit) => hit.entry);
   }, [registry, search]);
 
-  /**
-   * Fetch the bundle for an entry the installer is already showing. Every exit
-   * clears `downloading`, so the installer can never be left claiming progress
-   * that stopped.
-   */
-  const download = useCallback(async (ext: RegistryExtension) => {
-    try {
-      // Read by value, not by key: `biorouter serve` answers with both keys and
-      // one of them null. See `utils/registryDownloadResult`.
-      const dl = readRegistryDownload(
-        await window.electron.downloadRegistryAsset(ext.download),
-        `Could not download ${ext.name}`
-      );
-      setPending((prev) => {
-        // A Back-to-marketplace click during the download wins: resolving into
-        // a cleared (or re-targeted) slot would reopen an installer the user
-        // just dismissed.
-        if (!prev || prev.entry.id !== ext.id) return prev;
-        return 'error' in dl
-          ? { ...prev, downloading: false, error: dl.error }
-          : { ...prev, downloading: false, path: dl.path, error: undefined };
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Download failed';
-      setPending((prev) =>
-        prev && prev.entry.id === ext.id ? { ...prev, downloading: false, error: message } : prev
-      );
-    }
-  }, []);
-
-  const handleAdd = (ext: RegistryExtension) => {
-    if (pending) return;
-    setPending({ entry: ext, downloading: true });
-    void download(ext);
-  };
-
-  const handleRetry = useCallback(() => {
-    setPending((prev) => (prev ? { ...prev, downloading: true, error: undefined } : prev));
-    if (pending) void download(pending.entry);
-  }, [download, pending]);
-
-  const closePending = useCallback(() => setPending(null), []);
-
-  // While a marketplace install is in flight, show it on top of the browse
-  // list. One extension is installed at a time.
-  if (pending) {
-    return (
-      <BrxtInstallModal
-        preloadedFilePath={pending.path}
-        origin={{
-          kind: 'marketplace',
-          // Issue #56 Task 43 (DR-23): the registry `id` exists only here, and
-          // the install that has to record it happens one component away.
-          registrySource: {
-            registryId: pending.entry.id,
-            sourceUrl: pending.entry.download,
-            ...(pending.entry.extension_name && {
-              expectedExtension: pending.entry.extension_name,
-            }),
-          },
-          credit: registryCredit(credits, 'extensions', pending.entry.id),
-          entry: {
-            name: pending.entry.name,
-            organization: pending.entry.organization,
-            version: pending.entry.version,
-            description: pending.entry.description,
-            // The badge this row rendered. The installer must not contradict
-            // the row the user clicked while the bundle is still downloading
-            // and there is no manifest to classify.
-            privacyTier: registry
-              ? effectivePrivacy(registry, pending.entry.extension_name ?? pending.entry.name)
-              : undefined,
-          },
-          downloading: pending.downloading,
-          downloadError: pending.error ?? null,
-          onRetry: handleRetry,
-        }}
-        onClose={closePending}
-        onInstalled={() => {
-          closePending();
-          onInstalled();
-          onClose();
-        }}
-      />
-    );
-  }
+  if (installer) return installer;
 
   return (
     <MarketplaceDialog
@@ -243,4 +161,108 @@ export default function BrowseExtensionsModal({
       </div>
     </MarketplaceDialog>
   );
+}
+
+export function useMarketplaceInstaller(
+  registry: BaamRegistry | null,
+  credits: CreditsView | null,
+  onInstalled: (entry: RegistryExtension) => void,
+  onBack?: (entry: RegistryExtension) => void
+) {
+  const [pending, setPending] = useState<PendingInstall | null>(null);
+  const generation = useRef(0);
+
+  /**
+   * Fetch the bundle for an entry the installer is already showing. Every exit
+   * clears `downloading`, so the installer can never be left claiming progress
+   * that stopped.
+   */
+  const download = useCallback(async (ext: RegistryExtension) => {
+    const request = ++generation.current;
+    try {
+      // Read by value, not by key: `biorouter serve` answers with both keys and
+      // one of them null. See `utils/registryDownloadResult`.
+      const dl = readRegistryDownload(
+        await window.electron.downloadRegistryAsset(ext.download),
+        `Could not download ${ext.name}`
+      );
+      setPending((prev) => {
+        // A Back-to-marketplace click during the download wins: resolving into
+        // a cleared (or re-targeted) slot would reopen an installer the user
+        // just dismissed.
+        if (request !== generation.current || !prev || prev.entry.id !== ext.id) return prev;
+        return 'error' in dl
+          ? { ...prev, downloading: false, error: dl.error }
+          : { ...prev, downloading: false, path: dl.path, error: undefined };
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Download failed';
+      setPending((prev) =>
+        request === generation.current && prev && prev.entry.id === ext.id
+          ? { ...prev, downloading: false, error: message }
+          : prev
+      );
+    }
+  }, []);
+
+  const handleAdd = (ext: RegistryExtension) => {
+    if (pending) return;
+    setPending({ entry: ext, downloading: true });
+    void download(ext);
+  };
+
+  const handleRetry = useCallback(() => {
+    setPending((prev) => (prev ? { ...prev, downloading: true, error: undefined } : prev));
+    if (pending) void download(pending.entry);
+  }, [download, pending]);
+
+  // BrxtInstallModal calls onInstalled then onClose on success. Only a dismissal
+  // should go back to the marketplace overview.
+  const completed = useRef<PendingInstall | null>(null);
+  const installer = pending && (
+    <BrxtInstallModal
+      preloadedFilePath={pending.path}
+      origin={{
+        kind: 'marketplace',
+        // Issue #56 Task 43 (DR-23): the registry `id` exists only here, and
+        // the install that has to record it happens one component away.
+        registrySource: {
+          registryId: pending.entry.id,
+          sourceUrl: pending.entry.download,
+          ...(pending.entry.extension_name && {
+            expectedExtension: pending.entry.extension_name,
+          }),
+        },
+        credit: registryCredit(credits, 'extensions', pending.entry.id),
+        entry: {
+          name: pending.entry.name,
+          organization: pending.entry.organization,
+          version: pending.entry.version,
+          description: pending.entry.description,
+          // The badge this row rendered. The installer must not contradict
+          // the row the user clicked while the bundle is still downloading
+          // and there is no manifest to classify.
+          privacyTier: registry
+            ? effectivePrivacy(registry, pending.entry.extension_name ?? pending.entry.name)
+            : undefined,
+        },
+        downloading: pending.downloading,
+        downloadError: pending.error ?? null,
+        onRetry: handleRetry,
+      }}
+      onClose={() => {
+        if (completed.current === pending) return;
+        generation.current += 1;
+        setPending(null);
+        onBack?.(pending.entry);
+      }}
+      onInstalled={() => {
+        completed.current = pending;
+        generation.current += 1;
+        setPending(null);
+        onInstalled(pending.entry);
+      }}
+    />
+  );
+  return { install: handleAdd, installer };
 }

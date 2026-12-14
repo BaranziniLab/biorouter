@@ -25,7 +25,7 @@ import { cn } from '../../utils';
  * text, because the label sat beside the box rather than around it).
  *
  * So the fix is here rather than at the call sites: an `appearance-none
- * opacity-0` input stretched over the whole 24px target. It is the topmost
+ * opacity-0` input stretched over the whole 28px target. It is the topmost
  * thing in the box and every sibling is `pointer-events-none`, so a click
  * anywhere on the square lands on the real input. `appearance-none` plus
  * `opacity-0` is what keeps the OS from drawing its own un-themeable box on top
@@ -39,8 +39,8 @@ import { cn } from '../../utils';
  * and removes the outline, which on a transparent input is no indication at all,
  * so keyboard focus was invisible whichever way the input was hidden.
  *
- * Geometry (redesign spec 2.6): a 16px box, radius 4, a 1.5px `--border-control` edge, inside
- * a 24px hit target, so a checkbox and a radio stacked in one list share their optical axis.
+ * Geometry (redesign spec 2.6): a 16px box, radius 2, a 1px `--border-control` edge, inside
+ * a 28px hit target.
  * Checked fills with the accent and draws a 10px check (stroke 2) in `--text-on-accent`;
  * indeterminate draws an 8×2 bar. The fill eases over `--dur-fast-min`. Everything visual is
  * authored in `main.css` (`.br-checkbox*`), keyed on the input's state, not on new Tailwind
@@ -53,7 +53,7 @@ export interface CheckboxProps extends Omit<
 > {
   /** Renders the dash state. Mirrors the DOM property, which has no attribute. */
   indeterminate?: boolean;
-  /** Classes for the 24px hit target, not for the hidden input. */
+  /** Classes for the 28px hit target, not for the hidden input. */
   className?: string;
 }
 

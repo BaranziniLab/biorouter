@@ -1,5 +1,6 @@
 #![recursion_limit = "256"]
 
+mod a2ui;
 mod models;
 mod naming;
 mod progress;

@@ -1,29 +1,4 @@
 /*
- * Settings' own band rules (`SettingsView.tsx`; spec 3.13). Authored here, next to the one
- * component that uses them, because the shared band is another owner's (`.biorouter-page-header*`
- * in `main.css`) and a newly written Tailwind utility can silently fail to generate under
- * `BIOROUTER_NO_HMR` (CLAUDE.md, "Desktop shell geometry").
- *
- * THE TABS SIT ON THE TITLE'S LINE, AND THAT IS NOT THIS FILE'S RULE ANY MORE. The band centres
- * its 14px title in the 44px bar, and the tab wrapper used to bottom-align a 36px trigger, which
- * put the tab text 3.5px under the title's, so "Settings Models Chat App" read as two lines that
- * had slipped. Settings drew its own fix (the list stretched, each trigger `height: 100%`) until
- * the shared rule in `main.css` (`.biorouter-page-header-tabs`, WS-VIEWS-A, V3-R5-2) did the same
- * for every `PageHeader tabs` list: it stretches the wrapper and every direct trigger of the
- * list, so the text centres on the title's line and the underline, which hangs from the list's
- * bottom edge, still sits on the hairline. The two declarations here said it a second time (the
- * trigger's sat at a lower specificity than the shared rule's, so the shared one decided the
- * height), so they are gone and there is one rule to change. `settingsBand.browser.test.tsx` measures the band in
- * Chromium, including the 3.5px it reads if the shared rule is taken away.
- *
- * The 16px margin is Settings' own. It is added to the bar's 8px gap, so the title and the first
- * tab are 24px apart: far enough that the title reads as the page and the tabs as its switch.
- */
-.biorouter-settings-tabs {
-  margin-inline-start: 16px;
-}
-
-/*
  * SETTINGS ROWS DRAW NO HAIRLINE EACH (owner message 13, R-27: "row lists drop inter-row hairlines
  * where spacing and the hover fill already separate rows"). A row is 40px with one line of 14px
  * text, so the air between two rows does what a rule would and the pointer washes the row it is on
@@ -59,28 +34,322 @@
   background-color: var(--background-fill);
 }
 
-/*
- * Reset data's rows: a 24px checkbox target before the label, which the standard row's 10px
- * padding wrapped into a 45px line (24 + 20 + the 1px transparent edge), against the 40px every
- * other row in Settings is (vision V4-22). 24 + 8 + 7 + the 1px edge is 40 again, and the box
- * still sits on the row's centre line. Authored here, not as a utility, because a newly written
- * Tailwind class can silently fail to generate under `BIOROUTER_NO_HMR` (CLAUDE.md, "Desktop
- * shell geometry"); the 12px side padding is the row recipe's own, so the checkbox's box lands
- * 16px in from the dialog body, where the count above and the permanence line below start.
- */
+/* The visible box sits 6px into a 28px target. Ten more pixels align it with
+   the count and warning at 16px. The shared 40px row centres the full target
+   above its 1px bottom edge and can grow with larger text. */
 .br-reset-option {
-  padding: 8px 12px 7px;
+  padding: 5px 10px;
 }
 
-/*
- * The band's title is not a fourth tab (vision V4-06). `SettingsView` wraps the page header in
- * `<Tabs>`, whose root sets `text-text-muted`, so the `<h1>` inherited the very ink the inactive
- * tabs wear and "Settings Models Chat App" read as four tabs, the first one unselected. The
- * title takes the default ink, which is also what the active tab wears, so the one muted pair
- * left in the band is the two tabs that are not open. Scoped by the band's own tab list, so no
- * other page's header changes; if the Tabs root ever stops painting its text muted this rule
- * says the same thing twice and can go.
- */
-.biorouter-page-header:has(.biorouter-settings-tabs) h1 {
+.br-settings-page {
+  container: settings / inline-size;
   color: var(--text-default);
+  padding-bottom: 48px;
+}
+
+.br-settings-page > :is(.biorouter-settings-section, [data-privacy-panel]) {
+  padding-block: 14px 0;
+}
+
+.br-settings-page
+  > :is(.biorouter-settings-section, [data-privacy-panel])
+  + :is(.biorouter-settings-section, [data-privacy-panel]) {
+  margin-block-start: 18px;
+}
+
+/* Only the control responds to the pointer. A keyboard target keeps its own focus ring. */
+.br-settings-page
+  .br-setting-row[data-slot]:not(.tint-selected, :focus-visible):is(:hover, :has(:focus-visible)) {
+  background-color: transparent;
+  --br-control-ground: var(--background-fill);
+  --br-track-ground: var(--background-fill);
+}
+
+.br-settings-page .br-setting-row[data-slot]:not(:has(> .br-setting-row-value)) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0 24px;
+  padding: 6px 12px 5px;
+}
+
+.br-settings-page
+  .br-setting-row[data-slot]:not(:has(> .br-setting-row-value))
+  > .br-setting-row-text {
+  padding-top: 4px;
+}
+
+.br-settings-page
+  .br-setting-row[data-slot]:not(:has(> .br-setting-row-value))
+  > .br-setting-row-control {
+  min-inline-size: 0;
+  min-block-size: var(--control-sm);
+  margin-block: 0;
+  justify-content: flex-end;
+}
+
+.br-settings-page .br-setting-row-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+
+.br-settings-page .br-setting-help,
+.br-settings-summary,
+.br-settings-note,
+.br-settings-version,
+.br-theme-note {
+  color: var(--text-muted);
+  font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
+  font-weight: 400;
+}
+
+.br-settings-page :is(.br-settings-summary, .br-settings-note, .br-settings-version) {
+  margin: 0;
+  max-inline-size: 64ch;
+  padding-inline: 12px;
+}
+
+.br-settings-page .br-settings-version {
+  margin-top: 40px;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.br-settings-page .br-settings-note {
+  margin-top: 8px;
+}
+
+.br-settings-page .br-setting-row[data-setting-id='appearance.palette'][data-slot] {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 8px;
+}
+
+.br-theme-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+  gap: 8px;
+}
+
+.br-theme-tile {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 48px;
+  gap: 10px;
+  padding: 0 12px;
+  background-color: var(--background-fill);
+  border: 1px solid transparent;
+  border-radius: var(--shape-control);
+  color: var(--text-default);
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast-min) var(--ease-out),
+    scale var(--dur-fast-min) var(--ease-out);
+}
+
+.br-theme-tile:hover {
+  background-color: var(--background-fill-strong);
+}
+
+.br-theme-tile:active {
+  scale: var(--press-scale);
+}
+
+.br-theme-tile[aria-checked='true'] {
+  background-color: var(--background-strong);
+}
+
+[data-theme='alma-mater'] .br-theme-tile[aria-checked='true'] {
+  border-color: var(--text-default);
+}
+
+.br-theme-tile[aria-checked='true'] .br-theme-note {
+  color: var(--text-default);
+}
+
+.br-theme-note {
+  margin-left: 6px;
+  white-space: nowrap;
+}
+
+.br-theme-swatch {
+  background: linear-gradient(90deg, var(--tile-ink) 50%, var(--tile-accent) 50%);
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--shape-inner);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text-default) 12%, transparent);
+}
+
+.br-theme-tile > svg {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.br-theme-tile[aria-checked='false'] > svg {
+  visibility: hidden;
+}
+
+.br-settings-page
+  :is(
+    .br-theme-tile,
+    .br-settings-disclosure,
+    .br-settings-edit,
+    .br-settings-note a
+  ):focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.br-settings-page
+  :is(
+    :where(#settings-approvals, #settings-max-turns, #settings-automatic-tabs) .br-settings-select,
+    .br-segmented[data-fill='true']
+  ) {
+  width: 256px;
+  max-width: 100%;
+}
+
+.br-settings-page .br-segmented[data-fill='true'] .br-segmented-item {
+  padding-inline: 4px;
+}
+
+.br-settings-page .br-settings-disclosure {
+  padding-inline: 7px;
+  margin: -2px -8px -2px 0;
+  border: 1px solid transparent;
+  gap: 6px;
+  background: transparent;
+}
+
+.br-settings-page .br-settings-disclosure:hover {
+  background: var(--background-fill-strong);
+}
+
+.br-settings-disclosure svg {
+  color: var(--text-muted);
+  transition: rotate var(--dur-fast-max) var(--ease-out);
+}
+
+.br-settings-disclosure[aria-expanded='true'] svg {
+  rotate: 180deg;
+}
+
+.br-settings-page .br-settings-edit,
+.br-settings-note a {
+  padding-inline: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-default);
+  font-weight: 500;
+  text-decoration: underline 1px var(--border-strong);
+  text-underline-offset: 3px;
+  transition: text-decoration-color var(--dur-fast-min) var(--ease-out);
+}
+
+.br-settings-page .br-settings-edit:hover,
+.br-settings-note a:hover {
+  background: transparent;
+  text-decoration-color: var(--text-default);
+}
+
+.br-settings-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--dur-fast-max) var(--ease-out);
+}
+
+.br-settings-collapse[aria-hidden='false'] {
+  grid-template-rows: 1fr;
+  transition-duration: var(--dur-med-min);
+}
+
+.br-settings-collapse > div {
+  min-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+.br-settings-collapse[aria-hidden='false'] > div {
+  opacity: 1;
+  transition-duration: var(--dur-fast-max);
+}
+
+.br-settings-page #settings-capabilities {
+  margin-block-start: 16px;
+  padding-block-start: 0;
+}
+
+.br-settings-page #settings-capabilities > .br-setting-section-header {
+  margin-bottom: 2px;
+}
+
+.br-settings-page #settings-capabilities .br-setting-section-title {
+  font: inherit;
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+  font-weight: 600;
+}
+
+@container settings (width < 640px) {
+  .br-theme-tiles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container settings (width < 480px) {
+  .br-settings-page
+    .br-setting-row[data-slot]:has(
+      .br-segmented,
+      [aria-haspopup='menu'],
+      .br-field,
+      .br-feedback-links,
+      .br-max-turns-controls
+    ) {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 8px;
+  }
+
+  .br-settings-page .br-feedback-links button {
+    padding-inline: 4px;
+  }
+
+  .br-settings-page
+    .br-setting-row
+    .br-setting-row-control
+    :is(.br-segmented, [aria-haspopup='menu'], .br-max-turns-controls) {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .br-settings-page
+    :is(
+      .br-settings-collapse,
+      .br-settings-collapse > div,
+      .br-theme-tile,
+      .br-settings-disclosure svg
+    ) {
+    transition: none;
+    scale: none;
+  }
+}
+
+[data-reduce-motion]
+  .br-settings-page
+  :is(
+    .br-settings-collapse,
+    .br-settings-collapse > div,
+    .br-theme-tile,
+    .br-settings-disclosure svg
+  ) {
+  transition: none;
+  scale: none;
 }

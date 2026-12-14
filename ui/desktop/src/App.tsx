@@ -59,7 +59,7 @@ import SkillsView from './components/skills/SkillsView';
 import KnowledgeView from './components/knowledge/KnowledgeView';
 import DictionaryView from './components/dictionary/DictionaryView';
 import ModelsView from './components/models/ModelsView';
-import { modelsPageRedirect } from './components/settings/settingsSections';
+import { settingsPageRedirect } from './components/settings/settingsSections';
 import DictionaryTermDoor from './components/dictionary/DictionaryTermDoor';
 import { KnowledgeProvider, knowledgeScopeFor } from './components/knowledge/KnowledgeContext';
 import ApplicationsView from './components/applications/ApplicationsView';
@@ -273,7 +273,7 @@ const SettingsRoute = () => {
   // The default model rows, local models and speech models live on the Models page now
   // (models page design PR 2). A link to one of them by its old Settings key keeps working: it
   // lands on the same section there. Replaced, so Back does not return to a page that redirects.
-  const movedTo = modelsPageRedirect(viewOptions.section);
+  const movedTo = settingsPageRedirect(viewOptions.section);
   if (movedTo) return <Navigate to={movedTo} replace />;
 
   return <SettingsView onClose={() => navigate('/')} setView={setView} viewOptions={viewOptions} />;

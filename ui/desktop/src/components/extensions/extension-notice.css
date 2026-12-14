@@ -33,6 +33,8 @@
    both sides, so the row stays 20px and the notice stays as tall as its text. */
 .br-ext-notice-actions {
   grid-area: 1 / 2;
+  /* Keep the buttons on the first line even when a long title folds. */
+  align-self: start;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -54,4 +56,30 @@
 
 .br-ext-notice-swap > [aria-hidden='true'] {
   visibility: hidden;
+}
+
+/* At the window floor a title, three actions and a toast can exceed the
+   entire viewport. Keep the grid itself full width so its available space
+   is stable as text wraps. The ordinary single-line action row stays put
+   wherever it can clear both the toast and the title. */
+.br-ext-notice-name,
+.br-ext-notice-error {
+  max-inline-size: var(--toast-aside-available, 100%);
+}
+
+.br-ext-notice-body[data-toast-stacked] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.br-ext-notice-body[data-toast-stacked] .br-ext-notice-actions {
+  grid-area: 2 / 1;
+  justify-self: start;
+  inline-size: max-content;
+  max-inline-size: var(--toast-aside-available);
+  flex-wrap: wrap;
+  margin-block: 4px 0;
+}
+
+.br-ext-notice-body[data-toast-stacked] .br-ext-notice-error {
+  grid-area: 3 / 1;
 }

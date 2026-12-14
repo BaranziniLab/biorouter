@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState } from 'react';
+import { RuntimePrompt, useRuntimeButton } from '../a2ui/RuntimePrompt';
 import { ActionRequired } from '../api';
 import JsonSchemaForm from './ui/JsonSchemaForm';
 import type { JsonSchema } from './ui/JsonSchemaForm';
@@ -86,47 +87,74 @@ export default function ElicitationRequest({
   // 2026-11-13: no solid chunk of text, every word one hover or click away).
   const { lead, tip, details } = foldForHelp(message || ELICITATION_COPY.fallbackQuestion);
   return (
-    <div className="biorouter-message-content br-action-card br-fill-surface br-enter text-body">
-      <div className="text-label text-text-default">
-        {lead}
-        {tip ? (
-          <>
-            {' '}
-            <InfoTip label={ELICITATION_COPY.moreName} help={tip} />
-          </>
+    <RuntimePrompt key={elicitationId} title="Information request">
+      <div className="biorouter-message-content br-action-card br-fill-surface br-enter text-body">
+        <div className="text-label text-text-default">
+          {lead}
+          {tip ? (
+            <>
+              {' '}
+              <InfoTip label={ELICITATION_COPY.moreName} help={tip} />
+            </>
+          ) : null}
+        </div>
+        {details ? (
+          <Disclosure label={ELICITATION_COPY.more}>
+            <p className="whitespace-pre-wrap text-body text-text-default">{details}</p>
+          </Disclosure>
         ) : null}
-      </div>
-      {details ? (
-        <Disclosure label={ELICITATION_COPY.more}>
-          <p className="whitespace-pre-wrap text-body text-text-default">{details}</p>
-        </Disclosure>
-      ) : null}
-      {browserUnavailable ? (
-        <p role="status" className="text-body text-text-muted">
-          {APPROVAL_COPY.browserCannotApprove}{' '}
-          <InfoTip
-            label={APPROVAL_COPY.browserCannotApproveName}
-            help={APPROVAL_COPY.browserCannotApproveWhy}
-          />
-        </p>
-      ) : (
-        <>
-          {error && (
-            <p role="alert" className="text-supporting text-text-danger">
-              {error}
-            </p>
-          )}
-          <fieldset disabled={submitting} className="min-w-0">
-            <JsonSchemaForm
-              schema={requested_schema as JsonSchema}
-              onSubmit={handleSubmit}
-              onCancel={() => void handleSubmit(null)}
-              cancelLabel={ELICITATION_COPY.cancel}
-              submitLabel={submitting ? ELICITATION_COPY.submitting : ELICITATION_COPY.submit}
+        {browserUnavailable ? (
+          <p role="status" className="text-body text-text-muted">
+            {APPROVAL_COPY.browserCannotApprove}{' '}
+            <InfoTip
+              label={APPROVAL_COPY.browserCannotApproveName}
+              help={APPROVAL_COPY.browserCannotApproveWhy}
             />
-          </fieldset>
-        </>
-      )}
-    </div>
+          </p>
+        ) : (
+          <>
+            {error && (
+              <p role="alert" className="text-supporting text-text-danger">
+                {error}
+              </p>
+            )}
+            <RuntimeForm
+              schema={requested_schema as JsonSchema}
+              submitting={submitting}
+              onAnswer={handleSubmit}
+            />
+          </>
+        )}
+      </div>
+    </RuntimePrompt>
+  );
+}
+
+// The native form handles validation and keyboard submission. Only its committed answer
+// reaches onAnswer, directly, without copying any entered data into the renderer event.
+function RuntimeForm({
+  schema,
+  submitting,
+  onAnswer,
+}: {
+  schema: JsonSchema;
+  submitting: boolean;
+  onAnswer: (answer: Record<string, unknown> | null) => Promise<void>;
+}) {
+  const submit = useRuntimeButton(
+    'submit',
+    submitting ? ELICITATION_COPY.submitting : ELICITATION_COPY.submit
+  );
+  const cancel = useRuntimeButton('cancel', ELICITATION_COPY.cancel);
+  return (
+    <fieldset disabled={submitting} className="min-w-0">
+      <JsonSchemaForm
+        schema={schema}
+        onSubmit={(answer) => submit.press(() => void onAnswer(answer))}
+        onCancel={() => cancel.press(() => void onAnswer(null))}
+        cancelLabel={cancel.label}
+        submitLabel={submit.label}
+      />
+    </fieldset>
   );
 }

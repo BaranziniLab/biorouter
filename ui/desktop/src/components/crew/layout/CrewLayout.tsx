@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useCrewColumn } from '../CrewColumnSlot';
 import { AgentsSection, ChatAccessPane, WorkspaceAgentAccess } from '../access';
 import { SignInDialog } from '../auth/SignInDialog';
 import { CrewDialogs, uniqueNamesSupported } from '../dialogs';
@@ -6,25 +8,13 @@ import { OnboardingDialogs, useJoinProbe } from '../onboarding';
 import { DetailsPane } from '../pane';
 import { CrewSidebar } from '../sidebar';
 import { useCrew } from '../state/CrewControllerContext';
-import type { CrewScreen } from '../state/crewStatus';
-import type { CrewController } from '../state/types';
 import { ChannelStage } from './ChannelStage';
-import { SidebarSkeleton } from './CrewSkeleton';
 import { MainScreen } from './MainScreen';
 import { useChannelAddedToast } from './useChannelAddedToast';
 import { useJoinedToast } from './useJoinedToast';
 import { useTaskHighlight } from './useTaskHighlight';
 import '../crew-app.css';
 import './layout.css';
-
-/** Which Crew sidebar the screen has: the real one, its loading shape, or none (first run). */
-export function sidebarFor(
-  screen: CrewScreen,
-  crew: Pick<CrewController, 'connection'>
-): 'sidebar' | 'skeleton' | 'none' {
-  if (crew.connection) return 'sidebar';
-  return screen === 'loading' ? 'skeleton' : 'none';
-}
 
 /**
  * Whether the details pane may animate: only once it has opened or closed while the channel stage
@@ -78,41 +68,48 @@ function OffStageChatAccess() {
  * Geometry lives in `crew-app.css` (`.crew-app` grid, the `crew-main` container query that pushes
  * or covers with the pane) and never in JavaScript.
  */
-export function CrewLayout() {
+export function CrewLayout({ action }: { action?: ReactNode }) {
   const crew = useCrew();
   useJoinProbe();
   useJoinedToast();
   useChannelAddedToast();
   const highlight = useTaskHighlight();
   const { screen } = crew;
-  const sidebar = sidebarFor(screen, crew);
+  const slot = useCrewColumn();
+  const setBadge = slot?.setBadge;
+  const connected = Boolean(crew.connection);
+  useLayoutEffect(() => {
+    if (connected) return;
+    setBadge?.(0);
+    return () => setBadge?.(null);
+  }, [connected, setBadge]);
+
   const snapshot = crew.snapshot ?? crew.lastVerified?.snapshot ?? null;
   const paneAnimate = usePaneAnimate(screen === 'channel', crew.ui.pane !== null);
+
+  const column = crew.connection ? (
+    <CrewSidebar
+      action={action}
+      agentsSection={<AgentsSection onShowTask={highlight.show} />}
+      renameEnabled={uniqueNamesSupported(snapshot, crew.capabilities)}
+    />
+  ) : (
+    <div className="crew-sidebar-band">
+      <span className="crew-sidebar-switcher">Crew</span>
+    </div>
+  );
 
   return (
     <div
       className="crew-app"
-      data-crew-sidebar={sidebar === 'none' ? 'hidden' : undefined}
       data-crew-screen={screen}
       data-pane-still={paneAnimate ? undefined : ''}
     >
-      {sidebar === 'sidebar' && (
-        <div className="crew-sidebar">
-          <CrewSidebar
-            agentsSection={<AgentsSection onShowTask={highlight.show} />}
-            renameEnabled={uniqueNamesSupported(snapshot, crew.capabilities)}
-          />
-        </div>
-      )}
-      {sidebar === 'skeleton' && (
-        <div className="crew-sidebar">
-          <SidebarSkeleton />
-        </div>
-      )}
+      {slot ? slot.host && createPortal(column, slot.host) : column}
       <div className="crew-main">
         {screen === 'channel' ? (
           <ChannelStage highlight={highlight} />
-        ) : sidebar === 'sidebar' ? (
+        ) : crew.connection ? (
           // The sidebar's rows can open Chat access on any screen, so the screen shares the stage
           // with the pane (F2).
           <div className="crew-stage">
@@ -120,7 +117,7 @@ export function CrewLayout() {
             <OffStageChatAccess />
           </div>
         ) : (
-          <MainScreen withBand={sidebar !== 'none'} />
+          <MainScreen action={action} withBand={screen !== 'welcome'} />
         )}
       </div>
       <CrewDialogs agentAccess={<WorkspaceAgentAccess />} />

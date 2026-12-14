@@ -11,17 +11,13 @@ import {
   useState,
 } from 'react';
 import { Check, ChevronDown, Search, X } from '../icons/app-icons';
-import { cn } from '../../utils';
 import { isWindowResizing, prefersReducedMotion } from '../../styles/motion';
 import { isContextMenuKey, openContextMenuFromKeyboard } from '../ui/keyboardContextMenu';
 import { getSessionTitlePadding } from '../Layout/TitlebarControls';
-import {
-  tabEdgeFadeOf,
-  tabRevealScrollLeft,
-  useTabStripOverflow,
-  useTabStripScrolledEdges,
-} from '../Layout/useTabStripOverflow';
-import { ContextMenu, ContextMenuTrigger } from '../ui/context-menu';
+import { tabRevealScrollLeft, useTabStripScrolledEdges } from '../Layout/useTabStripOverflow';
+import { ContextMenu } from '../ui/context-menu';
+import { ChatTabButton } from './ChatTabButton';
+import { chatTabLayout } from './chatTabLayout';
 import { ChatRowContextMenuContent } from '../chats/ChatRowContextMenu';
 import {
   DropdownMenu,
@@ -46,38 +42,27 @@ import { chatTabStripCopy, TAB_MENU_FILTER_MIN } from './copy';
 import { createTabStripMemory, type TabStripMemory } from './tabStripMemory';
 import { TAB_CLOSE_CLASS } from './tabClasses';
 
-/**
- * The window-drag handle kept at the RIGHT end of the tab band, in px.
- *
- * The scroll box is `no-drag` across its whole width (see the note on it), so
- * without this the ~700px the tabs live in would stop moving the window
- * altogether. It is applied as PADDING on the wrap, and that is the only place
- * it can be STATIC: padding lives inside the wrap's `drag` border box, and the
- * wrap's box is a function of the header, never of how many tabs there are.
- *
- * One band height, so the handle reads as a square at the end of the row.
- */
-export const TAB_BAND_DRAG_GUTTER = 44;
+/** A scrolled-away tab cannot carry the model's privacy information. */
+function observeActiveLock(icon: SVGSVGElement | null) {
+  if (icon?.dataset.privacy !== 'private' || typeof IntersectionObserver === 'undefined') return;
+  const observer = new IntersectionObserver(
+    ([entry]) => {
+      if (entry.isIntersecting && entry.intersectionRatio === 1) {
+        icon.dataset.lockVisible = 'true';
+      } else {
+        delete icon.dataset.lockVisible;
+      }
+    },
+    { threshold: 1 }
+  );
+  observer.observe(icon);
+  return () => {
+    observer.disconnect();
+    delete icon.dataset.lockVisible;
+  };
+}
 
-/**
- * A tab's entrance (spec 3.16, "Opening tabs"): `data-tab-entering` puts the
- * `br-tab-enter` keyframe on it (opacity 0 and `scale` 0.96 to 1 from its left
- * edge, `--dur-fast-max`, `--ease-out`; an opacity fade under reduced motion),
- * and the keyframe wins over the active tab's `br-tab-select` settle.
- *
- * ⚠ **An ACTIVE tab swaps the attribute for `data-tab-entered`, it does not
- * simply lose it.** Dropping `data-tab-entering` alone would change the computed
- * `animation` from `br-tab-enter` to `br-tab-select`, and a CSS animation whose
- * name newly applies starts from its first keyframe: the new tab would grow in
- * and then settle a second time. `data-tab-entered` computes `animation: none`
- * (main.css), so nothing starts. It is also why the attribute does not stay
- * `entering`: React reorders keyed tabs with `insertBefore`, and re-inserting an
- * element RESTARTS its CSS animation (measured in Chromium), so a tab that kept
- * `br-tab-enter` would fade out and in again whenever a drag moved it. An
- * inactive tab has no animation under it, so it just lets go.
- * {@link releaseSettledEntrances} clears `entered` when the tab stops being
- * active, so selecting it again settles as usual.
- */
+/** Clear the entry marker before a DOM reorder can restart the keyframe. */
 function markTabEntering(el: HTMLElement): void {
   el.dataset.tabEntering = 'true';
   const onEnd = (event: Event) => {
@@ -119,17 +104,6 @@ function revealedAt(strip: HTMLElement, tab: HTMLElement): string {
   return `${tab.dataset.tabId}|${tab.offsetLeft}|${tab.offsetWidth}|${strip.clientWidth}`;
 }
 
-/**
- * Caps a tab at the strip's width less its 8px end padding (`--chat-tab-available-width`,
- * chat-tabs.css), so a strip narrower than one tab shows a whole one. A strip with no width yet
- * (not laid out) keeps the stylesheet's 240px fallback.
- */
-function applyAvailableWidth(strip: HTMLElement) {
-  if (strip.clientWidth === 0) return;
-  const available = Math.max(0, strip.clientWidth - 8);
-  strip.style.setProperty('--chat-tab-available-width', `${available}px`);
-}
-
 /** True when a tab title matches the overflow menu's filter (case-insensitive substring). */
 export function tabMatchesFilter(title: string, filter: string): boolean {
   const needle = filter.trim().toLocaleLowerCase();
@@ -143,12 +117,7 @@ export interface ChatTabStripProps {
   /** The group this strip belongs to. Rides along with each drag gesture so the
    *  shared hook can tell a same-strip reorder from a cross-group move. */
   groupId?: ChatGroupId;
-  /**
-   * False when another group has focus. Only the FOCUSED group's active tab is
-   * the painted pill; an inactive group's active tab keeps a neutral fill and no
-   * pill shadow (spec: "Focus costs zero extra chrome"). Defaults to true so the
-   * single-group case — and the strip's own tests — are unchanged.
-   */
+  /** An unfocused group retains its selected tab with an inset outline. */
   groupActive?: boolean;
   /** Session ids with a live turn — from useRunningChats(). */
   runningSessionIds: readonly string[];
@@ -236,7 +205,6 @@ export interface ChatTabStripProps {
    * firstLeaf(), a tree walk, never an array index. See chatGroupsTypes.firstLeaf.
    */
   reserveTitlebar: boolean;
-  isCompactSidebarOverlayOpen: boolean;
   endSlot?: React.ReactNode;
   /**
    * The insertion caret for a CROSS-WINDOW merge — a tab being dragged into this
@@ -279,7 +247,6 @@ export function ChatTabStrip({
   onCloseOthers,
   onReorder,
   reserveTitlebar,
-  isCompactSidebarOverlayOpen,
   endSlot,
   remoteDropBeforeTabId = null,
   memory,
@@ -331,6 +298,28 @@ export function ChatTabStrip({
   const [ownMemory] = useState(createTabStripMemory);
   const stripMemory = memory ?? ownMemory;
   const orderKey = tabs.map((t) => t.tabId).join('␟');
+
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const pitchRef = useRef<number | null>(null);
+  const [showOverflowMenu, setShowOverflowMenu] = useState(stripMemory.overflowMenu);
+  const hasNewChat = Boolean(endSlot);
+  const fitTabs = useCallback(() => {
+    const strip = stripRef.current;
+    const width = wrapRef.current?.clientWidth;
+    if (!strip || !width) return;
+    const layout = chatTabLayout(width, tabs.length, hasNewChat);
+    const pitch = pitchRef.current;
+    const first = pitch ? Math.round(strip.scrollLeft / pitch) : 0;
+    strip.style.setProperty('--chat-tab-width', `${layout.tabWidth}px`);
+    strip.style.width = `${layout.stripWidth}px`;
+    if (pitch && pitch !== layout.pitch) strip.scrollLeft = first * layout.pitch;
+    pitchRef.current = layout.pitch;
+    stripMemory.overflowMenu = layout.overflow;
+    setShowOverflowMenu(layout.overflow);
+  }, [hasNewChat, stripMemory, tabs.length]);
+
+  // Size the tabs before taking the reorder snapshot or restoring scroll.
+  useLayoutEffect(fitTabs, [fitTabs, reserveTitlebar]);
 
   useLayoutEffect(() => {
     const strip = stripRef.current;
@@ -386,16 +375,7 @@ export function ChatTabStrip({
       const delta = before - (next.get(tabId) ?? before);
       if (delta === 0) continue;
 
-      // Invert without transitioning, then release to identity on the next
-      // frame with the spring. The offset rides the individual `translate`
-      // property, NOT the `transform` list: the br-tab-select settle animates
-      // the individual `scale`, and per CSS Transforms 2 the CTM composes
-      // translate → rotate → scale → transform — so a translateX() in
-      // `transform` sits INSIDE the scale and gets shrunk with it (the active
-      // successor would start off-slot while settling from 0.97), while the
-      // individual `translate` composes OUTSIDE it and the slide stays exact
-      // (Codex B6 re-review finding 4). Never left/top, and never a reparent —
-      // the drop hairline (::after) contract stays untouched.
+      // Keep the entry transform independent from the reorder translation.
       el.style.transition = 'none';
       el.style.translate = `${delta}px`;
 
@@ -471,20 +451,9 @@ export function ChatTabStrip({
     if (strip) releaseSettledEntrances(strip);
   }, [activeTabId]);
 
-  // A mount starts where the last one left the strip's scroll (TabStripMemory.scrollLeft), and
-  // it does so BEFORE the first reveal below reads the scroll. A tab switch remounts the strip;
-  // starting from scroll 0, the reveal carried the tab just clicked from under the pointer to
-  // the strip's end, and the next click landed on another tab (vision V2-R7-1, measured with 14
-  // tabs at 1100px: 'Initial greeting' clicked at 347..483 came to rest at 732..868). From the
-  // remembered scroll, a tab already clear of both fades does not move at all. The strip has the
-  // width the scroll was taken at: the ▾ is already drawn (it starts from the memory too, see
-  // useTabStripOverflow below), and the width cap goes on first for a narrow strip's tabs.
   useLayoutEffect(() => {
     const strip = stripRef.current;
-    const remembered = stripMemory.scrollLeft;
-    if (!strip || remembered === null) return;
-    applyAvailableWidth(strip);
-    strip.scrollLeft = remembered;
+    if (strip && stripMemory.scrollLeft !== null) strip.scrollLeft = stripMemory.scrollLeft;
   }, [stripMemory]);
 
   // Where the active tab was when it was last revealed (see revealedAt).
@@ -494,19 +463,17 @@ export function ChatTabStrip({
     const strip = stripRef.current;
     const tab = activeTabRef.current;
     if (!strip || !tab || strip.clientWidth === 0) return;
-    applyAvailableWidth(strip);
     revealedAtRef.current = revealedAt(strip, tab);
-    // The whole tab, its close control included, clear of the end fade on the
-    // side it is revealed from (V2-R4-4: it stopped 8px from the end, inside
-    // the 32px fade). Scroll coordinates: offsetLeft is unaffected by the
-    // reorder/selection animation transforms.
+    // Work in the clipped content box. The 8px leading inset stays clear
+    // even when a previous tab is scrolled past the left edge.
+    const inset = parseFloat(getComputedStyle(strip).paddingLeft) || 0;
     const left = tabRevealScrollLeft({
-      tabLeft: tab.offsetLeft,
+      tabLeft: tab.offsetLeft - inset,
       tabWidth: tab.offsetWidth,
       scrollLeft: strip.scrollLeft,
-      clientWidth: strip.clientWidth,
-      scrollWidth: strip.scrollWidth,
-      fade: tabEdgeFadeOf(strip),
+      clientWidth: strip.clientWidth - inset,
+      scrollWidth: strip.scrollWidth - inset,
+      fade: 0,
     });
     if (left !== null) strip.scrollLeft = left;
   }, []);
@@ -515,7 +482,7 @@ export function ChatTabStrip({
   // strip has moved since the last reveal: another tab became active, a tab
   // opened, closed, moved or was renamed before it or it was renamed itself, or
   // the strip changed width (the ▾ appearing narrows it). It must NOT reveal on
-  // every render. The person's own scroll re-renders the strip (the edge fade's
+  // every render. The person's own scroll re-renders the strip (the scroll edge's
   // flags flip, useTabStripScrolledEdges), and a reveal there pulled every scroll
   // back to the active tab within a frame: the strip could not be scrolled, and a
   // strip 34px too wide shook between its two ends (vision V1-R5-1). A parent
@@ -533,34 +500,24 @@ export function ChatTabStrip({
     }
   });
 
-  useEffect(() => {
-    const el = stripRef.current;
-    if (!el) return;
-    window.addEventListener('resize', revealActiveTab);
-    const observer =
-      typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(revealActiveTab);
-    observer?.observe(el);
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const resize = () => {
+      fitTabs();
+      const strip = stripRef.current;
+      const tab = activeTabRef.current;
+      if (strip && tab && revealedAt(strip, tab) !== revealedAtRef.current) revealActiveTab();
+    };
+    window.addEventListener('resize', resize);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(resize);
+    observer?.observe(wrap);
     return () => {
       observer?.disconnect();
-      window.removeEventListener('resize', revealActiveTab);
+      window.removeEventListener('resize', resize);
     };
-  }, [revealActiveTab]);
+  }, [fitTabs, revealActiveTab]);
 
-  /**
-   * Rung 3 of the yield ladder (D-32): shrink to the TAB_MIN_WIDTH floor (the
-   * `--tab-min-width` token), then scroll,
-   * then collapse into a ▾ menu — never wrap.
-   *
-   * The first two steps are pure CSS (`.br-tabstrip`: flex-wrap: nowrap;
-   * overflow-x: auto) and already shipped. This is the last one: once tabs are
-   * scrolled out of sight, the ▾ is how you reach them without scrubbing. The
-   * measurement is a SHARED hook because the preview panel runs the same tab
-   * language and must not have to re-derive the rule (card Z).
-   */
-  const showOverflowMenu = useTabStripOverflow(stripRef, tabs.length, stripMemory.overflowMenu);
-  useLayoutEffect(() => {
-    stripMemory.overflowMenu = showOverflowMenu;
-  });
   const scrolledEdges = useTabStripScrolledEdges(stripRef);
 
   const handleSelect = useCallback(
@@ -571,17 +528,15 @@ export function ChatTabStrip({
     [onSelect, activeTabId, revealActiveTab]
   );
 
-  // getSessionTitlePadding moved here from BaseChat: the strip is now its only
-  // consumer. The reserve is what stops the tabs sliding under the macOS traffic
-  // lights when the sidebar is collapsed — and when it fails, it fails SILENTLY.
-  // Named for what it IS, not how it is applied: it is applied as a MARGIN, so
-  // that it sits outside this element's draggable border box (#74).
-  const leftReserve = getSessionTitlePadding(isCompactSidebarOverlayOpen, reserveTitlebar);
+  // The list itself has 8px of scroll padding. The remaining inset belongs
+  // outside its moving content and the window gesture target (#74).
+  const leftReserve = reserveTitlebar ? `calc(${getSessionTitlePadding(true)} - 8px)` : '8px';
 
   // P3 (spec 3.16): Rename on a tab, in place, with the sidebar's editor and
   // the same optimistic helper, so the tab, the sidebar row and History all take
   // the new name from one announcement (`sessionNameSync`).
   const [editing, setEditing] = useState<{ tabId: ChatTabId; draft: string } | null>(null);
+
   const renameAfterMenuRef = useRef<ChatTabId | null>(null);
   const focusAfterRenameRef = useRef<ChatTabId | null>(null);
 
@@ -670,145 +625,28 @@ export function ChatTabStrip({
   };
 
   return (
-    // The wrap exists so the ▾ can sit OUTSIDE the strip's scroll box. Inside it
-    // — even pinned with position: sticky — the button would occupy the strip's
-    // own scrollWidth and keep alive the very overflow that summoned it: a latch
-    // that never lets go. Outside, showing it only narrows clientWidth (an
-    // overflowing strip overflows more) and hiding it only widens clientWidth (a
-    // fitting strip fits better). Both directions are monotone, so the two states
-    // cannot chase each other and the rung needs no hysteresis. See
-    // shouldShowTabOverflowMenu.
     <div
+      ref={wrapRef}
       className="br-tabstrip-wrap flex h-full min-w-0 flex-1 items-center"
       data-testid="chat-tab-strip-reserve"
-      // THE RESERVE LIVES HERE, OUTSIDE THE SCROLL BOX — and that is the whole
-      // point. It was padding-left on the strip itself, which is the scrolling
-      // element: padding is part of the scrollable content, so the moment the
-      // strip scrolled (selecting any tab scrolls it into view — see
-      // handleSelect) the reserve travelled left with it and the tabs rode up
-      // under the traffic lights and the floating controls. Measured at 800px
-      // with 11 tabs: scrollLeft 428 put a tab at x=17, beneath lights that end
-      // at x=72 and controls that span 100–164.
-      //
-      // The unit test passed throughout, because it asserted the property was
-      // SET. It was set. It just could not hold: a reserve inside the thing that
-      // moves is not a reserve. On the wrap it is a fixed gutter — the scroll
-      // box now BEGINS at 172px and its overflow clips there, so no scroll
-      // offset can ever carry a tab across it.
-      //
-      // MARGIN, NOT PADDING, AND THAT IS LOAD-BEARING (#74). This element is
-      // `-webkit-app-region: drag`. Padding lives INSIDE the border box, so
-      // with the reserve as padding the drag rect still began at x=0 and
-      // covered the very titlebar controls the reserve exists to protect —
-      // the OS ate every click on them, because Electron folds app-region
-      // rects in TREE order (a later `drag` re-covers an earlier `no-drag`,
-      // z-index irrelevant) and this wrap is mounted after them. A margin is
-      // OUTSIDE the border box, so the drag rect now starts at the reserve
-      // and the tabs land in exactly the same place as before.
-      //
-      // Both rects in this row had to move: measured with real CGEventPost
-      // input, the header's rect and this one were EACH sufficient on their
-      // own to kill the buttons, so fixing only one changed nothing. See the
-      // matching note in BaseChat.tsx.
-      //
-      // Do not "simplify" this back to padding, and do not try to remove a
-      // rect from the fold by writing `-webkit-app-region: none` — measured,
-      // an explicitly specified `none` computes to `no-drag` in Blink (it
-      // subtracts a rect); only an ABSENT declaration is truly absent.
-      //
-      // paddingRight IS the window-drag handle, and unlike the reserve it is
-      // deliberately INSIDE this drag box: the scroll box below is `no-drag`
-      // edge to edge, so this gutter is the only part of the band left that can
-      // move the window. See TAB_BAND_DRAG_GUTTER.
-      style={
-        {
-          marginLeft: leftReserve,
-          paddingRight: TAB_BAND_DRAG_GUTTER,
-          WebkitAppRegion: 'drag',
-        } as CSSProperties
-      }
+      // Empty space after New chat belongs to the merge band too. A drop
+      // outside this hit area would split the pane along its top edge.
+      data-tab-strip-group={groupId}
+      // One stable no-drag region covers the tabs and both moving controls.
+      // Only empty background presses reach the window gesture bridge.
+      style={{ marginLeft: leftReserve, WebkitAppRegion: 'no-drag' } as CSSProperties}
+      {...bandGesture}
     >
       <div
         role="tablist"
         aria-label={chatTabStripCopy.tablistLabel}
         data-testid="chat-tab-strip"
         ref={stripRef}
-        // The drag hit-tests THIS before it hit-tests the group's zones: a strip
-        // sits entirely inside its group's `top` edge band, so routing it through
-        // zoneFromRect would read every in-strip drag as "split upward" and
-        // reorder would be unreachable. See useTabDragReorder's move handler.
-        data-tab-strip-group={groupId}
         data-group-active={groupActive ? 'true' : 'false'}
-        // The ends with tabs scrolled past them fade (chat-tabs.css).
         data-scrolled-start={scrolledEdges.start ? '' : undefined}
         data-scrolled-end={scrolledEdges.end ? '' : undefined}
-        className="br-tabstrip br-tabstrip--inline h-full min-w-0 flex-1"
-        // ONE no-drag rect for the whole strip, and it is STATIC. This element
-        // is the last app-region declaration over the tabs, so it is the one
-        // that decides every point inside the scroll box, and its box is a
-        // function of the header — never of the tab list.
-        //
-        // ⚠ IT USED TO BE `drag`, WITH THE no-drag ON EACH TAB, AND THAT IS A
-        // RACE. Blink recollects app-region rects during a paint lifecycle and
-        // ships them to the browser process over IPC; until that lands, macOS
-        // routes with the PREVIOUS set. Per-tab rects mean the set changes
-        // every time a tab is opened, closed, torn off or merged in — so for
-        // the width of that gap a brand-new tab still sits inside the strip's
-        // stale `drag` rect and a press on it never reaches the renderer at
-        // all: the OS reads it as a titlebar grab and the WINDOW moves. It is
-        // not theory. Measured against the running app with CGEventPost input
-        // by sweeping the cursor across the second tab's x-range (Electron's
-        // DragRegionView swallows every event over a `drag` rect, so an arrival
-        // IS the region read-out): settled with one tab, 0/11 sample points in
-        // that range arrived; settled with two, 11/11; and with the renderer
-        // busy for 2.5s starting the task after the tab was created — which is
-        // what mounting a chat does — 1/11, for the whole 2.5s, while the DOM
-        // had the tab there the entire time.
-        //
-        // A timer would only pick a number and hope. The fix is that there is
-        // nothing left to recompute: this rect is identical for zero tabs and
-        // for twenty, so no tab-list change can ever make the OS's copy wrong.
-        //
-        // Two consequences, both wanted:
-        //   * the scroll box no longer moves the window. The band keeps a
-        //     static handle at its right end instead (TAB_BAND_DRAG_GUTTER).
-        //   * a window with ONE tab now delivers the press instead of moving
-        //     the window, which is what tabTearOffBridge's countWindowTabs
-        //     backstop was written for. Tearing that tab out is still refused
-        //     (D5, in main), and merging it into another window — which the OS
-        //     used to make unreachable — now works (D6a).
-        //
-        // Nothing inside this box may declare `drag`: it would fold LATER and
-        // re-cover the tabs, which is #74 in miniature.
-        //
-        // paddingLeft: 0 cancels `.br-tabstrip`'s `padding: 0 8px` on the left
-        // only, so the reserve on the wrap is the whole left inset and the first
-        // tab still lands exactly on it (172px, or 16px unreserved) rather than
-        // 8px further right. The right half of the shorthand is untouched.
-        style={{ paddingLeft: 0, WebkitAppRegion: 'no-drag' } as CSSProperties}
-        // THE EMPTY BAND IS A TITLEBAR — and this is how, given that it cannot
-        // be an app region. The two handlers that START something —
-        // `onPointerDown` and `onDoubleClick` — are gated on
-        // `target === currentTarget` inside the hook, so only the background of
-        // the scroll box (and the 3px gaps between tabs) begins a gesture: a
-        // press on a tab, its close control or the end slot has a deeper target
-        // and is untouched. `beginDrag` on the tab still owns tab drags, and it
-        // never sees these events.
-        //
-        // The three that END a press are deliberately NOT gated. A release has
-        // to close an open drag wherever it lands — the strip may have
-        // re-rendered under the gesture, and main cannot see the button come up
-        // — and ending a drag that was never started is a no-op.
-        //
-        // Nothing here declares an app region, which is the whole point: the
-        // `no-drag` box above stays identical for zero tabs and for twenty, so
-        // this adds no rect for the browser process to learn about a lifecycle
-        // late. See useTabBandWindowGesture.
-        onPointerDown={bandGesture.onPointerDown}
-        onPointerUp={bandGesture.onPointerUp}
-        onPointerCancel={bandGesture.onPointerCancel}
-        onLostPointerCapture={bandGesture.onLostPointerCapture}
-        onDoubleClick={bandGesture.onDoubleClick}
+        className="br-tabstrip br-tabstrip--inline h-full min-w-0"
+        {...bandGesture}
       >
         {tabs.map((tab, index) => {
           const isActive = tab.tabId === activeTabId;
@@ -839,7 +677,7 @@ export function ChatTabStrip({
               // `no-drag` is a rect that appears and moves with the tab list,
               // and that is exactly the race the strip's own no-drag closes —
               // see the note on the scroll box. It is already covered.
-              className={cn('br-tab group')}
+              className="br-tab group"
             >
               {/* #114: parity with History and Recents. `beginDrag` already
                   ignores anything but button 0, so a right-click cannot start a
@@ -862,6 +700,7 @@ export function ChatTabStrip({
                   onPointerDown={(event) => event.stopPropagation()}
                 >
                   <ChatKindIcon
+                    ref={isActive ? observeActiveLock : undefined}
                     session={kindSource}
                     tier={privacyTiers[tab.sessionId]}
                     className="h-4 w-4 br-tab__privacy-dot"
@@ -879,51 +718,29 @@ export function ChatTabStrip({
                 </div>
               ) : (
                 <ContextMenu>
-                  <ContextMenuTrigger asChild>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      tabIndex={isActive ? 0 : -1}
-                      title={tooltip}
-                      // Astryx §4.3: ONE icon-label gap across the app, 8px. The 7px
-                      // here was the last arbitrary one in the strip — a document tab
-                      // and a nav row now measure the same distance from glyph to
-                      // word. `gap-2` is the token, not a magic number.
-                      className="flex min-w-0 flex-1 items-center gap-2 bg-transparent text-left"
-                      onPointerDown={(event) => beginDrag(event, tab.tabId, shownTitle, groupId)}
-                      onFocus={isActive ? revealActiveTab : undefined}
-                      onKeyDown={(event) => handleKeyDown(event, index)}
-                      onClick={() => {
-                        // Swallow the synthetic click that ends a drag — otherwise
-                        // dropping a tab also activates whatever you dropped it on.
-                        if (guardClick()) return;
-                        handleSelect(tab.tabId);
-                      }}
-                    >
-                      {/* ⚠ The leading glyph now carries BOTH what the tab is and
-                      whether it is private, replacing an identical-for-every-tab
-                      bubble plus a separate dense privacy dot.
-
-                      It keeps the two properties the dot was given for: no
-                      animation, and no `group-hover:hidden` rule. The running dot
-                      hides on hover so the close control can take its slot; a
-                      privacy marker that disappears exactly when you point at the
-                      tab is not a privacy marker. Living at the OTHER END of the
-                      tab from the running dot is what lets a running private chat
-                      show both at once instead of the two fighting over one slot.
-
-                      The `sub` text chip is gone with it — a sub-agent now reads
-                      as a robot glyph in the same slot as every other kind,
-                      instead of a word competing with the title for width. */}
-                      <ChatKindIcon
-                        session={kindSource}
-                        tier={privacyTiers[tab.sessionId]}
-                        className="h-4 w-4 br-tab__privacy-dot"
-                      />
-                      <span className="br-tab__label">{shownTitle}</span>
-                    </button>
-                  </ContextMenuTrigger>
+                  <ChatTabButton
+                    label={shownTitle}
+                    tooltip={tooltip}
+                    aria-selected={isActive}
+                    tabIndex={isActive ? 0 : -1}
+                    className="flex min-w-0 flex-1 items-center gap-2 bg-transparent text-left"
+                    onPointerDown={(event) => beginDrag(event, tab.tabId, shownTitle, groupId)}
+                    onFocus={isActive ? revealActiveTab : undefined}
+                    onKeyDown={(event) => handleKeyDown(event, index)}
+                    onClick={() => {
+                      // Swallow the synthetic click that ends a drag — otherwise
+                      // dropping a tab also activates whatever you dropped it on.
+                      if (guardClick()) return;
+                      handleSelect(tab.tabId);
+                    }}
+                  >
+                    <ChatKindIcon
+                      ref={isActive ? observeActiveLock : undefined}
+                      session={kindSource}
+                      tier={privacyTiers[tab.sessionId]}
+                      className="h-4 w-4 br-tab__privacy-dot"
+                    />
+                  </ChatTabButton>
                   <ChatRowContextMenuContent
                     // `null`, not the strip's `onSelect`: a tab IS the open tab,
                     // and "Open in new tab" that only selected the tab under
@@ -961,80 +778,31 @@ export function ChatTabStrip({
                 </ContextMenu>
               )}
 
-              {isRunning ? (
-                // Inactive tabs swap the pulse for Close on hover. The active
-                // tab keeps its pulse and reserves Close beside it: selecting a
-                // running chat leaves the pointer over that tab, and hiding the
-                // pulse there would make its running state disappear exactly
-                // when the user opens it.
-                <>
-                  <span
-                    className={cn('br-tab__dot', !isActive && 'group-hover:hidden')}
-                    data-testid={`chat-tab-running-${tab.tabId}`}
-                    aria-label={chatTabStripCopy.running}
-                    role="img"
-                  />
-                  <button
-                    type="button"
-                    aria-label={chatTabStripCopy.close(shownTitle)}
-                    data-testid={`chat-tab-close-${tab.tabId}`}
-                    className={TAB_CLOSE_CLASS}
-                    onPointerDown={(event) => event.stopPropagation()}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onClose(tab.tabId);
-                    }}
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  aria-label={chatTabStripCopy.close(shownTitle)}
-                  data-testid={`chat-tab-close-${tab.tabId}`}
-                  className={TAB_CLOSE_CLASS}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    onClose(tab.tabId);
-                  }}
-                >
-                  <X className="h-4 w-4" />
-                </button>
+              {isRunning && (
+                <span
+                  className="br-tab__dot"
+                  data-testid={`chat-tab-running-${tab.tabId}`}
+                  aria-label={chatTabStripCopy.running}
+                  role="img"
+                />
               )}
+              <button
+                type="button"
+                aria-label={chatTabStripCopy.close(shownTitle)}
+                data-testid={`chat-tab-close-${tab.tabId}`}
+                className={TAB_CLOSE_CLASS}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onClose(tab.tabId);
+                }}
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
           );
         })}
-        {/* No app-region here either: this sits inside the scroll box, whose
-            no-drag already covers it, and its x moves with the tab list. Only
-            while the tabs fit: see the end slot below. */}
-        {endSlot && !showOverflowMenu ? <div className="flex-none">{endSlot}</div> : null}
       </div>
-
-      {/* Once the tabs overflow, the "+" leaves the scroll box for a fixed slot
-          between it and the ▾ (vision V1-M2). Inside, it was the LAST thing in
-          the scroll content, so with the active tab revealed at the end it sat
-          scrolled out under the ▾ (measured: 3px of it showing, and a press on
-          it landed on the ▾), and the strip's new-chat button was unreachable
-          until tabs were closed.
-
-          It cannot latch the overflow, for the ▾'s own reason
-          (shouldShowTabOverflowMenu): out here it takes more room (32px with
-          its margins) than it gave back to the scroll content (29px), so moving
-          it can only deepen an overflow, and moving it back only happens once
-          the tabs fit with room to spare. Like the ▾, it sits inside the wrap's
-          `drag` rect and needs its own `no-drag`. */}
-      {endSlot && showOverflowMenu ? (
-        <div
-          className="br-tabstrip__end"
-          data-testid="chat-tab-strip-end"
-          style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
-        >
-          {endSlot}
-        </div>
-      ) : null}
-
       {showOverflowMenu && (
         <TabOverflowMenu
           tabs={tabs}
@@ -1053,6 +821,11 @@ export function ChatTabStrip({
           // ...and the same title, from the same source.
           titleOf={(tab) => tabShownTitle(kindSourceOf(tab), sessionRoles[tab.sessionId])}
         />
+      )}
+      {endSlot && (
+        <div className="br-tabstrip__end" data-testid="chat-tab-strip-end">
+          {endSlot}
+        </div>
       )}
     </div>
   );
@@ -1174,15 +947,6 @@ export function TabOverflowMenu({
           aria-label={chatTabStripCopy.overflowTrigger}
           data-testid="chat-tab-overflow-trigger"
           className="br-tabstrip__overflow"
-          // This one DOES need its own no-drag: it sits outside the scroll
-          // box, inside the wrap's drag rect. Its position is static (last
-          // flex item before the gutter, so it hangs off the wrap's content
-          // edge) but its EXISTENCE follows the tab count, so the frame in
-          // which it first appears is still routed by the previous region
-          // set and one click on it can be eaten. That is a single button
-          // arriving at an overflow threshold and it self-heals on the next
-          // paint — not the same animal as a tab press moving the window.
-          style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
         >
           <ChevronDown className="h-4 w-4" />
         </button>

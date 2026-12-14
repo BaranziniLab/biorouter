@@ -1,33 +1,13 @@
 # Roche Limit theme tokens
 
-> **What this is.** The colour-token reference for Roche Limit, BioRouter's third theme family:
-> the palette it draws from, the accent ramp, a complete token-by-token light and dark mapping,
-> and the verified WCAG contrast ratios behind every value.
-> **Status:** Current. Approved and implemented on 2026-07-18; §9 records what was actually
-> built and wins wherever it disagrees with the design argument in §1–§8. **On 2026-08-08 this
-> family's neutrals became the shared set for all three families** — see the banner below.
-> **Audience:** developers adding a component that reads colour tokens, and anyone proposing a
-> new theme family.
+> **What this is.** The Roche Limit palette and contrast decisions.
+> **Status:** Current for Roche Limit. The 2026-08-08 adoption by all families in §9.3 is historical.
+> **Audience:** Developers working on desktop themes.
 
-> ## ⚠ These neutrals are now shared by every family (2026-08-08)
->
-> Roche Limit's backgrounds, greys, borders, focus surfaces, elevation and scrim were adopted
-> **wholesale** as BioRouter's one neutral scaffolding. Parchment and Alma Mater moved onto them;
-> this family's definition file was not changed.
->
-> That has a consequence worth stating plainly: **the surface tables below (§4.1, §4.3, §4.6,
-> §4.7, §4.9, §5.1, §5.3, §5.6, §5.7) are no longer a description of one theme.** Editing any
-> value in them now moves all three families, and requires a matching edit in
-> `parchment.theme.mjs`, `alma-mater.theme.mjs` and the hand-written `:root` / `.dark` blocks in
-> `main.css`. What is still Roche Limit's alone is its **ink** (§4.2, §5.2, the syntax and
-> terminal palettes) and its **orange accent** (§4.4, §5.4).
->
-> Why this family: it was the one whose `--background-canvas` and `--background-muted` were a real
-> step apart in both modes (the other two collapsed them to a single value in three of six scopes,
-> making anything that used `bg-background-muted` to lift off the page invisible), it had a
-> consistent surface ladder, and its warm-neutral cast sits under a warm accent and a cool one
-> equally. Full reasoning:
-> [Theme system architecture §8](theme-system-architecture.md#8--shared-neutrals--one-scaffolding-three-inks).
+Parchment and Roche Limit share the backgrounds, borders, elevations and scrim below.
+When adjusting their neutral colors, update both family definitions and the base
+rules in `main.css`. Since the December 2026 redesign, [Alma Mater](alma-mater-theme-tokens.md)
+uses its own cool surfaces and control colors.
 
 Sections are numbered and cited by number from other documents and from source — `codeTheme.ts`
 points at §4.10 and §5.8 — so the numbering is a stable reference scheme, not decoration.
@@ -238,11 +218,8 @@ Aliases (`--sidebar-foreground`, `-primary`, `-primary-foreground`, `-accent`, `
 
 ### 4.9 Shadows — warm-neutral tint, Jupyter-flat by default
 
-**Now shared by all three families** (2026-08-08). Parchment cast its light shadows in
-`rgba(32,25,15,…)` and part of the set in flat black; Alma Mater cast the whole set — and the
-scrim — in UCSF navy `rgba(5,32,73,…)`. Elevation is neutral scaffolding and a full-screen scrim
-is a background, so both moved onto the values below. `--scrim` in light is the matching
-`rgba(31,30,28,0.18)`; dark is `rgba(0,0,0,0.48)`, which all three already agreed on.
+Parchment also uses these shadows and the matching scrim, `rgba(31,30,28,0.18)`
+in light mode and `rgba(0,0,0,0.48)` in dark mode.
 
 ```css
 --shadow-default:  0px 1px 3px 0px rgba(31,30,28,0.07), 0px 0px 1px 0px rgba(31,30,28,0.13);

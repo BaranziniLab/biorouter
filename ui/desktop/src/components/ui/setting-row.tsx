@@ -28,7 +28,7 @@ import { InfoTip, plainTextOf, useInfoTipId } from './info-tip';
  * A click on the row's empty space toggles a switch or checkbox control, the way a click on the
  * label does; clicks on the InfoTip and on any other interactive element are left alone.
  *
- * Section: a `text-caps` muted label with an optional InfoTip and an optional action at its end,
+ * Section: a `text-section` heading with an optional InfoTip and an optional action at its end,
  * then the rows in `.biorouter-settings-list`. No paragraph under the header: the explanation is
  * the InfoTip.
  */
@@ -42,8 +42,10 @@ const NO_ROW_TOGGLE_SELECTOR =
 export interface SettingRowProps {
   /** The row's name; it is also the control's accessible name. */
   label: React.ReactNode;
-  /** Plain-text explanation behind an InfoTip (two sentences at most). */
+  /** Plain-text explanation (two sentences at most). */
   help?: string;
+  /** Defaults to an InfoTip. Inline and screen reader-only help still describe the control. */
+  helpDisplay?: 'tip' | 'inline' | 'hidden';
   /** A muted current value shown before the control (`mono` for versions and IDs only). */
   value?: React.ReactNode;
   /** Draw `value` in the mono face: versions and IDs only. */
@@ -75,6 +77,7 @@ function mergeIds(...ids: Array<string | undefined | null | false>): string | un
 export function SettingRow({
   label,
   help,
+  helpDisplay = 'tip',
   value,
   valueMono = false,
   status,
@@ -152,8 +155,15 @@ export function SettingRow({
           >
             {label}
           </label>
-          {help ? <InfoTip label={labelText ?? 'this setting'} help={help} id={helpId} /> : null}
+          {help && helpDisplay === 'tip' ? (
+            <InfoTip label={labelText ?? 'this setting'} help={help} id={helpId} />
+          ) : null}
         </div>
+        {help && helpDisplay !== 'tip' && (
+          <span id={helpId} className={helpDisplay === 'inline' ? 'br-setting-help' : 'sr-only'}>
+            {help}
+          </span>
+        )}
         {status ? (
           <span id={statusId} className="br-setting-row-status text-supporting text-text-muted">
             {status}
@@ -176,7 +186,7 @@ export function SettingRow({
 }
 
 export interface SettingSectionProps {
-  /** The caps section label. */
+  /** The section heading. */
   title: React.ReactNode;
   /** Plain-text explanation behind an InfoTip beside the label. */
   help?: string;
@@ -223,7 +233,7 @@ export function SettingSection({
         data-setting-id={settingId}
         data-setting-exempt={settingExempt}
       >
-        <h2 id={titleId} className="br-setting-section-title text-caps text-text-muted">
+        <h2 id={titleId} className="br-setting-section-title text-section text-text-default">
           {title}
         </h2>
         {help ? <InfoTip label={titleText ?? 'this section'} help={help} /> : null}

@@ -29,6 +29,7 @@ export interface SettingSelectProps<T extends string = string> {
    */
   value: T | null;
   onValueChange: (value: T) => void;
+  onOpenChange?: (open: boolean) => void;
   /** From `SettingRow`: the row label's id. The trigger is named by the label AND the value. */
   'aria-labelledby'?: string;
   'aria-describedby'?: string;
@@ -59,6 +60,7 @@ export function SettingSelect<T extends string>({
   options,
   value,
   onValueChange,
+  onOpenChange,
   'aria-labelledby': ariaLabelledBy,
   'aria-describedby': ariaDescribedBy,
   'aria-label': ariaLabel,
@@ -74,12 +76,12 @@ export function SettingSelect<T extends string>({
     : (options.find((option) => option.value === value) ?? options[0]);
 
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={onOpenChange}>
       <DropdownMenuTrigger asChild disabled={disabled || pending}>
         <Button
           variant="secondary"
           size="sm"
-          className={cn('justify-between', triggerClassName)}
+          className={cn('br-settings-select justify-between', triggerClassName)}
           aria-busy={pending || undefined}
           aria-labelledby={ariaLabelledBy ? `${ariaLabelledBy} ${valueId}` : undefined}
           aria-label={ariaLabelledBy ? undefined : ariaLabel}

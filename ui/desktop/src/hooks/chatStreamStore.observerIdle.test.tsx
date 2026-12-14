@@ -167,7 +167,9 @@ describe('a chat a job watch resumes', () => {
     const turnId = 'turn-14';
     const frames: MessageEvent[] = [{ type: 'TurnStarted', turn_id: turnId }];
     if (resumed) {
-      frames.push(messageFrame('m-wake', '[watch watch-3] cdw__status: the job is no longer active'));
+      frames.push(
+        messageFrame('m-wake', '[watch watch-3] cdw__status: the job is no longer active')
+      );
     }
     frames.push(assistantMessage('m-answer', answer), {
       type: 'Finish',

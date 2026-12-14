@@ -322,15 +322,6 @@ in-session interrupt / message queueing — which
 in-session content appears to have been lost in the migration rather than moved.
 **Decision needed:** write them, starting with `.biorouterignore`.
 
-### The Auto Visualiser page documents 8 of 32 figure kinds
-
-[Auto Visualiser](../extensions/built-in/auto-visualiser.md) covers eight chart families against
-the 32 kinds `render_figure` reaches. Its Status line and a Warning now name every missing kind
-and point at the source rather than invent 24 parameter tables, and `render_dashboard` (the
-composite-report tool) is named there, so the page no longer omits it. The catalogue itself is
-still eight of thirty-two. **Decision needed:** this needs a content pass, not a formatting
-pass.
-
 ### The environment-variable catalogue is missing three families
 
 [Environment variables](../configuration/environment-variables.md) does not document: the

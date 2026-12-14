@@ -127,8 +127,8 @@ describe('ComposerFooter (spec 3.7)', () => {
   });
 
   // Owner, 2026-11-13: the model chip left the card for the footer line. It is
-  // handed in as a slot and drawn first on the right, before the ring and the
-  // cost, in a chat and on Home alike.
+  // handed in as a slot and drawn last on the right, after the cost and the
+  // ring, in a chat and on Home alike.
   describe('the model slot', () => {
     const model = (
       <div className="br-footline__model">
@@ -138,15 +138,15 @@ describe('ComposerFooter (spec 3.7)', () => {
       </div>
     );
 
-    it('is first on the right, before the context ring and the cost', async () => {
+    it('is last on the right, after the cost and the context ring', async () => {
       render(<ComposerFooter {...BASE} model={model} />);
       await settle();
       const end = screen.getByTestId('composer-footer').querySelector('[data-side="end"]');
       expect(end).not.toBeNull();
       const items = [
-        screen.getByTestId('model-slot'),
-        screen.getByTestId('context-window-indicator'),
         screen.getByTestId('chat-cost'),
+        screen.getByTestId('context-window-indicator'),
+        screen.getByTestId('model-slot'),
       ];
       for (const item of items) expect(end!.contains(item)).toBe(true);
       expect(end!.firstElementChild?.contains(items[0])).toBe(true);
@@ -238,6 +238,7 @@ describe('ComposerFooter (spec 3.7)', () => {
       await settle();
       const ring = screen.getByTestId('context-window-indicator');
       const arc = screen.getByTestId('context-ring-arc');
+      expect(arc).toHaveAttribute('stroke-linecap', 'butt');
       const cost = screen.getByTestId('chat-cost');
 
       rerender(<ComposerFooter {...BASE} workingDir="/Users/wgu/Desktop" />);

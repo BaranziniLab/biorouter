@@ -50,7 +50,6 @@ import {
   type TimelineContextValue,
 } from './TimelineContext';
 import { TimelineCopyProvider } from './TimelineCopy';
-import { TimelineSkeleton } from './TimelineSkeleton';
 import { dayKey, messageTime } from './timelineTime';
 import { useAutoMarkRead, type AutoReadMemory } from './useAutoMarkRead';
 import { useOpening } from './useOpening';
@@ -900,7 +899,6 @@ function ChannelTimeline({
     ]
   );
 
-  const showSkeleton = reloading;
   // The intro claims the channel's start is loaded, which only the whole tail
   // can show: while it streams in, the list is short whatever the channel's
   // size. Its place is kept meanwhile (hidden, named nothing), so a short
@@ -971,14 +969,12 @@ function ChannelTimeline({
                     pending={intro === 'pending'}
                   />
                 )}
-                {showSkeleton && (
-                  <TimelineSkeleton
-                    label={
-                      historyBefore !== null
-                        ? timelineCopy.loadingOlder
-                        : timelineCopy.loadingMessages
-                    }
-                  />
+                {reloading && (
+                  <p className="crew-loading" role="status">
+                    {historyBefore !== null
+                      ? timelineCopy.loadingOlder
+                      : timelineCopy.loadingMessages}
+                  </p>
                 )}
                 {days.map((day) => (
                   <section key={day.key} className="crew-day">

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
+import { RuntimeButton } from '../../../a2ui/RuntimePrompt';
 import type { CrewStepRequest } from '../../../api';
 import { failureSentence } from '../../../utils/ipcError';
-import { Button } from '../../ui/button';
 import { Disclosure } from '../../ui/disclosure';
 import { sanitizeDisplayText } from '../identity/displayText';
 import { crewVaultStepCopy as copy } from './CrewVaultStep.copy';
@@ -134,12 +134,23 @@ export default function CrewVaultStep({
         </p>
       )}
       <div className="flex items-center justify-end gap-2">
-        <Button variant="ghost" size="sm" disabled={busy || finished} onClick={notNow}>
+        <RuntimeButton
+          action="dismiss"
+          variant="ghost"
+          size="sm"
+          disabled={busy || finished}
+          onPress={() => void notNow()}
+        >
           {copy.notNow}
-        </Button>
-        <Button size="sm" disabled={busy || finished} onClick={open}>
+        </RuntimeButton>
+        <RuntimeButton
+          action="openVault"
+          size="sm"
+          disabled={busy || finished}
+          onPress={() => void open()}
+        >
           {init ? copy.initButton : copy.unlockButton}
-        </Button>
+        </RuntimeButton>
       </div>
     </CrewStepFrame>
   );

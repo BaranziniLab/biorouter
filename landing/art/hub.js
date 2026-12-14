@@ -18,21 +18,17 @@
   var NS = 'http://www.w3.org/2000/svg';
   var UP = '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>';
   var PLUS = '<path d="M5 12h14"/><path d="M12 5v14"/>';
-  var DOWN = '<path d="m6 9 6 6 6-6"/>';
   var FOLDER = '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>';
+  var MIC = '<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>';
   function svgIcon(body, cls) {
     return '<svg' + (cls ? ' class="' + cls + '"' : '') + ' viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + body + '</svg>';
   }
-  // The composer card, as the app draws it: the prose line, then a controls
-  // row inside the card (+, Tools N, the model chip, Send), then the working
-  // folder under it. The row is as tall as the app's Send (32px); the PAD
-  // values are the card's padding, and hub.css holds the same numbers.
-  var BAR_H = 32, PAD_T = 4, PAD_B = 6, PAD_L = 14, PAD_R = 6;
-  // The open model menu rises from the chip: its bottom sits 4px above the row.
-  var MENU_INSET = PAD_B + BAR_H + 4;
-  // The row gives up its parts in this order when a narrow card cannot hold
-  // them: the two chevrons, the Tools chip, the + button. The chip stays.
-  var BAR_STEPS = 3;
+  var BTN = 32, CARD_PAD = 8, ROW_GAP = 4, FIELD_PAD_L = 4, FOOT_H = 24;
+  var CARD_CHROME = 2 + 2 * CARD_PAD + 3 * BTN + 3 * ROW_GAP; // border, padding, +, mic, Send
+  var CARD_ONE = 2 + 2 * CARD_PAD + BTN;                       // the card with one line of text
+  // The open model menu: its bottom 4px above the card's top edge (the card it opens over
+  // is the empty one, one line tall).
+  var MENU_GAP = 4;
 
   /* The catalogue, in the app's order. 28 providers ship (23 built in plus 5
      bundled declarative ones); nine are named here, so 19 more are Public.
@@ -102,6 +98,14 @@
   // A turn is private once any earlier turn in the chat ran on a private model.
   function chatIsPrivate(ti) { for (var i = 0; i < ti; i++) if (TURNS[i].lock) return true; return false; }
 
+  // The bare BR master shares its proportions with the rail mark.
+  var MARK = '<svg class="hub-logo" viewBox="0 0 512 512" aria-hidden="true">' +
+    '<path fill="var(--mark-b)" transform="matrix(0.34976646 0 0 -0.34976646 23.0786 323.1714)" d="M223.9993896484375 -5.5999755859375V125.1993408203125H393.59991455078125Q438.20013427734375 125.1993408203125 460.7002868652344 148.69949340820312Q483.200439453125 172.19964599609375 483.200439453125 215.39984130859375Q483.200439453125 258.800048828125 460.80029296875 281.7001953125Q438.400146484375 304.600341796875 393.59991455078125 304.600341796875H223.9993896484375V405.3997802734375H385.99981689453125Q461.5997314453125 405.3997802734375 521.0996398925781 387.1997985839844Q580.5995483398438 368.99981689453125 614.6994934082031 327.4998474121094Q648.7994384765625 285.9998779296875 648.7994384765625 216.39990234375V202.39990234375Q648.7994384765625 136.7999267578125 618.7994995117188 90.29995727539062Q588.799560546875 43.79998779296875 530.1996459960938 19.100006103515625Q471.5997314453125 -5.5999755859375 385.99981689453125 -5.5999755859375ZM80.400390625 -5.5999755859375V735.5999755859375H243.9993896484375V-5.5999755859375ZM223.9993896484375 330.6002197265625V431.399658203125H366.59991455078125Q411.8001708984375 431.399658203125 432.50030517578125 454.49981689453125Q453.200439453125 477.5999755859375 453.200439453125 517.6001586914062Q453.200439453125 558.600341796875 432.50030517578125 581.7005004882812Q411.8001708984375 604.8006591796875 366.59991455078125 604.8006591796875H223.9993896484375V735.5999755859375H356.7998046875Q483.19970703125 735.5999755859375 550.9995727539062 682.7000122070312Q618.7994384765625 629.800048828125 618.7994384765625 531.60009765625V516.8001098632812Q618.7994384765625 448.20013427734375 584.3995056152344 407.10015869140625Q549.9995727539062 366.00018310546875 490.899658203125 348.3002014160156Q431.79974365234375 330.6002197265625 356.7998046875 330.6002197265625Z"/>' +
+    '<path fill="var(--mark-r)" transform="matrix(0.27474534 0 0 -0.27474534 260.7854 325.1301)" d="M74 0V736H260V0ZM514 0 309 310H511L728 0ZM213 224V367H388Q421 367 445.0 380.0Q469 393 482.5 417.0Q496 441 496 473Q496 506 482.5 530.0Q469 554 445.0 567.0Q421 580 388 580H213V736H377Q472 736 541.0 707.5Q610 679 647.0 623.5Q684 568 684 486V470Q684 388 646.5 333.5Q609 279 540.5 251.5Q472 224 377 224Z"/>' +
+    '<rect x="51.2" y="376.979" width="214.362" height="58.897" fill="var(--mark-b)"/>' +
+    '<rect x="265.562" y="376.979" width="195.238" height="58.897" fill="var(--mark-r)"/>' +
+    '</svg>';
+
   BR.art('hub', function (root, opts) {
     var reduced = !!(opts && opts.reduced);
 
@@ -125,16 +129,21 @@
     var log = el('div', 'hub-log');
     var stack = el('div', 'hub-stack');
     log.appendChild(stack);
+    // The card: one row, + then the text then the mic then Send. The text grows upward and
+    // the controls keep to its last line.
     var card = el('div', 'hub-card');
-    var input = el('div', 'hub-input');
+    var controls = el('div', 'hub-controls');
+    var field = el('div', 'hub-field');
     // The placeholder follows composer/copy.ts: the open question in an empty
     // chat, "Ask a follow-up" once it has messages.
     var PH_EMPTY = 'Ask Biorouter anything…', PH_FOLLOW = 'Ask a follow-up';
     var ph = el('span', 'hub-ph', PH_EMPTY);
+    var text = el('span', 'hub-text');
     var typed = el('span', 'hub-typed');
     var caret = el('span', 'hub-caret');
-    input.appendChild(ph); input.appendChild(typed); input.appendChild(caret);
-    var send = el('div', 'hub-send', svgIcon(UP));
+    text.appendChild(typed); text.appendChild(caret);
+    field.appendChild(ph); field.appendChild(text);
+    var send = el('span', 'hub-btn hub-send', svgIcon(UP));
 
     // The chip's menu, opening above the chip as the app's does.
     var pick = el('div', 'hub-pick');
@@ -148,27 +157,25 @@
       prows[p.row] = r;
     });
 
-    // The controls row inside the card. The model chip is the row's own, so a
-    // turn's route leaves the card at this row's height.
-    var bar = el('div', 'hub-bar');
-    var chip = el('div', 'hub-chip');
+    controls.appendChild(el('span', 'hub-btn hub-plus', svgIcon(PLUS)));
+    controls.appendChild(field);
+    controls.appendChild(el('span', 'hub-btn hub-mic', svgIcon(MIC)));
+    controls.appendChild(send);
+    card.appendChild(controls);
+
+    // The footer line under the card: the working folder on the left, the model chip (with
+    // its padlock) on the right. A turn's route leaves the card at the row's height.
+    var foot = el('div', 'hub-foot');
+    var folder = el('span', 'hub-item hub-folder', svgIcon(FOLDER, 'hub-fi') + '<span>Desktop</span>');
+    var chip = el('span', 'hub-item hub-chip');
     var chipModel = el('span', 'model');
     var chipName = el('span', 'name');
     var chipLock = el('span', 'hub-lock');
     chipModel.appendChild(chipName); chipModel.appendChild(chipLock);
     chip.appendChild(chipModel);
-    chip.insertAdjacentHTML('beforeend', svgIcon(DOWN, 'hub-dd'));
-    bar.appendChild(el('span', 'hub-plus', svgIcon(PLUS)));
-    bar.appendChild(el('span', 'hub-tools', 'Tools 5' + svgIcon(DOWN, 'hub-dd')));
-    bar.appendChild(chip);
-    bar.appendChild(send);
-    card.appendChild(input); card.appendChild(bar);
+    foot.appendChild(folder); foot.appendChild(chip);
 
-    // The working folder, under the card where the app shows it.
-    var folder = el('div', 'hub-folder', svgIcon(FOLDER, 'hub-fi') + '<span>Desktop</span>');
-
-    // The brand's own mark (icon-transparent.svg), not letters set in the page.
-    var mark = el('div', 'hub-mark', '<img src="icon-transparent.svg" alt="" width="512" height="512">');
+    var mark = el('div', 'hub-mark', MARK);
 
     var cat = el('div', 'hub-cat');
     var rows = {}, groupEls = [], dotEls = [];
@@ -205,7 +212,7 @@
     var probe = el('span', 'hub-probe');
     measure.appendChild(probe);
 
-    hub.appendChild(log); hub.appendChild(card); hub.appendChild(pick); hub.appendChild(folder);
+    hub.appendChild(log); hub.appendChild(card); hub.appendChild(pick); hub.appendChild(foot);
     hub.appendChild(mark); hub.appendChild(cat); hub.appendChild(measure);
     root.appendChild(hub);
 
@@ -234,6 +241,16 @@
       if (h != null) e.style.height = Math.round(h) + 'px';
     }
     function f(n) { return Math.round(n * 10) / 10; }
+    // The card is anchored by its bottom edge (it grows upward while a long prompt types);
+    // the footer line sits under it. Reads the layout's chatX, chatW, cardY and cardH.
+    var chatX = 0, chatW = 0, cardY = 0, cardH = 0;
+    function placeCard() {
+      var h = root.clientHeight;
+      place(card, chatX, cardY, chatW);
+      card.style.top = 'auto';
+      card.style.bottom = Math.round(h - cardY - cardH) + 'px';
+      place(foot, chatX, cardY + cardH, chatW, FOOT_H);
+    }
     function textW(s, size) { probe.style.fontSize = size + 'px'; probe.textContent = s; return probe.getBoundingClientRect().width; }
 
     // A message leaves the view whole: a bubble or a reply whose top has
@@ -267,32 +284,36 @@
       hub.style.setProperty('--hub-row', (narrow ? 24 : h >= 440 ? 28 : h >= 390 ? 26 : 24) + 'px');
       hub.style.setProperty('--hub-gap', (narrow ? 10 : h >= 440 ? 20 : h >= 390 ? 14 : 10) + 'px');
 
-      var pad, chatW, chatX, markS, markX, markY, catX, catW, cardH, cardY, G, tm;
+      var pad, markS, markX, markY, catX, catW, G, tm;
       var longest = 0;
-      TURNS.forEach(function (t) { longest = Math.max(longest, textW(t.prompt, 13.5)); });
+      TURNS.forEach(function (t) { longest = Math.max(longest, textW(t.prompt, 14)); });
 
-      // The card: its border, the prose (one line, or two for a long prompt)
-      // and the controls row. The prose has the card's whole width.
+      // Reserve enough room for the longest prompt before the conversation starts.
+      function linesFor(cw) {
+        var fw = cw - CARD_CHROME - FIELD_PAD_L;
+        if (longest + 3 <= fw) return 1;
+        probe.style.whiteSpace = 'normal'; probe.style.width = fw + 'px'; probe.style.lineHeight = '20px';
+        var n = 1;
+        TURNS.forEach(function (t) { probe.textContent = t.prompt; n = Math.max(n, Math.round(probe.getBoundingClientRect().height / 20)); });
+        probe.style.whiteSpace = ''; probe.style.width = ''; probe.style.lineHeight = '';
+        return n;
+      }
+      // The card's tallest state: the room the layout keeps for it. The card itself is
+      // anchored by its bottom edge and grows upward with what is typed, as the app's does.
       function sizeCard(width) {
-        var inputW = width - 2 - PAD_L - PAD_R;
-        var lines = longest + 3 > inputW ? 2 : 1;
-        input.style.height = (lines * 20 + 12) + 'px';
-        return 2 + PAD_T + lines * 20 + 12 + BAR_H + PAD_B;
+        return 2 + 2 * CARD_PAD + Math.max(BTN, linesFor(width) * 20 + 12);
       }
-      // The row's parts, every one or fewer where this card is too narrow.
-      // The chip's name changes during the loop, so the row has to fit the
-      // widest of them, not the one showing now; the step is chosen once.
-      function setBarStep(n) {
-        for (var i = 1; i <= BAR_STEPS; i++) hub.classList.toggle('bs' + i, i <= n);
-      }
-      function fitBar() {
-        var name = chipName.textContent, hidden = chipLock.hidden, step = 0;
-        setBarStep(0);
+      // The composer's row: its centre in the card, from the card's bottom edge.
+      var rowUp = 1 + CARD_PAD + BTN / 2;
+      // The chip's widest state (the loop changes its model).
+      function chipMaxW() {
+        var name = chipName.textContent, hidden = chipLock.hidden, mx = 0;
         TURNS.concat([NEW_CHAT]).forEach(function (t) {
           chipName.textContent = t.model; chipLock.hidden = !t.lock;
-          while (step < BAR_STEPS && bar.scrollWidth > bar.clientWidth + 1) setBarStep(++step);
+          mx = Math.max(mx, chip.getBoundingClientRect().width);
         });
         chipName.textContent = name; chipLock.hidden = hidden;
+        return Math.ceil(mx);
       }
       // Heights at this width: the tallest turn (`one`), and the tallest turn
       // together with the whole reply before it (`two`), so the chat can show
@@ -322,15 +343,16 @@
       prows.claude.classList.toggle('off', wasOff);
       var pickW = Math.ceil(pb.width), pickH = Math.ceil(pb.height);
       function placePick() {
-        // Right edge on the chip's (which Send holds in place, whatever the
-        // model's name), bottom 4px above the controls row.
-        var kb = box(chip), bb = box(bar);
+        // Right edge on the chip's (the footer holds it at the card's right, whatever the
+        // model's name), bottom 4px above the card's top edge. The menu opens while the
+        // field is empty, so over the one-line card.
+        var kb = box(chip);
         var px = Math.max(chatX + 6, kb.x + kb.w - pickW), pw = pickW;
-        place(pick, px, bb.y - 4 - pickH, pw);
+        place(pick, px, cardY + cardH - CARD_ONE - MENU_GAP - pickH, pw);
       }
       // The transcript ends far enough above the card that the open menu
       // keeps a clear 14px from the last line of the chat.
-      function gapFor(ch) { return Math.max(14, pickH + MENU_INSET + 14 - ch); }
+      function gapFor(ch) { return Math.max(14, pickH + MENU_GAP + CARD_ONE + 14 - ch); }
       // The transcript's box runs on down to just above the card, and the
       // gap below its last line is padding, so a message that was just sent
       // rises out of the composer instead of being cut by an unseen edge.
@@ -344,12 +366,12 @@
         chatW = clamp(Math.round(w * 0.31), 228, 300);
         // widen the composer to hold a prompt on one line when there is room,
         // letting the catalogue give up to 22px for it
-        var oneLine = Math.ceil(longest) + 3 + 2 + PAD_L + PAD_R;
+        var oneLine = Math.ceil(longest) + 3 + FIELD_PAD_L + CARD_CHROME;
         if (oneLine > chatW) {
           var room = w - 2 * pad - markS - 80;
           var give = clamp(oneLine - (room - catW), 0, 22);
           catW -= give;
-          chatW = Math.min(300, Math.max(chatW, Math.min(oneLine, room - catW)));
+          chatW = Math.min(330, Math.max(chatW, Math.min(oneLine, room - catW)));
         }
         var rem = w - 2 * pad - catW - chatW - markS;
         chatX = pad;
@@ -362,20 +384,18 @@
         // as the chip allows, when that lets the whole previous reply show.
         var half = cardH / 2;
         var cy = Math.round(h * 0.52);
-        var cyMax = Math.round(h - pad - 32 - half);
+        var cyMax = Math.round(h - pad - FOOT_H - half);
         var cyTwo = Math.round(pad + tm.two + 4 + G + half);
         var cyOne = Math.round(pad + tm.one + 14 + G + half);
         cy = Math.min(Math.max(cy, cyTwo <= cyMax ? cyTwo : cyOne), cyMax);
         cardY = cy - half;
-        place(card, chatX, cardY, chatW, cardH);
-        place(folder, chatX, cardY + cardH + 4);
-        fitBar();
+        placeCard();
         setTail(G);
         place(log, chatX, pad, chatW, cardY - EDGE - pad);
         hub.style.setProperty('--hub-fade', '26px');
-        // The mark sits level with the controls row, so the route leaves the
-        // card where the model chip and Send are.
-        markY = cardY + cardH - PAD_B - BAR_H / 2 - markS / 2;
+        // The mark sits level with the composer's row, so the route leaves the
+        // card where Send is.
+        markY = cardY + cardH - rowUp - markS / 2;
         place(mark, markX, markY, markS, markS);
         cat.style.width = catW + 'px';
         var catH = cat.getBoundingClientRect().height;
@@ -394,7 +414,7 @@
         catW = chatW - 8;
         cat.style.width = catW + 'px';
         var catH2, g1, g2, padB, L;
-        var fixed = function () { return pad + G + cardH + 4 + 28 + g1 + markS + g2 + catH2 + padB; };
+        var fixed = function () { return pad + G + cardH + FOOT_H + g1 + markS + g2 + catH2 + padB; };
         // The transcript holds the current exchange below its top fade, or
         // also the reply before it when there is room. Small frames tighten
         // the rows and gaps, step by step, before anything is cut.
@@ -434,11 +454,13 @@
         setTail(G);
         place(log, chatX, pad, chatW, logH + G - EDGE);
         cardY = pad + logH + G;
-        place(card, chatX, cardY, chatW, cardH);
-        place(folder, chatX, cardY + cardH + 4);
-        fitBar();
-        markX = (w - markS) / 2;
-        markY = cardY + cardH + 4 + 28 + g1;
+        placeCard();
+        // The composer's line runs down through the footer's gap: centred, unless the
+        // folder or the widest chip would come within 8px of it.
+        var fb = box(folder), cmw = chipMaxW();
+        var gl = fb.x + fb.w + 8, gr = chatX + chatW - 3 - cmw - 8;
+        markX = clamp(w / 2, gl, Math.max(gl, gr)) - markS / 2;
+        markY = cardY + cardH + FOOT_H + g1;
         place(mark, markX, markY, markS, markS);
         place(cat, catX, markY + markS + g2);
       }

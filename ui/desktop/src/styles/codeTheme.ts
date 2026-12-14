@@ -38,17 +38,6 @@ export const CODE_FONT_SIZE = 'calc(12px * var(--app-font-scale, 1))';
 export const CODE_LINE_HEIGHT = 'calc(20px * var(--app-font-scale, 1))';
 
 /**
- * Alma Mater (UCSF) syntax palette — recoloured to UCSF hue families, measured
- * against the Alma code grounds (light #f2f3f4, dark #08213f). `type` is the
- * accent so code ties to the brand — now the teal C column, which is why `type`
- * and `func` swapped families: the accent teal took `type`, and the eggplant it
- * displaced from the chrome moved to `func`, where its hue distance from teal
- * keeps the two roles legibly apart. (The accent's own C2 #14828c is only
- * 4.11:1 on the code ground and could not be used here; C1 #0e5258 is 7.99:1.)
- * Every stop clears WCAG AA; ratios asserted in codeTheme.test.ts.
- * See docs/design/theming/alma-mater-theme-tokens.md §5g.
- */
-/**
  * Roche Limit syntax palette — JupyterLab's own IPython/Pygments hues, darkened
  * (light) and lifted (dark) until every stop clears WCAG AA on the Roche code
  * grounds (light #f5f5f3, dark #1b1b19). Ratios asserted in codeTheme.test.ts.
@@ -213,13 +202,7 @@ export const codeThemeAlmaDark = build(GENERATED_THEMES['alma-mater'].dark.synta
 export const codeThemeRocheLight = build(GENERATED_THEMES['roche-limit'].light.syntax, '9%');
 export const codeThemeRocheDark = build(GENERATED_THEMES['roche-limit'].dark.syntax, '10%');
 
-/**
- * How much of the comment ink the artifact panel's line numbers keep. A gutter
- * should recede behind the code, not vanish: at 55% the numbers composited to
- * about 2.3:1 on the paper in every family and were hard to find. 70% is the
- * least that holds 3:1 on the paper in all three families and both modes, which
- * codeTheme.test.ts asserts.
- */
+// Parchment and Roche Limit keep 70% of the comment ink for at least 3:1 against the paper.
 export const GUTTER_INK_MIX = '70%';
 
 /**
@@ -261,6 +244,11 @@ export const codeThemesByFamily = Object.fromEntries(
     },
   ])
 ) as Record<ThemeFamilyId, { light: PrismTheme; dark: PrismTheme }>;
+
+export function artifactCodeTheme(family: ThemeFamilyId, mode: 'light' | 'dark'): PrismTheme {
+  const theme = codeThemesByFamily[family][mode];
+  return family === 'alma-mater' ? theme : withFadedGutter(theme, GUTTER_INK_MIX);
+}
 
 export const CODE_BG_ALMA = {
   light: GENERATED_THEMES['alma-mater'].light.codeGround,

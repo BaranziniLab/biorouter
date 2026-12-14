@@ -39,7 +39,6 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
-use rmcp::model::{ErrorCode, ErrorData, Role};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
@@ -332,13 +331,22 @@ async fn next_dictation_event(
 }
 
 /// Run the interactive session in the full-screen TUI.
-pub async fn run(session: &mut CliSession, initial_prompt: Option<String>) -> Result<()> {
+pub async fn run(
+    session: &mut CliSession,
+    initial_prompt: Option<String>,
+    history: bool,
+) -> Result<()> {
     let mut tui = Tui::new()?;
     let mut app = App::new(status_from_session(session));
     #[cfg(feature = "dictation")]
     prepare_dictation(session, &mut app).await;
     app.set_catalog(build_catalog(session).await);
     greeting_into(&mut app);
+    if history {
+        for message in session.messages.iter() {
+            subagents::render_message(&mut app, message, session.debug);
+        }
+    }
     push_startup_notices(&mut app).await;
     configure_newline_key(&mut app, crate::session::input::get_newline_key());
     #[cfg(feature = "dictation")]
@@ -1338,7 +1346,7 @@ async fn drive_response(
                 match res {
                     Some(Ok(AgentEvent::Message(message))) => {
                         session.follow_settings_mode();
-                        if let Some((id, prompt)) = super::find_tool_confirmation(&message) {
+                        if let Some((ids, prompt)) = super::find_tool_confirmation(&message, |id| session.agent.confirmation_tool_request_id(id)) {
                             commit_stream_to_session(app, &mut session.messages);
                             app.push_message(&message, debug);
                             app.thinking = None;
@@ -1350,16 +1358,7 @@ async fn drive_response(
                             let permission =
                                 run_permission_modal(app, tui, rx, prompt, settings_card).await?;
                             if permission == Permission::Cancel {
-                                let mut resp = Message::user();
-                                resp.content.push(MessageContent::tool_response(
-                                    id,
-                                    Err(ErrorData {
-                                        code: ErrorCode::INVALID_REQUEST,
-                                        message: std::borrow::Cow::from("Tool call cancelled by user"),
-                                        data: None,
-                                    }),
-                                ));
-                                session.messages.push(resp);
+                                ids.cancel(&mut session.messages);
                                 // The cancel note the turn's end stores is the one
                                 // line about it.
                                 stop.cancel(&cancel);
@@ -1372,7 +1371,7 @@ async fn drive_response(
                                 .agent
                                 .handle_confirmation_for_session(
                                     session.session_id(),
-                                    id,
+                                    ids.card_id,
                                     PermissionConfirmation {
                                         principal_type: PrincipalType::Tool,
                                         permission,
@@ -1580,9 +1579,7 @@ fn on_turn_aborted(app: &mut App, code: &str, message: &str) -> Option<String> {
 /// A message that is a streamable assistant-text delta (text only, no tool
 /// calls / thinking / notifications).
 fn is_stream_text(m: &Message) -> bool {
-    m.role == Role::Assistant
-        && m.metadata.decision_id.is_none()
-        && m.metadata.decision_summary.is_none()
+    super::a2ui::assistant_prose(m)
         && !m.content.is_empty()
         && m.content
             .iter()
@@ -2794,9 +2791,7 @@ fn context_summary_spans(app: &App) -> Vec<Span<'static>> {
 }
 
 fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
-    let dim = Style::new().add_modifier(Modifier::DIM);
-    let text = hint_text(app, area.width as usize);
-    f.render_widget(Paragraph::new(Line::from(Span::styled(text, dim))), area);
+    f.render_widget(Paragraph::new(hint_text(app, area.width as usize)), area);
 }
 
 /// The hints line: the longest candidate for what has focus that fits.
@@ -2985,13 +2980,8 @@ fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
     if app.input.is_empty() {
         lines.push(Line::from(vec![
             Span::styled("❯ ", Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)),
-            // A clearly-greyed placeholder so it doesn't read as real input.
-            Span::styled(
-                "Send a message…",
-                Style::new()
-                    .fg(Color::Indexed(244))
-                    .add_modifier(Modifier::DIM),
-            ),
+            // DIM on top of the placeholder grey loses the prompt on dark terminals.
+            Span::styled("Send a message…", Style::new().fg(Color::Indexed(244))),
         ]));
     } else {
         for (idx, row) in input_visual_rows(&app.input, text_w)
@@ -3860,7 +3850,7 @@ mod tests {
     #[test]
     fn the_tui_modal_shows_a_settings_card_whole_with_allow_and_deny() {
         let (message, summary) = super::super::tests::settings_card_message();
-        let (_, prompt) = super::super::find_tool_confirmation(&message).unwrap();
+        let (_, prompt) = super::super::find_tool_confirmation(&message, |_| None).unwrap();
         let shown = with_artefact(prompt, super::super::confirmation_artefact(&message)).unwrap();
         assert!(shown.starts_with(&summary), "{shown}");
         assert!(shown.contains("cargo test --workspace"), "{shown}");
@@ -4532,6 +4522,57 @@ mod tests {
         assert_eq!(wrap_cells(&long, 40).len(), 5);
         // Empty/blank cases stay a single row.
         assert_eq!(input_rows("", 40), 1);
+    }
+
+    #[test]
+    fn a2ui_stream_and_restored_message_show_the_choices_but_mirror_the_source() {
+        let source = crate::session::a2ui::fixtures::fenced();
+        let mut app = App::new(StatusInfo::default());
+        for delta in source.as_bytes().chunks(3) {
+            app.stream_delta(Some("m".into()), std::str::from_utf8(delta).unwrap());
+            app.render_stream_if_dirty();
+            assert!(!app
+                .scrollback
+                .iter()
+                .any(|line| line.to_string().contains("createSurface")));
+        }
+        assert_eq!(app.stream_commit().as_deref(), Some(source.as_str()));
+        let shown = buffer_text(&mut app, 90, 24);
+        let mut restored = App::new(StatusInfo::default());
+        subagents::render_message(
+            &mut restored,
+            &Message::assistant().with_text(source),
+            false,
+        );
+        for text in [shown, buffer_text(&mut restored, 90, 24)] {
+            for expected in [
+                "Before",
+                "Which fruit?",
+                "Apple",
+                "Pear",
+                "Express result",
+                "After",
+            ] {
+                assert!(text.contains(expected), "{text}");
+            }
+            assert!(!text.contains("createSurface") && !text.contains("root = Text"));
+        }
+    }
+
+    #[test]
+    fn a2ui_tool_results_show_once_even_in_debug_and_broken_streams_stay_private() {
+        let mut app = App::new(StatusInfo::default());
+        app.stream_delta(Some("m".into()), "```a2ui\nprivate payload");
+        app.stream_commit();
+        let (request, response) = crate::session::a2ui::fixtures::tool_pair();
+        app.push_message(&crate::session::a2ui::fixtures::forged_pair(), true);
+        app.push_message(&request, true);
+        app.push_message(&response, true);
+        let text = buffer_text(&mut app, 90, 24);
+        assert_eq!(text.matches("Which fruit?").count(), 1, "{text}");
+        assert!(text.contains("Literal user text"));
+        assert!(text.contains("unavailable"));
+        assert!(!text.contains("createSurface") && !text.contains("private payload"));
     }
 
     #[test]
@@ -5312,7 +5353,7 @@ mod tests {
         assert!(
             stored
                 .iter()
-                .any(|m| m.role == Role::User && m.as_concat_text() == prompt),
+                .any(|m| m.role == rmcp::model::Role::User && m.as_concat_text() == prompt),
             "the stored chat keeps the prompt: {stored:#?}"
         );
         assert_eq!(
@@ -5665,6 +5706,15 @@ mod tests {
             }
         }
         panic!("{needle:?} is not on screen");
+    }
+
+    #[test]
+    fn empty_composer_and_key_hints_stay_legible_at_each_width() {
+        let mut app = App::new(StatusInfo::default());
+        for width in [40, 80, 120] {
+            assert!(!cell_is_dim(&mut app, width, 30, "Send a message"));
+            assert!(!cell_is_dim(&mut app, width, 30, "send"));
+        }
     }
 
     #[test]
@@ -6120,9 +6170,9 @@ mod tests {
         assert_eq!(item.label, "Biorouter Copilot");
         assert_eq!(item.insert, "/ext:BiorouterCopilot ");
         assert!(item.filter.contains("biorouter copilot"));
-        let american = extension_completion_item("autovisualiser", "Use this extension", true);
+        let american = extension_completion_item("a2ui", "Use this extension", true);
         assert!(american.filter.contains("autovisualizer"));
-        assert_eq!(american.insert, "/ext:autovisualiser ");
+        assert_eq!(american.insert, "/ext:a2ui ");
     }
 
     // ── decision models ─────────────────────────────────────────────────────

@@ -1,3 +1,4 @@
+import { reservedResource } from '../../a2ui/toolResource';
 import type { EmbeddedResource, RawResource, ResourceContents } from '../../api';
 import type { ThemeFamily } from '../../contexts/ThemeContext';
 import { GENERATED_THEMES } from '../../styles/themes.generated';
@@ -396,17 +397,8 @@ function titleCaseWords(value: string): string {
  *
  * `NotebookPreview` and `DocumentPreview` build their own HTML document and hand
  * it to a `sandbox=""` iframe under `default-src 'none'`. That document cannot
- * load the app stylesheet, so `var(--text-default)` resolves to nothing inside it
- * and the page would paint unstyled. Inlining literal hexes is therefore not a
- * shortcut, it is the only option — but they must come from the generated theme
- * data rather than being picked by hand. They used to be hand-picked light/dark
- * pairs (`#242321` on dark) that belonged to no family at all, while the three
- * families' dark grounds were `#16120c`, navy `#08213f` and `#1b1b19`.
- *
- * Since the neutrals were shared (2026-08-08) the GROUND is the same for every
- * family — `#1b1b19` in dark — so a hardcoded ground would now look right by
- * accident. The INK is not: `--text-default` is still per family, which is what
- * the "distinct ink" test in artifactUtils.test.ts asserts. Read both from here.
+ * load the app stylesheet. Resolve the same paper, ink, fill and selection as
+ * the active family, including Alma Mater's navy paper and teal selection.
  *
  * Falls back to Parchment for an unknown family (a `theme_family` left in
  * localStorage by a build that had one we since removed), exactly as
@@ -1530,6 +1522,7 @@ export function artifactSourceFromResource(
     text?: string;
     _meta?: Record<string, unknown>;
   };
+  if (!resource || reservedResource(resource)) return null;
   if (resource.uri && resource.uri.length > MAX_BROWSER_URL_BYTES) return null;
   if (resource.uri && /^file:/i.test(resource.uri)) {
     const path = parseLocalFileResourceUri(resource.uri);

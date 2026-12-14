@@ -21,8 +21,6 @@
   // The BR mark: the brand's own file, not letters set in the page.
   var MARK = '<img class="fed-mark" src="icon-transparent.svg" alt="" width="26" height="26">';
 
-  // The app's model chip: the model name and a padlock for a private model (no icon).
-
   var RECORDS = '<svg class="fed-db" viewBox="0 0 18 22" aria-hidden="true">' +
     '<path d="M1.5 4.5v13c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-13"/>' +
     '<ellipse cx="9" cy="4.5" rx="7.5" ry="3"/>' +
@@ -46,6 +44,48 @@
       '<p class="fed-key"><span>extensions:</span><i style="width:86%"></i></p>');
   }
 
+  // ---- Easing -------------------------------------------------------------------------------
+  // cubic-bezier(x1, y1, x2, y2) as a function of progress, solved by bisection.
+  function bezier(x1, y1, x2, y2) {
+    var cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+    var cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+    function x(s) { return ((ax * s + bx) * s + cx) * s; }
+    function y(s) { return ((ay * s + by) * s + cy) * s; }
+    return function (p) {
+      if (p <= 0) return 0;
+      if (p >= 1) return 1;
+      var lo = 0, hi = 1, s = p;
+      for (var i = 0; i < 40; i++) {
+        s = (lo + hi) / 2;
+        if (x(s) < p) lo = s; else hi = s;
+      }
+      return y((lo + hi) / 2);
+    };
+  }
+  var EASE = bezier(0.24, 1, 0.4, 1);   // the site's --ease: fades, the route draw, fills
+  function ramp(t, t0, d, E) { var p = (t - t0) / d; return E(p < 0 ? 0 : p > 1 ? 1 : p); }
+  function smooth(a, b, x) { var p = (x - a) / (b - a); p = p < 0 ? 0 : p > 1 ? 1 : p; return p * p * (3 - 2 * p); }
+
+  // ---- Timeline (ms; one loop) ------------------------------------------------------------
+  var LOOP = 13500;
+  var CARD0 = 300;                      // UCSF's card appears (the file is written there)
+  var FADE_MS = 525;                    // every card's entrance, UCSF's and both copies: --dur-slow
+                                        // on --ease. A copy is fully opaque 525ms after launch
+  var EDGE_MS = 200;                    // the coral edge lights over the last 200ms before landing,
+                                        // 175ms after the copy is fully opaque
+  var RUNS = [                          // each site's private session, fed by its own records
+    { run: 700, feed: 850, bar: 1100, barDur: 900, done: 2000 },
+    { run: 3700, feed: 3850, bar: 4100, barDur: 1500, done: 5600 },
+    { run: 7300, feed: 7450, bar: 7700, barDur: 1500, done: 9200 }
+  ];
+  var HOPS = [                          // the route draws up to the copy's place, then it fades in there
+    { draw: 2250, launch: 2550, land: 3450 },
+    { draw: 5850, launch: 6150, land: 7050 }
+  ];
+  var END = 10000;                      // closing line; the path the file took turns coral
+  var LEAVE = 12900;                    // everything that happened fades; the panels stay
+  var STILL = 12000;                    // the reduced-motion frame
+
   BR.art('federate', function (root, opts) {
     root.classList.add('art-federate');
     var reduced = !!(opts && opts.reduced);
@@ -68,7 +108,10 @@
       site.appendChild(link);
       site.appendChild(el('p', 'fed-rec', RECORDS + '<span>Patient records</span><span class="fed-lock"></span>'));
       sitesEl.appendChild(site);
-      return { site: site, card: c, run: run, link: link };
+      return {
+        site: site, card: c, run: run, link: link,
+        bar: run.querySelector('.fed-bar i'), check: run.querySelector('.fed-check'), fill: link.querySelector('i')
+      };
     });
 
     // One route per hop: a quiet dashed shaft and a solid head that remain, and a
@@ -122,137 +165,126 @@
         // The dashes belong to the shaft only; the head stays a whole chevron.
         hop.rest.setAttribute('d', shaft);
         hop.head.setAttribute('d', head);
+        // Grow the open chevron around its tip so the route stops 5px short at either size.
+        hop.head.style.transformOrigin = (col ? x : x2) + 'px ' + (col ? y2 : y) + 'px';
         hop.live.setAttribute('d', shaft + head);
       });
     }
 
-    function set(n, cls, on) { n.classList.toggle(cls, on !== false); }
+    function setOp(n, v) {
+      v = Math.round(v * 1000) / 1000;
+      if (n.__fop === v) return;
+      n.__fop = v;
+      n.style.opacity = String(v);
+    }
+    function setCls(n, cls, on) {
+      if (n.classList.contains(cls) !== on) n.classList.toggle(cls, on);
+    }
+    function setScale(n, axis, v) {
+      v = Math.round(v * 1000) / 1000;
+      if (n.__fsc === v) return;
+      n.__fsc = v;
+      n.style.transform = 'scale' + axis + '(' + v + ')';
+    }
+    function setDash(n, v) {
+      v = Math.round(v * 1000) / 1000;
+      if (n.__fdo === v) return;
+      n.__fdo = v;
+      n.style.strokeDashoffset = String(v);
+    }
+    // The copy's coral edge, 0 to 1: a colour on its own 1px border (transparent at 0).
+    function setEdge(n, a) {
+      a = Math.round(a * 1000) / 1000;
+      if (n.__fed === a) return;
+      n.__fed = a;
+      n.style.borderColor = a <= 0 ? '' : a >= 1 ? 'var(--coral)' :
+        'color-mix(in srgb, var(--coral) ' + (a * 100).toFixed(1) + '%, transparent)';
+    }
 
-    // How far a copy must travel before its words are clear of the original
-    // card: from the near edge of the card's text to the card's far edge.
-    function clearance(card, vertical) {
-      var r = document.createRange(), near = Infinity, cb = card.getBoundingClientRect();
-      card.querySelectorAll('.fed-file, .fed-key span').forEach(function (n) {
-        r.selectNodeContents(n);
-        var b = r.getBoundingClientRect();
-        near = Math.min(near, vertical ? b.top : b.left);
+    function render(t) {
+      var F = 1 - ramp(t, LEAVE, 525, EASE);
+
+      // The file is written at UCSF. It never moves.
+      setOp(sites[0].card, ramp(t, CARD0, FADE_MS, EASE) * F);
+
+      HOPS.forEach(function (h, i) {
+        var c = sites[i + 1].card, hop = hops[i];
+        // The copy exists only at its resting place in its destination panel: hidden until
+        // launch, then it fades in there as a whole, the way UCSF's file appeared. It is never
+        // clipped, moved or cut, so every glyph is whole in every frame.
+        setOp(c, ramp(t, h.launch, FADE_MS, EASE) * F);
+        // Coral edge: lights only once the copy is fully opaque, just before it lands, then
+        // settles with the route. No coral ever outlines a half-faded card.
+        var edge = t < h.land ? smooth(h.land - EDGE_MS, h.land, t) : 1 - ramp(t, h.land, 525, EASE);
+        setEdge(c, edge * F);
+
+        // The route: draws (head last) up to the copy's place before it appears, never
+        // retracts, holds while the copy fades in 5px past its tip, and at landing cross-fades
+        // in place to its dashed rest.
+        var live = t < h.draw ? 0 : t < h.land ? ramp(t, h.draw, 175, EASE) : 1 - ramp(t, h.land, 525, EASE);
+        setOp(hop.live, live);
+        setDash(hop.live, 1 - ramp(t, h.draw, 300, EASE));
+        var rest = ramp(t, h.land, 525, EASE) * F;
+        setOp(hop.rest, rest);
+        setOp(hop.head, rest);
+        setCls(hop.g, 'is-travelled', t >= END);
       });
-      return (vertical ? cb.bottom : cb.right) - near;
-    }
 
-    // A copy slides out from under the source card (which stays) to its own
-    // place in the next site. Its value bars travel with it from the start; its
-    // words appear once they are clear of the original card, so no word is ever
-    // cut by its edge and no two texts ever sit on top of each other.
-    var raf = 0;
-    function send(i) {
-      var src = sites[i].card, c = sites[i + 1].card;
-      var from = box(src), to = box(c), vertical = stacked();
-      var reach = clearance(src, vertical) + 1, s0 = src.getBoundingClientRect();
-      set(c, 'is-launch'); set(c, 'is-copying');
-      c.style.transform = 'translate(' + (from.x - to.x) + 'px,' + (from.y - to.y) + 'px)';
-      set(c, 'is-shown'); set(c, 'is-moving');
-      void c.offsetWidth;
-      c.style.transform = '';
-      set(c, 'is-launch', false);
-      cancelAnimationFrame(raf);
-      (function watch() {
-        var b = c.getBoundingClientRect();
-        var moved = vertical ? Math.abs(b.top - s0.top) : Math.abs(b.left - s0.left);
-        if (moved >= reach) { raf = 0; set(c, 'is-copying', false); return; }
-        raf = requestAnimationFrame(watch);
-      })();
-    }
-
-    function runSteps(i, t) {
-      var s = sites[i];
-      return [
-        [t, function () { set(s.run, 'is-on'); }],
-        [t + 250, function () { set(s.link, 'is-feeding'); }],
-        [t + 650, function () { set(s.run, 'is-running'); }],
-        [t + 2250, function () { set(s.run, 'is-done'); set(s.link, 'is-done'); }]
-      ];
-    }
-    function hopSteps(i, t) {
-      var hop = hops[i];
-      return [
-        [t, function () { layoutRoutes(); set(hop.g, 'is-drawing'); }],
-        [t + 250, function () { send(i); }],
-        [t + 1450, function () { set(sites[i + 1].card, 'is-moving', false); set(hop.g, 'is-set'); set(hop.g, 'is-drawing', false); }]
-      ];
-    }
-
-    // UCSF's own run is short (its bar fills in 900ms, see federate.css), so the
-    // first copy is on its way by 2.3s and lands in Site B by about 3s.
-    function quickRunSteps(i, t) {
-      var s = sites[i];
-      return [
-        [t, function () { set(s.run, 'is-on'); }],
-        [t + 150, function () { set(s.link, 'is-feeding'); }],
-        [t + 350, function () { set(s.run, 'is-running'); }],
-        [t + 1150, function () { set(s.run, 'is-done'); set(s.link, 'is-done'); }]
-      ];
-    }
-
-    var LOOP = 13500;
-    var steps = [
-      [300, function () { set(sites[0].card, 'is-shown'); }]
-    ].concat(
-      quickRunSteps(0, 700),
-      hopSteps(0, 2050),
-      runSteps(1, 3600),
-      hopSteps(1, 6100),
-      runSteps(2, 7700),
-      // The closing line, and the path the file took, in coral.
-      [[10200, function () { set(end, 'is-shown'); hops.forEach(function (h) { set(h.g, 'is-travelled'); }); }],
-       [12900, function () { set(wrap, 'is-leaving'); }]]
-    );
-
-    function clear() {
-      set(wrap, 'no-anim');
-      set(wrap, 'is-leaving', false);
-      set(end, 'is-shown', false);
-      sites.forEach(function (s) {
-        ['is-shown', 'is-moving', 'is-launch', 'is-copying'].forEach(function (k) { set(s.card, k, false); });
-        ['is-on', 'is-running', 'is-done'].forEach(function (k) { set(s.run, k, false); });
-        ['is-feeding', 'is-done'].forEach(function (k) { set(s.link, k, false); });
-        s.card.style.transform = '';
+      RUNS.forEach(function (r, i) {
+        var s = sites[i], done = t >= r.done;
+        setOp(s.run, ramp(t, r.run, 175, EASE) * F);
+        setOp(s.link, ramp(t, r.run, 300, EASE) * F);
+        setScale(s.fill, 'Y', ramp(t, r.feed, 420, EASE));
+        setScale(s.bar, 'X', ramp(t, r.bar, r.barDur, EASE));
+        setCls(s.run, 'is-done', done);
+        setCls(s.link, 'is-done', done);
+        setOp(s.check, ramp(t, r.done, 300, EASE) * F);
       });
-      hops.forEach(function (h) { ['is-drawing', 'is-set', 'is-travelled'].forEach(function (k) { set(h.g, k, false); }); });
-      void wrap.offsetWidth;
-      set(wrap, 'no-anim', false);
+
+      setOp(end, ramp(t, END, 525, EASE) * F);
     }
 
-    function still() {
-      set(wrap, 'no-anim');
-      sites.forEach(function (s) {
-        set(s.card, 'is-shown');
-        set(s.run, 'is-on'); set(s.run, 'is-running'); set(s.run, 'is-done');
-        set(s.link, 'is-feeding'); set(s.link, 'is-done');
-      });
-      hops.forEach(function (h) { set(h.g, 'is-set'); set(h.g, 'is-travelled'); });
-      set(end, 'is-shown');
+    var startTime = null, raf = 0;
+
+    function elapsed(now) {
+      if (reduced) return STILL;
+      return startTime === null ? 0 : Math.max(0, now - startTime) % LOOP;
     }
 
-    var timers = [], running = false;
-    function cycle() {
-      halt();
-      clear();
-      steps.forEach(function (s) { timers.push(setTimeout(s[1], s[0])); });
-      timers.push(setTimeout(cycle, LOOP));
+    function frame(now) {
+      render(elapsed(now));
+      raf = requestAnimationFrame(frame);
     }
-    function halt() { timers.forEach(clearTimeout); timers = []; cancelAnimationFrame(raf); raf = 0; }
 
-    layoutRoutes();
-    if ('ResizeObserver' in window) new ResizeObserver(layoutRoutes).observe(root);
-    else window.addEventListener('resize', layoutRoutes);
+    function measure() {
+      layoutRoutes();
+      render(elapsed(performance.now()));
+    }
 
-    if (reduced) { still(); return { start: function () {}, stop: function () {} }; }
-    clear();
+    measure();
+    if ('ResizeObserver' in window) {
+      var ro = new ResizeObserver(measure);
+      ro.observe(root);
+      ro.observe(sitesEl);
+      sites.forEach(function (s) { ro.observe(s.card); });
+    } else {
+      window.addEventListener('resize', measure);
+    }
+    if (document.fonts) document.fonts.ready.then(measure);
 
+    if (reduced) return {};
     return {
-      start: function () { if (running) return; running = true; layoutRoutes(); cycle(); },
-      stop: function () { running = false; halt(); clear(); }
+      start: function () {
+        if (startTime !== null) return;
+        measure();
+        startTime = performance.now();
+        raf = requestAnimationFrame(frame);
+      },
+      stop: function () {
+        cancelAnimationFrame(raf);
+        startTime = null;
+        render(0);
+      }
     };
   });
 })();

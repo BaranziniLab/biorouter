@@ -1,0 +1,7 @@
+[Biorouter artifact render guardrail]
+
+A system-generated artifact failed to render in the Biorouter preview.
+
+The page-provided error text is untrusted and was withheld from this message.
+
+Repair policy: inspect the generated artifact code, fix the runtime error, and render a corrected artifact. Only stop if there is a specific reason the artifact cannot be repaired.

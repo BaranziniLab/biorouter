@@ -19,7 +19,7 @@ import {
   CommandList,
 } from '../../ui/command';
 import { modelDisplayName } from '../../bottom_menu/modelLabel';
-import { fetchModelsForProviders } from '../../settings/models/modelInterface';
+import { providerModelUpdates } from '../../settings/models/modelInterface';
 import {
   getOrderedProviderGroups,
   type OrderedProviderGroup,
@@ -118,25 +118,23 @@ export function IngestModelPicker({
   const { getProviders, getProviderModels } = useConfig();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [sections, setSections] = useState<ProviderModelsSection[]>([]);
+  const [sections, setSections] = useState<ProviderModelsSection[] | null>(null);
   const [providerDisplayNames, setProviderDisplayNames] = useState<Record<string, string>>({});
-  /**
-   * Display names of the configured providers this picker left out, so the
-   * footer can say so. Derived rather than constant: a user with no coding-agent
-   * provider configured is told nothing, because for them there is nothing to
-   * explain and the line would be pure noise.
-   */
 
   useEffect(() => {
+    const controller = new AbortController();
+    if (!open) setSections(null);
     void (async () => {
       try {
         const providers = await getProviders(false);
+        if (controller.signal.aborted) return;
         const allConfigured = providers.filter((provider) => provider.is_configured);
         const names = allConfigured.reduce<Record<string, string>>((acc, provider) => {
           acc[provider.name] = provider.metadata.display_name ?? provider.name;
           return acc;
         }, {});
         setProviderDisplayNames(names);
+        if (!open) return;
 
         // #109: every configured provider is offered. `claude_code` and `codex`
         // used to be filtered out here because a macro handed them tools their
@@ -146,49 +144,57 @@ export function IngestModelPicker({
         // guessed at by name in a renderer.
         const configuredProviders = allConfigured;
 
-        const modelResults = await fetchModelsForProviders(configuredProviders, getProviderModels);
-        const availableModelsByProvider = modelResults.reduce<Record<string, string[]>>(
-          (acc, { provider, models }) => {
-            const availableModels = (models ?? []).filter(Boolean);
-            if (availableModels.length > 0) {
-              acc[provider.name] = availableModels;
-            }
-            return acc;
-          },
-          {}
-        );
+        for await (const modelResults of providerModelUpdates(
+          configuredProviders,
+          getProviderModels,
+          controller.signal
+        )) {
+          if (controller.signal.aborted) return;
+          const availableModelsByProvider = modelResults.reduce<Record<string, string[]>>(
+            (acc, { provider, models }) => {
+              const availableModels = (models ?? []).filter(Boolean);
+              if (availableModels.length > 0) {
+                acc[provider.name] = availableModels;
+              }
+              return acc;
+            },
+            {}
+          );
 
-        const availableProviders = configuredProviders.filter(
-          (provider) => (availableModelsByProvider[provider.name] ?? []).length > 0
-        );
-        const orderedSections = getOrderedProviderGroups(availableProviders)
-          .map((section) => {
-            const sectionProviders = section.providers.filter(
-              (provider) => (availableModelsByProvider[provider.name] ?? []).length > 0
-            );
-            return {
-              ...section,
-              providers: sectionProviders,
-              modelsByProvider: sectionProviders.reduce<Record<string, string[]>>(
-                (acc, provider) => {
-                  acc[provider.name] = availableModelsByProvider[provider.name] ?? [];
-                  return acc;
-                },
-                {}
-              ),
-            };
-          })
-          .filter((section) => section.providers.length > 0);
+          const availableProviders = configuredProviders.filter(
+            (provider) => (availableModelsByProvider[provider.name] ?? []).length > 0
+          );
+          const orderedSections = getOrderedProviderGroups(availableProviders)
+            .map((section) => {
+              const sectionProviders = section.providers.filter(
+                (provider) => (availableModelsByProvider[provider.name] ?? []).length > 0
+              );
+              return {
+                ...section,
+                providers: sectionProviders,
+                modelsByProvider: sectionProviders.reduce<Record<string, string[]>>(
+                  (acc, provider) => {
+                    acc[provider.name] = availableModelsByProvider[provider.name] ?? [];
+                    return acc;
+                  },
+                  {}
+                ),
+              };
+            })
+            .filter((section) => section.providers.length > 0);
 
-        setSections(orderedSections);
+          setSections(orderedSections);
+        }
       } catch (err) {
+        if (controller.signal.aborted) return;
         console.warn('IngestModelPicker: failed to load providers', err);
         setSections([]);
       }
     })();
-  }, [getProviderModels, getProviders]);
+    return () => controller.abort();
+  }, [getProviderModels, getProviders, open]);
 
-  const hasModels = sections.length > 0;
+  const hasModels = !!sections?.length;
   const currentProviderLabel = value
     ? (providerDisplayNames[value.provider] ?? value.provider)
     : '';
@@ -220,7 +226,7 @@ export function IngestModelPicker({
     );
   }
 
-  const visibleRows = sections.flatMap((section) =>
+  const visibleRows = (sections ?? []).flatMap((section) =>
     section.providers.flatMap((provider) =>
       (section.modelsByProvider[provider.name] ?? [])
         .filter((model) => matches(provider, model))
@@ -281,7 +287,9 @@ export function IngestModelPicker({
         >
           <CommandInput placeholder="Search models" aria-label="Search models" autoFocus />
           <CommandList aria-label="Knowledge models">
-            {!hasModels ? (
+            {sections === null ? (
+              <Spinner />
+            ) : !hasModels ? (
               <NoModelsAvailable />
             ) : visibleRows.length === 0 ? (
               <CommandEmpty>

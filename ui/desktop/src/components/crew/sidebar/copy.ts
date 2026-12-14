@@ -80,7 +80,9 @@ export const sidebarCopy = {
   },
 
   section: {
-    /** Authored in sentence case; `text-caps` uppercases them. */
+    needs: 'Needs you',
+    approval: 'Waiting for your approval',
+    review: 'Review',
     invitations: 'Invitations',
     waiting: 'Waiting to join',
     /**
@@ -286,6 +288,7 @@ export const sidebarCopy = {
   },
 
   workspaceMenu: {
+    general: 'Workspace settings…',
     hostedBy: 'Hosted by',
     /** `Signed in as @alice on hpc.ucsf.edu`: the person, then the server (T-40). */
     signedInAs: 'Signed in as',

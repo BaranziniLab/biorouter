@@ -221,8 +221,14 @@
     // the banner in view: tighten the spacing first, then drop the status
     // line, then the hints. Where even that is not enough, keep both and let
     // the scrollback scroll, as the TUI's does.
-    var LADDER = [[], ['fit-tight'], ['fit-tight', 'no-status'], ['fit-tight', 'no-status', 'no-hints']];
-    var ALL = ['fit-tight', 'no-status', 'no-hints'];
+    // Shorten blank gaps only when the entire transcript fits. A scrolling
+    // transcript must keep all rows on the same grid to avoid cropping text.
+    var LADDER = [
+      [], ['fit-tight'], ['fit-tight', 'short-gaps'],
+      ['fit-tight', 'short-gaps', 'no-status'],
+      ['fit-tight', 'short-gaps', 'no-status', 'no-hints']
+    ];
+    var ALL = LADDER[LADDER.length - 1];
     function fit() {
       hist.style.removeProperty('height');
       hist.style.removeProperty('flex');
@@ -239,9 +245,10 @@
       ALL.forEach(function (c) { wrap.classList.remove(c); });
       chosen.forEach(function (c) { wrap.classList.add(c); });
       measure();
-      var L = parseFloat(getComputedStyle(pane).lineHeight) || 14;
+      var L = parseFloat(getComputedStyle(pane).lineHeight) || 16;
+      var height = chosen.includes('short-gaps') ? need() : Math.floor((avail() + 0.5) / L) * L;
       hist.style.flex = 'none';
-      hist.style.height = Math.max(L, Math.floor((avail() + 0.5) / L) * L) + 'px';
+      hist.style.height = Math.max(L, height) + 'px';
       wrap.classList.toggle('has-question', had[0]);
       wrap.classList.toggle('has-reply', had[1]);
       reply.textContent = had[2];
@@ -268,6 +275,7 @@
       return h;
     }
     if ('ResizeObserver' in window) new ResizeObserver(fit).observe(root);
+    if (document.fonts) document.fonts.ready.then(fit);
 
     if (reduced) {
       // One still: the reply is in and the meter has moved.

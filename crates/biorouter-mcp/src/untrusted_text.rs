@@ -10,6 +10,15 @@ pub fn is_in_unicode_tag_range(c: char) -> bool {
     matches!(c, '\u{E0000}'..='\u{E007F}')
 }
 
+/// Unicode Bidi_Control characters can reorder visible text. Rich text can
+/// still need other invisible characters, such as joiners in words and emoji.
+pub fn is_bidi_control(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
 /// Characters a reader cannot see but a renderer still acts on.
 ///
 /// The Arabic letter mark, the zero-width and directional-formatting run
@@ -21,14 +30,9 @@ pub fn is_in_unicode_tag_range(c: char) -> bool {
 /// a test asserting none survived, say — asks this instead of restating the
 /// ranges. A restatement is a second definition that drifts.
 pub fn is_invisible_formatting(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{061c}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{feff}'
-    ) || is_in_unicode_tag_range(ch)
+    is_bidi_control(ch)
+        || matches!(ch, '\u{200b}'..='\u{200d}' | '\u{2060}'..='\u{2065}' | '\u{206a}'..='\u{206f}' | '\u{feff}')
+        || is_in_unicode_tag_range(ch)
 }
 
 /// Reduce attacker-controlled text to a single-line, control-free label.

@@ -154,10 +154,14 @@ describe('AboutTab', () => {
 
     expect(within(about).getByRole('heading', { name: aboutCopy.dangerZone })).toBeInTheDocument();
     await user.click(within(about).getByRole('button', { name: aboutCopy.archive }));
-    expect(currentCrew().ui.dialog).toEqual({
-      kind: 'confirm',
-      confirm: { action: 'archive-channel', channelId: general.id },
+    expect(currentCrew().ui.pane).toEqual({
+      mode: 'details',
+      tab: 'about',
+      decision: { action: 'archive', channelId: general.id, expectedName: general.name },
     });
+    expect(within(about).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(within(about).getByRole('button', { name: aboutCopy.archive })).toHaveFocus();
 
     await user.click(await openIds(user, about));
     await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(general.id));
@@ -261,10 +265,14 @@ describe('AboutTab under open governance and deletion (OW-2, OW-4)', () => {
     const danger = within(about).getByRole('region', { name: aboutCopy.dangerZone });
     expect(within(danger).getByRole('button', { name: aboutCopy.archive })).toBeInTheDocument();
     await userEvent.setup().click(within(danger).getByRole('button', { name: aboutCopy.delete }));
-    expect(currentCrew().ui.dialog).toEqual({
-      kind: 'confirm',
-      confirm: { action: 'delete-channel', channelId: methods.id },
+    expect(currentCrew().ui.pane).toEqual({
+      mode: 'details',
+      tab: 'about',
+      decision: { action: 'delete', channelId: methods.id, expectedName: methods.name },
     });
+    expect(within(about).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    await userEvent.keyboard('{Escape}');
+    expect(within(about).getByRole('button', { name: aboutCopy.delete })).toHaveFocus();
   });
 
   it('gives a member of an open workspace Rename and Archive, but never Transfer', async () => {

@@ -13,6 +13,39 @@
     "version": "1.95.0"
   },
   "paths": {
+    "/a2ui": {
+      "get": {
+        "tags": [
+          "super::routes::a2ui"
+        ],
+        "summary": "Discover this daemon's A2UI agent capabilities and local component catalog.",
+        "description": "This describes the wire format, not the active chat's tools or permissions.\nThe daemon accepts neither uploaded catalogs nor renderer actions here.",
+        "operationId": "get_a2ui",
+        "responses": {
+          "200": {
+            "description": "Supported A2UI protocol and built-in catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2uiDiscovery"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "500": {
+            "description": "Invalid built-in catalog"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/action-required/crew-step": {
       "post": {
         "tags": [
@@ -2717,7 +2750,7 @@
             }
           },
           "403": {
-            "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be changed from Settings > App > Privacy, never removed, and (issue #56, DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, or the `usage` limits section was removed without proof the request came from the user, or removing a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would loosen it without that proof"
+            "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be changed from Settings > Privacy, never removed, and (issue #56, DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, or the `usage` limits section was removed without proof the request came from the user, or removing a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would loosen it without that proof"
           },
           "404": {
             "description": "Configuration key not found"
@@ -2872,7 +2905,7 @@
             "description": "Refused (issue #56, DR-27): `BIOROUTER_PRIVACY_MIXING_POLICY` is one of 'open', 'standard' or 'strict'. Also `BIOROUTER_MAX_TURNS`, which must be a whole number of at least 0 (0 means unlimited). Also `extensions`, when the map carries an extension of the person's own under a key one of Biorouter's own capabilities holds"
           },
           "403": {
-            "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > App > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user, or a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would be loosened without that proof"
+            "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user, or a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would be loosened without that proof"
           },
           "409": {
             "description": "Refused by a privacy boundary (issue #56, DR-16): the key decides what privacy capability new chats start at, so writing it requires proof the request came from the user. Also (DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY`, which is user-only in every mode. Also a key that decides where a provider sends its requests and credentials (a host, an endpoint), when the write would change what it resolves to"
@@ -11404,6 +11437,9 @@
           "202": {
             "description": "A proven user reply was retained as steering for a delegated child that is still initializing"
           },
+          "400": {
+            "description": "A new turn supplied privileged content or attempted to rewrite stored history"
+          },
           "403": {
             "description": "Refused by a privacy boundary (issue #56 Task 58 / #47): the named chat is private (or absent, and an unproven caller is told the same thing for both) and the request carried no proof it came from the user (body = plain text). Or the request carried `conversation_so_far` for a chat whose Crew access has ended: nothing was written, and the body is the plain sentence the chat's next turn would be refused with"
           },
@@ -14495,6 +14531,58 @@
         ]
       }
     },
+    "/skills/updates/check-selected": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Check only the selected automatic updates. A check never approves replacing edits.",
+        "description": "A separate route keeps older daemons from ignoring the selection on a global check.",
+        "operationId": "check_selected_skill_updates",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckSelectedSkillUpdatesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Checked the selection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdateCheckResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Empty selection or invalid update"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          },
+          "403": {
+            "description": "Needs the person at Biorouter (body = plain text)"
+          },
+          "404": {
+            "description": "Not a skill Biorouter tracks from BAAM"
+          },
+          "409": {
+            "description": "Another Biorouter is updating skills"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/skills/updates/history": {
       "get": {
         "tags": [
@@ -15457,6 +15545,28 @@
   },
   "components": {
     "schemas": {
+      "A2uiDiscovery": {
+        "type": "object",
+        "required": [
+          "a2uiAgentCapabilities",
+          "catalog",
+          "mimeType"
+        ],
+        "properties": {
+          "a2uiAgentCapabilities": {
+            "type": "object",
+            "description": "A2UI agent_capabilities.json, keyed by protocol version."
+          },
+          "catalog": {
+            "type": "object",
+            "description": "Built-in catalog_definition.json. Its ID is an identifier, not a URL to fetch."
+          },
+          "mimeType": {
+            "type": "string",
+            "description": "Media type of an embedded A2UI resource in a tool response."
+          }
+        }
+      },
       "AbandonContinuationLeaseRequest": {
         "type": "object",
         "required": [
@@ -17494,7 +17604,7 @@
             "items": {
               "$ref": "#/components/schemas/Message"
             },
-            "description": "The client's own copy of the session's history, which REPLACES what the\nserver has stored.\n\nDEPRECATED as an authoritative overwrite (#51 W5). It is now conditional:\nthe copy must already contain every message the server holds, and the\nrequest is refused with 409 if it does not. See\n[`apply_client_writeback`]. The desktop app has never sent this field.\n\nOn a chat whose Crew access has ended the copy is refused with 403, and nothing is\nwritten: the turn it would seed is refused anyway.",
+            "description": "Deprecated history write-back. Supply an exact copy of stored messages\nin order, optionally followed by ordinary user input. Missing stored IDs\nreturn 409. Modified history and new non-user rows return 400.\nWith a continuation lease, omit the field or send an exact copy\nwithout additions. The desktop app does not send this field.\n\nOn a chat whose Crew access has ended the copy is refused with 403, and nothing is\nwritten: the turn it would seed is refused anyway.",
             "nullable": true
           },
           "from_seq": {
@@ -17660,6 +17770,23 @@
             "description": "With `live` set: the provider could not be reached, did not answer in\ntime, failed on its own side or is limiting requests, so the check says\nnothing about the credentials. The app offers to save anyway or try\nagain. `false` when the credentials were not rejected, and always without\n`live`."
           }
         }
+      },
+      "CheckSelectedSkillUpdatesRequest": {
+        "type": "object",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Nonempty list of install folder names, never registry ids.",
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false
       },
       "CheckTarget": {
         "type": "object",
@@ -29487,7 +29614,7 @@
           },
           "settings_title": {
             "type": "string",
-            "description": "Settings > App > Privacy's heading and long form: about non-private\nmodels as a class, never \"this model\" or \"this chat\" (W2-PRV-14). The\npanel shows it whatever model is bound, beside that model's tier."
+            "description": "Settings > Privacy's heading and long form: about non-private\nmodels as a class, never \"this model\" or \"this chat\" (W2-PRV-14). The\npanel shows it whatever model is bound, beside that model's tier."
           },
           "short": {
             "type": "string",

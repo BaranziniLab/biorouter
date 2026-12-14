@@ -1,3 +1,5 @@
+import { useAnswerDraft } from '../a2ui/composerDraft';
+import { proseOnly } from '../a2ui/answerText';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useOpenChatForSettings } from '../settings/windowOwners';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -26,7 +28,7 @@ import { ChatState } from '../types/chatState';
 import { ChatType } from '../types/chat';
 import { DEFAULT_CHAT_TITLE } from '../contexts/ChatContext';
 import { useIsMobile } from '../hooks/use-mobile';
-import { useSidebar } from './ui/sidebar';
+import { useTitlebarReserve } from './Layout/useTitlebarReserve';
 import { cn } from '../utils';
 import { useChatStream } from '../hooks/useChatStream';
 import { useArtifactLiveRefresh } from '../hooks/useArtifactLiveRefresh';
@@ -149,10 +151,7 @@ import type {
   RawResource,
   ResourceContents,
 } from '../api';
-import {
-  CHAT_COLUMN_CHROME,
-  SIDEBAR_COMPACT_WIDTH as SIDEBAR_COMPACT_TITLE_WIDTH,
-} from './Layout/yieldLadder';
+import { CHAT_COLUMN_CHROME } from './Layout/yieldLadder';
 import { SubagentComposerSlot } from './subagent/SubagentComposerSlot';
 import { composerSlotMode, subagentComposerKind } from './subagent/subagentReadOnly';
 import { SubagentTabHeader } from './subagent/SubagentTabHeader';
@@ -478,7 +477,10 @@ function getToolResultContent(toolResult: Record<string, unknown>): Content[] {
     response.content
       .filter((item) => {
         const annotations = (item as { annotations?: { audience?: string[] } }).annotations;
-        return !annotations?.audience || annotations.audience.includes('user');
+        return (
+          annotations?.audience == null ||
+          (Array.isArray(annotations.audience) && annotations.audience.includes('user'))
+        );
       })
       // The artifact collector below reads resources and tool arguments rather
       // than text blocks, so nothing here shows the frame today. It is stripped
@@ -730,7 +732,7 @@ export function collectArtifactsFromMessages(
   for (const [messageIndex, message] of messages.entries()) {
     if (message.role !== 'assistant' || message.metadata?.userVisible === false) continue;
     if (messageIndex !== streamingTextMessageIndex) {
-      for (const artifact of collectTextArtifacts(getTextContent(message), workingDir)) {
+      for (const artifact of collectTextArtifacts(proseOnly(getTextContent(message)), workingDir)) {
         addArtifact(artifact);
       }
     }
@@ -1700,30 +1702,9 @@ function BaseChatContent({
     panelRootRef: splitPaneRef,
     fileSourceRevision: filePreviewRevision,
   });
-  const { state: sidebarState } = useSidebar();
-  const [isSidebarCompact, setIsSidebarCompact] = useState(() => {
-    return typeof window !== 'undefined' && window.innerWidth < SIDEBAR_COMPACT_TITLE_WIDTH;
-  });
-  const isMacOS = (window?.electron?.platform || 'darwin') === 'darwin';
   const { diverge } = useDiverge();
-  const isCompactSidebarOverlayOpen = isSidebarCompact && !isMobile && sidebarState !== 'collapsed';
-  const reserveTitlebarControls =
-    isMacOS && (isMobile || isSidebarCompact || sidebarState === 'collapsed');
-  const sessionPillPaddingLeft = getSessionTitlePadding(
-    isCompactSidebarOverlayOpen,
-    reserveTitlebarControls
-  );
+  const sessionPillPaddingLeft = getSessionTitlePadding(useTitlebarReserve());
   const setView = useNavigation();
-
-  useEffect(() => {
-    const updateSidebarCompact = () => {
-      setIsSidebarCompact(window.innerWidth < SIDEBAR_COMPACT_TITLE_WIDTH);
-    };
-
-    updateSidebarCompact();
-    window.addEventListener('resize', updateSidebarCompact);
-    return () => window.removeEventListener('resize', updateSidebarCompact);
-  }, []);
 
   // `px-1`, not `pr-1`: this padding exists to keep the transcript off the
   // scrollbar, but as a right-only inset it made the scroll viewport 4px
@@ -1906,6 +1887,10 @@ function BaseChatContent({
   // everywhere else (F1, `crewResendHold.test.tsx`).
   const heldMessageUpdate = subagentTabReadOnly ? undefined : heldMessageUpdateAlways;
 
+  const submissionBlocked =
+    pendingContinuation?.ownership === 'foreign' ||
+    pendingContinuation?.ownership === 'settling' ||
+    crewAccess.blocksComposer;
   const canDivergeSession = useMemo(
     () => messages.some((message) => message.role === 'assistant'),
     [messages]
@@ -2731,6 +2716,16 @@ function BaseChatContent({
   // workflow nor Monitors. The same predicate the composer hides `+` with.
   const decisionChat = isDecisionProvider(effectiveModel?.provider ?? session?.provider_name);
 
+  const quoteScope = sessionIncarnation ?? terminalKey;
+  const { editor: answerEditor, prompt: onA2UIPrompt } = useAnswerDraft(
+    sessionId,
+    sessionIncarnation,
+    !subagentTabReadOnly &&
+      !decisionChat &&
+      !submissionBlocked &&
+      (sessionId ? session?.id === sessionId : !!terminalKey && !session?.id)
+  );
+
   // A figure the chat does not know yet is an empty value, never a stand-in the
   // load then replaces (`summaryFigures`: V2-R5-5, V2-R5-6, and a new chat's
   // first send, V2-R8-2). The to-do list counts as still loading too, so its
@@ -2875,6 +2870,8 @@ function BaseChatContent({
     () => (
       <FolderRequesterContext.Provider value={folderRequester}>
         <ProgressiveMessageList
+          onA2UIPrompt={onA2UIPrompt}
+          quoteScope={quoteScope}
           sessionIncarnation={sessionIncarnation}
           messages={transcriptMessages}
           chat={{ sessionId }}
@@ -2908,6 +2905,8 @@ function BaseChatContent({
     ),
     [
       transcriptMessages,
+      onA2UIPrompt,
+      quoteScope,
       sessionId,
       sessionIncarnation,
       toolCallNotifications,
@@ -3028,6 +3027,8 @@ function BaseChatContent({
         )}
         <PendingChatModelContext.Provider value={pendingChatModelScope}>
           <ChatInput
+            answerEditor={onA2UIPrompt ? answerEditor : undefined}
+            quoteScope={quoteScope}
             sessionIncarnation={sessionIncarnation}
             sessionId={sessionId}
             // The chat stream's own copy of the row, which the reply stream keeps
@@ -3045,11 +3046,7 @@ function BaseChatContent({
             setChatState={setChatState}
             onStop={stopStreaming}
             onAbandonContinuation={abandonContinuation}
-            submissionBlocked={
-              pendingContinuation?.ownership === 'foreign' ||
-              pendingContinuation?.ownership === 'settling' ||
-              crewAccess.blocksComposer
-            }
+            submissionBlocked={submissionBlocked}
             onSteer={heldSteer}
             commandHistory={commandHistory}
             initialValue={initialPrompt}
@@ -3238,54 +3235,9 @@ function BaseChatContent({
             >
               <div
                 data-preview-area="header"
-                // Opaque, not frosted. The artifact panel's header sits flush
-                // beside this one; a translucent, blurred fill made the two
-                // bottom hairlines read at different weights so they never
-                // visually aligned (D-18).
-                // `h-chrome` (44px), not the `h-[52px]` literal: one of the three
-                // bands that drop together (sidebar titlebar band, this header,
-                // the artifact strip). They meet at a seam, so they move as one.
-                //
-                // `bg-sidebar`, NOT `bg-background-canvas`, and this is a real bug
-                // fix rather than a preference. The active tab paints
-                // `--background-default`; the canvas is ALSO `--background-default`
-                // in light mode, so the selected chat tab had zero contrast against
-                // its own band and was legible only by its accent underline. The
-                // artifact strip never had this problem because `.br-tabstrip`
-                // paints `--sidebar` — so the two strips looked like different
-                // components for no reason other than which ground they happened
-                // to sit on. One ground, one tab treatment, both strips.
-                //
-                // The band being a step OFF the conversation below it is also what
-                // makes the tab read as attached to the content: tab and content
-                // share `--background-default`, and the band recedes behind both.
-                className="relative z-[var(--z-sticky)] flex h-chrome flex-shrink-0 items-center gap-3 border-b border-border-subtle bg-sidebar pr-4"
-                // THIS ROW MUST NOT DECLARE `-webkit-app-region: drag` (#74).
-                //
-                // It used to, and with the sidebar collapsed its border box
-                // starts at x=0 — so its drag rect covered the floating
-                // titlebar controls (sidebar toggle + New Window, x 100–156).
-                // Electron folds app-region rects in TREE order, unioning
-                // `drag` and subtracting `no-drag`, so a later `drag` re-covers
-                // an earlier `no-drag` no matter what the z-index says. The
-                // controls are mounted earlier (AppLayout renders them before
-                // SidebarInset), so this row won and both buttons went dead at
-                // the OS level: measured with real CGEventPost input, ZERO
-                // events reached the renderer and a press-drag moved the
-                // window instead. Collapsing the sidebar made the control that
-                // un-collapses it unreachable — a one-way door.
-                //
-                // The fix is geometric, and it has to hold for BOTH drag rects
-                // in this row: neutralising only one leaves the other lethal
-                // (measured — see the truth table on the strip wrap in
-                // ChatTabStrip.tsx). Padding lives INSIDE the border box, so a
-                // padded reserve is still inside the draggable rect; a margin
-                // is outside it. Every `drag` rect here is therefore pushed
-                // right by the reserve via a MARGIN, so none of them can reach
-                // the controls. The border and background still span the full
-                // width — insetting this element itself would have put a
-                // 172px gap in the bottom hairline.
-                style={{ paddingLeft: 0 } as React.CSSProperties}
+                // Keep drag regions on the title and empty strip, outside the
+                // floating window controls. A draggable header would cover them.
+                className="br-chat-header relative z-[var(--z-sticky)] flex h-chrome flex-shrink-0 items-center gap-3 pr-4"
               >
                 {/* The strip renders HERE, in place of the pill. Do not move
                     renderSessionHeaderActions() out of this row — it closes
@@ -3376,7 +3328,7 @@ function BaseChatContent({
                       <Greeting
                         key={terminalKey ?? sessionId}
                         tabId={terminalKey}
-                        className={cn('text-center text-title')}
+                        className="text-center text-greeting"
                       />
                     )}
                     {renderChatInput()}
@@ -3584,6 +3536,8 @@ function BaseChatContent({
           {presentedArtifact && artifactPanelEnabled && (
             <ArtifactViewer
               {...artifactPanel.viewerProps}
+              quoteScope={quoteScope}
+              readOnly={!onA2UIPrompt}
               // Chat-only, and the reason the panel's repair listener exists at
               // all: a read-only transcript passes nothing here, so
               // ArtifactViewer never installs the postMessage listener.

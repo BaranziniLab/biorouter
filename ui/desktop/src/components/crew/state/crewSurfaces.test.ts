@@ -80,6 +80,21 @@ describe('surface resets', () => {
     }
   );
 
+  it('keeps About open without carrying a destructive action to another channel', () => {
+    const ui: CrewUi = {
+      dialog: null,
+      pane: {
+        mode: 'details',
+        tab: 'about',
+        decision: { action: 'delete', channelId: 'id-1', expectedName: 'methods' },
+      },
+    };
+    expect(nextUiAfterReset(ui, 'channel-changed')).toEqual({
+      dialog: null,
+      pane: { mode: 'details', tab: 'about' },
+    });
+  });
+
   // QA Q2-33: Members open on #methods closed when #general was clicked.
   it('keeps the details pane, on its tab, across a channel switch, and closes the other panes', () => {
     const details: CrewUi = { dialog: null, pane: { mode: 'details', tab: 'members' } };

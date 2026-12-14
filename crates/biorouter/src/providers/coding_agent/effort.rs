@@ -19,7 +19,7 @@
 //!
 //! `Normal` asks Codex for exactly what the model would do unprompted: the
 //! `defaultReasoningEffort` its `model/list` row carries (`low` on GPT-6.2 and
-//! GPT-6.1, `medium` on the rest, codex-cli 0.174.0). This module used to send
+//! GPT-6.1, `medium` on the rest including GPT-6.3 Astra, codex-cli 0.177.4). This module used to send
 //! `high` for every Codex turn at `Normal`; that was true only of an old turn
 //! template that the runtime row always replaced, and it is gone. For an id no
 //! row describes, nothing is sent and Codex applies its own default, which
@@ -60,8 +60,7 @@ pub fn claude_effort(effort: Option<ReasoningEffort>) -> &'static str {
     }
 }
 
-/// The ordinary rungs, lowest first. `ultra` is not one: it is the delegating
-/// mode above the ladder, and `/effort deep` must never silently buy it.
+/// Ordinary efforts, lowest first. `ultra` and `persistent` require separate opt-in.
 const ORDINARY_EFFORTS: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /// The `turn/start.effort` value for a Codex turn, from the model's own row

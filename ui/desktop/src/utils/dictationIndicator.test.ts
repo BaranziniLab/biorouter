@@ -89,6 +89,18 @@ describe('what the indicator shows', () => {
     expect(html).not.toMatch(/https?:/);
   });
 
+  it('uses the control radius, square still mark and short exit before the native hide', () => {
+    const html = indicatorPageHtml();
+    expect(html).toContain('width:42px;height:16px;border-radius:4px');
+    expect(html).toContain('width:5px;height:5px;border-radius:0');
+    expect(html).toContain(
+      'transition:opacity 125ms var(--br-ease),transform 125ms var(--br-ease)'
+    );
+    expect(html).toContain('body.on .pill{opacity:1;transform:none;transition-duration:175ms}');
+    expect(html).toContain('animation:settle 1050ms');
+    expect(html).toContain('body.still .pill{transition:none;transform:none}');
+  });
+
   // Reduce motion: the finishing dot used to fade to half opacity, which measures 2.29 to
   // 2.72:1 on the accent fill. It keeps full ink and says "finishing" by its shape instead.
   it('the Reduce motion finishing dot keeps full ink and changes shape', () => {
@@ -225,7 +237,7 @@ describe('the indicator wears the armed Send button’s colours (DD-99)', () => 
       const palette = indicatorPalette(family, mode);
       const html = indicatorPageHtml(palette);
       expect(html).toContain(
-        `:root{--br-fill:${palette.fill};--br-ink:${palette.ink};--br-shadow:${palette.shadow}}`
+        `:root{--br-fill:${palette.fill};--br-ink:${palette.ink};--br-shadow:${palette.shadow};--br-ease:cubic-bezier(.24,1,.4,1)}`
       );
       const rest = html
         .replace(`--br-fill:${palette.fill}`, '')

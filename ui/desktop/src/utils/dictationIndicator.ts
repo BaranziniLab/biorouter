@@ -1,6 +1,6 @@
 /**
- * The on-screen dictation indicator: a small capsule at the bottom center of the active display,
- * shown only while a dictation records or finishes, in Biorouter and in other apps.
+ * The dictation indicator sits at the bottom center of the active display while a
+ * dictation records or finishes, in Biorouter and in other apps.
  *
  * - It wears the armed Send button's colours (DD-99): the accent fill with the on-accent ink, for
  *   the theme family and the mode the person chose, and it follows a change while it shows. The
@@ -8,7 +8,7 @@
  * - While recording, four thin bars follow the microphone's level (the composer's level, or the
  *   hidden Dictate to clipboard page's), so a person can see that sound is arriving.
  * - While the text is being finished, the bars settle into a slow pulse.
- * - Under Reduce motion, one still dot stands in for both: solid while recording, a ring of the
+ * - Under Reduce motion, a still square is solid while recording and outlined in the
  *   same full ink while finishing, so the two read apart by shape and not by a fainter colour.
  * - It is never red, in any state (design.md 9.14).
  *
@@ -95,7 +95,7 @@ export function indicatorBounds(workArea: Rect): Rect {
   };
 }
 
-/** The indicator's three colours: the capsule's fill, the ink of its bars and dot, its shadow. */
+/** The indicator's fill, the ink of its bars and still square, and its shadow. */
 export interface IndicatorPalette {
   fill: string;
   ink: string;
@@ -150,7 +150,7 @@ function generatedPalette(family: string, mode: WindowCanvasMode): IndicatorPale
  *
  * The last line is never reached while the generator holds Parchment's values to the same checks
  * (it refuses to emit otherwise, and `dictationIndicator.test.ts` asserts every family). It is the
- * app's own two canvases with no shadow, so even then the bubble is a plain capsule and the page
+ * app's own two canvases with no shadow, so even then the bubble is a plain block and the page
  * takes no colour from anywhere else.
  */
 export function indicatorPalette(family: string, mode: WindowCanvasMode): IndicatorPalette {
@@ -183,20 +183,20 @@ export function indicatorPageHtml(palette: IndicatorPalette = DEFAULT_INDICATOR_
 <html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <style>
-:root{--br-fill:${colours.fill};--br-ink:${colours.ink};--br-shadow:${colours.shadow}}
+:root{--br-fill:${colours.fill};--br-ink:${colours.ink};--br-shadow:${colours.shadow};--br-ease:cubic-bezier(.24,1,.4,1)}
 html,body{margin:0;height:100%;background:transparent;overflow:hidden;user-select:none;cursor:default}
 body{display:flex;align-items:center;justify-content:center}
-.pill{display:flex;align-items:center;justify-content:center;gap:3px;width:42px;height:16px;border-radius:8px;
+.pill{display:flex;align-items:center;justify-content:center;gap:3px;width:42px;height:16px;border-radius:4px;
 background:var(--br-fill);box-shadow:var(--br-shadow);
-opacity:0;transform:translateY(2px) scale(.94);transition:opacity .16s ease,transform .16s ease}
-body.on .pill{opacity:1;transform:none}
+opacity:0;transform:translateY(2px) scale(.94);transition:opacity 125ms var(--br-ease),transform 125ms var(--br-ease)}
+body.on .pill{opacity:1;transform:none;transition-duration:175ms}
 .bar{display:block;width:2px;height:2px;border-radius:1px;background:var(--br-ink);transition:height .1s linear}
-body.finishing .bar{height:2px;animation:settle 1.2s ease-in-out infinite}
+body.finishing .bar{height:2px;animation:settle 1050ms ease-in-out infinite}
 body.finishing .bar:nth-child(2){animation-delay:.15s}
 body.finishing .bar:nth-child(3){animation-delay:.3s}
 body.finishing .bar:nth-child(4){animation-delay:.45s}
 @keyframes settle{0%,100%{opacity:.35}50%{opacity:.95}}
-.dot{display:none;box-sizing:border-box;width:5px;height:5px;border-radius:50%;background:var(--br-ink)}
+.dot{display:none;box-sizing:border-box;width:5px;height:5px;border-radius:0;background:var(--br-ink)}
 body.still .pill{transition:none;transform:none}
 body.still .bar{display:none}
 body.still .dot{display:block}

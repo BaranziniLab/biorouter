@@ -67,6 +67,8 @@ export interface ComposerPlusMenuProps {
   handOffKey?: string;
   /** The files picked in the system dialog, handled exactly like a drop. */
   onAttachFiles: (files: FileList) => void;
+  onQuoteFile: () => void;
+  triggerRef?: React.Ref<HTMLButtonElement>;
   /** Put `@` or `/` at the caret and open the matching menu. */
   onInsertTrigger: (trigger: ComposerTrigger) => void;
   /** Open the chat's Monitors dialog (in draft mode before it exists). Absent, no row. */
@@ -81,7 +83,7 @@ export interface ComposerPlusMenuProps {
  * The popover is the Tools popover's recipe, unchanged: one list at a time, and
  * the segmented control on its bottom edge, which slides with the spring. The
  * control has a fourth segment in front, **Add**, holding the old `+` menu's rows
- * (attach files, mention, commands, and the chat's decision monitors), and a
+ * (attach or quote files, mention, commands and monitors), and a
  * click on `+` always opens on it. The other three are the old Tools lists
  * (Extensions, Skills, Knowledge), with their search, scope line and switches.
  *
@@ -105,6 +107,8 @@ export function ComposerPlusMenu({
   sessionId,
   handOffKey,
   onAttachFiles,
+  onQuoteFile,
+  triggerRef,
   onInsertTrigger,
   onOpenDecisionMonitors,
 }: ComposerPlusMenuProps) {
@@ -220,6 +224,7 @@ export function ComposerPlusMenu({
           <TooltipTrigger asChild {...hint.trigger}>
             <PopoverTrigger asChild>
               <Button
+                ref={triggerRef}
                 type="button"
                 variant="ghost"
                 size="default"
@@ -302,6 +307,18 @@ export function ComposerPlusMenu({
                   }}
                 >
                   {COPY.attachFile}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="composer-plus-quote"
+                  className={cn(MENU_ROW_CLASS_NAME, 'br-plus-action')}
+                  onClick={() => {
+                    onQuoteFile();
+                    onOpenChange(false);
+                  }}
+                >
+                  {COPY.quoteFile}
                 </button>
                 <button
                   type="button"

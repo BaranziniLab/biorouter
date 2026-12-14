@@ -44,23 +44,34 @@
     "dictation": "Models > Speech models",
     "dictionary": "Models > Speech models > Dictionary",
     "dictation-history": "Models > Speech models > Dictation history",
-    "modelsDangerZone": "Settings > Models > Danger zone",
-    "approvals": "Settings > Chat > Approvals",
-    "display": "Settings > Chat > Display",
-    "capabilities": "Settings > Chat > Capabilities",
-    "memory": "Settings > Chat > Memory",
-    "contexts": "Settings > Chat > Contexts",
-    "appSdk": "Settings > Chat > App SDK",
-    "project": "Settings > Chat > Project",
-    "configuration": "Settings > App > Configuration",
-    "privacy": "Settings > App > Privacy",
-    "general": "Settings > App > General",
-    "appearance": "Settings > App > Appearance",
-    "browser": "Settings > App > Browser",
-    "usage": "Settings > App > Usage",
-    "about": "Settings > App > About",
-    "app": "Settings > App > Server",
-    "appDangerZone": "Settings > App > Danger zone"
+    "modelsDangerZone": "Settings > Reset",
+    "approvals": "Settings > Chats > Approval mode",
+    "display": "Settings > Chats",
+    "capabilities": "Settings > Advanced > New chats start with",
+    "memory": "Settings > Advanced > Memory",
+    "contexts": "Settings > Advanced > Contexts",
+    "appSdk": "Settings > Advanced > App SDK",
+    "project": "Settings > Advanced > Project hints",
+    "configuration": "Settings > Advanced > Configuration",
+    "privacy": "Settings > Privacy",
+    "general": "Settings > On this Mac",
+    "appearance": "Settings > Appearance",
+    "browser": "Settings > Advanced > Browser",
+    "usage": "Settings > Advanced > Usage",
+    "about": "Settings > Advanced > About",
+    "appDangerZone": "Settings > Reset",
+    "externalServer": "Settings > Advanced > Use external server",
+    "advanced": "Settings > Advanced",
+    "automaticTabs": "Settings > Chats > Open tabs automatically",
+    "textSize": "Settings > Advanced > Text size",
+    "maxTurns": "Settings > Advanced > Max turns",
+    "toolPermissions": "Settings > Advanced > Tool permissions",
+    "notifications": "Settings > Advanced > Notifications",
+    "skillsCapability": "Skills > New chats",
+    "extensionManagerCapability": "Extensions > New chats",
+    "applicationDrafterCapability": "Applications > New chats",
+    "knowledgeCapability": "Knowledge > New chats",
+    "crewCapability": "Crew > New chats"
   },
   "settings": [
     {
@@ -158,7 +169,7 @@
       "class": "C",
       "rule": {"kind": "direct"},
       "surfaces": ["desktop", "served"],
-      "ui": {"section": "appearance"}
+      "ui": {"section": "textSize"}
     },
     {
       "id": "layout.sidebar_width",
@@ -167,7 +178,7 @@
       "help": "How wide the sidebar is, as dragging its edge sets it.",
       "words": ["make the sidebar wider", "narrower sidebar", "wider sidebar", "sidebar size", "left panel width"],
       "type": {"kind": "int", "min": 216, "max": 360, "unit": "px", "example": 320},
-      "default": 288,
+      "default": 260,
       "store": {"kind": "app_window", "key": "biorouter:sidebar-width", "group": "sidebar_width"},
       "scope": "app_window",
       "effect": "now",
@@ -220,7 +231,7 @@
       "class": "C",
       "rule": {"kind": "direct"},
       "surfaces": ["desktop", "served"],
-      "place": "The sidebar's Chats header > View options"
+      "place": "The conversations column > View options"
     },
     {
       "id": "layout.chat_list_sort",
@@ -243,7 +254,7 @@
       "class": "C",
       "rule": {"kind": "direct"},
       "surfaces": ["desktop", "served"],
-      "place": "The sidebar's Chats header > View options"
+      "place": "The conversations column > View options"
     },
     {
       "id": "layout.summary_panel",
@@ -252,7 +263,7 @@
       "help": "Whether a chat shows its summary panel beside the conversation.",
       "words": ["summary panel", "summary rail", "right panel", "hide summary", "show summary"],
       "type": {"kind": "bool", "on": "Open", "off": "Closed"},
-      "default": true,
+      "default": false,
       "store": {"kind": "app_window", "key": "biorouter:summary-rail", "group": "summary_panel"},
       "scope": "app_window",
       "effect": "now",
@@ -336,7 +347,7 @@
       "class": "C",
       "rule": {"kind": "direct"},
       "surfaces": ["desktop", "served"],
-      "ui": {"section": "general"}
+      "ui": {"section": "display"}
     },
     {
       "id": "general.menu_bar_icon",
@@ -400,7 +411,7 @@
       "class": "V",
       "rule": {"kind": "direct"},
       "surfaces": ["desktop", "served"],
-      "ui": {"section": "general"}
+      "ui": {"section": "automaticTabs"}
     },
     {
       "id": "general.open_subagent_tabs",
@@ -416,7 +427,7 @@
       "class": "V",
       "rule": {"kind": "direct"},
       "surfaces": ["desktop", "served"],
-      "ui": {"section": "general"}
+      "ui": {"section": "automaticTabs"}
     },
     {
       "id": "general.external_server",
@@ -437,7 +448,7 @@
       "class": "X",
       "rule": {"kind": "person"},
       "surfaces": ["desktop"],
-      "ui": {"section": "app"}
+      "ui": {"section": "externalServer"}
     },
     {
       "id": "general.external_server_url",
@@ -451,7 +462,7 @@
       "class": "X",
       "rule": {"kind": "person"},
       "surfaces": ["desktop"],
-      "ui": {"section": "app"},
+      "ui": {"section": "externalServer"},
       "sensitive_value": true
     },
     {
@@ -471,7 +482,7 @@
       "class": "X",
       "rule": {"kind": "person"},
       "surfaces": ["desktop"],
-      "ui": {"section": "app"},
+      "ui": {"section": "externalServer"},
       "sensitive_value": true
     },
     {
@@ -491,7 +502,7 @@
       "class": "X",
       "rule": {"kind": "person"},
       "surfaces": ["desktop"],
-      "ui": {"section": "app"},
+      "ui": {"section": "externalServer"},
       "sensitive_value": true
     },
     {
@@ -561,7 +572,7 @@
       "class": "P",
       "rule": {"kind": "by_direction", "direction": {"order": ["never_allow", "ask_before", "always_allow"]}},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "approvals"},
+      "ui": {"section": "toolPermissions"},
       "keys": "tools",
       "locks": ["managed:permissions"]
     },
@@ -586,7 +597,7 @@
       "class": "P",
       "rule": {"kind": "by_direction", "direction": {"order": ["never_allow", "ask_before", "always_allow"]}},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "approvals"},
+      "ui": {"section": "toolPermissions"},
       "keys": "tools",
       "locks": ["managed:permissions"]
     },
@@ -605,7 +616,7 @@
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "approvals"}
+      "ui": {"section": "maxTurns"}
     },
     {
       "id": "approvals.max_tool_calls",
@@ -629,7 +640,7 @@
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "approvals"}
+      "ui": {"section": "toolPermissions"}
     },
     {
       "id": "approvals.reply_budget_seconds",
@@ -646,7 +657,7 @@
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "approvals"}
+      "ui": {"section": "toolPermissions"}
     },
     {
       "id": "approvals.reply_budget_tokens",
@@ -670,7 +681,7 @@
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "approvals"}
+      "ui": {"section": "toolPermissions"}
     },
     {
       "id": "approvals.reply_budget_usd",
@@ -694,7 +705,7 @@
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "approvals"}
+      "ui": {"section": "toolPermissions"}
     },
     {
       "id": "approvals.max_active_agents",
@@ -1570,10 +1581,10 @@
       "ui": {"section": "capabilities"}
     },
     {
-      "id": "capabilities.autovisualiser",
+      "id": "capabilities.a2ui",
       "area": "capabilities",
-      "label": "Auto Visualiser",
-      "help": "Whether new chats start with Auto Visualiser. Open chats keep their own tools.",
+      "label": "A2UI",
+      "help": "Whether new chats start with A2UI. Open chats keep their own tools.",
       "words": [
         "charts",
         "no more charts",
@@ -1581,12 +1592,18 @@
         "plots",
         "visualiser",
         "visualizer",
+        "interactive answers",
+        "autovisualiser",
+        "autovisualizer",
+        "auto visualizer",
+        "turn off a2ui",
+        "turn on a2ui",
         "turn off auto visualiser",
         "turn on auto visualiser"
       ],
       "type": {"kind": "bool", "on": "On", "off": "Off"},
       "default": true,
-      "store": {"kind": "extension_default", "key": "autovisualiser"},
+      "store": {"kind": "extension_default", "key": "a2ui"},
       "scope": "machine",
       "effect": "new_chats",
       "class": "V",
@@ -1624,7 +1641,7 @@
       "class": "P",
       "rule": {"kind": "direct"},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "capabilities"}
+      "ui": {"section": "extensionManagerCapability"}
     },
     {
       "id": "capabilities.skills",
@@ -1640,7 +1657,7 @@
       "class": "V",
       "rule": {"kind": "direct"},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "capabilities"}
+      "ui": {"section": "skillsCapability"}
     },
     {
       "id": "capabilities.todo",
@@ -1688,7 +1705,7 @@
       "class": "V",
       "rule": {"kind": "direct"},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "capabilities"}
+      "ui": {"section": "knowledgeCapability"}
     },
     {
       "id": "capabilities.agent_drafter",
@@ -1710,7 +1727,7 @@
       "class": "P",
       "rule": {"kind": "direct"},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "capabilities"}
+      "ui": {"section": "applicationDrafterCapability"}
     },
     {
       "id": "capabilities.chatrecall",
@@ -1765,7 +1782,7 @@
       "class": "P",
       "rule": {"kind": "direct"},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "capabilities"}
+      "ui": {"section": "crewCapability"}
     },
     {
       "id": "capabilities.decisions",
@@ -1781,7 +1798,7 @@
       "class": "$",
       "rule": {"kind": "direct"},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "capabilities"}
+      "ui": {"section": "decisionModels"}
     },
     {
       "id": "capabilities.models",
@@ -1797,7 +1814,7 @@
       "class": "V",
       "rule": {"kind": "direct"},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "capabilities"}
+      "ui": {"section": "defaultModel"}
     },
     {
       "id": "capabilities.settings",
@@ -4552,7 +4569,7 @@
       "class": "V",
       "rule": {"kind": "person"},
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "general"}
+      "ui": {"section": "notifications"}
     },
     {
       "id": "elsewhere.privacy_notice",

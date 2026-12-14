@@ -522,7 +522,7 @@ interface ContextWindowIndicatorProps extends ContextWindowGaugeProps {
 /** Below this share of the window left, the footer prints the figure. */
 export const CONTEXT_FIGURE_BELOW_PCT = 50;
 
-/** The ring: 14px (the footer's chip size), a 2px stroke on a 16-unit box. */
+/** The ring: 16px (the footer's chip size), a 2px stroke on a 16-unit box. */
 const RING_RADIUS = 6;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
@@ -747,6 +747,8 @@ export const ContextWindowIndicator: React.FC<ContextWindowIndicatorProps> = ({
         card={card}
         cardId={cardId}
         aria-label={summary}
+        data-card="context"
+        data-low={remainingPct <= 25 ? 'true' : undefined}
         data-testid="context-window-indicator"
       >
         <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -769,7 +771,7 @@ export const ContextWindowIndicator: React.FC<ContextWindowIndicatorProps> = ({
             fill="none"
             stroke="currentColor"
             strokeWidth="2"
-            strokeLinecap="round"
+            strokeLinecap="butt"
             strokeDasharray={RING_CIRCUMFERENCE}
             strokeDashoffset={strokeOffset}
             className="br-footline__ring-arc"

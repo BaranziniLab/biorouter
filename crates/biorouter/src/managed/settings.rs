@@ -164,6 +164,38 @@ permissions:
 "#;
 
     #[test]
+    fn a2ui_respects_legacy_asks_and_denials_but_does_not_inherit_grants() {
+        let file: ManagedPolicyFile = serde_yaml::from_str(
+            r#"
+permissions:
+  deny: ["autovisualiser__render_figure"]
+  ask: ["autovisualizer__render_dashboard"]
+  allow: ["autovisualiser__.*"]
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            file.permission_for("a2ui__render_figure"),
+            Some(ManagedVerdict::Deny)
+        );
+        assert_eq!(
+            file.permission_for("a2ui__render_dashboard"),
+            Some(ManagedVerdict::Ask)
+        );
+        assert_eq!(file.permission_for("a2ui__present_surface"), None);
+        let block: ManagedPolicyFile = serde_yaml::from_str(
+            r#"
+permissions:
+  deny: ["autovisualiser__.*"]
+"#,
+        )
+        .unwrap();
+        for name in ["a2ui__describe_catalog", "a2ui__present_surface"] {
+            assert_eq!(block.permission_for(name), Some(ManagedVerdict::Deny));
+        }
+    }
+
+    #[test]
     fn parses_full_managed_file() {
         let file: ManagedPolicyFile = serde_yaml::from_str(FULL).unwrap();
         assert_eq!(file.allow_project_hooks, Some(false));

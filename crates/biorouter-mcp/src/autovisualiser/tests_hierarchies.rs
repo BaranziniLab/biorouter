@@ -12,6 +12,8 @@ async fn hierarchy_figures_preserve_literal_labels_and_readable_alternatives() {
             "data":{"words":[{"text":label,"weight":0},{"text":"Observed","weight":9}]}
         }),
     ];
+    // The box plot's numeric columns must leave room for short group labels.
+    assert!(decode_html(&results[0]).contains("#figureData td:nth-child(2){min-width:10em;}"));
     for result in &results {
         let html = decode_html(result);
         assert!(html.contains("BioRouterViz.applyScientificStyles()"));

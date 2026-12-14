@@ -32,7 +32,7 @@ export const DICTATION_MESSAGES = {
   'MSG-CPU':
     "This processor does not support the instructions local dictation needs (<missing>). Your system's own dictation still works, without your Biorouter dictionary.",
   'MSG-CPU-DESKTOP':
-    'To use your Biorouter dictionary, connect this app to a Biorouter server whose processor supports dictation, in Settings > App > Use external server.',
+    'To use your Biorouter dictionary, connect this app to a Biorouter server whose processor supports dictation, in Settings > Advanced > Use external server.',
   'MSG-CPU-SERVER':
     "This server's processor cannot run local dictation (it lacks <missing>). Your system's own dictation still works, without your Biorouter dictionary. If you have the Biorouter app on a computer whose processor supports dictation, Dictate to clipboard works there.",
   'MSG-CPU-ROSETTA':
@@ -88,7 +88,7 @@ export const DICTATION_MESSAGES = {
   'MSG-CAP-WARN': 'Dictation stops in 30 seconds. What you said so far will be inserted.',
   'MSG-CAP-STOPPED': 'Dictation stopped at the 10 minute limit and inserted what you said.',
   'MSG-REMOTE-OLD':
-    "The Biorouter service on <host> is a version without local dictation. Update it to <this app's version> or later, or turn off Use external server in Settings > App.",
+    "The Biorouter service on <host> is a version without local dictation. Update it to <this app's version> or later, or turn off Use external server in the desktop app under Settings > Advanced.",
   'MSG-MIC-DENIED-MAC':
     'Microphone access is off for Biorouter. Turn it on in System Settings > Privacy & Security > Microphone, then restart Biorouter.',
   'MSG-MIC-DENIED-WIN':
@@ -126,7 +126,7 @@ export const DICTATION_MESSAGES = {
     'On Windows and Linux, Dictate to clipboard works while a Biorouter window is open. It can be minimized.',
   'MSG-SHORTCUT-TAKEN': 'Another app is already using <shortcut>. Choose a different shortcut.',
   'MSG-NO-TRAY':
-    "Biorouter's menu bar icon is off, so Dictate to clipboard is not in its menu. Choose a shortcut below, or turn on Show in menu bar in Settings > App.",
+    "Biorouter's menu bar icon is off, so Dictate to clipboard is not in its menu. Choose a shortcut below, or turn on Show in menu bar in Settings > On this Mac.",
   'MSG-CLIPBOARD-EXPLAIN':
     'Dictate to clipboard puts the text on your system clipboard. After that it is outside Biorouter: any program on this computer can read it, including an agent with shell access in any chat; clipboard managers may keep it; Universal Clipboard or Windows cloud clipboard may sync it to your other devices; and the app you paste into decides where it goes. When Biorouter types into the app you are using, the text is on the clipboard for a moment before Biorouter puts back what was there. The text is also kept in your dictation history, which you can turn off. Your private dictionary terms are used only for a recording you start with Include my private terms.',
   // `<key>` is the key that dictates now: fn, or the chosen modifier plus fn (DD-101, `fnKeyLabel`).
@@ -197,7 +197,7 @@ export const DICTATION_MESSAGES = {
   'MSG-REMOTE-HTTP':
     'Dictation sends your voice to <host> without encryption, as your typed messages already are. Use an https address for this server to protect it. Continue?',
   'MSG-REMOTE-NO-KEY':
-    "Dictation on <host> uses only your public dictionary terms until you enter this server's User Action Key in Settings > App > Use external server. Installing models there also needs the key.",
+    "Dictation on <host> uses only your public dictionary terms until you enter this server's User Action Key in Settings > Advanced > Use external server. Installing models there also needs the key.",
   'MSG-DISCLOSE-LOCAL': 'Speech is transcribed by Biorouter on this computer. Audio is not saved.',
   'MSG-DISCLOSE-REMOTE':
     "Audio is transcribed on <host>, the computer running Biorouter's service. Models install there, not on this device.",

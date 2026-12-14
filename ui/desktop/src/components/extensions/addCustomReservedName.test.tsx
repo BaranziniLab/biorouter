@@ -9,6 +9,7 @@
  */
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EXTENSIONS_COPY } from './copy';
 import { EXTENSION_MODAL_COPY } from '../settings/extensions/copy';
@@ -40,14 +41,13 @@ vi.mock('../ConfigContext', () => ({
     getProviders: mocks.getProviders,
   }),
   usePrivacyTiersEnabled: () => true,
+  useExtensionsListIfProvided: () => [],
 }));
 
 vi.mock('../ui/scroll-area', () => ({
   ScrollArea: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }));
-vi.mock('../baam/BrowseExtensionsModal', () => ({
-  default: () => <div role="dialog" aria-label="Browse extensions" />,
-}));
+
 // Nothing here may reach a credential store or ask for a person's proof.
 vi.mock('../../utils/userAction', () => ({ userActionHeaders: async () => ({}) }));
 
@@ -75,7 +75,11 @@ describe('Add custom extension against a reserved name', () => {
   /** Open the dialog from the band's Add menu and submit a command extension called `name`. */
   async function addCustom(name: string) {
     const user = userEvent.setup({ delay: null });
-    render(<ExtensionsView onClose={vi.fn()} setView={vi.fn()} viewOptions={{}} />);
+    render(
+      <MemoryRouter>
+        <ExtensionsView onClose={vi.fn()} setView={vi.fn()} viewOptions={{}} />
+      </MemoryRouter>
+    );
     await user.click(await screen.findByRole('button', { name: EXTENSIONS_COPY.add }));
     await user.click(screen.getByRole('menuitem', { name: EXTENSIONS_COPY.custom }));
     const dialog = await screen.findByRole('dialog', { name: EXTENSIONS_COPY.customTitle });

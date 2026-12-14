@@ -1,91 +1,68 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { generalCopy } from './copy';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {
+  AutomaticTabsRow,
+  ANNOUNCE_ONLY_KEY,
+  OPEN_SUBAGENT_TABS_KEY,
+} from './WorkspaceSettingsSection';
 
-const mocks = vi.hoisted(() => ({ upsert: vi.fn(), read: vi.fn() }));
+const config = vi.hoisted(() => ({ upsert: vi.fn(), read: vi.fn() }));
+vi.mock('../../ConfigContext', () => ({ useConfig: () => config }));
 
-vi.mock('../../ConfigContext', async (importOriginal) => {
-  const actual = (await importOriginal()) as Record<string, unknown>;
-  return {
-    ...actual,
-    useConfig: () => ({ upsert: mocks.upsert, read: mocks.read }),
-  };
-});
+describe('Exiting Never', () => {
+  beforeEach(() => {
+    config.read.mockReset().mockImplementation(async (key) => key === ANNOUNCE_ONLY_KEY);
+    config.upsert.mockReset();
+  });
 
-import { OPEN_SUBAGENT_TABS_KEY, OpenSubagentTabsRow } from './WorkspaceSettingsSection';
-
-/**
- * The key the daemon reads; its default is OFF (subagents run in the background). The last
- * answer lives in `../lastKnown.ts` like every sibling switch's, which `src/test/setup.ts` forgets
- * after each test. Its place in the General rows is asserted in `AppSettingsSection.test.tsx`.
- */
-describe('Open subagent tabs automatically', () => {
-  afterEach(() => vi.clearAllMocks());
-
-  it('reads and writes BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS, defaulting to off', async () => {
-    expect(OPEN_SUBAGENT_TABS_KEY).toBe('BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS');
-    mocks.read.mockResolvedValue(false);
-    render(<OpenSubagentTabsRow />);
-    const toggle = await screen.findByRole('switch', { name: generalCopy.openSubagentTabs });
-    expect(mocks.read).toHaveBeenCalledWith(OPEN_SUBAGENT_TABS_KEY, false);
-    expect(toggle).not.toBeChecked();
-    fireEvent.click(toggle);
-    await waitFor(() =>
-      expect(mocks.upsert).toHaveBeenCalledWith(OPEN_SUBAGENT_TABS_KEY, true, false)
+  it('waits for the subagent preference before lifting the override, even across visits', async () => {
+    const user = userEvent.setup();
+    let release!: () => void;
+    config.upsert.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        })
     );
-    expect(toggle).toBeChecked();
-  });
-
-  it('starts checked when the key is already true, and explains itself as help', async () => {
-    mocks.read.mockResolvedValue(true);
-    render(<OpenSubagentTabsRow />);
-    const toggle = await screen.findByRole('switch', { name: generalCopy.openSubagentTabs });
-    await waitFor(() => expect(toggle).toBeChecked());
-    expect(toggle).toHaveAccessibleDescription(generalCopy.openSubagentTabsHelp);
-  });
-
-  /**
-   * "Never open tabs automatically" wins on the daemon (`resolve_visibility`): with it on, no
-   * subagent tab opens whatever this switch says. The switch is not disabled for it, so its help
-   * is what tells the person.
-   */
-  it('says in its help that "Never open tabs automatically" wins', () => {
-    expect(generalCopy.openSubagentTabsHelp).toContain(generalCopy.announceOnly);
-  });
-
-  it('rolls the switch back when the write fails', async () => {
-    mocks.read.mockResolvedValue(false);
-    mocks.upsert.mockRejectedValueOnce(new Error('refused'));
-    render(<OpenSubagentTabsRow />);
-    const toggle = await screen.findByRole('switch', { name: generalCopy.openSubagentTabs });
-    fireEvent.click(toggle);
-    await waitFor(() => expect(mocks.upsert).toHaveBeenCalled());
-    await waitFor(() => expect(toggle).not.toBeChecked());
-  });
-
-  it('holds the switch unpainted until the daemon answers, and shows off when it cannot', async () => {
-    mocks.read.mockImplementation(() => new Promise(() => {}));
-    const { unmount } = render(<OpenSubagentTabsRow />);
-    expect(document.querySelector('[data-slot="switch"]')).toHaveAttribute('data-pending');
-    await act(async () => {});
-    unmount();
-    mocks.read.mockRejectedValue(new Error('daemon down'));
-    render(<OpenSubagentTabsRow />);
-    expect(
-      await screen.findByRole('switch', { name: generalCopy.openSubagentTabs })
-    ).not.toBeChecked();
-  });
-
-  it('starts a later visit from the last answer, painted in the first render', async () => {
-    mocks.read.mockResolvedValue(true);
-    const first = render(<OpenSubagentTabsRow />);
+    const visit = render(<AutomaticTabsRow />);
+    await user.click(await screen.findByRole('button', { name: /automatically Never/ }));
+    await user.click(screen.getByRole('menuitemradio', { name: 'Always' }));
+    expect(config.upsert.mock.calls).toEqual([[OPEN_SUBAGENT_TABS_KEY, true, false]]);
+    expect(screen.getByTestId('automatic-tabs-trigger')).toBeDisabled();
+    visit.unmount();
+    config.read.mockImplementation(async (key) => key === OPEN_SUBAGENT_TABS_KEY);
+    render(<AutomaticTabsRow />);
+    expect(screen.getByTestId('automatic-tabs-trigger')).toBeDisabled();
+    expect(config.read).toHaveBeenCalledTimes(2);
+    await act(async () => release());
     await waitFor(() =>
-      expect(screen.getByRole('switch', { name: generalCopy.openSubagentTabs })).toBeChecked()
+      expect(screen.getByTestId('automatic-tabs-trigger')).toHaveTextContent('Always')
     );
-    first.unmount();
-    mocks.read.mockImplementation(() => new Promise(() => {}));
-    render(<OpenSubagentTabsRow />);
-    expect(screen.getByRole('switch', { name: generalCopy.openSubagentTabs })).toBeChecked();
-    await act(async () => {});
+    expect(config.upsert.mock.calls).toEqual([
+      [OPEN_SUBAGENT_TABS_KEY, true, false],
+      [ANNOUNCE_ONLY_KEY, false, false],
+    ]);
   });
+
+  it.each([false, true])(
+    'reports failure and rereads both keys (partial save %s)',
+    async (partial) => {
+      const user = userEvent.setup();
+      if (partial) config.upsert.mockResolvedValueOnce(undefined);
+      config.upsert.mockRejectedValueOnce(new Error('refused'));
+      render(<AutomaticTabsRow />);
+      await user.click(await screen.findByRole('button', { name: /automatically Never/ }));
+      await user.click(screen.getByRole('menuitemradio', { name: 'Always' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        partial ? /Never could not/ : /Could not save/
+      );
+      expect(config.read.mock.calls.slice(2)).toEqual([
+        [ANNOUNCE_ONLY_KEY, false],
+        [OPEN_SUBAGENT_TABS_KEY, false],
+      ]);
+      expect(config.upsert).toHaveBeenCalledTimes(partial ? 2 : 1);
+      expect(screen.getByTestId('automatic-tabs-trigger')).toHaveTextContent('Never');
+    }
+  );
 });

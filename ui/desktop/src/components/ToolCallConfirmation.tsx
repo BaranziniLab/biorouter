@@ -1,14 +1,16 @@
 import { useState, useEffect, useId, useRef } from 'react';
 import type { ComponentProps } from 'react';
 import PermissionModal from './settings/permission/PermissionModal';
-import { Check, Clock, X, AlertTriangle } from './icons/app-icons';
+import { Check, Clock, Info, X, AlertTriangle } from './icons/app-icons';
 import { confirmToolAction, ActionRequired } from '../api';
 import { Button } from './ui/button';
+import { RuntimePrompt, RuntimeButton } from '../a2ui/RuntimePrompt';
 import { folderAccessHelp, ToolCallPreview, ToolRiskBadge } from './ToolCallPreview';
 import { Disclosure } from './ui/disclosure';
 import { InfoTip } from './ui/info-tip';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip';
 import { TranscriptRow } from './TranscriptRow';
+import { cardEndingOf, useCardEnding } from './crew/chat/streamedCrewSteps';
 import {
   APPROVAL_COPY,
   CREW_READ_CONSENT_EVENT,
@@ -233,15 +235,15 @@ function DecisionButton({
   help,
   children,
   ...props
-}: ComponentProps<typeof Button> & { help: string }) {
+}: ComponentProps<typeof RuntimeButton> & { help: string }) {
   const helpId = useId();
   return (
     <>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button {...props} aria-describedby={helpId}>
+          <RuntimeButton {...props} aria-describedby={helpId}>
             {children}
-          </Button>
+          </RuntimeButton>
         </TooltipTrigger>
         <TooltipContent>{help}</TooltipContent>
       </Tooltip>
@@ -357,14 +359,17 @@ export default function ToolConfirmation({
     isBrowserSurface() && !folderAccess ? BROWSER_CANNOT_APPROVE : ''
   );
   const sendingRef = useRef(false);
-  // Expired by the daemon's notice, or learned from a late click that found
-  // nothing waiting (`status: unknown`, kept in the module map so a remount
-  // still knows).
-  const expired = !clicked && (isExpired || status === EXPIRED);
+  const ending = useCardEnding(sessionId, toolConfirmationId);
+  // Our own ending can arrive before the acknowledgement. Only the latter
+  // tells us whether this client's choice was delivered.
+  const observedEnding =
+    !clicked && !isClicked && !isSending && !isCancelledMessage ? ending : undefined;
+  const expired =
+    !clicked && (isExpired || observedEnding === 'timed_out' || (!ending && status === EXPIRED));
 
   useEffect(() => {
-    if (isCancelledMessage || isClicked || clicked || expired) setFolderApprovalKey('');
-  }, [isCancelledMessage, isClicked, clicked, expired]);
+    if (isCancelledMessage || isClicked || clicked || expired || ending) setFolderApprovalKey('');
+  }, [isCancelledMessage, isClicked, clicked, expired, ending]);
 
   // Sync internal state with stored state and props
   useEffect(() => {
@@ -393,7 +398,8 @@ export default function ToolConfirmation({
   }, [isClicked, clicked, status, toolName, toolConfirmationId]);
 
   const handleButtonClick = async (newStatus: string) => {
-    if (sendingRef.current || clicked || isClicked || isCancelledMessage || expired) return;
+    if (sendingRef.current || clicked || isClicked || isCancelledMessage || expired || ending)
+      return;
     sendingRef.current = true;
     setIsSending(true);
     setConfirmationError('');
@@ -414,9 +420,11 @@ export default function ToolConfirmation({
     }
 
     try {
+      const proof = await userActionHeaders();
+      if (cardEndingOf(sessionId, toolConfirmationId)) return;
       const response = await confirmToolAction({
         headers: {
-          ...(await userActionHeaders()),
+          ...proof,
           ...(browserFolderAccess && folderApprovalKey
             ? { 'X-Folder-Access-Key': folderApprovalKey }
             : {}),
@@ -565,10 +573,26 @@ export default function ToolConfirmation({
     );
   }
 
-  if (isCancelledMessage && !clicked && !isClicked) {
+  if ((isCancelledMessage || observedEnding === 'dismissed') && !clicked && !isClicked) {
     return (
       <div className="biorouter-message-content text-body">
         <TranscriptRow icon={X} label={APPROVAL_COPY.canceled} />
+      </div>
+    );
+  }
+
+  if (observedEnding) {
+    const label =
+      observedEnding === 'answered'
+        ? APPROVAL_COPY.resolved(
+            sentenceStart(friendlyToolName(toolName)),
+            APPROVAL_COPY.outcome.alreadyResolved
+          )
+        : APPROVAL_COPY.unavailable;
+    return (
+      <div className="biorouter-message-content text-body">
+        <TranscriptRow icon={Info} label={label} />
+        {findingLine && <div className="pl-6">{findingLine}</div>}
       </div>
     );
   }
@@ -621,201 +645,213 @@ export default function ToolConfirmation({
   // will do, then the decision at the bottom right.
   return (
     <>
-      <div className="biorouter-message-content br-action-card br-fill-surface br-enter text-body">
-        {/* A folder-access card's prompt is the daemon's long restatement of its own
+      <RuntimePrompt
+        key={toolConfirmationId}
+        title={folderAccess ? 'Folder access' : 'Tool approval'}
+      >
+        <div className="biorouter-message-content br-action-card br-fill-surface br-enter text-body">
+          {/* A folder-access card's prompt is the daemon's long restatement of its own
             preview, so it is not drawn: the question, its info icon and the folded file
             list carry it (owner, 2026-11-13: one line up front, the detail on hover). */}
-        {!folderAccess && findingLine}
+          {!folderAccess && findingLine}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-label text-text-default">
-            {/* Name the tool. "this tool" told the user nothing.
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-label text-text-default">
+              {/* Name the tool. "this tool" told the user nothing.
                 ⚠ NOT `font-mono`. `friendlyToolName` returns a display name
                 ("install extension"), not the raw
                 `extensionmanager__install_extension` id it started life as, and
                 the answered row renders the SAME string in the body font. The
                 <span> keeps the name a distinct node, which is what lets a test
                 assert on the name alone rather than on the whole sentence. */}
-            {preview?.kind === 'folderAccess' ? (
-              <span className="inline-flex items-center gap-1">
-                <span data-testid="folder-access-question">
-                  {FOLDER_ACCESS_COPY.question({
-                    requester: folderRequester,
-                    access: preview.access,
-                    folder: folderShown(preview.folder, preview.files),
-                  })}
-                </span>
-                {/* What a grant covers and how long it lasts, on hover (owner, 2026-11-13: the
+              {preview?.kind === 'folderAccess' ? (
+                <span className="inline-flex items-center gap-1">
+                  <span data-testid="folder-access-question">
+                    {FOLDER_ACCESS_COPY.question({
+                      requester: folderRequester,
+                      access: preview.access,
+                      folder: folderShown(preview.folder, preview.files),
+                    })}
+                  </span>
+                  {/* What a grant covers and how long it lasts, on hover (owner, 2026-11-13: the
                     question is enough up front; the disclaimer is the small icon beside it). The
                     exact paths and terms stay under Details. */}
-                <InfoTip label="this folder access" help={folderAccessHelp(preview)} />
+                  <InfoTip label="this folder access" help={folderAccessHelp(preview)} />
+                </span>
+              ) : (
+                <>
+                  {APPROVAL_COPY.question} <span>{friendlyToolName(toolName)}</span>?
+                </>
+              )}
+            </span>
+            {risk && <ToolRiskBadge risk={risk} />}
+          </div>
+
+          {/* BR-63: the whole point — what the call will actually do. */}
+          {preview && <ToolCallPreview preview={preview} />}
+
+          {crossingPayload && (
+            <Disclosure label={APPROVAL_COPY.crossing.payload}>
+              <p className="min-w-0 whitespace-pre-wrap text-body text-text-default [overflow-wrap:anywhere]">
+                {crossingPayload}
+              </p>
+            </Disclosure>
+          )}
+
+          {browserFolderAccess && (
+            <div className="flex flex-col gap-1 text-body">
+              <span className="inline-flex items-center gap-1">
+                <label htmlFor={`${toolConfirmationId}-folder-key`}>Folder approval key</label>
+                <InfoTip label="the folder approval key" help={FOLDER_KEY_HELP} />
               </span>
-            ) : (
-              <>
-                {APPROVAL_COPY.question} <span>{friendlyToolName(toolName)}</span>?
-              </>
-            )}
-          </span>
-          {risk && <ToolRiskBadge risk={risk} />}
-        </div>
-
-        {/* BR-63: the whole point — what the call will actually do. */}
-        {preview && <ToolCallPreview preview={preview} />}
-
-        {crossingPayload && (
-          <Disclosure label={APPROVAL_COPY.crossing.payload}>
-            <p className="min-w-0 whitespace-pre-wrap text-body text-text-default [overflow-wrap:anywhere]">
-              {crossingPayload}
-            </p>
-          </Disclosure>
-        )}
-
-        {browserFolderAccess && (
-          <div className="flex flex-col gap-1 text-body">
-            <span className="inline-flex items-center gap-1">
-              <label htmlFor={`${toolConfirmationId}-folder-key`}>Folder approval key</label>
-              <InfoTip label="the folder approval key" help={FOLDER_KEY_HELP} />
-            </span>
-            <input
-              id={`${toolConfirmationId}-folder-key`}
-              type="password"
-              autoComplete="off"
-              value={folderApprovalKey}
-              onChange={(event) => setFolderApprovalKey(event.target.value)}
-              className="rounded border border-border-default bg-background-default px-2 py-1"
-              aria-describedby={`${toolConfirmationId}-folder-key-help`}
+              <input
+                id={`${toolConfirmationId}-folder-key`}
+                type="password"
+                autoComplete="off"
+                value={folderApprovalKey}
+                onChange={(event) => setFolderApprovalKey(event.target.value)}
+                className="rounded border border-border-default bg-background-default px-2 py-1"
+                aria-describedby={`${toolConfirmationId}-folder-key-help`}
+              />
+              {/* Read by a screen reader with the field; seen on hover through the InfoTip. */}
+              <span id={`${toolConfirmationId}-folder-key-help`} className="sr-only">
+                {FOLDER_KEY_HELP}
+              </span>
+            </div>
+          )}
+          {cannotApprove ? (
+            // A refusal, so its line stays visible (principle 2); why it cannot be
+            // answered here is the info icon beside it.
+            <FoldedNotice
+              role="status"
+              className="text-body text-text-muted"
+              text={cannotApprove}
+              help={
+                cannotApprove === BROWSER_CANNOT_APPROVE
+                  ? APPROVAL_COPY.browserCannotApproveWhy
+                  : undefined
+              }
+              name={APPROVAL_COPY.browserCannotApproveName}
             />
-            {/* Read by a screen reader with the field; seen on hover through the InfoTip. */}
-            <span id={`${toolConfirmationId}-folder-key-help`} className="sr-only">
-              {FOLDER_KEY_HELP}
-            </span>
-          </div>
-        )}
-        {cannotApprove ? (
-          // A refusal, so its line stays visible (principle 2); why it cannot be
-          // answered here is the info icon beside it.
-          <FoldedNotice
-            role="status"
-            className="text-body text-text-muted"
-            text={cannotApprove}
-            help={
-              cannotApprove === BROWSER_CANNOT_APPROVE
-                ? APPROVAL_COPY.browserCannotApproveWhy
-                : undefined
-            }
-            name={APPROVAL_COPY.browserCannotApproveName}
-          />
-        ) : folderAccess && preview?.kind === 'folderAccess' ? (
-          // Each decision says what it does on hover, so the card needs no
-          // paragraph above the buttons (owner, 2026-11-13).
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <DecisionButton
-              type="button"
-              size="sm"
-              variant="default"
-              disabled={isSending || (browserFolderAccess && !folderApprovalKey)}
-              onClick={() => handleButtonClick(ALLOW_ONCE)}
-              help={APPROVAL_COPY.folder.allowOnceHelp(Boolean(preview.onceDescendants))}
-            >
-              {APPROVAL_COPY.allowOnce}
-            </DecisionButton>
-            <DecisionButton
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={isSending || (browserFolderAccess && !folderApprovalKey)}
-              onClick={() => handleButtonClick(ALLOW_SESSION)}
-              help={APPROVAL_COPY.folder.allowSessionHelp}
-            >
-              {FOLDER_ACCESS_COPY.allowSession}
-            </DecisionButton>
-            <DecisionButton
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={isSending}
-              onClick={() => handleButtonClick(DENY)}
-              help={APPROVAL_COPY.folder.denyHelp}
-            >
-              {APPROVAL_COPY.deny}
-            </DecisionButton>
-            <DecisionButton
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={isSending}
-              onClick={() => handleButtonClick(CANCEL)}
-              help={APPROVAL_COPY.folder.cancelHelp}
-            >
-              {FOLDER_ACCESS_COPY.cancel}
-            </DecisionButton>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="default"
-              disabled={isSending}
-              onClick={() => handleButtonClick(ALLOW_ONCE)}
-            >
-              {readConsent
-                ? APPROVAL_COPY.readConsent.allow
-                : remembersThePair
-                  ? APPROVAL_COPY.crossing.allow
-                  : APPROVAL_COPY.allowOnce}
-            </Button>
-            {sessionApprovalToken && !securityFinding && (
-              <Button
+          ) : folderAccess && preview?.kind === 'folderAccess' ? (
+            // Each decision says what it does on hover, so the card needs no
+            // paragraph above the buttons (owner, 2026-11-13).
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <DecisionButton
+                type="button"
+                size="sm"
+                variant="default"
+                disabled={isSending || (browserFolderAccess && !folderApprovalKey)}
+                action={ALLOW_ONCE}
+                onPress={({ action }) => void handleButtonClick(action.name)}
+                help={APPROVAL_COPY.folder.allowOnceHelp(Boolean(preview.onceDescendants))}
+              >
+                {APPROVAL_COPY.allowOnce}
+              </DecisionButton>
+              <DecisionButton
                 type="button"
                 size="sm"
                 variant="secondary"
-                disabled={isSending}
-                onClick={() => handleButtonClick(ALLOW_SESSION)}
+                disabled={isSending || (browserFolderAccess && !folderApprovalKey)}
+                action={ALLOW_SESSION}
+                onPress={({ action }) => void handleButtonClick(action.name)}
+                help={APPROVAL_COPY.folder.allowSessionHelp}
               >
                 {FOLDER_ACCESS_COPY.allowSession}
-              </Button>
-            )}
-            {/* A finding needs a decision for this call. */}
-            {!sessionApprovalToken && !securityFinding && (
-              <Button
+              </DecisionButton>
+              <DecisionButton
                 type="button"
                 size="sm"
-                variant="secondary"
+                variant="ghost"
                 disabled={isSending}
-                onClick={() => handleButtonClick(ALWAYS_ALLOW)}
+                action={DENY}
+                onPress={({ action }) => void handleButtonClick(action.name)}
+                help={APPROVAL_COPY.folder.denyHelp}
               >
-                {APPROVAL_COPY.alwaysAllow}
-              </Button>
-            )}
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={isSending}
-              onClick={() => handleButtonClick(DENY)}
-            >
-              {APPROVAL_COPY.deny}
-            </Button>
-          </div>
-        )}
-        {confirmationError && (
-          // An error that just happened keeps its first line visible; the
-          // folder card's own fallback says what to check behind its info icon.
-          <FoldedNotice
-            role="alert"
-            className="text-supporting text-text-danger"
-            text={confirmationError}
-            help={
-              confirmationError === APPROVAL_COPY.folder.refused
-                ? APPROVAL_COPY.folder.refusedHelp
-                : undefined
-            }
-            name={APPROVAL_COPY.folder.refusedName}
-          />
-        )}
-      </div>
-
+                {APPROVAL_COPY.deny}
+              </DecisionButton>
+              <DecisionButton
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={isSending}
+                action={CANCEL}
+                onPress={({ action }) => void handleButtonClick(action.name)}
+                help={APPROVAL_COPY.folder.cancelHelp}
+              >
+                {FOLDER_ACCESS_COPY.cancel}
+              </DecisionButton>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <RuntimeButton
+                type="button"
+                size="sm"
+                variant="default"
+                disabled={isSending}
+                action={ALLOW_ONCE}
+                onPress={({ action }) => void handleButtonClick(action.name)}
+              >
+                {readConsent
+                  ? APPROVAL_COPY.readConsent.allow
+                  : remembersThePair
+                    ? APPROVAL_COPY.crossing.allow
+                    : APPROVAL_COPY.allowOnce}
+              </RuntimeButton>
+              {sessionApprovalToken && !securityFinding && (
+                <RuntimeButton
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={isSending}
+                  action={ALLOW_SESSION}
+                  onPress={({ action }) => void handleButtonClick(action.name)}
+                >
+                  {FOLDER_ACCESS_COPY.allowSession}
+                </RuntimeButton>
+              )}
+              {/* A finding needs a decision for this call. */}
+              {!sessionApprovalToken && !securityFinding && (
+                <RuntimeButton
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={isSending}
+                  action={ALWAYS_ALLOW}
+                  onPress={({ action }) => void handleButtonClick(action.name)}
+                >
+                  {APPROVAL_COPY.alwaysAllow}
+                </RuntimeButton>
+              )}
+              <RuntimeButton
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={isSending}
+                action={DENY}
+                onPress={({ action }) => void handleButtonClick(action.name)}
+              >
+                {APPROVAL_COPY.deny}
+              </RuntimeButton>
+            </div>
+          )}
+          {confirmationError && (
+            // An error that just happened keeps its first line visible; the
+            // folder card's own fallback says what to check behind its info icon.
+            <FoldedNotice
+              role="alert"
+              className="text-supporting text-text-danger"
+              text={confirmationError}
+              help={
+                confirmationError === APPROVAL_COPY.folder.refused
+                  ? APPROVAL_COPY.folder.refusedHelp
+                  : undefined
+              }
+              name={APPROVAL_COPY.folder.refusedName}
+            />
+          )}
+        </div>
+      </RuntimePrompt>
       {/* Modal for updating tool permission */}
       {isModalOpen && (
         <PermissionModal onClose={handleModalClose} extensionName={getExtensionName(toolName)} />

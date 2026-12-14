@@ -170,7 +170,7 @@ pub struct CreateAppParams {
     #[serde(default)]
     pub model: Option<ModelParam>,
     /// Builtin/platform extension names the agent may use (e.g. "developer",
-    /// "autovisualiser", "computercontroller", "knowledge").
+    /// "a2ui", "computercontroller", "knowledge").
     #[serde(default)]
     pub extensions: Vec<String>,
     /// Skill ids the agent should have available.
@@ -1729,14 +1729,14 @@ pub(crate) const BUILTIN_EXTENSION_NAMES: &[&str] = &[
     "developer",
     "computercontroller",
     "webdocuments",
-    "autovisualiser",
+    "a2ui",
     "memory",
     "agent_drafter",
     "knowledge",
 ];
 
 fn is_builtin_extension(name: &str) -> bool {
-    BUILTIN_EXTENSION_NAMES.contains(&name)
+    BUILTIN_EXTENSION_NAMES.contains(&crate::canonical_builtin_name(name))
 }
 
 /// Issue #56 (CP4/CP5). `export_app`, `configure_app` and `update_app` gained a
@@ -1950,7 +1950,7 @@ impl AgentDrafterServer {
 
             PUBLICATION FIGURES. For a real scientific figure (volcano, Manhattan,
             Kaplan-Meier, Sankey, chord, map, Mermaid…) have the agent emit a
-            `ui_figure` (an Auto Visualiser fragment) into your results region,
+            `ui_figure` (a sandboxed figure) into your results region,
             rather than a hand-rolled chart. Reserve the lighter `ui_chart` /
             `ui_graph` for quick inline glances.
 

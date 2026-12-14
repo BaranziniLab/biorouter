@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from './ThemeContext';
+import ThemeFamilySelector from '../components/BioRouterSidebar/ThemeFamilySelector';
 import ThemeSelector from '../components/BioRouterSidebar/ThemeSelector';
 
 /**
@@ -19,6 +20,7 @@ import ThemeSelector from '../components/BioRouterSidebar/ThemeSelector';
  */
 type Bridge = {
   setWindowCanvas?: ReturnType<typeof vi.fn>;
+  setThemeAppearance?: ReturnType<typeof vi.fn>;
   broadcastThemeChange: ReturnType<typeof vi.fn>;
   on: ReturnType<typeof vi.fn>;
 };
@@ -73,6 +75,7 @@ describe('ThemeProvider reports the window canvas', () => {
   beforeEach(() => {
     localStorage.clear();
     document.documentElement.classList.remove('dark', 'light');
+    document.documentElement.removeAttribute('data-theme');
   });
 
   afterEach(() => {
@@ -86,6 +89,42 @@ describe('ThemeProvider reports the window canvas', () => {
       writable: true,
       value: originalMatchMedia,
     });
+  });
+
+  it('sends a single complete appearance on family-only and combined changes', () => {
+    localStorage.setItem('use_system_theme', 'false');
+    localStorage.setItem('theme', 'light');
+    const bridge = installBridge();
+    bridge.setThemeAppearance = vi.fn();
+    render(
+      <ThemeProvider>
+        <ThemeFamilySelector />
+      </ThemeProvider>
+    );
+    expect(bridge.setThemeAppearance).toHaveBeenCalledWith({
+      family: 'parchment',
+      mode: 'light',
+      followsSystem: false,
+    });
+    bridge.setThemeAppearance.mockClear();
+    fireEvent.click(screen.getByTestId('theme-family-alma-mater-button'));
+    expect(bridge.setThemeAppearance).toHaveBeenCalledExactlyOnceWith({
+      family: 'alma-mater',
+      mode: 'light',
+      followsSystem: false,
+    });
+
+    bridge.setThemeAppearance.mockClear();
+    const broadcast = bridge.on.mock.calls.find(([channel]) => channel === 'theme-changed')![1];
+    act(() =>
+      broadcast(null, { useSystemTheme: false, theme: 'dark', themeFamily: 'roche-limit' })
+    );
+    expect(bridge.setThemeAppearance).toHaveBeenCalledExactlyOnceWith({
+      family: 'roche-limit',
+      mode: 'dark',
+      followsSystem: false,
+    });
+    expect(bridge.setWindowCanvas).not.toHaveBeenCalled();
   });
 
   it.each(['dark', 'light'] as const)('reports a stored %s theme on mount', (theme) => {

@@ -53,6 +53,9 @@ struct ActiveTurn {
     /// a re-POST of the *same* turn — an SSE reconnect, a retried fetch — be
     /// recognized as a duplicate rather than counted as a second turn.
     idempotency_key: Option<String>,
+    /// A concurrent Stop-and-Send may pin a refused reservation. Cancellation
+    /// retries still need both names, but there is no /reply to replay.
+    refused: bool,
     /// Trips the running turn's agent loop and its SSE task. This is what makes
     /// cancel *addressable*: before BR-62 the token lived only inside the
     /// `/reply` task, so the only way to cancel was to tear down the SSE socket
@@ -73,6 +76,12 @@ struct ActiveTurn {
     /// Exact-turn retirement signal for a cancel caller that must not submit a
     /// replacement until this guard has released the session lock.
     retirement: Arc<TurnRetirement>,
+}
+
+impl ActiveTurn {
+    fn matches_replay(&self, id: &str) -> bool {
+        !self.refused && (self.turn_id == id || self.idempotency_key.as_deref() == Some(id))
+    }
 }
 
 #[derive(Debug, Default)]
@@ -481,6 +490,32 @@ impl TurnGuard {
     pub fn stop_record(&self) -> TurnStopRecord {
         TurnStopRecord(Arc::clone(&self.retirement))
     }
+
+    /// Only for a definite refusal before /reply starts its runner.
+    /// Ordinary drops (including ambiguous failures) must retain the replay.
+    pub(crate) fn reject_unstarted_reply(self) {
+        if self.continuation_lease_token.is_some()
+            || self.stream.has_writer()
+            || self.stream.next_seq() != 0
+        {
+            return;
+        }
+        let mut registry = self
+            .active_turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(turn) = registry.turns.get_mut(&self.session_id) else {
+            return;
+        };
+        if turn.turn_id != self.turn_id || turn.finished_at.is_some() {
+            return;
+        }
+        // Drop wakes exact-generation cancellation waiters and prunes the
+        // reservation unless a concurrent Stop-and-Send still pins it.
+        turn.refused = true;
+        drop(registry);
+        self.stream.close();
+    }
 }
 
 impl Drop for TurnGuard {
@@ -504,7 +539,7 @@ impl Drop for TurnGuard {
             // Only touch the slot if it is still ours.
             let retired = if let Some(turn) = turns.turns.get_mut(&self.session_id) {
                 if turn.turn_id == self.turn_id {
-                    // NOT `remove`. The entry is retired, not deleted: a re-POST of
+                    // Retire before pruning. A re-POST of
                     // this turn's idempotency key inside FINISHED_TURN_RETENTION
                     // must attach to the replay above, not start a second turn and
                     // spend the tokens twice. `finished_at` is what every "is a turn
@@ -635,7 +670,7 @@ fn prune_finished_turns(registry: &mut TurnRegistry) {
     let continuation_leases = &registry.continuation_leases;
     registry.turns.retain(|session_id, turn| {
         turn.finished_at.is_none_or(|at| {
-            at.elapsed() < FINISHED_TURN_RETENTION
+            (!turn.refused && at.elapsed() < FINISHED_TURN_RETENTION)
                 || continuation_leases.values().any(|lease| {
                     lease.session_id == *session_id
                         && lease.superseded_turn_id == turn.turn_id
@@ -812,9 +847,7 @@ fn conflicting_turn(
     let running = registry.turns.get(session_id)?;
     // Either the client key or the server-assigned turn id identifies a
     // re-delivered turn. A keyless request is always a distinct turn.
-    let duplicate = idempotency_key.is_some()
-        && (idempotency_key == running.idempotency_key.as_deref()
-            || idempotency_key == Some(running.turn_id.as_str()));
+    let duplicate = idempotency_key.is_some_and(|id| running.matches_replay(id));
     let finished = running.finished_at.is_some();
     // Running turns always conflict. Finished turns conflict only when the
     // caller is re-posting that exact turn into its retained replay.
@@ -1266,6 +1299,7 @@ impl AppState {
             ActiveTurn {
                 turn_id: turn_id.clone(),
                 idempotency_key,
+                refused: false,
                 cancel,
                 stream: Arc::clone(&stream),
                 finished_at: None,
@@ -1959,9 +1993,7 @@ impl AppState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .turns
             .get(session_id)
-            .is_some_and(|turn| {
-                turn.turn_id == turn_id || turn.idempotency_key.as_deref() == Some(turn_id)
-            })
+            .is_some_and(|turn| turn.matches_replay(turn_id))
     }
 
     pub fn has_active_turns(&self) -> bool {
@@ -2465,6 +2497,68 @@ mod tests {
         state
             .try_begin_turn_idempotent("stop-barrier", CancellationToken::new(), None)
             .expect("admission reopens after the stop operation ends");
+    }
+
+    #[tokio::test]
+    async fn refusing_a_writeback_settles_exact_cancel_waiters_and_never_discards_a_writer() {
+        let state = AppState::new().await.unwrap();
+        let id = "refused-writeback-stop";
+        let reserve = || {
+            state.try_begin_turn_idempotent(id, CancellationToken::new(), Some("request".into()))
+        };
+        let first = reserve().unwrap();
+        let cancelled =
+            match state.cancel_turn_waitable(id, Some(first.turn_id()), CancelledBy::Person) {
+                CancelTurnAttempt::Cancelled(turn) => turn,
+                other => panic!("expected a running reservation, got {other:?}"),
+            };
+        first.reject_unstarted_reply();
+        let next = reserve().unwrap();
+        assert!(cancelled.is_settled());
+        assert_ne!(cancelled.turn_id(), next.turn_id());
+        let writer = next.stream().claim_writer().unwrap();
+        next.reject_unstarted_reply();
+        let replay = reserve().unwrap_err();
+        assert!(replay.duplicate && replay.finished);
+        assert!(replay.stream.has_live_writer());
+        drop(writer);
+    }
+
+    #[tokio::test]
+    async fn refusing_a_writeback_preserves_a_concurrent_stop_and_send_reservation() {
+        let state = AppState::new().await.unwrap();
+        let id = "refused-writeback-lease";
+        let guard = state
+            .try_begin_turn_idempotent(id, CancellationToken::new(), Some("request".into()))
+            .unwrap();
+        let (turn, admission) =
+            match state.cancel_turn_for_continuation_owned(id, guard.turn_id(), "window") {
+                ContinuationCancelAttempt::Cancelled { turn, admission } => (turn, admission),
+                other => panic!("expected a continuation reservation, got {other:?}"),
+            };
+        guard.reject_unstarted_reply();
+        assert!(turn.is_settled());
+        assert!(!state.knows_turn(id, turn.turn_id()));
+        assert!(!state.knows_turn(id, "request"));
+        if let Some(mark) = admission.mark() {
+            mark.commit();
+        }
+        assert!(state.commit_continuation_lease(admission.token()));
+        assert!(matches!(
+            state.cancel_turn_for_continuation_owned(id, "request", "window"),
+            ContinuationCancelAttempt::Retired { admission: repeated, .. }
+                if repeated.token() == admission.token()
+        ));
+        let successor = state
+            .try_begin_turn_idempotent_with_continuation(
+                id,
+                CancellationToken::new(),
+                Some("successor".into()),
+                Some(admission.token()),
+            )
+            .expect("the pinned generation can still admit its successor");
+        successor.reject_unstarted_reply();
+        assert!(state.knows_turn(id, "successor"));
     }
 
     /// The guard may retire between the route tripping its token and registering

@@ -21,7 +21,8 @@ export const ProjectHintsRow = () => {
       >
         <Button
           type="button"
-          variant="secondary"
+          className="br-settings-edit"
+          variant="ghost"
           size="sm"
           aria-label={projectCopy.editHints}
           onClick={() => setIsModalOpen(true)}

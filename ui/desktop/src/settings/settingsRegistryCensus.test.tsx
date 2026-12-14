@@ -4,7 +4,7 @@
  *
  * Three halves:
  *
- * 1. **Rendered.** The real `SettingsView` is rendered on each tab, and the real `ModelsView` on its
+ * 1. **Rendered.** The real `SettingsView` is rendered with Advanced both closed and open, and the real `ModelsView` on its
  *    Local and Public tabs, once per platform (`darwin`, `win32`, `linux`) and on the browser
  *    surface, with Show costs on and off, twice over:
  *    - with the daemon refused (as on CI with nothing listening), so the offline and loading
@@ -40,6 +40,10 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  CapabilityDefault,
+  PAGE_CAPABILITIES,
+} from '../components/settings/capabilities/CapabilitiesSection';
 import ModelsView from '../components/models/ModelsView';
 import { decisionModelsCopy, modelsPageCopy } from '../components/models/copy';
 import SettingsView from '../components/settings/SettingsView';
@@ -254,11 +258,17 @@ async function settle() {
 }
 
 /**
- * Where a control is drawn: a Settings tab, or the Models page as a link to it opens it. The page
+ * Render Settings, the defaults in page headers, and the Models page as a link opens it. The page
  * opens on the tab of the provider in use (Public, for the census daemon's), and on Local with the
  * downloaded models shown for a link to them.
  */
-const PAGES = ['models', 'chat', 'app', '/models', '/models?section=localModels'] as const;
+const PAGES = [
+  'chat',
+  'advanced',
+  'pageDefaults',
+  '/models',
+  '/models?section=localModels',
+] as const;
 type Page = (typeof PAGES)[number];
 
 /** The page inside the providers the app mounts it in. */
@@ -268,7 +278,11 @@ function renderPage(page: Page) {
       <ConfigProvider>
         <ModelAndProviderProvider>
           <MemoryRouter initialEntries={[page.startsWith('/') ? page : '/settings']}>
-            {page.startsWith('/') ? (
+            {page === 'pageDefaults' ? (
+              PAGE_CAPABILITIES.filter((key) => key !== 'decisions' && key !== 'models').map(
+                (key) => <CapabilityDefault key={key} capability={key} />
+              )
+            ) : page.startsWith('/') ? (
               <ModelsView />
             ) : (
               <SettingsView onClose={() => {}} setView={() => {}} viewOptions={{ section: page }} />
@@ -432,12 +446,12 @@ async function choose(user: User, menu: string, item: string) {
 const DIALOGS: CensusDialog[] = [
   {
     name: 'Permission rules',
-    page: 'chat',
+    page: 'advanced',
     open: (user) => press(user, approvalsCopy.editToolPermissions),
   },
   {
     name: "Developer's tool rules",
-    page: 'chat',
+    page: 'advanced',
     open: async (user) => {
       await press(user, approvalsCopy.editToolPermissions);
       await press(user, 'Developer');
@@ -488,23 +502,23 @@ const DIALOGS: CensusDialog[] = [
   },
   {
     name: 'Configuration editor',
-    page: 'app',
+    page: 'advanced',
     open: (user) => press(user, configCopy.editName),
   },
   {
     name: 'Project hints editor',
-    page: 'chat',
+    page: 'advanced',
     open: (user) => press(user, projectCopy.editHints),
   },
   {
     name: 'Copilot Check setup',
-    page: 'chat',
+    page: 'advanced',
     open: (user) => press(user, copilotSetupCopy.check),
     opens: `#${COPILOT_SETUP_PANEL_ID}`,
   },
   {
     name: 'Remove imported data',
-    page: 'app',
+    page: 'advanced',
     open: (user) => press(user, CHROME_IMPORT_COPY.removeNamed('Person 1')),
   },
 ];

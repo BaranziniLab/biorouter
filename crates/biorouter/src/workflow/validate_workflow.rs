@@ -76,7 +76,7 @@ fn validate_builtin_extensions(workflow: &Workflow) -> Result<()> {
             continue;
         };
         // Exactly the lookup the extension manager starts a built-in with.
-        if biorouter_mcp::BUILTIN_EXTENSIONS.contains_key(name.as_str()) {
+        if biorouter_mcp::builtin_server(crate::config::extensions::builtin_name(name)).is_some() {
             continue;
         }
         let mut known: Vec<&str> = biorouter_mcp::BUILTIN_EXTENSIONS.keys().copied().collect();

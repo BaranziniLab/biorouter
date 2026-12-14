@@ -57,7 +57,10 @@ describe('BottomMenuReasoningEffort (BR-63)', () => {
 
     options.forEach((option) => {
       expect(Array.from(option.children).some((child) => child.tagName === 'svg')).toBe(false);
-      expect(option.lastElementChild).toHaveClass('size-3.5', 'shrink-0');
+      expect(option.lastElementChild).toHaveClass('size-4', 'shrink-0');
+      expect(option.lastElementChild?.querySelector('svg') !== null).toBe(
+        option.getAttribute('aria-checked') === 'true'
+      );
     });
     expect(options.filter((option) => option.querySelector('svg'))).toHaveLength(1);
   });

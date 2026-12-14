@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::permission::PermissionLevel;
 use crate::mcp_utils::ToolResult;
+use crate::pending_user_action::{CardEnding, PendingUserActions};
 use crate::permission::{Permission, PermissionConfirmation};
 use rmcp::model::{Content, ServerNotification};
 
@@ -230,6 +231,65 @@ enum ConfirmationWait {
     Cancelled,
 }
 
+impl ConfirmationWait {
+    fn ending(&self) -> CardEnding {
+        match self {
+            Self::Confirmed(answer) if answer.permission == Permission::Cancel => {
+                CardEnding::Dismissed
+            }
+            Self::Confirmed(_) => CardEnding::Answered,
+            Self::Expired => CardEnding::TimedOut,
+            Self::Cancelled => CardEnding::Withdrawn,
+        }
+    }
+}
+
+struct PublishedPrompt {
+    mirrored_in: Option<String>,
+    ending: CardEnding,
+}
+
+/// The stream can be dropped at the card yield, or even while delegation
+/// is still looking up the ancestors. All three registrations belong to this
+/// one generation and must be retired without polling the stream again.
+struct ConfirmationRegistration<'a> {
+    agent: &'a Agent,
+    ask: super::approval_relay::AskId,
+    token: uuid::Uuid,
+    cancellation: Option<&'a CancellationToken>,
+    received: Option<Permission>,
+    published: Option<PublishedPrompt>,
+}
+
+impl Drop for ConfirmationRegistration<'_> {
+    fn drop(&mut self) {
+        // Never hold the sender map across the session or relay locks.
+        drop(
+            self.agent
+                .take_registered_confirmation(&self.ask.request_id, self.token),
+        );
+        self.agent.finish_session_approval_prompt(
+            self.token,
+            self.received == Some(Permission::AllowOnce),
+        );
+        super::approval_relay::retire_prompt(
+            &self.ask,
+            self.token,
+            self.received.as_ref(),
+            self.cancellation,
+        );
+        if let Some(prompt) = &self.published {
+            let home = &self.ask.session_id;
+            let mirror = prompt.mirrored_in.iter().filter(|id| *id != home);
+            PendingUserActions::global().announce_card_end(
+                &self.ask.request_id,
+                std::iter::once(home).chain(mirror),
+                prompt.ending,
+            );
+        }
+    }
+}
+
 /// Wait for this prompt's decision, bounded on three sides.
 ///
 /// Before BR-62 this was a bare `recv()` on a per-agent channel: the only way out
@@ -257,8 +317,8 @@ async fn await_confirmation(
     };
 
     tokio::select! {
-        // Biased so a decision that genuinely landed is honored even if the turn
-        // is cancelled or the TTL fires in the same instant — the user answered.
+        // A delivered decision wins the channel race. The caller checks
+        // that this turn is still live before acting on it or allowing reuse.
         biased;
         decision = rx => match decision {
             Ok(confirmation) => ConfirmationWait::Confirmed(confirmation),
@@ -442,22 +502,36 @@ impl Agent {
                 // BR-62: register this prompt's own channel BEFORE the card is
                 // yielded, so an instant answer cannot arrive before there is a
                 // sender to route it to.
-                let (confirmation_rx, confirmation_token) = self.register_confirmation_channel(&request.id);
+                // A provider can reuse its call ID. A stale card must never
+                // identify a later prompt, even on the very first late POST.
+                // Keep this ID independent of the proven session offer token.
+                let card_id = uuid::Uuid::new_v4().to_string();
+                let (confirmation_rx, confirmation_token) =
+                    self.register_confirmation_channel(&card_id, &request.id, cancellation_token.clone());
 
                 // BR-71 Task 36b: an agent-created session's approvals belong to
                 // the agent that created it. This decides within the chain's own
                 // authority where it can, and otherwise surfaces the ask to a
                 // person — in which case the card below is one of its two
-                // surfaces and carries the same request id.
-                let ask = crate::agents::approval_relay::AskId {
-                    session_id: session.id.clone(),
-                    request_id: request.id.clone(),
+                // surfaces and carries the same card id.
+                let mut registration = ConfirmationRegistration {
+                    agent: self,
+                    ask: crate::agents::approval_relay::AskId {
+                        session_id: session.id.clone(),
+                        request_id: card_id.clone(),
+                    },
+                    token: confirmation_token,
+                    cancellation: cancellation_token.as_ref(),
+                    received: None,
+                    published: None,
                 };
-                let delegation = crate::agents::approval_relay::begin_delegated_approval(
+                let delegation = crate::agents::approval_relay::begin_delegated_approval_for_prompt(
                     self,
                     request,
                     session,
                     inspection_results,
+                    &card_id,
+                    Some(confirmation_token),
                 )
                 .await;
 
@@ -473,8 +547,7 @@ impl Agent {
                     crate::agents::approval_relay::Delegation::DecidedByAncestor(_)
                 ) && crate::user_surface::no_human_surface()
                 {
-                    self.forget_confirmation(&request.id);
-                    crate::agents::approval_relay::forget(&ask);
+                    drop(registration);
                     tracing::info!(
                         tool_name = %tool_call.name,
                         request_id = %request.id,
@@ -504,7 +577,7 @@ impl Agent {
                         Some(search) => self.prepare_session_approval(
                             session,
                             session_incarnation,
-                            &request.id,
+                            &card_id,
                             confirmation_token,
                             search,
                             cancellation_token.as_ref(),
@@ -572,7 +645,7 @@ impl Agent {
                 ) && !matches!(session_approval, SessionApproval::Reused) {
                     let mut confirmation = Message::assistant()
                         .with_action_required_with_context(
-                            request.id.clone(),
+                            card_id.clone(),
                             tool_call.name.to_string().clone(),
                             arguments,
                             security_message,
@@ -589,8 +662,8 @@ impl Agent {
                         }
                     }
                     // A-4, surface TWO. The chat where the escalation landed
-                    // sees the SAME card value, carrying the SAME request id —
-                    // which is what lets `approval_relay::lookup` route a
+                    // sees the SAME card value, carrying the SAME card id —
+                    // which is what lets `approval_relay::lookup_route` route a
                     // decision posted from there back to this parked prompt.
                     //
                     // PUBLISHED, never persisted: it is another conversation's
@@ -604,7 +677,7 @@ impl Agent {
                     // This does NOT touch reconciliation #23's ordering
                     // invariant: that is about the ORIGIN session's stream, and
                     // this publishes to a different session's bus.
-                    if let crate::agents::approval_relay::Delegation::AwaitingHuman {
+                    let mirrored_in = if let crate::agents::approval_relay::Delegation::AwaitingHuman {
                         surfaced_in,
                     } = &delegation
                     {
@@ -614,7 +687,16 @@ impl Agent {
                                 crate::agents::AgentEvent::Message(confirmation.clone()),
                             ),
                         );
-                    }
+                        Some(surfaced_in.clone())
+                    } else {
+                        None
+                    };
+                    // Arm immediately before yielding. A stopped stream may never
+                    // resume, and an automatic decision never drew a card.
+                    registration.published = Some(PublishedPrompt {
+                        mirrored_in,
+                        ending: CardEnding::Withdrawn,
+                    });
                     yield confirmation;
                 }
 
@@ -636,18 +718,18 @@ impl Agent {
                     )
                     .await
                 };
-                // Answered, expired, or cancelled — either way this id is no
-                // longer accepting a decision.
-                self.forget_confirmation(&request.id);
-                crate::agents::approval_relay::forget(&ask);
-
-                let wait = if !matches!(session_approval, SessionApproval::Ineligible)
-                    && cancellation_token.as_ref().is_some_and(CancellationToken::is_cancelled)
-                {
+                let wait = if cancellation_token.as_ref().is_some_and(CancellationToken::is_cancelled) {
                     ConfirmationWait::Cancelled
                 } else {
                     wait
                 };
+                if let ConfirmationWait::Confirmed(answer) = &wait {
+                    registration.received = Some(answer.permission.clone());
+                }
+                if let Some(prompt) = &mut registration.published {
+                    prompt.ending = wait.ending();
+                }
+                drop(registration);
                 let confirmation = match wait {
                     ConfirmationWait::Confirmed(confirmation) => confirmation,
                     ConfirmationWait::Expired => {
@@ -664,7 +746,7 @@ impl Agent {
                         // never stored; the escalated copy (surface two) hears
                         // it on the bus it was published to.
                         let notice = crate::pending_user_action::card_expiry_notice(
-                            &request.id,
+                            &card_id,
                             &format!("The permission prompt for {}", tool_call.name),
                         );
                         if let crate::agents::approval_relay::Delegation::AwaitingHuman {
@@ -858,6 +940,29 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn a_prompt_end_never_discloses_the_decision() {
+        for permission in [
+            Permission::AllowOnce,
+            Permission::AlwaysAllow,
+            Permission::DenyOnce,
+            Permission::AlwaysDeny,
+        ] {
+            let mut decision = allow_once();
+            decision.permission = permission;
+            assert_eq!(
+                ConfirmationWait::Confirmed(decision).ending(),
+                CardEnding::Answered
+            );
+        }
+        let mut cancel = allow_once();
+        cancel.permission = Permission::Cancel;
+        assert_eq!(
+            ConfirmationWait::Confirmed(cancel).ending(),
+            CardEnding::Dismissed
+        );
+    }
+
     /// The BR-62 headline: a cancel now unblocks a prompt the turn is parked on.
     /// Before, the only way out of the wait was a decision, so a programmatic
     /// cancel left the turn (and its session turn lock) hung forever.
@@ -869,6 +974,7 @@ mod tests {
 
         let wait = await_confirmation(rx, Some(token), None).await;
 
+        assert_eq!(wait.ending(), CardEnding::Withdrawn);
         assert!(matches!(wait, ConfirmationWait::Cancelled));
     }
 
@@ -884,6 +990,7 @@ mod tests {
         )
         .await;
 
+        assert_eq!(wait.ending(), CardEnding::TimedOut);
         assert!(matches!(wait, ConfirmationWait::Expired));
     }
 
@@ -1132,26 +1239,17 @@ mod issue543_approval_tests {
                 Ok(next) => next,
                 Err(_) => {
                     cancel.cancel();
-                    f.agent.forget_confirmation(&request.id);
-                    crate::agents::approval_relay::forget(&crate::agents::approval_relay::AskId {
-                        session_id: f.session.id.clone(),
-                        request_id: request.id.clone(),
-                    });
                     panic!("approval stream parked instead of finishing or surfacing its card");
                 }
             };
             let Some(message) = next else { break };
             let message = message.unwrap();
-            if message
-                .content
-                .iter()
-                .any(|content| matches!(content, MessageContent::ActionRequired(_)))
-            {
+            if let Some(card_id) = crate::pending_user_action::ephemeral_card_id(&message) {
                 if answer_as_person {
                     assert_eq!(
                         f.agent
                             .handle_confirmation(
-                                request.id.clone(),
+                                card_id.to_owned(),
                                 PermissionConfirmation {
                                     principal_type: PrincipalType::Tool,
                                     permission: Permission::DenyOnce,
@@ -1178,16 +1276,30 @@ mod issue543_approval_tests {
             .count()
     }
 
-    async fn assert_retired(f: &Fixture, request: &ToolRequest) {
-        assert!(!f.agent.has_pending_confirmation(&request.id));
-        assert!(crate::agents::approval_relay::lookup(&request.id, &f.session.id).is_none());
+    async fn assert_retired(f: &Fixture, messages: &[Message]) {
+        assert!(f.agent.pending_confirmations.lock().unwrap().is_empty());
         if let Some(parent) = &f.parent {
-            assert!(crate::agents::approval_relay::lookup(&request.id, parent).is_none());
+            assert!(!crate::agents::approval_relay::has_pending_in_tree(parent));
+        }
+        assert_eq!(
+            f.agent.config.permission_manager.get_user_permission(TOOL),
+            None
+        );
+        let Some(card_id) = messages
+            .iter()
+            .find_map(crate::pending_user_action::ephemeral_card_id)
+        else {
+            return;
+        };
+        assert!(!f.agent.has_pending_confirmation(card_id));
+        assert!(crate::agents::approval_relay::lookup(card_id, &f.session.id).is_none());
+        if let Some(parent) = &f.parent {
+            assert!(crate::agents::approval_relay::lookup(card_id, parent).is_none());
         }
         assert_eq!(
             f.agent
                 .handle_confirmation(
-                    request.id.clone(),
+                    card_id.to_owned(),
                     PermissionConfirmation {
                         principal_type: PrincipalType::Tool,
                         permission: Permission::AllowOnce,
@@ -1197,10 +1309,199 @@ mod issue543_approval_tests {
             ConfirmationOutcome::Unknown,
             "a stale allow must not revive a refused call"
         );
+    }
+
+    async fn shown_card(stream: &mut BoxStream<'_, anyhow::Result<Message>>) -> String {
+        let message = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        crate::pending_user_action::ephemeral_card_id(&message)
+            .unwrap()
+            .to_owned()
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_late_first_click_cannot_answer_a_reused_provider_call_id() {
+        use crate::agents::approval_relay as relay;
+        use crate::pending_user_action::DecisionAuthority;
+
+        for delegated in [false, true] {
+            let f = fixture(delegated, HooksConfig::default()).await;
+            let request = request();
+            let response = Arc::new(Mutex::new(Message::user()));
+            let responses = HashMap::from([(request.id.clone(), Arc::clone(&response))]);
+            let queued = Arc::new(Mutex::new(Vec::new()));
+            let park = || {
+                f.agent.handle_approval_tool_requests(
+                    std::slice::from_ref(&request),
+                    Arc::clone(&queued),
+                    &responses,
+                    Some(CancellationToken::new()),
+                    &f.session,
+                    None,
+                    &[],
+                )
+            };
+            let mut first = park();
+            let expired = shown_card(&mut first).await;
+            drop(first);
+            let mut successor = park();
+            let live = shown_card(&mut successor).await;
+
+            // The first attempt to answer the old card starts only now.
+            for surface in std::iter::once(&f.session.id).chain(f.parent.iter()) {
+                for id in [&expired, &request.id] {
+                    assert!(relay::lookup_route(id, surface).is_none());
+                    assert_eq!(
+                        f.agent
+                            .handle_confirmation_for_session(
+                                surface,
+                                id.clone(),
+                                PermissionConfirmation {
+                                    principal_type: PrincipalType::Tool,
+                                    permission: Permission::AllowOnce,
+                                },
+                                DecisionAuthority::for_test_proven(),
+                            )
+                            .await,
+                        ConfirmationOutcome::Unknown
+                    );
+                    assert!(f.agent.has_pending_confirmation(&live));
+                    assert_eq!(relay::lookup_route(&live, surface).is_some(), delegated);
+                }
+            }
+            assert_eq!(f.agent.confirmation_tool_request_id(&expired), None);
+            assert_eq!(
+                f.agent.confirmation_tool_request_id(&live),
+                Some(request.id.clone())
+            );
+            assert_eq!(
+                f.agent
+                    .handle_confirmation_for_session(
+                        &f.session.id,
+                        live,
+                        PermissionConfirmation {
+                            principal_type: PrincipalType::Tool,
+                            permission: Permission::DenyOnce,
+                        },
+                        DecisionAuthority::for_test_proven(),
+                    )
+                    .await,
+                ConfirmationOutcome::Delivered
+            );
+            assert!(
+                tokio::time::timeout(Duration::from_secs(5), successor.next())
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(queued.lock().await.is_empty());
+            let response = response.lock().await;
+            let reply = response
+                .content
+                .iter()
+                .find_map(MessageContent::as_tool_response)
+                .unwrap();
+            assert_eq!(reply.id, request.id);
+            assert_eq!(reply.tool_result.as_ref().unwrap().is_error, Some(true));
+        }
+    }
+
+    #[tokio::test]
+    async fn delegated_approval_is_bound_to_the_waiter_that_consumes_it() {
+        use crate::agents::approval_relay::{self as relay, AskKey, ResolveOutcome};
+        use crate::pending_user_action::DecisionAuthority;
+
+        let f = fixture(true, HooksConfig::default()).await;
+        let request = request();
+        let parent = f.parent.as_deref().unwrap();
+        let key = AskKey::for_request(&request).unwrap();
+        let remembered =
+            || relay::remembered(parent, &f.session.working_dir.to_string_lossy(), &key);
+        let responses =
+            HashMap::from([(request.id.clone(), Arc::new(Mutex::new(Message::user())))]);
+        let park = |cancel| {
+            f.agent.handle_approval_tool_requests(
+                std::slice::from_ref(&request),
+                Arc::new(Mutex::new(Vec::new())),
+                &responses,
+                Some(cancel),
+                &f.session,
+                None,
+                &[],
+            )
+        };
+        let allow = || PermissionConfirmation {
+            principal_type: PrincipalType::Tool,
+            permission: Permission::AllowOnce,
+        };
+        let authority = DecisionAuthority::for_test_proven();
+        let mut original = park(CancellationToken::new());
+        let old_id = shown_card(&mut original).await;
+        let stale = relay::lookup_route(&old_id, parent).unwrap();
+        assert!(matches!(
+            stale.resolve(Permission::AllowOnce, parent),
+            ResolveOutcome::Resolved { .. }
+        ));
+        assert_eq!(remembered(), None);
+
+        // Replace the same provider ID before the first stream is dropped.
+        let mut current = park(CancellationToken::new());
+        let current_id = shown_card(&mut current).await;
+        assert_ne!(old_id, current_id);
+        drop(original);
         assert_eq!(
-            f.agent.config.permission_manager.get_user_permission(TOOL),
-            None
+            stale.resolve(Permission::DenyOnce, parent),
+            ResolveOutcome::Unknown
         );
+        assert_eq!(
+            stale.deliver(&f.agent, allow(), authority).await,
+            ConfirmationOutcome::Unknown
+        );
+        assert!(f.agent.has_pending_confirmation(&current_id));
+        let route = relay::lookup_route(&current_id, parent).unwrap();
+        assert!(matches!(
+            route.resolve(Permission::AllowOnce, parent),
+            ResolveOutcome::Resolved { .. }
+        ));
+        assert_eq!(
+            route.deliver(&f.agent, allow(), authority).await,
+            ConfirmationOutcome::Delivered
+        );
+        assert_eq!(remembered(), None);
+        drop(current);
+        assert_eq!(remembered(), None);
+
+        for stopped in [true, false] {
+            let cancel = CancellationToken::new();
+            let mut stream = park(cancel.clone());
+            let id = shown_card(&mut stream).await;
+            let route = relay::lookup_route(&id, parent).unwrap();
+            assert!(matches!(
+                route.resolve(Permission::AllowOnce, parent),
+                ResolveOutcome::Resolved { .. }
+            ));
+            assert_eq!(
+                route.deliver(&f.agent, allow(), authority).await,
+                ConfirmationOutcome::Delivered
+            );
+            assert_eq!(
+                route.resolve(Permission::DenyOnce, parent),
+                ResolveOutcome::AlreadyResolved(Permission::AllowOnce)
+            );
+            assert_eq!(remembered(), None);
+            if stopped {
+                cancel.cancel();
+            }
+            assert!(tokio::time::timeout(Duration::from_secs(5), stream.next())
+                .await
+                .unwrap()
+                .is_none());
+            assert_eq!(remembered(), (!stopped).then_some(Permission::AllowOnce));
+        }
     }
 
     async fn assert_unattended_refusal(
@@ -1224,7 +1525,7 @@ mod issue543_approval_tests {
             "an unattended refusal must not queue dispatch"
         );
         assert_eq!(f.calls.load(Ordering::SeqCst), 0);
-        assert_retired(f, request).await;
+        assert_retired(f, &observed).await;
         assert_eq!(
             card_count(&observed),
             0,
@@ -1308,7 +1609,7 @@ mod issue543_approval_tests {
         );
         assert!(futures.lock().await.is_empty());
         assert_eq!(f.calls.load(Ordering::SeqCst), 0);
-        assert_retired(&f, &request).await;
+        assert_retired(&f, &observed).await;
         let text = response
             .lock()
             .await
@@ -1362,6 +1663,6 @@ mod issue543_approval_tests {
         }
         assert_eq!(results, 1);
         assert_eq!(f.calls.load(Ordering::SeqCst), 1);
-        assert_retired(&f, &request).await;
+        assert_retired(&f, &observed).await;
     }
 }

@@ -1,4 +1,5 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, type ComponentProps } from 'react';
+import { InlineConfirm } from '../access/RevokeControls';
 import { ConfirmationModal } from '../../ui/ConfirmationModal';
 import { DangerousConfirmDialog } from '../../ui/DangerousConfirmDialog';
 import { toastSuccess } from '../../../toasts';
@@ -109,10 +110,11 @@ export function CrewConfirmation({ confirm, onClose }: CrewConfirmationProps) {
 function runConfirmed(
   crew: CrewController,
   key: string,
-  action: () => Promise<unknown>
+  action: () => Promise<unknown>,
+  source: ErrorSource = SOURCE
 ): Promise<boolean> {
   return crew
-    .act(SOURCE, key, async () => {
+    .act(source, key, async () => {
       await action();
       return true as const;
     })
@@ -317,14 +319,46 @@ function RemovePerson({ principalId, onClose }: { principalId: string; onClose()
   );
 }
 
-function ArchiveChannel({ channelId, onClose }: { channelId: string; onClose(): void }) {
+interface ChannelConfirmationProps {
+  channelId: string;
+  onClose(): void;
+  inline?: boolean;
+}
+
+function ChannelDecision({
+  inline,
+  ...props
+}: ComponentProps<typeof ConfirmationModal> & {
+  inline: boolean;
+  confirmLabel: string;
+  cancelLabel: string;
+}) {
+  if (!inline) return <ConfirmationModal {...props} />;
+  return (
+    <>
+      <InlineConfirm
+        question={props.title}
+        detail={props.message}
+        confirmLabel={props.confirmLabel}
+        cancelLabel={props.cancelLabel}
+        pending={props.isSubmitting}
+        onConfirm={props.onConfirm}
+        onCancel={props.onCancel}
+      />
+      <DialogErrorNote source="pane:details" />
+    </>
+  );
+}
+
+export function ArchiveChannel({ channelId, onClose, inline = false }: ChannelConfirmationProps) {
   const { crew, snapshot } = useDialogView();
   const channel = snapshot?.channels.find((item) => item.id === channelId) ?? null;
   const key = 'mutate:channel.archive';
   useCloseWhenMissing(channel === null, onClose);
   if (!channel) return null;
   return (
-    <ConfirmationModal
+    <ChannelDecision
+      inline={inline}
       isOpen
       title={confirmCopy.archiveChannel.title(channelName(channel))}
       message={confirmCopy.archiveChannel.description}
@@ -334,13 +368,16 @@ function ArchiveChannel({ channelId, onClose }: { channelId: string; onClose(): 
       isSubmitting={crew.isPending(key)}
       onCancel={onClose}
       onConfirm={() =>
-        void runConfirmed(crew, key, () =>
-          crew.mutate('channel.archive', { channel_id: channelId })
+        void runConfirmed(
+          crew,
+          key,
+          () => crew.mutate('channel.archive', { channel_id: channelId }),
+          inline ? 'pane:details' : SOURCE
         ).then((done) => done && onClose())
       }
     >
       <ConfirmBody />
-    </ConfirmationModal>
+    </ChannelDecision>
   );
 }
 
@@ -377,7 +414,7 @@ export function channelAfterDeleting(
  * person saw, so a rename meanwhile is refused (`name_changed`) rather than deleting a channel
  * under another name. Deleting the channel on screen first moves to another one.
  */
-function DeleteChannel({ channelId, onClose }: { channelId: string; onClose(): void }) {
+export function DeleteChannel({ channelId, onClose, inline = false }: ChannelConfirmationProps) {
   const { crew, snapshot } = useDialogView();
   const channel = snapshot?.channels.find((item) => item.id === channelId) ?? null;
   const key = 'mutate:channel.delete';
@@ -385,7 +422,8 @@ function DeleteChannel({ channelId, onClose }: { channelId: string; onClose(): v
   if (!channel) return null;
   const name = channelName(channel);
   return (
-    <ConfirmationModal
+    <ChannelDecision
+      inline={inline}
       isOpen
       title={confirmCopy.deleteChannel.title(name)}
       message={confirmCopy.deleteChannel.description(name)}
@@ -397,15 +435,20 @@ function DeleteChannel({ channelId, onClose }: { channelId: string; onClose(): v
       onConfirm={() => {
         const onScreen = crew.channelId === channelId;
         const next = onScreen ? channelAfterDeleting(snapshot, { channelId }) : null;
-        void runConfirmed(crew, key, async () => {
-          await crew.mutate(
-            'channel.delete',
-            { channel_id: channelId, expected_name: channel.name },
-            { refresh: !onScreen }
-          );
-          if (onScreen && next) crew.selectChannel(next);
-          else if (onScreen) await crew.refresh();
-        }).then((done) => {
+        void runConfirmed(
+          crew,
+          key,
+          async () => {
+            await crew.mutate(
+              'channel.delete',
+              { channel_id: channelId, expected_name: channel.name },
+              { refresh: !onScreen }
+            );
+            if (onScreen && next) crew.selectChannel(next);
+            else if (onScreen) await crew.refresh();
+          },
+          inline ? 'pane:details' : SOURCE
+        ).then((done) => {
           if (!done) return;
           toastSuccess({ msg: confirmCopy.deleteChannel.toast(name) });
           onClose();
@@ -413,7 +456,7 @@ function DeleteChannel({ channelId, onClose }: { channelId: string; onClose(): v
       }}
     >
       <ConfirmBody />
-    </ConfirmationModal>
+    </ChannelDecision>
   );
 }
 

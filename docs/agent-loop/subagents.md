@@ -48,10 +48,10 @@ Everything else is in the subagent's **card**. Hover over a square or a row and 
 Three things open a tab when the subagent starts, instead of leaving it in the background:
 
 - **You ask for one.** Ask the agent to let you watch a subagent in its own tab, and it passes `visible: true` (or a `placement`) on the spawn.
-- **The "Open subagent tabs automatically" setting.** Turn it on in Settings > App > General (config key `BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS`, off by default) and every new subagent opens in its own tab, as it did before the side panel.
+- Choose **Settings → Chats → Open tabs automatically → Always** to request a background tab for each new subagent (`BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS`, off by default).
 - **A `placement`** on the spawn (`tab`, `split` or `window`) is itself a request for a tab.
 
-Two things suppress a tab whatever was asked: no desktop window attached (a terminal session or a bare daemon), and the **"Never open tabs automatically"** setting described in the [Workspace Control guide](../extensions/built-in/workspace.md#focus-etiquette). A subagent still runs in either case, and the parent agent is told no tab opened, so it does not tell you one did.
+Two things suppress a tab whatever was asked: no desktop window attached (a terminal session or a bare daemon), and the **Never** choice for **Open tabs automatically** described in the [Workspace Control guide](../extensions/built-in/workspace.md#focus-etiquette). A subagent still runs in either case, and the parent agent is told no tab opened, so it does not tell you one did.
 
 A background subagent still carries its `subagent` badge, so when you open it from the side panel or from History, its tab shows which chat it belongs to.
 
@@ -403,7 +403,7 @@ You can override any default by including the setting in your natural language r
 
 ### Extension control
 
-A subagent starts with the extensions and built-in capabilities its chat has at that moment, including the ones you switched for that chat alone from the composer's `+` popover (Built-in capabilities). A capability you switched off in the chat, such as Auto Visualiser, is off in its subagents too, and one you switched on is on.
+A subagent starts with the extensions and built-in capabilities its chat has at that moment, including the ones you switched for that chat alone from the composer's `+` popover (Built-in capabilities). A capability you switched off in the chat, such as A2UI, is off in its subagents too, and one you switched on is on.
 
 The agent can change that for one subagent when the task calls for it, and you can ask it to. For example:
 
@@ -416,10 +416,10 @@ The agent can change that for one subagent when the task calls for it, and you c
 ```
 
 ```text
-"Start a subagent to draw the charts, and give it Auto Visualiser even though this chat has it off"
+"Start a subagent to draw the charts, and give it A2UI even though this chat has it off"
 ```
 
-The spawn tool has three fields for this, and the agent names an extension by the name you see (Auto Visualiser) or by its key (`autovisualiser`):
+The spawn tool has three fields for this, and the agent names an extension by the name you see (A2UI) or by its key (`a2ui`):
 
 - `remove_extensions` takes an extension or capability away from that subagent. It is always allowed.
 - `add_extensions` gives that subagent one this chat does not have, for example one you switched off for the chat. It must be installed and not turned off in Settings: an extension you turned off in Settings stays yours to turn back on, and the agent is told to ask you. A private extension is never given to a public chat's subagent, and the refusal reads the same whether or not the extension is installed.

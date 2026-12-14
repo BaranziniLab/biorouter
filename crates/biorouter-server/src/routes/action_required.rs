@@ -31,22 +31,7 @@ fn default_principal_type() -> PrincipalType {
     PrincipalType::Tool
 }
 
-/// Deliver a tool-permission decision to the prompt that is waiting for it.
-///
-/// **Idempotent** (BR-62). The decision is routed by tool request id to that
-/// prompt's own channel, so a decision for an id nobody is waiting on — a
-/// double-clicked Allow, a card the user answered after the prompt expired or the
-/// turn was cancelled, a stale client replaying an old confirmation — is dropped
-/// rather than applied to whatever tool call happens to be pending now. (Before
-/// BR-62 confirmations went to a single per-agent channel, so a late "allow"
-/// really could approve an unrelated later tool call.)
-///
-/// Both outcomes are a 200: a duplicate click is a no-op, not a failure. The
-/// `status` field reports which happened — `delivered` when a live prompt took
-/// the decision, `unknown` when nothing was waiting on that id.
-/// A bare status, in the shape this handler's error type now takes. The body is
-/// empty on purpose: these are infrastructure failures with nothing to tell a
-/// person, unlike the two proof refusals above.
+/// Infrastructure failures have no user-facing explanation, unlike proof refusals.
 fn status_only(status: StatusCode) -> (StatusCode, Json<Value>) {
     (status, Json(serde_json::json!({})))
 }
@@ -144,6 +129,9 @@ pub async fn confirm_tool_action(
     headers: HeaderMap,
     Json(request): Json<ConfirmToolActionRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    // BR-62: the opaque card ID identifies one prompt, including when it is
+    // mirrored. A replay after retirement returns unknown. The provider's
+    // tool call ID is reserved for pairing messages in the transcript.
     let (folder_request, authority) =
         confirmation_authority(state.as_ref(), &headers, &request).await?;
     if request.action == "allow_session" && !folder_request {
@@ -186,30 +174,22 @@ pub async fn confirm_tool_action(
     };
 
     // BR-71 Task 36b: two surfaces, ONE pending ask. The escalation card in the
-    // parent's chat carries the origin's tool request id, so a decision posted
+    // parent's chat carries the origin's approval card id, so a decision posted
     // from either session resolves the same relay entry — and the OTHER surface
     // is dismissed rather than left pending.
-    if let Some(ask) = approval_relay::lookup(&request.id, &request.session_id) {
-        // ⚠ Resolve the ORIGIN's agent handle BEFORE `resolve` marks the ask
-        // decided. `resolve` is a one-way door: it stamps the decision, clears
-        // every surface and writes the tree memo. Doing that first and then
-        // `?`-ing out of a failed lookup would consume the ask without ever
-        // delivering it — the child's prompt stays parked until it times out,
-        // both cards are unanswerable (every retry from either surface finds no
-        // surface to route from, and one that did would get `already_resolved`),
-        // and the memo now holds a grant for a decision that was never applied,
-        // so the NEXT identical ask in that tree is auto-approved from it. The
-        // fallible step therefore runs while the ask is still untouched.
+    if let Some(route) = approval_relay::lookup_route(&request.id, &request.session_id) {
+        // Keep the fallible agent lookup ahead of the first-writer decision.
+        // Both resolve and delivery stay bound to the original registration.
+        let ask = route.origin();
         let origin = state
             .get_agent_for_route(ask.session_id.clone())
             .await
             .map_err(status_only)?;
-        return match approval_relay::resolve(&ask, permission, &request.session_id) {
+        return match route.resolve(permission, &request.session_id) {
             ResolveOutcome::Resolved { decision, notify } => {
-                let outcome = origin
-                    .handle_confirmation_for_session(
-                        &ask.session_id,
-                        ask.request_id.clone(),
+                let outcome = route
+                    .deliver(
+                        &origin,
                         PermissionConfirmation {
                             principal_type: request.principal_type,
                             permission: decision,
@@ -752,6 +732,10 @@ pub fn routes(state: Arc<AppState>) -> Router {
         )
         .with_state(state)
 }
+
+#[cfg(test)]
+#[path = "action_required/stale_card_tests.rs"]
+mod stale_card;
 
 #[cfg(test)]
 mod tests {
@@ -1609,6 +1593,21 @@ mod tests {
                 (
                     serde_json::json!({ "cohort": "discovery", "admin": true }),
                     "'admin' is not a field this request asked for.",
+                ),
+                // A renderer event is follow-up text. Even the person's proof does not
+                // make its context a set of answers to this ordinary form.
+                (
+                    serde_json::json!({
+                        "cohort": "discovery",
+                        "action": {
+                            "name": "answer",
+                            "surfaceId": id,
+                            "sourceComponentId": "root",
+                            "timestamp": "2026-01-01T00:00:00Z",
+                            "context": {"samples": 3}
+                        }
+                    }),
+                    "'action' is not a field this request asked for.",
                 ),
                 (
                     serde_json::json!({ "cohort": "discovery", "samples": "many" }),

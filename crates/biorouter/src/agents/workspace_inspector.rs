@@ -1034,7 +1034,13 @@ mod tests {
         let (sm, caller, target) = caller_and_target(&temp).await;
         let inspector = mutation_inspector(sm);
 
-        for name in ["workspace", "autovisualiser", "Auto Visualiser"] {
+        for name in [
+            "workspace",
+            "a2ui",
+            "A2UI",
+            "autovisualiser",
+            "Auto Visualiser",
+        ] {
             let request = set_tools_request(
                 "call-builtin",
                 serde_json::json!({ "session_id": target.id, "remove_extensions": [name] }),

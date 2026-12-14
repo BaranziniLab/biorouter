@@ -25,7 +25,24 @@
   --acs-lh: 16px;                      /* one terminal row */
   --acs-gap: 8px;                      /* pane edge to the browser window */
   --acs-bar: 24px;
-  --acs-side: 100px;
+  --acs-gut: 4px;
+  --acs-rail: 28px;
+  --acs-sq: 20px;
+  --acs-col: 64px;
+
+  --acs-row: 26px;
+  --acs-cpad: 3px;
+  --acs-cgap: 2px;
+  --acs-foot: 18px;
+  --acs-foot-ic: 14px;
+  --acs-canvas: var(--fill);
+  --acs-ring: none;
+}
+@media (prefers-color-scheme: dark) {
+  [data-art="access-serve"] .acs-in {
+    --acs-canvas: var(--sidebar);
+    --acs-ring: inset 0 0 0 1px var(--line);
+  }
 }
 
 /* ── The terminal ──────────────────────────────────────── */
@@ -49,7 +66,7 @@
   color: var(--muted);
   transition: opacity var(--dur-med) var(--ease);
 }
-[data-art="access-serve"] .acs-ps { color: var(--subtle); }
+[data-art="access-serve"] .acs-ps { color: var(--muted); }
 [data-art="access-serve"] .acs-cmd,
 [data-art="access-serve"] .acs-url { color: var(--ink); }
 /* The shell's cursor: the same solid bar as the command line tile's. */
@@ -111,35 +128,62 @@
 }
 
 /* ── The page: sidebar and chat ────────────────────────── */
-[data-art="access-serve"] .acs-page { flex: 1 1 auto; min-height: 0; display: flex; }
-[data-art="access-serve"] .acs-side {
-  flex: none; width: var(--acs-side);
-  display: flex; flex-direction: column; gap: 2px;
-  padding: 8px 6px;
-  background: var(--sidebar);
+[data-art="access-serve"] .acs-page {
+  flex: 1 1 auto; min-height: 0; display: flex;
+  gap: var(--acs-gut);
+  padding: var(--acs-gut);
+  background: var(--acs-canvas);
+}
+
+[data-art="access-serve"] .acs-rail {
+  flex: none; width: var(--acs-rail);
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 4px 0;
+  background: var(--paper);
+  border-radius: var(--r-element);
+  box-shadow: var(--acs-ring);
   overflow: hidden;
 }
-[data-art="access-serve"] .acs-nav {
-  flex: none; height: 22px;
-  display: flex; align-items: center; gap: 7px;
-  padding: 0 6px;
-  font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap;
+[data-art="access-serve"] .acs-mark {
+  flex: none; display: block;
+  width: 16px; height: 16px;
+  margin-bottom: 4px;
 }
-[data-art="access-serve"] .acs-nav svg { width: 14px; height: 14px; flex: none; }
-[data-art="access-serve"] .acs-nav-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+[data-art="access-serve"] .acs-sq {
+  flex: none; display: grid; place-items: center;
+  width: var(--acs-sq); height: var(--acs-sq);
+  border-radius: var(--r-element);
+  color: var(--muted);
+}
+[data-art="access-serve"] .acs-sq svg { width: 14px; height: 14px; display: block; }
+[data-art="access-serve"] .acs-sq-toggle { margin-top: auto; }
+
+[data-art="access-serve"] .acs-side {
+  flex: none; width: var(--acs-col);
+  display: flex; flex-direction: column; overflow: hidden;
+}
 [data-art="access-serve"] .acs-label {
-  flex: none; padding: 8px 6px 2px;
-  font-size: 12px; line-height: 16px; color: var(--subtle); white-space: nowrap;
+  flex: none; padding: 6px 4px 4px;
+  font-size: 12px; line-height: 16px; font-weight: 600; color: var(--muted);
 }
-[data-art="access-serve"] .acs-chat svg { color: var(--subtle); }
+[data-art="access-serve"] .acs-chat {
+  flex: none; height: 22px; padding: 0 4px;
+  display: flex; align-items: center;
+  font-size: 12px; line-height: 16px; color: var(--ink); white-space: nowrap;
+}
+[data-art="access-serve"] .acs-nav-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 [data-art="access-serve"] .acs-main {
   flex: 1 1 auto; min-width: 0;
-  display: flex; flex-direction: column; gap: 6px;
-  padding: 4px 10px 10px;
+  display: flex; flex-direction: column;
+  padding: 6px 6px 2px;
+  background: var(--paper);
+  border-radius: var(--r-element);
+  box-shadow: var(--acs-ring);
 }
 /* The transcript sits on the composer; a line that passes its top edge fades. */
 [data-art="access-serve"] .acs-log {
+  margin-bottom: 6px;
   flex: 1 1 auto; min-height: 0;
   display: flex; flex-direction: column; justify-content: flex-end; gap: 6px;
   overflow: hidden;
@@ -149,7 +193,7 @@
 [data-art="access-serve"] .acs-user {
   flex: none; align-self: flex-end; max-width: 100%;
   padding: 5px 10px;
-  background: var(--medium);
+  background: var(--fill);
   border-radius: var(--r-container);
   font-size: 13px; line-height: 18px; color: var(--ink); white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis;
@@ -164,8 +208,8 @@
 /* The composer card (R-32): the page ground with the app's resting hairline. */
 [data-art="access-serve"] .acs-card {
   flex: none;
-  display: flex; flex-direction: column;
-  padding: 4px 4px 4px 11px;
+  display: flex; align-items: center; gap: var(--acs-cgap);
+  padding: var(--acs-cpad);
   background: var(--paper);
   border: 1px solid var(--line-composer);
   border-radius: var(--r-container);
@@ -174,11 +218,12 @@
 [data-art="access-serve"] .acs.is-edge .acs-card { border-color: var(--coral); }
 [data-art="access-serve"] .acs-input {
   position: relative; flex: 1 1 auto; min-width: 0;
-  height: 20px; margin: 1px 0 2px;
+  display: flex; justify-content: flex-end; align-items: center;
+  height: 20px; margin-left: var(--acs-cgap);
   font-size: 13px; line-height: 20px; white-space: nowrap; overflow: hidden;
 }
 [data-art="access-serve"] .acs-ph {
-  position: absolute; left: 2px; top: 0; right: 0;
+  position: absolute; left: 0; top: 0; right: 0;
   color: var(--muted); overflow: hidden; text-overflow: ellipsis;
   transition: opacity var(--dur-menu) var(--ease);
 }
@@ -189,64 +234,113 @@
   background: var(--ink); opacity: 0;
 }
 [data-art="access-serve"] .acs.is-edge .acs-caret { opacity: 1; }
+[data-art="access-serve"] .acs-line { flex: none; margin-right: auto; }
 [data-art="access-serve"] .acs-ctl {
-  flex: none; height: 28px; margin-left: -6px;
-  display: flex; align-items: center; justify-content: space-between;
+  flex: none; display: flex; align-items: center; gap: var(--acs-cgap);
+  height: var(--acs-row);
 }
-[data-art="access-serve"] .acs-plus { display: grid; place-items: center; width: 24px; height: 24px; color: var(--muted); }
-[data-art="access-serve"] .acs-send {
+[data-art="access-serve"] :is(.acs-plus, .acs-mic, .acs-send) {
   display: grid; place-items: center; flex: none;
-  width: 28px; height: 28px;
+  width: var(--acs-row); height: var(--acs-row);
   border-radius: var(--r-element);
-  background: var(--fill); color: var(--muted);
+  background: transparent; color: var(--muted);
+}
+[data-art="access-serve"] .acs-send {
   transition: background var(--dur-menu) var(--ease), color var(--dur-menu) var(--ease), transform var(--dur-fast) var(--ease);
 }
-[data-art="access-serve"] .acs-plus svg,
-[data-art="access-serve"] .acs-send svg { width: 16px; height: 16px; display: block; }
+[data-art="access-serve"] :is(.acs-plus, .acs-mic, .acs-send) svg { width: 16px; height: 16px; display: block; }
+[data-art="access-serve"] svg[viewBox="0 0 24 24"] > * { vector-effect: non-scaling-stroke; stroke-width: 1; }
 [data-art="access-serve"] .acs.has-text .acs-send { background: var(--coral); color: var(--on-coral); }
 [data-art="access-serve"] .acs.is-press .acs-send { transform: scale(0.98); }
 
 /* ── Size tiers, by the tile's own size ────────────────── */
-/* Narrow tiles: the sidebar keeps its icons and drops its words. */
 @container (max-width: 330px) {
-  [data-art="access-serve"] .acs-in { --acs-side: 34px; --acs-tx: 10px; }
-  [data-art="access-serve"] .acs-side { padding: 8px 5px; }
-  [data-art="access-serve"] .acs-nav { justify-content: center; padding: 0; }
-  [data-art="access-serve"] .acs-nav-t { display: none; }
-  [data-art="access-serve"] .acs-label { height: 10px; padding: 0; visibility: hidden; }
-}
-/* Tiles under 331px wide: the composer's two rows fold into one, so the
-   question and the answer both stay in view. */
-@container (max-height: 248px) {
-  [data-art="access-serve"] .acs-card { flex-direction: row; align-items: center; padding: 3px 3px 3px 11px; }
-  [data-art="access-serve"] .acs-input { margin: 0 8px 0 0; }
-  [data-art="access-serve"] .acs-ctl { margin-left: 0; }
-  [data-art="access-serve"] .acs-plus { display: none; }
+  [data-art="access-serve"] .acs-in { --acs-tx: 10px; }
 }
 /* Under 307px wide: a tighter window. */
 @container (max-height: 230px) {
   [data-art="access-serve"] .acs-in { --acs-ty: 8px; --acs-gap: 6px; --acs-bar: 22px; }
-  [data-art="access-serve"] .acs-main { padding: 4px 8px 8px; }
-  [data-art="access-serve"] .acs-side { padding-top: 6px; }
   [data-art="access-serve"] .acs-addr { height: 16px; }
 }
 /* The shortest tiles (under 283px wide: two columns on 600 to 660px pages)
    close the gaps a little more and set the chat a size down. */
 @container (max-height: 212px) {
   [data-art="access-serve"] .acs-in { --acs-ty: 6px; --acs-gap: 4px; --acs-bar: 20px; }
-  [data-art="access-serve"] .acs-main { padding: 2px 6px 6px; }
   [data-art="access-serve"] .acs-addr { height: 14px; line-height: 14px; }
   [data-art="access-serve"] .acs-user { padding: 4px 10px; font-size: 12px; line-height: 16px; }
   [data-art="access-serve"] .acs-reply { font-size: 12px; line-height: 17px; }
 }
 /* Wide single-column tiles grow the terminal type a step. */
 @container (min-width: 460px) {
-  [data-art="access-serve"] .acs-in { --acs-lh: 18px; --acs-tx: 14px; --acs-ty: 12px; --acs-gap: 10px; --acs-side: 112px; }
+  [data-art="access-serve"] .acs-in { --acs-lh: 18px; --acs-tx: 14px; --acs-ty: 12px; --acs-gap: 10px; }
   [data-art="access-serve"] .acs-term { font-size: 13px; }
-  [data-art="access-serve"] .acs-nav { height: 24px; font-size: 13px; }
-  [data-art="access-serve"] .acs-nav svg { width: 16px; height: 16px; }
 }
 
+[data-art="access-serve"] .acs-foot {
+  flex: none;
+  height: var(--acs-foot);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 0 calc(1px + var(--acs-cpad)) 0 calc(1px + var(--acs-cpad) + (var(--acs-row) - var(--acs-foot-ic)) / 2);
+  font-size: 12px; line-height: 16px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+[data-art="access-serve"] .acs-foot-item {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-width: 0;
+}
+[data-art="access-serve"] .acs-foot-folder { flex: 0 10 auto; }
+[data-art="access-serve"] .acs-foot-model { flex: 0 1 auto; }
+[data-art="access-serve"] .acs-foot-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+[data-art="access-serve"] .acs-foot-ic { width: var(--acs-foot-ic); height: var(--acs-foot-ic); flex: none; }
+[data-art="access-serve"] .acs-foot-lock { width: 12px; height: 12px; flex: none; }
+
+@container (max-width: 399.98px) {
+  [data-art="access-serve"] .acs-side { display: none; }
+}
+
+@container (min-height: 256px) {
+  [data-art="access-serve"] .acs-in {
+    --acs-row: 32px; --acs-cpad: 8px; --acs-cgap: 4px; --acs-foot: 24px; --acs-foot-ic: 16px;
+  }
+  [data-art="access-serve"] .acs-foot { gap: 16px; }
+}
+
+@container (max-height: 230px) {
+  [data-art="access-serve"] .acs-in { --acs-gut: 3px; --acs-row: 24px; --acs-foot: 16px; }
+  [data-art="access-serve"] .acs-main { padding-top: 4px; }
+  [data-art="access-serve"] .acs-log { margin-bottom: 4px; gap: 4px; }
+  [data-art="access-serve"] .acs-reply { line-height: 18px; }
+}
+
+@container (max-height: 212px) {
+  [data-art="access-serve"] .acs-in { --acs-row: 22px; }
+  [data-art="access-serve"] .acs-main { padding-top: 2px; }
+  [data-art="access-serve"] .acs-log { margin-bottom: 3px; }
+  [data-art="access-serve"] .acs-reply { line-height: 17px; }
+}
+
+@container (min-width: 460px) {
+  [data-art="access-serve"] .acs-in {
+    --acs-gut: 6px; --acs-rail: 34px; --acs-sq: 24px; --acs-col: 112px;
+  }
+  [data-art="access-serve"] .acs-mark { width: 18px; height: 18px; }
+  [data-art="access-serve"] .acs-sq svg { width: 16px; height: 16px; }
+  [data-art="access-serve"] .acs-chat { height: 24px; font-size: 13px; }
+  [data-art="access-serve"] .acs-main { padding: 8px 10px 2px; }
+}
+
+@media (forced-colors: active) {
+  [data-art="access-serve"] .acs-rail,
+  [data-art="access-serve"] .acs-main {
+    outline: 1px solid CanvasText; outline-offset: -1px;
+  }
+  [data-art="access-serve"] .acs.has-text .acs-send {
+    border: 1px solid CanvasText;
+  }
+}
 /* Loop reset: jump to the first frame without animating back. The repeated
    class outranks every transition rule above. */
 [data-art="access-serve"] .acs.acs-still.acs-still.acs-still,

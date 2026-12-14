@@ -60,13 +60,30 @@ const VIDEOS = [
   'biorouter-release-v1.86.0', 'biorouter-release-v1.86.1', 'biorouter-release-v1.87.0',
 ];
 
+const FIELD_FONTS = [
+  'assets/fonts/Field.css',
+  ...['schibsted-grotesk', 'source-serif-4', 'jetbrains-mono'].flatMap((family) => {
+    const axis = family === 'source-serif-4' ? 'standard' : 'wght';
+    const subsets = ['latin', 'latin-ext'];
+    if (family !== 'schibsted-grotesk') subsets.push('cyrillic', 'cyrillic-ext', 'greek', 'vietnamese');
+    return [
+      `assets/fonts/licenses/${family}/LICENSE`,
+      `assets/fonts/licenses/${family}/OFL.txt`,
+      ...subsets.flatMap((subset) => ['normal', 'italic'].map((style) =>
+        `assets/fonts/files/${family}-${subset}-${axis}-${style}.woff2`)),
+    ];
+  }),
+];
+
 export const KEEP = [
+  ...FIELD_FONTS,
   ...PAGE_FILES,
   // Stylesheets and scripts the pages load.
-  'site.css', 'home.css', 'download.css', 'about.css', 'docs.css', 'baam.css', 'guides.css',
-  'site.js', 'home.js', 'download.js', 'baam.js', 'baam-details.js', 'marketplace-search.js',
+  'site.css', 'site-tables.css', 'home.css', 'download.css', 'about.css', 'docs.css', 'baam.css', 'guides.css',
+  'site.js', 'site-tables.js', 'home.js', 'download.js', 'docs.js', 'baam.js', 'baam-details.js', 'marketplace-search.js',
   ...ART.flatMap((name) => [`art/${name}.css`, `art/${name}.js`]),
   // The BR mark. icon.png is also the Organization logo in the home page's JSON-LD.
+  'brand-header.svg', 'brand-footer.svg',
   'icon.svg', 'icon.png', 'icon-transparent.svg', 'icon-transparent.png', 'icon-transparent-dark.svg',
   // The social card, and the BAAM workflow download.
   'assets/og/biorouter-card.png',
@@ -95,6 +112,7 @@ export const WHEN_PRESENT = ['provider-catalogs/baseten.json'];
 
 // Files a deploy must never go without. A list that loses one fails.
 export const REQUIRED = [
+  ...FIELD_FONTS,
   ...PAGE_FILES,
   'robots.txt', 'llms.txt', 'sitemap.xml', 'registry.json', 'credits.json', 'CNAME',
   'assets/og/biorouter-card.png',

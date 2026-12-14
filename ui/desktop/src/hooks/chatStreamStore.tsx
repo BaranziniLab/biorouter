@@ -45,7 +45,11 @@ import {
   subscribeSessionRowChanges,
 } from '../utils/sessionRowSync';
 import { isReadOnlySubagentChat } from '../components/subagent/subagentReadOnly';
-import { noteCardEnded, noteStreamedCrewStep } from '../components/crew/chat/streamedCrewSteps';
+import {
+  cardEndingOf,
+  noteCardEnded,
+  noteStreamedCrewStep,
+} from '../components/crew/chat/streamedCrewSteps';
 import { mergeStopRecord } from '../components/conversation/turnStoppedNotice';
 import { isBrowserSurface } from '../utils/surface';
 import {
@@ -1708,14 +1712,17 @@ class ChatStreamController {
     // must say so — the install is genuinely waiting on the person. So does a
     // Crew step (WI-17), which showed as streaming until this said otherwise.
     const waitingCard = waitingCardId(msg);
-    if (waitingCard !== undefined) this.waitingCards.add(waitingCard);
+    // An observer can learn the outcome before the replayed prompt arrives.
+    if (waitingCard !== undefined && cardEndingOf(this.sessionId, waitingCard) === undefined) {
+      this.waitingCards.add(waitingCard);
+    }
     for (const content of msg.content) {
-      // An approval the agent's own loop raised carries its tool call's ID, and
-      // the call's response means it was answered.
+      // Older daemons paired an approval with a provider response. Current
+      // prompts carry their own ID and end via ActionRequiredEnded.
       if (content.type === 'toolResponse') this.waitingCards.delete(content.id);
     }
     const derivedChatState =
-      waitingCard !== undefined
+      waitingCard !== undefined && this.waitingCards.size > 0
         ? ChatState.WaitingForUserInput
         : getCompactingMessage(msg)
           ? ChatState.Compacting

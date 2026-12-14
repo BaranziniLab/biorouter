@@ -183,7 +183,7 @@ The `extensions` field allows you to specify which Model Context Protocol (MCP) 
 #### Extension types
 
 - **`stdio`**: Standard I/O client with command and arguments
-- **`builtin`**: Built-in extension that is part of the bundled Biorouter MCP server. Its `name` must be one of `agent_drafter`, `autovisualiser`, `computercontroller`, `developer`, `knowledge`, `memory` or `webdocuments`, exactly. Any other name is refused when the workflow is validated, imported or run, with the known names: "The workflow names a built-in extension `nosuch` that Biorouter does not have. Built-in extensions: agent_drafter, autovisualiser, computercontroller, developer, knowledge, memory, webdocuments." Before, such an entry was accepted and then skipped at run time, which left an unexplained "failed to load" notice in every chat the workflow ran in
+- **`builtin`** selects a bundled Biorouter MCP server. Use `a2ui`, `agent_drafter`, `computercontroller`, `developer`, `knowledge`, `memory` or `webdocuments`. Older workflows can use `autovisualiser` or `autovisualizer` for `a2ui`. Validation, import and execution reject unknown names and report the supported ones.
 - **`platform`**: Platform extensions that run in the agent process, such as `workspace`, `todo` and `decisions`. One written as `type: builtin` is refused with how to write it: "`workspace` is a platform capability: write it as `type: platform`, `name: workspace`."
 - **`streamable_http`**: Streamable HTTP client with URI endpoint
 - **`frontend`**: Frontend-provided tools called through the frontend
@@ -281,7 +281,7 @@ extensions:
 
 #### Capabilities turned on for every chat
 
-A workflow's `extensions` list adds to the capabilities you turned on in **Settings** > **Chat** > **Capabilities**. It does not replace them. A workflow that lists only its own tools still gets Crew, Workspace Control and the other capabilities that are on for every chat on this computer. This holds wherever the workflow runs: a desktop workflow chat, `biorouter run --workflow` and a scheduled run.
+A workflow's `extensions` list adds to the capabilities you turned on in **Settings → Advanced → New chats start with** and the linked pages. It does not replace them. A workflow that lists only its own tools still gets Crew, Workspace Control and the other capabilities that are on for every chat on this computer. This holds wherever the workflow runs: a desktop workflow chat, `biorouter run --workflow` and a scheduled run.
 
 - An installed extension, one that runs as its own program or over HTTP, is never added. Only the capabilities are.
 - A capability you turned off stays off.

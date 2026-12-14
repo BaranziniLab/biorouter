@@ -1,5 +1,6 @@
 // ui/desktop/src/components/knowledge/graph/graphStyle.ts
-import { GRAPH_PALETTE } from '../../../styles/graphPalette';
+import type { ThemeFamilyId } from '../../../styles/themes.generated';
+import { paletteFor } from '../../../styles/graphPalette';
 import type { GraphMode } from '../../../styles/graphPalette';
 
 /**
@@ -43,16 +44,14 @@ export function resolveComputed(
  * here would work today and silently rot the first time the token moves.
  *
  * `fallback` covers jsdom, where `getComputedStyle` reports no family at all, and
- * it is the app's body stack verbatim (`--font-body`, the website's Arial-first
+ * it is the app's body stack verbatim (`--font-body`, the website's Field
  * `--font`; spec 2.1), so even the fallback draws the one UI face rather than a
  * third stack. `graphStyle.test.ts` pins both fallbacks to `main.css`.
  */
-export const CANVAS_FONT_FALLBACK =
-  "Arial, 'Helvetica Neue', Helvetica, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+export const CANVAS_FONT_FALLBACK = "'Schibsted Grotesk', 'Helvetica Neue', Arial, sans-serif";
 
 /** The mono stack, resolved off a `font-mono` probe. Edge labels are machine tokens. */
-export const CANVAS_MONO_FALLBACK =
-  "ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace";
+export const CANVAS_MONO_FALLBACK = "'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace";
 
 /**
  * The ink every canvas glyph, outline, edge and grid dot is drawn in.
@@ -81,6 +80,7 @@ export const CANVAS_INK_FALLBACK = '#1f242c';
  * resolves nothing, so a fallback would make the test pass and ship the bug.
  */
 export interface GraphTheme {
+  family: ThemeFamilyId;
   fontFamily: string;
   monoFamily: string;
   ink: string;
@@ -111,16 +111,14 @@ export interface GraphThemeProbes {
 /**
  * Every field in one pass, so a caller cannot resolve six and forget the seventh.
  *
- * `ground` falls back to `GRAPH_PALETTE[mode].ground` — the value the theme
- * generator resolves and emits, and the exact surface all 28 fills and 7 ring
- * hues were solved against. No hex is restated and the fallback is per-mode,
- * which is the whole point: a single light value for a dual-mode quantity is how
- * the boot mark once came to measure 1.02:1 on every dark splash.
+ * If the canvas has not painted yet, use the family ground the credibility
+ * ring solver measured, including during a family switch without a mode change.
  */
 export function resolveGraphTheme(
   container: Element | null | undefined,
   probes: GraphThemeProbes,
-  mode: GraphMode
+  mode: GraphMode,
+  family: ThemeFamilyId = 'parchment'
 ): GraphTheme {
   const ink = resolveComputed(container, (s) => s.color, CANVAS_INK_FALLBACK);
   return {
@@ -138,12 +136,13 @@ export function resolveGraphTheme(
         // A transparent ground is not a ground. Fall through to the palette's.
         return !bg || bg === 'transparent' || /,\s*0\s*\)$/.test(bg) ? '' : bg;
       },
-      GRAPH_PALETTE[mode].ground
+      paletteFor(mode, family).ground
     ),
     danger: resolveComputed(probes.danger, (s) => s.color, '') || null,
     muted: resolveComputed(probes.muted, (s) => s.color, ink),
     border: resolveComputed(probes.border, (s) => s.borderTopColor, ink),
     mode,
+    family,
   };
 }
 

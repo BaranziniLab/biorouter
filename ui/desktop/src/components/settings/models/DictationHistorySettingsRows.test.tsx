@@ -42,13 +42,12 @@ vi.mock('../../../toasts', async (importOriginal) => ({
 
 // Settings itself, for the deep link: every section but Models is a stub, and Models is this
 // group alone, so the test reads where `SettingsView` scrolls and what it washes.
-vi.mock('./ModelsSection', async () => {
+vi.mock('../app/AppSettingsSection', async () => {
   const { default: Rows } = await import('./DictationHistorySettingsRows');
   const { speechStatus: status } = await import('../../dictation/dictationTestKit');
   return { default: () => <Rows status={status()} /> };
 });
 vi.mock('../chat/ChatSettingsSection', () => ({ default: () => <div /> }));
-vi.mock('../app/AppSettingsSection', () => ({ default: () => <div /> }));
 vi.mock('../config/ConfigSettings', () => ({ default: () => <div /> }));
 vi.mock('../warmSettings', () => ({ useWarmSettings: () => undefined }));
 vi.mock('../../privacy/disclosureCopy', async (importOriginal) => ({
@@ -369,7 +368,7 @@ describe('the deep link dictation-history', () => {
         viewOptions={{ section: 'dictation-history' }}
       />
     );
-    expect(screen.getByTestId('settings-models-tab')).toHaveAttribute('data-state', 'active');
+    expect(screen.queryByRole('tablist')).toBeNull();
     // The rows wait for the daemon's answer, and the link keeps looking until they show.
     await act(async () => {
       vi.advanceTimersByTime(50);

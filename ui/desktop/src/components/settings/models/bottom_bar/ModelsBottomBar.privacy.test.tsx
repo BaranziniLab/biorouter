@@ -117,6 +117,7 @@ describe('ModelsBottomBar — the chip carries the dense padlock, never a pill',
 
     const badge = await screen.findByTestId('privacy-badge');
     expect(badge).toHaveAttribute('data-privacy', 'private');
+    expect(badge.closest('.br-picker-chip__badge')).toHaveAttribute('data-both-private', 'true');
     // The trigger is `max-w-[120px]` with a 24-character truncation: a "Private"
     // pill cannot fit, so the dense form is the only one this surface may use.
     expect(badge).not.toHaveTextContent(/Private/);
@@ -162,6 +163,7 @@ describe('ModelsBottomBar — the chip carries the dense padlock, never a pill',
 
     const badge = await screen.findByTestId('privacy-badge');
     expect(badge).toHaveAttribute('data-privacy', 'private');
+    expect(badge.closest('.br-picker-chip__badge')).not.toHaveAttribute('data-both-private');
   });
 
   /**

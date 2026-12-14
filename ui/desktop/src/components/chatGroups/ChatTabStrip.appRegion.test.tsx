@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render } from '@testing-library/react';
-import { ChatTabStrip, TAB_BAND_DRAG_GUTTER } from './ChatTabStrip';
+import { ChatTabStrip } from './ChatTabStrip';
 import type { ChatTab } from './chatGroupsTypes';
 
 /**
@@ -75,7 +75,6 @@ function renderStrip(count: number) {
       onClose={vi.fn()}
       onReorder={vi.fn()}
       reserveTitlebar={false}
-      isCompactSidebarOverlayOpen={false}
       endSlot={<button type="button">+</button>}
     />
   );
@@ -101,9 +100,9 @@ describe('ChatTabStrip — the strip’s app-region set is static (the tab-creat
     }
   });
 
-  it('the one rect covering the tabs is the scroll box, and it is no-drag', () => {
+  it('the one rect covering the tabs is the fixed wrapper, and it is no-drag', () => {
     const { getByTestId } = renderStrip(3);
-    expect((getByTestId('chat-tab-strip').style as RegionStyle)[REGION]).toBe('no-drag');
+    expect((getByTestId('chat-tab-strip-reserve').style as RegionStyle)[REGION]).toBe('no-drag');
   });
 
   it('nothing inside the scroll box declares drag (it would fold later and re-cover the tabs)', () => {
@@ -124,17 +123,10 @@ describe('ChatTabStrip — the strip’s app-region set is static (the tab-creat
     }
   });
 
-  it('keeps a static window-drag handle at the right end of the band', () => {
-    // The scroll box is no-drag edge to edge, so without this the tab band
-    // stops moving the window entirely. It has to be padding on the WRAP — the
-    // one box in this row whose width owes nothing to the tab list. A gutter
-    // sized off the tabs would be the same race wearing a different hat.
-    for (const count of [0, 1, 8]) {
-      const { getByTestId, unmount } = renderStrip(count);
-      const wrap = getByTestId('chat-tab-strip-reserve');
-      expect((wrap.style as RegionStyle)[REGION]).toBe('drag');
-      expect(wrap.style.paddingRight).toBe(`${TAB_BAND_DRAG_GUTTER}px`);
-      unmount();
-    }
+  it('keeps the whole wrapper available for gestures without a drag gutter', () => {
+    const { getByTestId } = renderStrip(8);
+    const wrap = getByTestId('chat-tab-strip-reserve');
+    expect(wrap.style.paddingRight).toBe('');
+    expect(wrap).toContainElement(getByTestId('chat-tab-strip-end'));
   });
 });

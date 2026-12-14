@@ -65,7 +65,7 @@
 //! latter and it does not hold. A card can describe an unseen corpus well enough
 //! to decide about ("every global memory on this computer"), a user can
 //! knowingly accept that in either direction, and since this branch shipped the
-//! inventory in Settings → Chat → Memory the corpus is not even unseen. So:
+//! inventory in Settings → Advanced → Memory the corpus is not even unseen. So:
 //!
 //! 1. **The disclosure must be no larger than the task.** An answer needs the
 //!    memories bearing on the question, and `"*"` hands over every global memory
@@ -497,7 +497,7 @@ fn named_by_path_refusal(tool_name: &str) -> String {
          retrieve_memories(category=\"<name>\", is_global=true) to read a category, \
          remember_memory(...) to add to one, remove_memory_category / \
          remove_specific_memory to delete. Each is put to the user by name. To browse or \
-         prune the store themselves the user can open Settings → Chat → Memory. \
+         prune the store themselves the user can open Settings → Advanced → Memory. \
          Project-local memory (.biorouter/memory) is not affected.{}",
         if is_execute_code(tool_name) {
             " Note this call is a script: make the memory call directly, outside execute_code."
@@ -588,7 +588,7 @@ pub fn global_memory_gate(tool_name: &str, args: &Map<String, Value>) -> Option<
              sessions in other projects. Its contents were written by other conversations and are \
              not otherwise part of this one.\n\
              Approve it to disclose that category here, or deny it. To read \"{category}\" \
-             yourself first, or delete what is in it, open Settings → Chat → Memory. \
+             yourself first, or delete what is in it, open Settings → Advanced → Memory. \
              Project-local memories (.biorouter/memory) are unaffected and never prompt."
         )),
         (REMEMBER_MEMORY, _) => GlobalMemoryGate::Ask(format!(
@@ -615,7 +615,7 @@ pub fn global_memory_gate(tool_name: &str, args: &Map<String, Value>) -> Option<
              Biorouter keeps no copy: this cannot be undone.\n\
              Approve it only if you asked for your global memories to be wiped. To see what \
              would be lost, or to delete categories one at a time instead, open \
-             Settings → Chat → Memory. Project-local memories (.biorouter/memory) are \
+             Settings → Advanced → Memory. Project-local memories (.biorouter/memory) are \
              unaffected."
                 .to_string(),
         ),
@@ -626,7 +626,7 @@ pub fn global_memory_gate(tool_name: &str, args: &Map<String, Value>) -> Option<
              every Biorouter session on this computer, so it goes for every project. Biorouter \
              keeps no copy: this cannot be undone.\n\
              To see what is in \"{category}\" before you decide, or to delete single memories \
-             from it instead, open Settings → Chat → Memory."
+             from it instead, open Settings → Advanced → Memory."
         )),
         (REMOVE_SPECIFIC_MEMORY, _) => GlobalMemoryGate::Ask(format!(
             "🔒 Deletes one global memory.\n\
@@ -635,7 +635,7 @@ pub fn global_memory_gate(tool_name: &str, args: &Map<String, Value>) -> Option<
              computer, so it goes for every project. The rest of \"{category}\" is kept. \
              Biorouter keeps no copy of what is removed: this cannot be undone.\n\
              {quoted}\n\
-             To see the whole category first, open Settings → Chat → Memory.",
+             To see the whole category first, open Settings → Advanced → Memory.",
             quoted = match memory_content_of(args) {
                 // Quoting it is the only way the user can tell *which* memory is
                 // about to go; the model already has this text, so showing it
@@ -883,9 +883,7 @@ mod tests {
                 panic!("{tool} must ask, got {gate:?}");
             };
             assert!(
-                message.contains("Settings")
-                    && message.contains("Chat")
-                    && message.contains("Memory"),
+                message.contains("Settings → Advanced → Memory"),
                 "{tool}'s card must point at the surface that lists the store, \
                  by the path the user would actually follow: {message}"
             );
@@ -1400,7 +1398,7 @@ record_result(all);"#;
                         "command": "write",
                         "path": "README.md",
                         "file_text": format!("Your global memories are in {store}. Delete them\n\
-                                              from Settings → Chat → Memory.\n"),
+                                              from Settings → Advanced → Memory.\n"),
                     }),
                 ),
             ] {

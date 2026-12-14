@@ -65,7 +65,7 @@ export function exploredCounts(kinds: readonly ExploreKind[]): string {
 /**
  * `[Search 16] Explored · 3 files, 1 search ›`: one line for a run of calls
  * that only looked around, opening onto the calls themselves (each still its
- * own row, 4px apart, indented to the label). "Exploring" while one of them is
+ * own row, 2px apart, indented to the label). "Exploring" while one of them is
  * still working, with the running pulse.
  *
  * The body's shape is a contract: a plain body holding a `flex min-w-0 flex-col`
@@ -94,7 +94,7 @@ export function ExploredRow({
       body="plain"
       data-testid="tool-explored-row"
     >
-      <div className="flex min-w-0 flex-col gap-1">{children}</div>
+      <div className="flex min-w-0 flex-col gap-0.5">{children}</div>
     </TranscriptRow>
   );
 }

@@ -31,39 +31,34 @@ export function errorLayers(error: string): { line: string; more: boolean } {
 
 export function ErrorUI({ error }: { error: string }) {
   const { line, more } = errorLayers(error);
+  const version = window.appConfig?.get('BIOROUTER_VERSION');
   const handleReload = () => {
     window.electron.reloadApp();
   };
 
   return (
-    <div className="fixed inset-0 w-full h-full flex flex-col items-center justify-center gap-6 bg-background">
-      <div className="flex flex-col items-center gap-4 max-w-[600px] text-center px-6">
-        <div className="w-16 h-16 rounded-container bg-background-danger/10 flex items-center justify-center mb-2">
-          <AlertTriangle className="w-8 h-8 text-text-danger" />
+    <div className="fixed inset-0 overflow-auto bg-background-canvas text-text-default">
+      <div className="mx-auto flex min-h-full w-full max-w-[600px] flex-col items-start justify-center gap-4 p-6">
+        <div>
+          <h1 className="flex items-center gap-2 text-band">
+            <AlertTriangle className="size-5 shrink-0 text-text-danger" aria-hidden="true" />
+            Something went wrong
+          </h1>
+          {version !== undefined && (
+            <p className="mt-1 text-secondary text-text-muted">Biorouter v{String(version)}</p>
+          )}
         </div>
 
-        <h1 className="text-title text-text-default">Something went wrong</h1>
-
-        {window?.appConfig?.get('BIOROUTER_VERSION') !== undefined ? (
-          <p className="text-body text-text-muted mb-2">
-            An error occurred in Biorouter v{window?.appConfig?.get('BIOROUTER_VERSION') as string}.
-          </p>
-        ) : (
-          <p className="text-body text-text-muted mb-2">An error occurred.</p>
-        )}
-
-        {/* The first line in view, in the code face (it is the error's own text). */}
         <p
           data-testid="error-first-line"
-          className="w-full line-clamp-3 rounded-element border border-transparent bg-background-well p-4 font-mono text-code text-text-danger [overflow-wrap:anywhere]"
+          className="w-full line-clamp-3 rounded-container border border-transparent bg-background-fill p-3 font-mono text-code [overflow-wrap:anywhere]"
         >
           {line}
         </p>
 
-        {/* The whole error, folded, capped at about six lines and scrolled past that. */}
         {more ? (
           <Disclosure label={ERROR_DETAILS_LABEL} className="w-full text-left">
-            <pre className="max-h-32 w-full overflow-auto whitespace-pre-wrap rounded-element border border-transparent bg-background-well p-4 font-mono text-code text-text-danger">
+            <pre className="max-h-32 w-full overflow-auto whitespace-pre-wrap rounded-container border border-transparent bg-background-fill p-3 font-mono text-code [overflow-wrap:anywhere]">
               {error}
             </pre>
           </Disclosure>

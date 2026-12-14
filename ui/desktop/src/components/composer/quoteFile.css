@@ -1,0 +1,45 @@
+.br-quote-file__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 12px;
+  font-size: var(--text-label);
+  font-weight: var(--text-label--font-weight);
+  line-height: var(--text-label--line-height);
+  overflow-wrap: anywhere;
+}
+
+.br-quote-file__contents {
+  user-select: text;
+  min-width: 0;
+  border-radius: var(--radius-element);
+}
+
+.br-quote-file__contents,
+.br-quote-file__contents .br-paper-table-scroll {
+  max-height: 48vh;
+  overflow: auto;
+  user-select: text;
+}
+
+.br-quote-file__contents pre {
+  margin: 0;
+  padding: 12px;
+  color: var(--text-default);
+  background: var(--background-code);
+  border-radius: var(--radius-element);
+  font: var(--text-code) / var(--text-code--line-height) var(--font-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
+.br-quote-file__contents .br-paper-table-frame {
+  padding: 0;
+}
+
+.br-quote-file__hint {
+  margin-block: 12px;
+}

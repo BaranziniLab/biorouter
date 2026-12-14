@@ -71,6 +71,10 @@ pub struct Redaction {
 impl Redaction {
     fn absorb(&mut self, found: &[&'static str]) {
         self.count += found.len();
+        self.record_kinds(found);
+    }
+
+    fn record_kinds(&mut self, found: &[&'static str]) {
         for kind in found {
             if !self.kinds.contains(kind) {
                 self.kinds.push(kind);
@@ -731,9 +735,20 @@ pub fn redact_call_tool_result(result: &mut CallToolResult) -> Option<Redaction>
                 }
             }
             RawContent::Resource(embedded) => match &mut embedded.resource {
-                ResourceContents::TextResourceContents { uri, text, .. } => {
+                ResourceContents::TextResourceContents {
+                    uri,
+                    text,
+                    mime_type,
+                    ..
+                } => {
+                    let surface = mime_type.as_deref() == Some(crate::a2ui::MIME)
+                        || uri.starts_with("ui://biorouter/a2ui/");
                     redact_in_place(uri, &mut redaction);
-                    redact_in_place(text, &mut redaction);
+                    if surface {
+                        redact_a2ui(text, &mut redaction);
+                    } else {
+                        redact_in_place(text, &mut redaction);
+                    }
                 }
                 ResourceContents::BlobResourceContents { uri, .. } => {
                     redact_in_place(uri, &mut redaction);
@@ -810,6 +825,105 @@ fn redact_in_place(text: &mut String, redaction: &mut Redaction) {
         *text = redacted;
         redaction.absorb(&found);
     }
+}
+
+/// An A2UI data model can put credentials in keys as well as values.
+/// A renamed key that aliases another property could redirect a binding.
+fn redact_a2ui_keys(value: &mut Value, audit: &mut Redaction) -> Option<()> {
+    match value {
+        Value::Object(map) => {
+            let mut renamed = Vec::new();
+            for (key, item) in map.iter_mut() {
+                if let Some((safe, kinds)) = redact_text(key) {
+                    audit.absorb(&kinds);
+                    renamed.push((key.clone(), safe));
+                }
+                redact_a2ui_keys(item, audit)?;
+            }
+            for (key, safe) in renamed {
+                let item = map.remove(&key)?;
+                if map.insert(safe, item).is_some() {
+                    return None;
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                redact_a2ui_keys(item, audit)?;
+            }
+        }
+        _ => {}
+    }
+    Some(())
+}
+
+/// A wire detector can match across JSON fields (e.g. an AWS pair in a
+/// row). Check that masking those matches independently, then scanning the
+/// decoded strings, produces the same document. Never emit a wire rewrite:
+/// the plain-text PEM replacement contains literal line breaks.
+fn wire_matches(source: &str, masked: &Value, audit: &mut Redaction) -> bool {
+    let Some((wire, kinds)) = redact_text(source) else {
+        return true;
+    };
+    let escaped = wire.replace("\n[REDACTED:private-key]\n", r"\n[REDACTED:private-key]\n");
+    if let Ok(mut value) = serde_json::from_str::<Value>(&escaped) {
+        let mut extra = Redaction::default();
+        redact_value(&mut value, &mut extra);
+        if redact_a2ui_keys(&mut value, &mut extra).is_some() && &value == masked {
+            return true;
+        }
+    }
+    // The same secret may have been found in both representations.
+    audit.count = audit.count.max(kinds.len());
+    audit.record_kinds(&kinds);
+    false
+}
+
+fn masked_a2ui(source: &str, audit: &mut Redaction) -> Option<String> {
+    if source.len() > 1 << 20 {
+        return None;
+    }
+    let mut value: Value = serde_json::from_str(source).ok()?;
+    let canonical = serde_json::to_string(&value).ok()?;
+    redact_value(&mut value, audit);
+    redact_a2ui_keys(&mut value, audit)?;
+    if !wire_matches(source, &value, audit)
+        || (canonical != source && !wire_matches(&canonical, &value, audit))
+    {
+        return None;
+    }
+    let masked = if audit.count == 0 {
+        canonical
+    } else {
+        serde_json::to_string(&value).ok()?
+    };
+    crate::a2ui::parse_messages(&masked).ok()?;
+    Some(masked)
+}
+
+fn redact_a2ui(text: &mut String, audit: &mut Redaction) {
+    let mut found = Redaction::default();
+    *text = masked_a2ui(text, &mut found).unwrap_or_else(|| {
+        if found.count == 0 {
+            if let Some((_, kinds)) = redact_text(text) {
+                found.absorb(&kinds);
+            }
+        }
+        serde_json::json!([{
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "withheld",
+                "catalogId": crate::a2ui::CATALOG_ID,
+                "components": [{
+                    "id": "root", "component": "Text",
+                    "text": "This view could not be displayed safely."
+                }]
+            }
+        }])
+        .to_string()
+    });
+    audit.count += found.count;
+    audit.record_kinds(&found.kinds);
 }
 
 fn redact_value(value: &mut Value, redaction: &mut Redaction) {
@@ -1218,6 +1332,111 @@ mod tests {
             result.content[0].audience(),
             Some(&vec![rmcp::model::Role::Assistant])
         );
+    }
+
+    fn display_resource(text: String) -> CallToolResult {
+        CallToolResult::success(vec![Content::resource(
+            ResourceContents::TextResourceContents {
+                uri: "ui://biorouter/a2ui/58b6597b-e600-4eff-b7c1-a981b4cc5883".into(),
+                mime_type: Some(crate::a2ui::MIME.into()),
+                text,
+                meta: None,
+            },
+        )
+        .with_audience(vec![rmcp::model::Role::User])])
+    }
+
+    fn surface(text: &str, model: Value) -> String {
+        serde_json::json!([{
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "example",
+                "catalogId": crate::a2ui::CATALOG_ID,
+                "components": [{"id":"root", "component":"Text", "text":text}],
+                "dataModel": model
+            }
+        }])
+        .to_string()
+    }
+
+    fn display_source(result: &CallToolResult) -> &str {
+        let RawContent::Resource(resource) = &result.content[0].raw else {
+            panic!("expected an embedded resource")
+        };
+        let ResourceContents::TextResourceContents { text, .. } = &resource.resource else {
+            panic!("expected a text resource")
+        };
+        text
+    }
+
+    #[test]
+    fn a2ui_redaction_preserves_json_and_masks_decoded_keys_and_values() {
+        let input = surface(
+            &format!("Example\n{}\nEnd", fake_pem()),
+            serde_json::json!({
+                (fake_key_id()): "retained",
+                "nested": [{"OPENAI_API_KEY": fake_secret()}],
+                "notes": [fake_key_id()]
+            }),
+        )
+        .replace("AKIA", r"\u0041KIA")
+        .replace("OPENAI", r"\u004fPENAI");
+        crate::a2ui::parse_messages(&input).unwrap();
+        let mut result = display_resource(input);
+        let audit = redact_call_tool_result(&mut result).unwrap();
+        let source = display_source(&result);
+        let messages = crate::a2ui::parse_messages(source).unwrap();
+        let body = &messages[0]["createSurface"];
+        let text = body["components"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("Example\n"));
+        assert!(text.ends_with("\nEnd"));
+        assert!(text.contains("\n[REDACTED:private-key]\n"));
+        assert_eq!(
+            body["dataModel"]["[REDACTED:aws-access-key-id]"],
+            "retained"
+        );
+        assert_eq!(
+            body["dataModel"]["notes"][0],
+            "[REDACTED:aws-access-key-id]"
+        );
+        assert_eq!(
+            body["dataModel"]["nested"][0]["OPENAI_API_KEY"],
+            "[REDACTED:secret-value]"
+        );
+        assert!(!source.contains("fakefakefake"));
+        assert!(!source.contains(&fake_secret()));
+        assert_eq!(audit.count, 4);
+        assert_eq!(redaction_of(&result), Some(audit));
+        let once = result.clone();
+        assert!(redact_call_tool_result(&mut result).is_none());
+        assert_eq!(result, once);
+    }
+
+    #[test]
+    fn a2ui_withholds_invalid_or_ambiguous_payloads_and_keeps_wire_guards() {
+        let secret = fake_key_id();
+        let other = secret.replace("0000", "1111");
+        for input in [
+            format!(r#"{{"truncated":"{secret}""#),
+            surface(
+                "original",
+                serde_json::json!({ (secret.clone()): 1, (other.clone()): 2 }),
+            ),
+            surface(
+                "original",
+                serde_json::json!({"row": [secret, fake_secret()]}),
+            ),
+        ] {
+            let mut result = display_resource(input);
+            let audit = redact_call_tool_result(&mut result).unwrap();
+            assert_eq!(redaction_of(&result), Some(audit));
+            let source = display_source(&result);
+            crate::a2ui::parse_messages(source).unwrap();
+            assert!(!source.contains("truncated"));
+            assert!(!source.contains(&secret));
+            assert!(!source.contains(&other));
+            assert!(!source.contains(&fake_secret()));
+        }
     }
 
     #[test]

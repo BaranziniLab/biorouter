@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Input } from '../../ui/input';
-import { SegmentedControl } from '../../ui/segmented-control';
+import { SettingSelect } from '../SettingSelect';
 import { SettingRow } from '../../ui/setting-row';
 import { approvalsCopy } from '../chat/copy';
 
@@ -51,15 +51,28 @@ interface MaxTurnsRowProps {
   loaded?: boolean;
 }
 
+const PRESETS = [
+  { value: '0', label: 'Unlimited' },
+  { value: '10', label: '10' },
+  { value: '25', label: '25' },
+  { value: '50', label: '50' },
+  { value: 'custom', label: 'Custom…' },
+];
+
+function presetFor(value: number) {
+  return PRESETS.find((option) => option.value === String(value))?.value ?? 'custom';
+}
+
 interface MaxTurnsControlsProps {
   id?: string;
   'aria-labelledby'?: string;
   'aria-describedby'?: string;
   disabled?: boolean;
-  limited: boolean;
+  mode: string;
   draft: string;
   invalid: boolean;
   onModeChange: (mode: string) => void;
+  onMenuOpenChange: (open: boolean) => void;
   onDraftChange: (text: string) => void;
   onBlur: () => void;
 }
@@ -69,35 +82,37 @@ function MaxTurnsControls({
   'aria-labelledby': labelledBy,
   'aria-describedby': describedBy,
   disabled,
-  limited,
+  mode,
   draft,
   invalid,
   onModeChange,
+  onMenuOpenChange,
   onDraftChange,
   onBlur,
 }: MaxTurnsControlsProps) {
   return (
     <div
-      className="br-max-turns-controls"
+      className="br-max-turns-controls w-64 max-w-full"
       aria-busy={disabled || undefined}
       onBlur={(event) => {
         // Moving to Unlimited must cancel the finite draft before anything saves it.
-        if (!event.currentTarget.contains(event.relatedTarget)) onBlur();
+        if (event.currentTarget.contains(event.relatedTarget)) return;
+        if (event.currentTarget.querySelector('[aria-expanded="true"]')) return;
+        onBlur();
       }}
     >
-      <SegmentedControl
-        id={id}
+      <SettingSelect
         aria-labelledby={labelledBy}
         aria-describedby={describedBy}
-        options={[
-          { value: 'unlimited', label: 'Unlimited' },
-          { value: 'limited', label: 'Set a limit' },
-        ]}
-        value={disabled ? '' : limited ? 'limited' : 'unlimited'}
+        options={PRESETS}
+        value={disabled ? null : mode}
         disabled={disabled}
         onValueChange={onModeChange}
+        onOpenChange={onMenuOpenChange}
+        triggerClassName="w-64 max-w-full"
+        data-testid="max-turns-trigger"
       />
-      {limited && !disabled ? (
+      {mode === 'custom' && !disabled ? (
         <div className="br-max-turns-input">
           <label htmlFor={`${id}-turns`} className="text-secondary text-text-default">
             Turns
@@ -112,7 +127,7 @@ function MaxTurnsControls({
             aria-describedby={describedBy}
             aria-invalid={invalid || undefined}
             onChange={(event) => onDraftChange(event.target.value)}
-            className="h-control-sm w-28"
+            className="h-control-sm w-36"
           />
         </div>
       ) : null}
@@ -121,12 +136,11 @@ function MaxTurnsControls({
 }
 
 /**
- * Settings > Chat > Approvals > Max turns. Always shown: it used to sit behind a "Chat limits"
- * disclosure that held exactly this one field (spec §3.13).
+ * Custom stays editable even when the draft happens to equal a preset.
  */
 export const MaxTurnsRow = ({ maxTurns, onMaxTurnsChange, loaded = true }: MaxTurnsRowProps) => {
   const shown = maxTurns ?? DEFAULT_MAX_TURNS;
-  const [limited, setLimited] = useState(shown !== 0);
+  const [mode, setMode] = useState(() => presetFor(shown));
   const [draft, setDraft] = useState(shown === 0 ? '' : String(shown));
   const lastPositiveDraft = useRef(
     shown > 0 && parseMaxTurns(String(shown)) !== null ? String(shown) : ''
@@ -144,6 +158,8 @@ export const MaxTurnsRow = ({ maxTurns, onMaxTurnsChange, loaded = true }: MaxTu
    * value this field saved is recognised when it comes back (`ownSaves`), and a
    * save still waiting when the field goes away is made then rather than lost.
    */
+  const [saveError, setSaveError] = useState<string>();
+  const latestSave = useRef(0);
   const pendingSave = useRef<number | null>(null);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ownSaves = useRef<Array<{ value: number; completed: boolean }>>([]);
@@ -160,6 +176,7 @@ export const MaxTurnsRow = ({ maxTurns, onMaxTurnsChange, loaded = true }: MaxTu
     const value = pendingSave.current;
     pendingSave.current = null;
     if (value !== null) {
+      const request = ++latestSave.current;
       const ownSave = { value, completed: false };
       const alreadyShown = value === shownRef.current;
       const retire = () => {
@@ -169,14 +186,22 @@ export const MaxTurnsRow = ({ maxTurns, onMaxTurnsChange, loaded = true }: MaxTu
       ownSaves.current.push(ownSave);
       const saved = onMaxTurnsChangeRef.current(value);
       if (saved) {
-        saved.then(() => {
-          ownSave.completed = true;
-          // A successful same-value write has no prop-change echo to consume its token.
-          if (value === shownRef.current) {
-            const own = ownSaves.current.indexOf(ownSave);
-            if (own !== -1) ownSaves.current.splice(0, own + 1);
+        saved.then(
+          () => {
+            ownSave.completed = true;
+            if (latestSave.current === request) setSaveError(undefined);
+            // A successful same-value write has no prop-change echo to consume its token.
+            if (value === shownRef.current) {
+              const own = ownSaves.current.indexOf(ownSave);
+              if (own !== -1) ownSaves.current.splice(0, own + 1);
+            }
+          },
+          () => {
+            retire();
+            if (latestSave.current === request)
+              setSaveError('Could not save Max turns. Choose a limit again.');
           }
-        }, retire);
+        );
       } else {
         ownSave.completed = true;
         // Synchronous callers have no completion to await and no changed value to echo.
@@ -205,7 +230,9 @@ export const MaxTurnsRow = ({ maxTurns, onMaxTurnsChange, loaded = true }: MaxTu
     if (saveTimer.current !== null) clearTimeout(saveTimer.current);
     saveTimer.current = null;
     pendingSave.current = null;
-    setLimited(shown !== 0);
+    latestSave.current++;
+    setSaveError(undefined);
+    setMode(presetFor(shown));
     if (shown !== 0) {
       setDraft((current) => (parseMaxTurns(current) === shown ? current : String(shown)));
       if (shown > 0 && parseMaxTurns(String(shown)) !== null) {
@@ -220,7 +247,7 @@ export const MaxTurnsRow = ({ maxTurns, onMaxTurnsChange, loaded = true }: MaxTu
   // limit is named as the saved value, so the person knows it came from
   // before and was not their typing.
   const message =
-    !loaded || !limited || (draftValue !== null && draftValue > 0)
+    !loaded || mode !== 'custom' || (draftValue !== null && draftValue > 0)
       ? null
       : storedIsInvalid && draft === String(maxTurns)
         ? `The saved value, ${maxTurns}, is not a positive whole number. Enter a new value.`
@@ -240,14 +267,25 @@ export const MaxTurnsRow = ({ maxTurns, onMaxTurnsChange, loaded = true }: MaxTu
     }
   };
 
+  // A pointer can take longer than the debounce to reach a preset. Keep the
+  // pending value for dismissal or unmount, without saving it mid-selection.
+  const handleMenuOpenChange = (open: boolean) => {
+    if (open && saveTimer.current !== null) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    } else if (!open && pendingSave.current !== null && saveTimer.current === null) {
+      saveTimer.current = setTimeout(flushSave, MAX_TURNS_SAVE_DELAY_MS);
+    }
+  };
+
   const handleModeChange = (mode: string) => {
-    setLimited(mode === 'limited');
-    if (mode === 'limited') {
+    setMode(mode);
+    if (mode === 'custom') {
       handleChange(lastPositiveDraft.current);
     } else {
       if (saveTimer.current !== null) clearTimeout(saveTimer.current);
       saveTimer.current = null;
-      pendingSave.current = 0;
+      pendingSave.current = Number(mode);
       flushSave();
     }
   };
@@ -263,18 +301,19 @@ export const MaxTurnsRow = ({ maxTurns, onMaxTurnsChange, loaded = true }: MaxTu
       className="br-max-turns-row"
       disabled={!loaded}
       status={
-        message ? (
+        message || saveError ? (
           <span className="text-text-danger" id="max-turns-problem" role="alert">
-            {message}
+            {message ?? saveError}
           </span>
         ) : undefined
       }
     >
       <MaxTurnsControls
-        limited={limited}
+        mode={mode}
         draft={draft}
         invalid={message !== null}
         onModeChange={handleModeChange}
+        onMenuOpenChange={handleMenuOpenChange}
         onDraftChange={handleChange}
         onBlur={flushSave}
       />

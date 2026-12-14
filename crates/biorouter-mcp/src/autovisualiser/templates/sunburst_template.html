@@ -27,9 +27,8 @@
             BioRouterViz.applyScientificStyles();
             document.getElementById('title').textContent = sunburstData.name || 'Sunburst';
 
-            const size = 700, radius = size / 2;
-            const svg = d3.select('#chart').attr('width', size).attr('height', size)
-                .append('g').attr('transform', 'translate(' + radius + ',' + radius + ')');
+            const chart = d3.select('#chart');
+            const svg = chart.append('g');
             const tooltip = d3.select('#tooltip');
 
             const root = d3.hierarchy(sunburstData)
@@ -48,7 +47,6 @@
                 BioRouterViz.reportSize();
                 return;
             }
-            d3.partition().size([2 * Math.PI, radius])(root);
 
             const arc = d3.arc()
                 .startAngle(function (d) { return d.x0; }).endAngle(function (d) { return d.x1; })
@@ -58,9 +56,8 @@
             function topColor(d) { let n = d; while (n.depth > 1) n = n.parent; return n; }
             const tops = root.children || [];
 
-            svg.selectAll('path').data(root.descendants().filter(function (d) { return d.depth; }))
-                .join('path')
-                .attr('d', arc)
+            const descendants = root.descendants().filter(function (d) { return d.depth; });
+            const sectors = svg.selectAll('path').data(descendants).join('path')
                 .attr('fill', function (d) {
                     const key = topColor(d);
                     const idx = tops.indexOf(key);
@@ -76,17 +73,27 @@
                 })
                 .on('mouseout', function () { tooltip.style('opacity', 0); });
 
-            svg.selectAll('text').data(root.descendants().filter(function (d) { return d.depth && (d.x1 - d.x0) * (d.y0 + d.y1) / 2 >= 20; }))
-                .join('text')
-                .attr('transform', function (d) {
-                    const ang = (d.x0 + d.x1) / 2 * 180 / Math.PI - 90;
-                    const r = (d.y0 + d.y1) / 2;
-                    return 'rotate(' + ang + ') translate(' + r + ',0) rotate(' + (ang > 90 ? 180 : 0) + ')';
-                })
-                .attr('text-anchor', 'middle').attr('dy', 4).style('font-size', '14px').style('fill', BioRouterViz.dark ? '#171713' : '#fff')
-                .each(function (d) { BioRouterViz.fitSvgLabel(this, d.data.name, Math.max(0, d.y1 - d.y0 - 16)); });
-
-            BioRouterViz.hideOverlappingSvgLabels(document.getElementById('chart'), 'text');
+            BioRouterViz.responsiveFigure(chart.node(), 700, function (width) {
+                const size = Math.min(700, width), radius = size / 2;
+                chart.attr('width', size).attr('height', size);
+                svg.attr('transform', 'translate(' + radius + ',' + radius + ')');
+                tooltip.style('opacity', 0).style('left', '0px').style('top', '0px');
+                d3.partition().size([2 * Math.PI, radius])(root);
+                sectors.attr('d', arc);
+                const readable = descendants.filter(function (d) {
+                    return d.y1 - d.y0 >= 30 && (d.x1 - d.x0) * (d.y0 + d.y1) / 2 >= 20;
+                });
+                svg.selectAll('text').data(readable).join('text')
+                    .attr('text-anchor', 'middle').attr('dy', 4).style('font-size', '14px')
+                    .style('fill', BioRouterViz.dark ? '#171713' : '#fff')
+                    .attr('transform', function (d) {
+                        const ang = (d.x0 + d.x1) / 2 * 180 / Math.PI - 90;
+                        const r = (d.y0 + d.y1) / 2;
+                        return 'rotate(' + ang + ') translate(' + r + ',0) rotate(' + (ang > 90 ? 180 : 0) + ')';
+                    })
+                    .each(function (d) { BioRouterViz.fitSvgLabel(this, d.data.name, d.y1 - d.y0 - 16); });
+                BioRouterViz.hideOverlappingSvgLabels(chart.node(), 'text');
+            });
             document.getElementById('layoutNote').textContent = 'Colors distinguish top-level branches. Labels are shown where they fit. Full hierarchy paths appear in the bounded data table; its caption states any row limit.';
 
             BioRouterViz.reportSize();

@@ -173,7 +173,7 @@ export default {
       type: '#0f6e38',
       operator: '#7024b0',
       deleted: '#c4232b',
-      inserted: '#12805c',
+      inserted: '#127f5c',
     },
     terminal: {
       foreground: '#1f1e1c',
@@ -197,8 +197,8 @@ export default {
       brightWhite: '#1f1e1c',
     },
     mark: {
-      navy: '#1f1e1c',
-      coral: '#ee6c1a',
+      navy: '#052049',
+      coral: '#b85a32',
       track: '#e4e4e0',
     },
   },
@@ -364,8 +364,8 @@ export default {
       brightWhite: '#ffffff',
     },
     mark: {
-      navy: '#ededea',
-      coral: '#ee6c1a',
+      navy: '#7697c9',
+      coral: '#d47a54',
       track: '#302f2c',
     },
   },

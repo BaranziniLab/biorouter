@@ -1205,6 +1205,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn welcome_suggestions_and_status_are_keyboard_and_screen_reader_accessible() {
+        let template = include_str!("../../static/index.html");
+        let suggestions = template.matches("data-suggestion=").count();
+        assert!(suggestions > 0);
+        assert_eq!(
+            template
+                .matches(r#"<button type="button" class="suggestion-pill" data-suggestion="#)
+                .count(),
+            suggestions
+        );
+        assert!(template.contains(r#"aria-label="Message""#));
+        assert!(template.contains(r#"id="connection-status" role="status""#));
+        assert_eq!(template.matches(BOOT_ANCHOR).count(), 1);
+        let css = include_str!("../../static/style.css");
+        assert!(css.contains(":focus-visible"));
+        assert!(css.contains("prefers-color-scheme: dark"));
+        assert!(!css.contains("url("));
+        assert!(!css.contains("@keyframes"));
+    }
+
     /// A session name that tries to leave a double-quoted HTML attribute, and
     /// the script context it used to be written into. Percent-encoded at the
     /// call site because a raw `"` is not legal in a request target.

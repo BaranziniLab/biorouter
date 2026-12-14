@@ -89,7 +89,7 @@ pub struct AgentConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelSelection>,
     /// Builtin / platform extension names the app's agent should load
-    /// (e.g. "developer", "computercontroller", "autovisualiser", "knowledge").
+    /// (e.g. "developer", "computercontroller", "a2ui", "knowledge").
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub extensions: Vec<String>,
     /// Skill ids the app's agent should have available.

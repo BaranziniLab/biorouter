@@ -1,3 +1,4 @@
+import { isA2uiName } from '../../../utils/a2uiName';
 import type { ExtensionConfig } from '../../../api/types.gen';
 import { FixedExtensionEntry } from '../../ConfigContext';
 import bundledExtensionsData from './bundled-extensions.json';
@@ -49,7 +50,11 @@ export async function syncBundledExtensions(
     // Process each bundled extension
     for (const bundledExt of bundledExtensions) {
       // Find if this extension already exists
-      const existingExt = existingExtensions.find((ext) => nameToKey(ext.name) === bundledExt.id);
+      const existingExt = existingExtensions.find(
+        (ext) =>
+          nameToKey(ext.name) === bundledExt.id ||
+          (bundledExt.id === 'a2ui' && ext.type === 'builtin' && isA2uiName(ext.name))
+      );
 
       // Existing configuration owns its enabled state and tool restrictions.
       if (existingExt) continue;

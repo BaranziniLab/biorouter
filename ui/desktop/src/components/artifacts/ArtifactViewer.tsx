@@ -1,3 +1,4 @@
+import { TAB_CLOSE_CLASS } from '../chatGroups/tabClasses';
 import { hasSelectedText } from '../../utils/previewTextSelection';
 import { QuotedTextSelection, useTextSelection, attachSelectedText } from '../QuotedTextSelection';
 import { usePreviewMotion } from './usePreviewMotion';
@@ -18,15 +19,11 @@ import {
 } from 'react';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { useTheme, useThemeFamily } from '../../contexts/ThemeContext';
-import {
-  CODE_FONT_FAMILY,
-  codeThemesByFamily,
-  GUTTER_INK_MIX,
-  withFadedGutter,
-} from '../../styles/codeTheme';
+import { artifactCodeTheme, CODE_FONT_FAMILY } from '../../styles/codeTheme';
 import { cn } from '../../utils';
 import { injectArtifactBrowserCsp } from '../../utils/artifactSecurity';
 import { withPreviewActivityTracking } from '../../utils/previewActivity';
+import { supportsPreviewGesture } from '../../utils/previewInteraction';
 import { PREVIEW_SIZE_MESSAGE_TYPE, withPreviewSizeReporting } from '../../utils/previewSize';
 import { sendArtifactAnnotation } from '../../utils/annotationChannel';
 import { artifactFileErrorMessage } from '../../utils/artifactFileErrors';
@@ -101,6 +98,7 @@ import {
   PreviewMoreMenu,
   PreviewSkeleton,
 } from './PreviewBar';
+import { ZoomablePreview } from './ZoomablePreview';
 import './preview-panel.css';
 import AnnotationOverlay, {
   ANNOTATION_MODIFIERS_HINT,
@@ -186,6 +184,17 @@ function markFrameLoaded(event: SyntheticEvent<HTMLIFrameElement>) {
   event.currentTarget.dataset.loaded = 'true';
 }
 
+function preparePreviewDocument(source: string, extraInstall?: string) {
+  const id = renderedHtmlId();
+  const gesture = supportsPreviewGesture(source) ? id : undefined;
+  return {
+    gesture,
+    // Legacy reports have no marker, so give each document a new WindowProxy.
+    frameKey: gesture ? undefined : id,
+    srcDoc: injectArtifactBrowserCsp(withPreviewSizeReporting(source, extraInstall, gesture)),
+  };
+}
+
 function countLines(text: string): number {
   const body = stripTrailingNewline(text);
   return body === '' ? 0 : body.split('\n').length;
@@ -218,6 +227,8 @@ interface ArtifactViewerProps {
    * conversation that is not running.
    */
   sessionId?: string;
+  quoteScope?: string;
+  readOnly?: boolean;
   refreshRevision?: number;
   className?: string;
   style?: CSSProperties;
@@ -287,7 +298,10 @@ export function measurePreviewContentHeight(
     if (!frameReport || !frame.contentWindow || frameReport.source !== frame.contentWindow) {
       return undefined;
     }
-    const height = chrome + (frame.getBoundingClientRect().top - bodyRect.top) + frameReport.height;
+    // Panning the enlarged document must not change the sheet's intrinsic height.
+    const viewport = frame.closest('.br-preview-zoom') ?? frame;
+    const height =
+      chrome + (viewport.getBoundingClientRect().top - bodyRect.top) + frameReport.height;
     return Number.isFinite(height) && height > 0 ? Math.ceil(height) : null;
   }
   const marked = content.querySelector<HTMLElement>('[data-preview-intrinsic]');
@@ -530,11 +544,8 @@ function clampRenderErrorText(value: string) {
 }
 
 /**
- * The `reason` a figure's render error carries when a library it needs could
- * not be downloaded (the Auto Visualiser's `templates/_common.js`, fed by
- * `utils/artifactCdnAssets.ts`). The figure already tells the person to check
- * the connection and open it again; no edit to the figure can bring the library
- * back, so such an error never becomes a repair turn.
+ * A missing bundled library is a host failure. The figure already shows
+ * a recovery message, so do not start a repair turn for this error.
  */
 export const LIBRARY_UNAVAILABLE_REASON = 'library-unavailable';
 
@@ -627,6 +638,8 @@ export default function ArtifactViewer({
   onLiveBrowserShareChange,
   onFilePreviewRevisionChange,
   sessionId,
+  quoteScope,
+  readOnly = false,
   refreshRevision = 0,
   className,
   style,
@@ -768,24 +781,6 @@ export default function ArtifactViewer({
       (viewId && isBrowsingArtifact(tab.artifact) && liveTitles.get(viewId)) || tab.artifact.title
     );
   };
-  const quotedRevision =
-    preview.kind === 'file' && 'revision' in preview.preview ? preview.preview.revision : undefined;
-  const quotedSelection = useTextSelection(
-    previewBodyRef,
-    `${sessionId}:${isOpen}:${activeTab?.id ?? ''}:${preview.kind}:${previewSourceKey}:${quotedRevision ?? ''}`
-  );
-  const quoteSource = {
-    sessionId: sessionId ?? '',
-    title: activeArtifact?.title ?? 'Preview',
-    locator:
-      activeArtifact?.kind === 'file'
-        ? activeArtifact.path
-        : activeArtifact?.kind === 'externalUrl'
-          ? activeArtifact.url
-          : undefined,
-    revision: quotedRevision,
-  };
-
   /**
    * Turn a selected region into an attachment on the composer.
    *
@@ -1116,12 +1111,7 @@ export default function ArtifactViewer({
     const tabRect = tab.getBoundingClientRect();
     // Unlaid-out (a hidden group, jsdom): nothing to reveal against.
     if (listRect.width === 0 || tabRect.width === 0) return;
-    // The tab as LAID OUT, not as painted: a tab that has just become active plays a
-    // 0.97 to 1 settle (`br-tab-select`, a `scale` about its centre), and this runs in
-    // that first frame, when its rect is 3% short. Measured from the rect, the reveal
-    // lands the settled tab 2px inside the fade. The centre does not move under a
-    // centred scale, and `offsetWidth` is the layout width, so the two give the settled
-    // box. (A strip that has no layout width, as in jsdom, falls back to the rect.)
+    // Prefer layout width while a new tab is animating into place.
     const tabWidth = tab.offsetWidth || tabRect.width;
     const tabCentre = tabRect.left + tabRect.width / 2;
     const left = tabRevealScrollLeft({
@@ -1606,6 +1596,35 @@ export default function ArtifactViewer({
       ? preview
       : (previewCacheRef.current.get(refreshScope) ?? LOADING_PREVIEW);
 
+  const quotedRevision =
+    visiblePreview.kind === 'file' && 'revision' in visiblePreview.preview
+      ? visiblePreview.preview.revision
+      : undefined;
+  const quotedSelection = useTextSelection(
+    previewBodyRef,
+    JSON.stringify([
+      sessionId,
+      quoteScope,
+      isOpen,
+      activeTab?.id,
+      visiblePreview.kind,
+      activeSourceKey,
+      quotedRevision,
+    ])
+  );
+  const quoteSource = {
+    sessionId: sessionId ?? '',
+    scope: quoteScope,
+    title: activeArtifact?.title ?? 'Preview',
+    locator:
+      activeArtifact?.kind === 'file'
+        ? activeArtifact.path
+        : activeArtifact?.kind === 'externalUrl'
+          ? activeArtifact.url
+          : undefined,
+    revision: quotedRevision,
+  };
+
   /**
    * THE SWITCH (spec 3.8). Each source renders in its own layer, keyed by that
    * source, so a switch mounts the incoming tab and keeps the outgoing tab's DOM
@@ -1779,7 +1798,8 @@ export default function ArtifactViewer({
       ? PREVIEW_COPY.revealInFinder
       : PREVIEW_COPY.showInFolder;
   const annotateUnavailable = annotateBrowserReason();
-  const canQuote = Boolean(sessionId) && hasSelectedText(quotedSelection);
+  const quoteReadOnly = readOnly || !isOpen || folded || !(sessionId || quoteScope);
+  const canQuote = !quoteReadOnly && hasSelectedText(quotedSelection.text);
   const quoteSelectionToChat = () =>
     attachSelectedText(quoteSource, quotedSelection, previewBodyRef.current ?? undefined);
   // A menu of one is the control with a click in front of it. A figure, a report
@@ -1838,7 +1858,9 @@ export default function ArtifactViewer({
         key={key}
         className="br-preview-layer"
         data-preview-layer={role}
-        data-preview-file-kind={layerPreview.kind === 'file' ? layerPreview.preview.kind : undefined}
+        data-preview-file-kind={
+          layerPreview.kind === 'file' ? layerPreview.preview.kind : undefined
+        }
         data-enter={role === 'current' && animate ? '' : undefined}
         aria-hidden={role === 'outgoing' ? true : undefined}
         // `inert` keeps a fading layer out of the tab order and the pointer's way.
@@ -1894,10 +1916,7 @@ export default function ArtifactViewer({
           className
         )}
       >
-        {/* The tab strip is `br-tabstrip` (shared, styles/main.css): its ground is the
-          sidebar colour, so the window's whole 44px top edge is one continuous
-          surface. `h-chrome` (44px): the third of the three bands that drop
-          together, so this strip stays level with the chat header beside it. */}
+        {/* Keep the strip level with the chat header beside it. */}
         <div
           className="br-tabstrip no-drag relative z-50 h-chrome flex-shrink-0"
           // A folded sheet is only its strip, so the strip's bare ground is the
@@ -1909,10 +1928,7 @@ export default function ArtifactViewer({
             if (target === event.currentTarget || target === tabListRef.current) onUnfold?.();
           }}
         >
-          {/* The tablist nests inside the strip for a11y, so it repeats the strip's
-            own 3px gap. The tabs are fills now (R-27) and carry no divider between
-            them: the gap is what spaces one fill from the next, and where the drop
-            hairline (`.br-tab[data-dropbefore]::after`, at -2px) lands. */}
+          {/* The tablist leaves a 4px gap for the drop indicator. */}
           <div
             ref={tabListRef}
             role="tablist"
@@ -1923,7 +1939,7 @@ export default function ArtifactViewer({
             // past it fades (preview-panel.css), so a cut-off tab reads as more.
             data-scrolled-start={tabListScrolled.start ? '' : undefined}
             data-scrolled-end={tabListScrolled.end ? '' : undefined}
-            className="br-tabstrip__scroll flex min-w-0 flex-1 items-center gap-[3px] overflow-x-auto"
+            className="br-tabstrip__scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
           >
             {tabState.tabs.map((tab) => {
               const TabIcon = iconForArtifact(tab.artifact, loadedKindOf(tab.artifact));
@@ -1956,7 +1972,7 @@ export default function ArtifactViewer({
                     title={artifactHoverTitle(tab.artifact)}
                     className="flex h-full min-w-0 flex-1 cursor-grab items-center gap-1.5 text-left active:cursor-grabbing"
                   >
-                    <TabIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <TabIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span className="br-tab__label min-w-0 flex-1 truncate">{tabLabel(tab)}</span>
                   </button>
                   <button
@@ -1964,16 +1980,9 @@ export default function ArtifactViewer({
                     onClick={() => closeTab(tab.id)}
                     aria-label={PREVIEW_COPY.closeTab(tabLabel(tab))}
                     title={PREVIEW_COPY.closeTab(tabLabel(tab))}
-                    className={cn(
-                      // A 14px glyph in a 20px hit area: the close yields to the
-                      // label rather than matching the kind icon's weight.
-                      'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-inner text-text-subtle transition-[background-color,color,opacity] hover:bg-overlay-hover hover:text-text-default',
-                      isActive
-                        ? 'opacity-100'
-                        : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
-                    )}
+                    className={TAB_CLOSE_CLASS}
                   >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    <X className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
               );
@@ -2187,7 +2196,12 @@ export default function ArtifactViewer({
               }
             />
           )}
-          <QuotedTextSelection source={quoteSource} selection={sessionId ? quotedSelection : ''}>
+          <QuotedTextSelection
+            source={quoteSource}
+            sourceKey={activeSourceKey ?? undefined}
+            selection={quotedSelection}
+            readOnly={quoteReadOnly}
+          >
             <div
               id={previewContentId}
               data-testid="artifact-preview-content"
@@ -2378,6 +2392,12 @@ function ArtifactPreviewBody({
   refreshRevision?: number;
   renderedReviewPath?: string;
 }) {
+  const reportHtml = preview.kind === 'html' ? preview.html : null;
+  const report = useMemo(() => {
+    if (reportHtml === null) return null;
+    return preparePreviewDocument(withHostTheme(reportHtml, resolvedTheme));
+  }, [reportHtml, resolvedTheme]);
+
   if (preview.kind === 'loading') {
     // A first visit only (a tab that has been seen shows its last preview). It
     // shows nothing for 200ms — most reads land sooner — then three quiet lines
@@ -2390,34 +2410,33 @@ function ArtifactPreviewBody({
     return <ArtifactErrorState message={preview.message} />;
   }
 
-  if (preview.kind === 'html') {
+  if (preview.kind === 'html' && report) {
     // `allow-popups` is withheld: with it, figure HTML can window.open() a
     // `data:` URL, which the main window's open handler turns into a real
     // BrowserWindow that inherits the preload IPC bridge.
     return (
       <>
         <ArtifactKindMeta artifact={artifact} />
-        <iframe
-          name="biorouter-artifact-preview"
-          key={preview.html}
-          ref={trustedFrameRef}
-          aria-label={artifact.title}
-          // Inject the app theme so this preview matches the expanded/opened view,
-          // which loads with an explicit `?theme=`; a srcdoc iframe has no query.
-          srcDoc={injectArtifactBrowserCsp(
-            withPreviewSizeReporting(withHostTheme(preview.html, resolvedTheme))
-          )}
-          sandbox="allow-scripts allow-downloads"
-          // Held transparent until its document has painted, then faded in
-          // (preview-panel.css): the white page ground stays, but it never
-          // flashes over a dark panel before the figure is drawn.
-          data-loaded="false"
-          onLoad={markFrameLoaded}
-          className={cn(
-            'br-preview-frame h-full w-full bg-white',
-            isResizing && 'pointer-events-none'
-          )}
-        />
+        <ZoomablePreview key={preview.html}>
+          <iframe
+            name="biorouter-artifact-preview"
+            key={report.frameKey}
+            ref={trustedFrameRef}
+            aria-label={artifact.title}
+            data-preview-gesture={report.gesture}
+            srcDoc={report.srcDoc}
+            sandbox="allow-scripts allow-downloads"
+            // Held transparent until its document has painted, then faded in
+            // (preview-panel.css): the white page ground stays, but it never
+            // flashes over a dark panel before the figure is drawn.
+            data-loaded="false"
+            onLoad={markFrameLoaded}
+            className={cn(
+              'br-preview-frame h-full w-full bg-white',
+              isResizing && 'pointer-events-none'
+            )}
+          />
+        </ZoomablePreview>
       </>
     );
   }
@@ -2864,7 +2883,7 @@ function DirectoryTreePreview({
                   )
                 ) : (
                   <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                    {status && <span className={cn('h-1.5 w-1.5 rounded-full', status.dotClass)} />}
+                    {status && <span className={cn('h-1.5 w-1.5', status.dotClass)} />}
                   </span>
                 )}
                 {entry.isDirectory ? (
@@ -3080,12 +3099,11 @@ function CodeBlock({
   sourceLine?: number;
 }) {
   const lineCount = countLines(text);
-  const theme = codeThemesByFamily[useThemeFamily()][resolvedTheme];
-  // The gutter is quiet by fading its INK, not the element: an `opacity` would
-  // fade the sticky gutter's opaque paper ground too, and a long line scrolled
-  // under it showed through the numbers. How far it fades is GUTTER_INK_MIX,
-  // held to 3:1 on the paper in every family by codeTheme.test.ts.
-  const codeStyle = useMemo(() => withFadedGutter(theme, GUTTER_INK_MIX), [theme]);
+  const family = useThemeFamily();
+  const codeStyle = useMemo(
+    () => artifactCodeTheme(family, resolvedTheme),
+    [family, resolvedTheme]
+  );
   const codeRef = useRef<HTMLDivElement>(null);
   const numbered = lineCount > 1 && lineCount <= MAX_LINE_NUMBERED_LINES;
   const selectedLine =
@@ -3148,9 +3166,6 @@ function CodeBlock({
           paddingLeft: 'var(--paper-lead)',
           paddingRight: '1.35em',
           textAlign: 'right',
-          // Ink, slant and weight come from the `react-syntax-highlighter-line-
-          // number` entry in codeTheme.ts (comment ink, upright, 400), faded to a
-          // gutter in `codeStyle` above — never with `opacity` (see there).
           userSelect: 'none',
           // A gutter is the one place where digit alignment is the whole job.
           fontVariantNumeric: 'tabular-nums',
@@ -3431,15 +3446,13 @@ function LocalHtmlPreview({
   revision?: string;
   theme: 'light' | 'dark';
 }) {
-  const { documentId, srcDoc } = useMemo(() => {
+  const { documentId, srcDoc, gesture, frameKey } = useMemo(() => {
     const documentId = path && revision ? renderedHtmlId() : null;
-    const srcDoc = injectArtifactBrowserCsp(
-      withPreviewSizeReporting(
-        withPreviewActivityTracking(withHostTheme(html, theme)),
-        documentId ? renderedHtmlInstall(documentId) : undefined
-      )
+    const document = preparePreviewDocument(
+      withPreviewActivityTracking(withHostTheme(html, theme)),
+      documentId ? renderedHtmlInstall(documentId) : undefined
     );
-    return { documentId, srcDoc };
+    return { documentId, ...document };
   }, [html, path, revision, theme]);
   const register = useCallback(
     (frame: HTMLIFrameElement | null) => {
@@ -3450,20 +3463,23 @@ function LocalHtmlPreview({
     [documentId, path, revision]
   );
   return (
-    <iframe
-      name="biorouter-artifact-preview"
-      key={documentId ?? html}
-      ref={register}
-      aria-label={title}
-      srcDoc={srcDoc}
-      // Keep the HTML isolated from the renderer and its preload.
-      sandbox="allow-scripts allow-downloads"
-      data-loaded="false"
-      onLoad={(event) => {
-        markRenderedHtmlLoaded(event.currentTarget);
-        markFrameLoaded(event);
-      }}
-      className="br-preview-frame h-full w-full bg-white"
-    />
+    <ZoomablePreview key={documentId ?? html}>
+      <iframe
+        name="biorouter-artifact-preview"
+        key={frameKey}
+        ref={register}
+        aria-label={title}
+        data-preview-gesture={gesture}
+        srcDoc={srcDoc}
+        // Keep the HTML isolated from the renderer and its preload.
+        sandbox="allow-scripts allow-downloads"
+        data-loaded="false"
+        onLoad={(event) => {
+          markRenderedHtmlLoaded(event.currentTarget);
+          markFrameLoaded(event);
+        }}
+        className="br-preview-frame h-full w-full bg-white"
+      />
+    </ZoomablePreview>
   );
 }

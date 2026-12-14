@@ -7,43 +7,7 @@ import {
   TITLEBAR_CONTROL_RESERVE_PROPERTY,
 } from '../Layout/TitlebarControls';
 
-/**
- * The reserve test the spec demands (card Pi).
- *
- * This reserve is what stops the tab strip sliding under the macOS traffic
- * lights when the sidebar is collapsed — and when it breaks, it breaks
- * SILENTLY: no error, no crash, just tabs the user cannot click because the OS
- * owns those 100px. It has failed silently once already, which is why the card
- * exists and why this file does.
- *
- * It then failed silently a SECOND time, underneath these very tests: the
- * padding was on the strip, which is the scrolling element, so scrolling any
- * tab into view carried the reserve away with the content and the tabs rode up
- * under the lights. Every assertion below still passed, because asserting that
- * a property is SET says nothing about whether it can HOLD.
- *
- * So the invariant here is structural, and it is the one jsdom can actually
- * check: the reserve belongs to the wrap, and the scroll box must carry no left
- * inset of its own. Geometry under a real scroll offset is browser work — see
- * the D-32 width sweep.
- *
- * Then it failed silently a THIRD time (#74), and this file passed through that
- * one too. The reserve was on the wrap, outside the scroll box, exactly as
- * asserted — but applied as PADDING, and the wrap is `-webkit-app-region: drag`.
- * Padding is inside the border box, so the draggable rect still began at the
- * row's left edge and swallowed the very titlebar controls the reserve exists
- * to protect: measured with real CGEventPost input, zero events reached the
- * sidebar toggle and a press-drag moved the window instead. The reserve is now
- * a MARGIN, which is outside the border box, so the drag rect starts past the
- * controls while every tab lands in exactly the same place.
- *
- * That is why the assertions below read marginLeft. Do not relax them back to
- * "either padding or margin" — the property IS the fix. And note what jsdom
- * still cannot see: it has no layout and no app-regions, so nothing here can
- * fail on #74 itself. The gate that can is scripts/titlebar-appregion-check.mjs
- * against a running app.
- */
-
+/** The control reserve must survive scrolling and stay outside draggable regions. */
 const TAB: ChatTab = {
   tabId: 'tab-1',
   sessionId: 's1',
@@ -51,7 +15,7 @@ const TAB: ChatTab = {
   userSetName: false,
 };
 
-function renderStrip(reserveTitlebar: boolean, isCompactSidebarOverlayOpen = false) {
+function renderStrip(reserveTitlebar: boolean) {
   return render(
     <ChatTabStrip
       tabs={[TAB]}
@@ -61,61 +25,28 @@ function renderStrip(reserveTitlebar: boolean, isCompactSidebarOverlayOpen = fal
       onClose={vi.fn()}
       onReorder={vi.fn()}
       reserveTitlebar={reserveTitlebar}
-      isCompactSidebarOverlayOpen={isCompactSidebarOverlayOpen}
     />
   );
 }
 
-describe('ChatTabStrip — the 172px titlebar reserve', () => {
-  it('macOS + sidebar collapsed: the strip reserves the control strip width', () => {
+describe('ChatTabStrip — first pane titlebar reserve', () => {
+  it('starts the tablist after the controls and the first tab at 112px on macOS', () => {
     const { getByTestId } = renderStrip(true);
-
-    // 100 (traffic lights) + 64 (two 32px controls) + 8 (gap) = 172.
-    expect(getTitlebarControlReserve(true)).toBe(172);
-    // Derived from the same function AppLayout sets the property from, never a
-    // literal — that is exactly how a hardcoded 172 drifted before.
+    expect(getTitlebarControlReserve(true)).toBe(112);
+    expect(getTitlebarControlReserve(false)).toBe(52);
     expect(getByTestId('chat-tab-strip-reserve').style.marginLeft).toBe(
-      `var(${TITLEBAR_CONTROL_RESERVE_PROPERTY}, 172px)`
+      `calc(var(${TITLEBAR_CONTROL_RESERVE_PROPERTY}, 112px) - 8px)`
     );
   });
 
-  it('no reserve: the strip falls back to the plain 16px inset', () => {
-    const { getByTestId } = renderStrip(false);
-    expect(getByTestId('chat-tab-strip-reserve').style.marginLeft).toBe('16px');
-  });
-
-  it('the compact sidebar overlay wins over the titlebar reserve', () => {
-    const { getByTestId } = renderStrip(true, true);
-    expect(getByTestId('chat-tab-strip-reserve').style.marginLeft).toBe(
-      'calc(var(--sidebar-width) + 8px)'
-    );
-  });
-
-  // The regression guard. The reserve is only a reserve while it sits OUTSIDE
-  // the element that scrolls: padding on the scroll box is scrollable content,
-  // and scrollLeft drags it (and every tab) out from under the lights. jsdom
-  // computes no layout and cannot scroll, so this asserts the STRUCTURE that
-  // makes the geometry impossible rather than the geometry itself.
-  it.each([
-    ['reserved', true, false],
-    ['unreserved', false, false],
-    ['compact overlay', true, true],
-  ])('the scroll box itself never carries the inset (%s)', (_label, reserve, overlay) => {
-    const { getByTestId } = renderStrip(reserve, overlay);
-    const scrollBox = getByTestId('chat-tab-strip');
-    const reserveEl = getByTestId('chat-tab-strip-reserve');
-
-    // The scroll box is a DESCENDANT of the element holding the reserve, so the
-    // gutter is laid out before the overflow begins and cannot scroll away.
-    expect(reserveEl.contains(scrollBox)).toBe(true);
-    expect(reserveEl).not.toBe(scrollBox);
-    // …and it adds no left inset of its own, so the wrap's reserve is the whole
-    // left edge and the first tab lands exactly on it.
-    expect(scrollBox.style.paddingLeft).toBe('0px');
-    // #74: the wrap is a drag region, so its reserve must be OUTSIDE its border
-    // box. Padding here would put the titlebar controls back inside the
-    // draggable rect and kill them at the OS level.
-    expect(reserveEl.style.paddingLeft).toBe('');
+  it.each([true, false])('keeps the reserve outside the scroll box (%s)', (reserve) => {
+    const { getByTestId } = renderStrip(reserve);
+    const strip = getByTestId('chat-tab-strip');
+    const wrap = getByTestId('chat-tab-strip-reserve');
+    expect(wrap.contains(strip)).toBe(true);
+    expect(wrap).not.toBe(strip);
+    expect(wrap.style.paddingLeft).toBe('');
+    expect(strip.style.paddingLeft).toBe('');
   });
 });
 
@@ -206,10 +137,10 @@ describe('firstLeaf — the reserve is aimed by a TREE WALK, never an index', ()
     const reserved = firstLeaf(layout);
 
     const top = renderStrip(reserved === 'top');
-    expect(top.getByTestId('chat-tab-strip-reserve').style.marginLeft).toContain('172px');
+    expect(top.getByTestId('chat-tab-strip-reserve').style.marginLeft).toContain('112px');
     top.unmount();
 
     const bottom = renderStrip(reserved === 'bottom');
-    expect(bottom.getByTestId('chat-tab-strip-reserve').style.marginLeft).toBe('16px');
+    expect(bottom.getByTestId('chat-tab-strip-reserve').style.marginLeft).toBe('8px');
   });
 });

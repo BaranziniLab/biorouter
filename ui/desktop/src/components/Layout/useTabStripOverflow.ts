@@ -200,8 +200,8 @@ export function tabRevealScrollLeft(g: TabRevealGeometry): number | null {
     if (Math.abs(a.faded - b.faded) > 0.5) return a.faded < b.faded;
     return Math.abs(a.s - g.scrollLeft) < Math.abs(b.s - g.scrollLeft);
   };
-  const here = costAt(g.scrollLeft);
-  if (here.outside <= 0.5 && here.faded <= 0.5) return null;
+  const here = costAt(clamp(g.scrollLeft));
+  if (here.outside <= 0.5 && here.faded <= 0.5) return here.s === g.scrollLeft ? null : here.s;
   let best = here;
   for (const left of [
     clamp(g.tabLeft - g.fade),
@@ -212,7 +212,7 @@ export function tabRevealScrollLeft(g: TabRevealGeometry): number | null {
     const cost = costAt(left);
     if (better(cost, best)) best = cost;
   }
-  return best === here || best.s === g.scrollLeft ? null : best.s;
+  return best.s === g.scrollLeft ? null : best.s;
 }
 
 /**
