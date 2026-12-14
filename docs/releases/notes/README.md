@@ -22,6 +22,7 @@ paper trail behind a feature (design specs, implementation plans, review records
 
 | Document | What it covers |
 | -------- | -------------- |
+| [v1.96.0](v1.96.0.md) | Introduces interactive answers with A2UI Express, the redesigned desktop and website, and project groups for ACP chats. Includes upgrade guidance for saved figures and ACP clients. |
 | [v1.94.6](v1.94.6.md) | Fixes the gaps a BioRouterBench review found in shell commands, unattended runs, custom system prompts and the secret guard, keeps `biorouter serve`'s access token out of logs, and adds a built-in browser the agent can drive with permission, fn key dictation on macOS, a simpler Dictionary page and a narrower window, and moves Biorouter Copilot onto agent-desktop. |
 | [v1.94.5](v1.94.5.md) | Adds dictation, enforced monthly budgets, compact panes, account-aware model choices and reliability fixes across browser access, CLI, workflows and extensions. |
 | [v1.94.1](v1.94.1.md) | Improves Ollama setup checks and recovery, clarifies Unlimited and Set a limit controls, and stops Biorouter Copilot status checks on Windows from launching hostname processes. |
