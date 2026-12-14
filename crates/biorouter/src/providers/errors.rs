@@ -393,6 +393,8 @@ pub(crate) fn policy_payload(body: &serde_json::Value) -> bool {
         "/code",
         "/type",
         "/__type",
+        "/metadata/error_type",
+        "/details/error_code",
         "/error/metadata/error_type",
         "/error/details/error_code",
     ]

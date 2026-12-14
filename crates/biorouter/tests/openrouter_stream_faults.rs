@@ -107,6 +107,8 @@ async fn unfamiliar_generation_failures_get_bounded_agent_recovery() {
 async fn a_refusal_is_terminal_even_alongside_a_repairable_error_or_normal_stop() {
     for frame in [
         json!({"error":{"code":400,"type":"invalid_request_error","message":"blocked by safety policy PRIVATE"}}),
+        json!({"error":{"code":400,"details":{"error_code":"policy_violation"},"message":"PRIVATE"}}),
+        json!({"error":{"code":500,"metadata":{"error_type":"content_filter"},"message":"PRIVATE"}}),
         json!({"error":{"code":500},"choices":[{"index":0,"finish_reason":"content_filter"}]}),
         json!({"choices":[{"index":0,"delta":{"refusal":"PRIVATE"},"finish_reason":"stop"}]}),
         json!({"choices":[{"index":0,"message":{"refusal":"PRIVATE"},"finish_reason":"stop"}]}),
