@@ -20,7 +20,7 @@ prompt: Summarize this week's enrollments.</code></pre>
     <tr><td><code>prompt</code></td><td>The first message.</td></tr>
     <tr><td><code>parameters</code></td><td>Values filled in at launch and inserted with <code>{{ key }}</code>. See <a href="#workflows-parameters">Parameters</a>.</td></tr>
     <tr><td><code>extensions</code></td><td>The extensions the chat needs. They add to the capabilities that are on for every chat rather than replace them. An <code>env_keys</code> list names the secrets an extension needs, and the command line asks for any that are missing.</td></tr>
-    <tr><td><code>capabilities</code></td><td><code>explicit</code>, the only value, keeps the chat to exactly the <code>extensions</code> list, without the capabilities turned on in <strong>Settings → Chat → Capabilities</strong>. It does nothing without an <code>extensions</code> key, and a workflow with knowledge bases still gets Knowledge.</td></tr>
+    <tr><td><code>capabilities</code></td><td><code>explicit</code>, the only value, keeps the chat to exactly the <code>extensions</code> list, without the capabilities turned on in <strong>Settings → Advanced → New chats start with</strong>. It does nothing without an <code>extensions</code> key, and a workflow with knowledge bases still gets Knowledge.</td></tr>
     <tr><td><code>skills</code></td><td>Skills whose instructions are added before the first model call. A skill that is not installed, or is switched off in the chat, stops the run with an error. A bundle name adds every skill in the bundle.</td></tr>
     <tr><td><code>knowledge_bases</code></td><td><code>visible</code>: the ids of the bases the chat may search. <code>default</code>: the base it writes to.</td></tr>
     <tr><td><code>settings</code></td><td><code>biorouter_provider</code>, <code>biorouter_model</code> and <code>temperature</code>, for this workflow only.</td></tr>
@@ -68,9 +68,10 @@ prompt: Summarize enrollments in {{ study }} as {{ format }}.</code></pre>
 <p>The input types are <code>string</code> (the default), <code>number</code>, <code>boolean</code>, <code>date</code>, <code>select</code>, which needs <code>options</code>, and <code>file</code>, which reads the file at the path given and inserts its contents. A <code>file</code> parameter cannot have a default. Every <code>{{ key }}</code> in the file must match a parameter, and every parameter must be used; Biorouter checks this when it loads the workflow.</p>
 
 <h2 id="workflows-save-run-share">Save, run and share</h2>
+<p>In <strong>Workflows → Marketplace</strong>, open a workflow and choose <strong>Add to my workflows</strong>. To import a file on desktop, choose <strong>Add workflow → Import workflow…</strong>. Find your copy under <strong>Yours</strong>.</p>
 <h3>Save a chat as a workflow</h3>
 <ol class="steps">
-  <li><strong>Open the chat summary</strong> In the chat you want to keep, find the chat summary. In a wide window it sits at the right of the chat. In a narrower one, choose the summary button at the top right of the chat to open it. Then choose <strong>Make workflow</strong>.</li>
+  <li><strong>Open the chat summary</strong> Choose <strong>Show summary</strong> in a wide pane or <strong>Chat summary</strong> in a narrow one. Choose <strong>Make workflow</strong>.</li>
   <li><strong>Read the draft</strong> Biorouter drafts the title, instructions and prompt from the conversation and fills in the chat's extensions, skills, knowledge bases and model. Edit what you need. The chat's default decision model, the monitors you set and its phase plan come along too, the plan as its phases, goals and gates without the progress made on it. They show read only, so change them in the workflow file. Monitors an agent set are left out.</li>
   <li><strong>Save</strong> Choose <strong>Create</strong>, or <strong>Create and run</strong>. The workflow appears under <strong>Workflows</strong> in the sidebar.</li>
 </ol>
@@ -128,7 +129,7 @@ biorouter workflow list</code></pre>
 <p>Each schedule shows when it runs in words and how its last run went. From its row you can edit, pause, resume or delete it. Its page has <strong>Run now</strong> and lists every chat the schedule has run.</p>
 <p>Deleting a schedule stops its future runs and leaves the workflow you chose in place. Deleting a workflow, in <strong>Workflows</strong> or by asking the agent, also deletes the schedules that run that file, such as one set with <strong>Schedule…</strong>. A schedule made with <strong>New schedule</strong> or <code>biorouter schedule add</code> runs its own copy of the workflow, so it stays.</p>
 <p>When the last run failed, the row says <strong>Failed</strong> followed by the error, and the schedule's page shows it under <strong>Last error</strong>. The next run that succeeds clears it.</p>
-<p>Biorouter includes one schedule, Daily Meditation, which updates the Soul knowledge base from your recent chats at 3:00 each night; see <a href="#knowledge">Knowledge bases</a>. When Biorouter starts, it updates any copy of the Meditation workflow from an earlier release to the current one, and leaves a copy you edited alone. It also creates the schedule again if you deleted it. <strong>Settings → App → Danger zone → Reset data</strong> restores both: <strong>Schedules</strong> removes your other schedules and restores Daily Meditation, and <strong>Workflows</strong> removes the other workflows in your library and restores the Meditation workflow.</p>
+<p>Biorouter includes one schedule, Daily Meditation, which updates the Soul knowledge base from your recent chats at 3:00 each night; see <a href="#knowledge">Knowledge bases</a>. When Biorouter starts, it updates any copy of the Meditation workflow from an earlier release to the current one, and leaves a copy you edited alone. It also creates the schedule again if you deleted it. <strong>Settings → Reset → Reset data</strong> restores both: <strong>Schedules</strong> removes your other schedules and restores Daily Meditation, and <strong>Workflows</strong> removes the other workflows in your library and restores the Meditation workflow.</p>
 
 <h3>From a chat: <code>/schedule</code> and <code>/loop</code></h3>
 <pre><code>/schedule @daily Summarize new preprints on remyelination
@@ -171,7 +172,7 @@ biorouter schedule cron-help    # cron examples</code></pre>
 <p>A run that fails before its first message, for example because a skill the workflow needs is missing, leaves no chat behind.</p>
 <p>A run that a usage limit stops part way counts as failed: <strong>Last run</strong> does not move, and the run does not count against a schedule set to run a fixed number of times. A run that finishes its work and only then reaches a limit counts as a success. Some runs are refused before anything starts. The reason shows as the schedule's last error, and no chat is left behind:</p>
 <ul>
-  <li>A run that comes due while the month is at the monthly limit set in <strong>Settings → App → Usage</strong>. This run does not count against a fixed number of runs either.</li>
+  <li>A run that comes due while the month is at the monthly limit set in <strong>Settings → Advanced → Usage</strong>. This run does not count against a fixed number of runs either.</li>
   <li>A run whose workflow names a decision model that would make its chat public. A schedule cannot do that yet, so run such a workflow from the desktop app.</li>
   <li>A run that names a public decision model when its chat starts private, because the chat that created the schedule is private.</li>
 </ul>

@@ -38,7 +38,7 @@
     </div>
   </li>
 </ul>
-<p>The app checks for new releases and tells you when one is ready. <strong>Settings&nbsp;→&nbsp;App&nbsp;→&nbsp;About</strong> shows the version and where an update stands.</p>
+<p>The app checks for new releases and tells you when one is ready. <strong>Settings&nbsp;→&nbsp;Advanced&nbsp;→&nbsp;About</strong> shows the version and where an update stands.</p>
 <div class="note"><p>When it starts, the app checks for Git, Python, uv and npm, which some extensions use, and offers to install any that are missing. The app itself runs without them. Local models in Llama Server need macOS 13.3 or newer on a Mac, and Debian 12, Ubuntu 22.04 or newer on Linux. <a href="#app-dictation">Local dictation</a> needs Apple silicon or an x86 processor with AVX2, FMA, F16C and BMI2; the Intel build running under Rosetta needs macOS 15 or newer for it.</p></div>
 
 <h2 id="getstarted-cli">Install the command line</h2>
@@ -49,9 +49,9 @@
 <p>After an update, the app offers to update the command when the copy on your PATH is older. The Linux server packages install <code>biorouter</code> to <code>/usr/bin</code> and need no setup.</p>
 
 <h2 id="getstarted-model">Connect a model</h2>
-<p>Biorouter asks you to choose a model the first time it opens. To add or change one later, open <strong>Settings&nbsp;→&nbsp;Models</strong> and choose <strong>Manage…</strong> beside Providers. Providers sit on three tabs.</p>
+<p>Biorouter asks you to choose a model the first time it opens. To add or change one later, open <strong>Models → Chat models</strong>. Providers sit on three tabs.</p>
 <ul>
-  <li><strong>Local.</strong> Llama Server needs nothing installed. The first time Biorouter opens, its row lists models: pick one and choose <strong>Download and start</strong>, which shows the size it will download. If the model is already on this computer, the button reads <strong>Start</strong>. The model downloads once; after that it runs on this computer, so your messages never go to a model host. Later, <strong>Settings&nbsp;→&nbsp;Models&nbsp;→&nbsp;Local models</strong> installs more. Ollama needs <a href="https://ollama.com">Ollama</a> running on this computer with a model pulled.</li>
+  <li><strong>Local.</strong> Llama Server needs nothing installed. The first time Biorouter opens, its row lists models: pick one and choose <strong>Download and start</strong>, which shows the size it will download. If the model is already on this computer, the button reads <strong>Start</strong>. The model downloads once; after that it runs on this computer, so your messages never go to a model host. Later, <strong>Models&nbsp;→&nbsp;Chat models&nbsp;→&nbsp;Local</strong> installs more. Ollama needs <a href="https://ollama.com">Ollama</a> running on this computer with a model pulled.</li>
   <li><strong>Institutional.</strong> For UCSF. Versa API Azure asks for your Versa API key. Versa API Bedrock asks for your Versa access key ID and secret access key. The endpoints are set for you.</li>
   <li><strong>Public.</strong> Claude Code and Codex use the vendor's command line tool, installed and signed in to your own plan; Biorouter never sees the credential. Anthropic, OpenAI and Google Gemini need an API key from that provider. The others ask for that provider's own key or account credentials.</li>
 </ul>

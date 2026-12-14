@@ -6,7 +6,7 @@
 <p>A subagent is a separate chat that runs one task and reports back to the chat that started it. Ask in plain language, for example “Have a subagent check the QC report while you draft the methods.” The agent decides how to split the work, and can run several subagents one after another or in parallel.</p>
 <ul>
   <li>In the desktop app each subagent is listed in the <a href="#app-chat">chat summary</a>, under <strong>Agents</strong>, or under <strong>Plan</strong> when the chat has a plan. Point at a row to preview its card, and choose the row to keep the card open.</li>
-  <li>A subagent runs in the background and opens no tab unless you ask for one. To give every new subagent its own tab, turn on <strong>Settings → App → General → Open subagent tabs automatically</strong>, which is off by default. No tab opens when <strong>Never open tabs automatically</strong> is on, or when no window is open. The subagent still runs.</li>
+  <li>A subagent runs in the background. By default it opens a tab only on request. Change this under <a href="#app-subagents">Settings → Chats → Open tabs automatically</a>.</li>
   <li>In History, turn on <strong>Show subagent runs</strong> to see past subagents under the chat that started them. Deleting that chat keeps their runs.</li>
 </ul>
 <p>If a request for a subagent gets an ordinary answer instead, see <a href="#orchestration-conditions">When no subagent or plan starts</a>.</p>
@@ -23,7 +23,7 @@
   <li><strong>Choose a model</strong> Choose <strong>Change…</strong>, then a model from <strong>Models for subagents</strong>. A lighter model saves tokens.</li>
 </ol>
 <p>In a terminal, run <code>biorouter configure</code>, choose <strong>Biorouter settings</strong>, then <strong>Default Worker Model</strong>. The setting is two keys, <code class="code-token">BIOROUTER_WORKER_PROVIDER</code> and <code class="code-token">BIOROUTER_WORKER_MODEL</code>, and counts only when both are set. It is read each time a subagent starts, so a change applies to the next one. The worker runs at the chat's reasoning effort.</p>
-<p>The default worker model never fails a spawn. When it cannot run a subagent, that subagent runs on the chat's model, and the agent is told once why: the worker model is private and the chat public, or the other way round; the two models are covered by different institutions' agreements; the worker is a decision model, which cannot carry out a task; or it could not be started. Settings shows “… isn’t set up, so subagents use the chat’s model.” when its provider is gone. The default worker model replaced lead and worker mode, and an older lead and worker setup moves over once: the lead becomes the chat's model and the worker becomes the default worker model.</p>
+<p>The default worker model never fails a spawn. When it cannot run a subagent, that subagent runs on the chat's model, and the agent is told once why: the worker model is private and the chat public, or the other way round; the two models are covered by different institutions' agreements; the worker is a decision model, which cannot carry out a task; or it could not be started. Models shows “… isn’t set up, so subagents use the chat’s model.” when its provider is gone. The default worker model replaced lead and worker mode, and an older lead and worker setup moves over once: the lead becomes the chat's model and the worker becomes the default worker model.</p>
 
 <h2 id="orchestration-starts-with">What a subagent starts with</h2>
 <ul>
@@ -74,14 +74,14 @@
 <p>The agent is offered the <code>subagent</code> tool, and the <code>workspace_orchestrate</code> tool that makes a plan in phases, only when all five of these hold. When one fails there is no error: the agent answers the request itself, or says it cannot start a subagent, and nothing appears in the chat summary. Check them in this order.</p>
 <ol>
   <li>The chat is not an application that hands work to its own worker profiles.</li>
-  <li>The approval mode is <strong>Autonomous</strong>, the default. It is set in <strong>Settings → Chat → Approvals</strong>; <strong>Manual</strong>, <strong>Smart</strong> and <strong>Chat only</strong> offer no subagents. After you change it, start a new chat: a chat already in use may keep the mode it started with.</li>
+  <li>The approval mode is <strong>Autonomous</strong>, the default. It is set in <strong>Settings → Chats → Approval mode</strong>; <strong>Manual</strong>, <strong>Smart</strong> and <strong>Chat only</strong> offer no subagents. After you change it, start a new chat: a chat already in use may keep the mode it started with.</li>
   <li>The chat's model name does not start with <code>gemini</code>.</li>
   <li>The chat is not itself a subagent.</li>
   <li>At least one extension or capability is on besides <strong>Workspace Control</strong>, <strong>Decisions</strong>, <strong>Dictionary</strong> and <strong>Biorouter Browser</strong>. Those four are on by default, and they never count toward this condition. A chat with every other extension and capability off has no <code>subagent</code> tool.</li>
 </ol>
 
 <h2 id="orchestration-workspace">Work across several chats</h2>
-<p><strong>Workspace Control</strong> lets the agent work across your chats. It is on by default. To turn it off for new chats, use <strong>Settings → Chat → Capabilities</strong>, or run <code>biorouter configure</code>, choose <strong>Toggle Extensions</strong>, then <code>workspace</code>.</p>
+<p><strong>Workspace Control</strong> lets the agent work across your chats. It is on by default. To turn it off for new chats, use <strong>Settings → Advanced → New chats start with</strong>, or run <code>biorouter configure</code>, choose <strong>Toggle Extensions</strong>, then <code>workspace</code>.</p>
 <p>With it off, a chat that meets the <a href="#orchestration-conditions">five conditions</a> still starts subagents and runs plans. The agent then keeps only eight tools: <code>subagent</code>, <code>workspace_list</code>, <code>workspace_read_conversation</code>, <code>workspace_send_prompt</code>, <code>workspace_close</code>, <code>workspace_watch</code>, <code>workspace_orchestrate</code> and <code>workspace_monitor</code>. Reading, closing and watching then reach only the subagents its chat started. It cannot change another chat's tools, open tabs or read the preview panel.</p>
 <div class="doc-table-scroll"><table>
   <thead><tr><th>Tool</th><th>What the agent can do</th></tr></thead>

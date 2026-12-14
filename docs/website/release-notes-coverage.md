@@ -4,7 +4,7 @@
 > v1.94.8, where the website documents it, and what the documentation sweep of 2026-12-04
 > changed, with rows added since for the features later releases ship and the site documents.
 > **Status:** Current. Made on 2026-12-04 from the release notes v1.75.2 to v1.94.8; the v1.95.0
-> rows were added on 2026-12-10.
+> rows were added on 2026-12-10. The tables now include v1.96.0.
 > **Audience:** maintainers and agents who edit the website documentation.
 
 Each row is one feature, grouped under the website page that documents it. **Where documented**
@@ -37,6 +37,9 @@ Source: [`pages/app.html`](pages/app.html).
 | Windows and macOS app behavior | v1.89.2, v1.94.6 | `#app-menus`, `#app-shortcuts` | Unchanged. Left out the startup freeze fix and the menu bar icon leaving windows in place, which ask nothing of the reader. |
 | Chat wording and naming | v1.86.1, v1.89.0, v1.89.1 | `#app-sidebar` | Added how a chat gets its name: **New chat** until the model names it from your first messages, settled after three messages, and a name set with **Rename** is never replaced. The page already said **Diverge**, and the app has no Branch label. |
 | Automatic skill updates | v1.95.0 | `#app-menus` | Updated for v1.95.0: the macOS **Biorouter** menu item is now **Check for Extension and Skill Updates**. How installed BAAM skills update themselves (from pinned, checksummed releases, never over a skill you edited, with a backup you can restore) is not on the site yet. |
+| Desktop navigation and preferences | v1.96.0 | `#app-window`, `#app-sidebar`, `#app-settings`, `#app-subagents`, `#app-tabs` | Updated the chat list, summary, tab controls, Models page and paths through Settings. |
+| Skills, extensions and workflows | v1.96.0 | `#app-library`, `#extensions-add`, `#skills`, `#workflows-save-run-share` | Explained local search, marketplace listings and how to add or import items. |
+| Questions from a selection | v1.96.0 | `#app-chat`, `#app-panel` | Covered quoting messages and local files, reviewing chart values and keeping the sort order with a selection. |
 
 ## Command line
 
@@ -52,6 +55,7 @@ Source: [`pages/cli.html`](pages/cli.html).
 | `biorouter serve` | v1.87.0, v1.88.0, v1.88.6, v1.89.5, v1.90.3, v1.90.4, v1.93.1, v1.94.5, v1.94.6 | `#cli-serve-setup`, `#cli-serve-token`, `#cli-serve-remote`, `#cli-serve-works`, `#cli-serve-update` | Added `biorouter serve url`, `--print-url` and when the printed address carries the token. Corrected the `--public-url` row and the claim that the token is shown only once. Added a Diverge row: in a browser the branch opens in the page you are using. Left out the symlink fix. |
 | Installing skills, extensions and workflows | v1.85.0, v1.88.6 | `#cli-workflows`, `#cli-ref-extensions`, `#cli-ref-skill` | Unchanged. |
 | Dictation in the terminal | v1.94.5 | `#cli-dictate`, `#cli-other` | Unchanged. |
+| ACP sessions | v1.96.0 | `#cli-other`, `#app-history` | Covered client-supplied servers, chat titles and finding chats by client and project. |
 
 ## Models and providers
 
@@ -75,6 +79,7 @@ Source: [`pages/providers.html`](pages/providers.html).
 | Reasoning effort | v1.94.0, v1.94.5 | The desktop app `#app-chat` (the model chip); Command line `#cli-slash` (`/effort`) | Unchanged. The page names Quick, Normal and Deep and does not call the control a slider, which matches the current code. |
 | The Models page | v1.95.0 | `#providers-tabs`, `#providers-local`, `#providers-profiles`; Security `#vaulting-saved-keys`; Extensions `#extensions-built-in` (Dictionary); Subagents and orchestration `#orchestration-model`; The agent loop `#agentloop-delegation` | Updated for v1.95.0: the providers are under **Models › Chat models** in the sidebar, the local model list is **Downloaded models** at the end of its **Local** tab, a saved key is replaced there, **Suggest dictionary words from my chats** is in **Models › Speech models**, the default worker model is under **Models › In use**, and the button for a second account is **Add another account**, named for the provider. Not on the site yet: each row's **Check**, **Check all**, `biorouter models check`, and installing and signing in from the page or from a chat. Fourteen places on The desktop app, Command line, Configuration, Crew and Getting started still send you to the old place of the models in Settings, written with non-breaking spaces, which `modelsCopyGuard.test.ts` does not match. |
 | Codex model list, default and CLI update | v1.95.0 | `#providers-agents` | Updated for v1.95.0: the Codex default is `gpt-6.2-sol`. The picker reads every model the account offers from `codex` itself, then falls back to the list from the last sign-in and then to a built-in list read from `codex-cli` 0.174.0, and the **Update** button on the Codex row runs `codex update` once you approve it. The install step says the default was checked on `codex-cli` 0.174.0. Not on the site yet: the one-click sign-in terminal and sign-out for each Claude Code and Codex account, subagents on Claude Code or Codex getting Biorouter's tools, and that the Claude Code picker is read from `claude` itself. |
+| Coding agent model lists | v1.96.0 | `#providers-agents` | Documented background updates, **Refresh models** and the Codex fallback list including GPT-6.3 Astra. |
 
 ## Private and public
 
@@ -117,6 +122,7 @@ Source: [`pages/extensions.html`](pages/extensions.html).
 | Agent tool updates | v1.85.2, v1.85.4, v1.88.5, v1.88.6, v1.90.0, v1.94.6 | `#extensions-built-in` (Developer) | Added: Homebrew tools are found when the app opens from the Dock, a command the agent waits on stops at 240 seconds (`BIOROUTER_SHELL_FOREGROUND_TIMEOUT_SECS`), longer work runs as a background job with a log, and the languages `analyze` reads. Added that checking a job returns its output whole up to 100 lines and 8,000 characters, and past either its start and end with the rest in a file, and that a waited command that starts with a sleep as long as the limit is refused without running. Left out the `web_scrape` retry, near miss tool names and images kept in `.docx` edits, which are fixes a reader does not act on. |
 | Memory: forgetting one memory, and the standalone server | v1.89.0 | `#extensions-built-in` (Memory); Command line `#cli-other` (`mcp`) | Added. Forgetting removes only the memory whose whole text the agent names, and the agent is told when none matches. The `memory` server started with `biorouter mcp` refuses global memory, because nothing in front of it can ask you to approve, and memory for one project works as usual. |
 | Auto Visualiser | v1.85.4, v1.89.4, v1.91.0 | `#extensions-built-in` | A2UI now includes these figures. |
+| A2UI | v1.96.0 | `#extensions-built-in`, `#app-chat`, `#cli-other` | Explained interactive answers, text summaries, compatibility with saved figures and how a disabled preference carries over. |
 | BAAM extension installs | v1.85.0, v1.89.5, v1.94.5, v1.94.7, v1.94.8 | `#extensions-add` | Added renamed ids (`cdw`, `ucsfomop`, `spoke`, `gptr`) that keep their old names working, that a `.brxt` needs `uv` and installs the versions in its `uv.lock`, that a failed install puts the old version back, that an agent install works in that chat at once, and where each extension's credit shows. The configure example now uses `cdw`. Added removal in a terminal: `biorouter extension remove` with the name `biorouter extension list` shows, or the **Removal id** it prints for one installed under its older id, and `--purge` for the installed files. Added that an extension you install yourself is not added to a chat already open; turn it on in the **+** popover. |
 | Skills catalog and packages | v1.76.1, v1.86.0, v1.88.6, v1.89.0, v1.89.5, v1.89.8, v1.90.2, v1.94.5, v1.94.7 | `#skills`; `#extensions-add` (From BAAM, the search paragraph) | Added that search in **Browse marketplace** reads a skill query word by word, as it does for extensions (see the BAAM rows below). The single Knowledge context and skill credits are not named. |
 | Multi monitor screen capture | v1.86.0 | Not on the site: it is a detail of one Copilot tool, and the site does not list Copilot's tools one by one. | Left out. |
