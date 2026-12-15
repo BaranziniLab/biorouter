@@ -101,6 +101,9 @@ const MESSAGES = [
   row('u6', 'user', [text('How many desks?')]),
   row('a4', 'assistant', [text('Counted by floor.\\n\\n<a2ui>\\nroot = DataFrameViewer(title="Desks", ' +
     'columns=["Floor","Count"], rows=[["North floor",4]], caption="Counted in May")\\n</a2ui>')]),
+  row('a6', 'assistant', [text('| Test | Result |\\n| --- | --- |\\n| n.s. | <0.001 |\\n| — | ✓ |\\n' +
+    '| ... | 0.4 ± 0.1 |\\n| IL-6 | fell by half |\\n| 基因表达增加 | no data |\\n\\n' +
+    '...\\n\\n— ✓\\n\\nRose … then\\n\\n\`\`\`r\\nif (ok) {\\n}\\n\`\`\`')]),
   row('a3', 'assistant', [text('The last answer ends here.')]),
 ];
 
@@ -224,7 +227,7 @@ describe('selecting text in a conversation', () => {
   }, 120_000);
 
   async function open(hash = '', html = '') {
-    tab = await browser!.newPage({ viewport: { width: 1100, height: 1900 } });
+    tab = await browser!.newPage({ viewport: { width: 1100, height: 2500 } });
     tab.setDefaultTimeout(8000);
     const errors: string[] = [];
     tab.on('pageerror', (error) => errors.push(String(error)));
@@ -598,6 +601,26 @@ describe('selecting text in a conversation', () => {
       expect(await about(await middle(head.getByRole('button')))).toBe('Change');
     });
 
+    it('all of a cell that holds one value, with its symbols, and a word of any other', async () => {
+      const cells = tab.locator('[data-message-id="a6"] td');
+      for (const [value, word = value] of [
+        ['n.s.'],
+        ['<0.001'],
+        ['—'],
+        ['✓'],
+        ['...'],
+        ['0.4 ± 0.1'],
+        ['IL-6'],
+        ['fell by half', 'fell'],
+        ['基因表达增加', '基因'],
+      ]) {
+        const cell = cells.getByText(value, { exact: true });
+        expect(await about(await at(cell, value)), value).toBe(word);
+        // Its last character too, a full stop or a dot of three.
+        if (word === value) expect(await about(await at(cell, value, 'end')), value).toBe(value);
+      }
+    });
+
     it('the whole of a link and of a button, wherever it is pressed', async () => {
       const line = answer('It took CO');
       expect(await about(await at(line, 'register'))).toBe('the trial register');
@@ -610,10 +633,25 @@ describe('selecting text in a conversation', () => {
       expect(await head.getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('all of a block of code, from the line above it', async () => {
+    it('all of a block of code, from the line above it, whatever is selected', async () => {
       const head = tab.locator('.br-md-code-head').first();
-      expect(await about(await middle(head.getByRole('button').last()))).toBe('summary(fit)');
-      expect(await about(await middle(head.locator('.br-md-code-lang')))).toBe('summary(fit)');
+      const word = await at(answer('EPAS1 moved most'), 'moved');
+      for (const place of [head.getByRole('button').last(), head.locator('.br-md-code-lang')]) {
+        const point = await middle(place);
+        expect(await about(point)).toBe('summary(fit)');
+        await tab.mouse.dblclick(word.x + 4, word.y);
+        // A press here clears no selection, unlike one on text, a link or a tool's row.
+        await tab.evaluate(() =>
+          window.addEventListener(
+            'contextmenu',
+            () => (document.title = getSelection()!.toString()),
+            { capture: true, once: true }
+          )
+        );
+        await menuAt(point);
+        expect(await tab.title()).toBe('moved');
+        expect(await copied()).toBe('summary(fit)');
+      }
     });
 
     it('a picture, which is asked about and copied as a picture', async () => {
@@ -634,13 +672,15 @@ describe('selecting text in a conversation', () => {
 
     it('the caption and the cell of a figure, in the figure’s own menu', async () => {
       const view = tab.locator('.br-a2ui-inspect');
-      for (const target of [
-        view.locator('figcaption span'),
-        view.locator('td', { hasText: 'North floor' }),
-      ]) {
+      for (const [target, text] of [
+        [view.locator('figcaption span'), 'Counted in May'],
+        [view.locator('td', { hasText: 'North floor' }), 'North floor'],
+      ] as const) {
         await tab.evaluate(() => getSelection()!.removeAllRanges());
         await menuAt(await middle(target));
-        expect(await copied()).toBeTruthy();
+        // The conversation's menu would have selected one word, and the figure's been about it.
+        expect(await selected()).toBe('');
+        expect(await copied()).toBe(text);
       }
     });
 
@@ -658,12 +698,29 @@ describe('selecting text in a conversation', () => {
       expect(await selected()).toBe('moved');
       await menuAt(await at(answer('The second paragraph'), 'second'));
       expect(await copied()).toBe('second');
-      // A press on a link or a button leaves the selection where it was.
       await menuAt(await at(answer('It took CO'), 'register'));
       expect(await copied()).toBe('the trial register');
       const head = tab.locator('button.br-transcript-row-head', { hasText: 'wc -l' }).first();
       await menuAt(await at(head, 'wc'));
       expect(await copied()).toContain('counts.tsv');
+    });
+
+    it('opens nothing on a symbol that stands alone, unless a word is beside it', async () => {
+      const said = tab.locator('[data-message-id="a6"]');
+      const line = said.locator('p', { hasText: 'Rose … then' });
+      expect(await about(await at(line, '…'))).toBe('Rose');
+      for (const [target, symbol] of [
+        [said.locator('p').getByText('...', { exact: true }), '...'],
+        [said.locator('p', { hasText: '— ✓' }), '—'],
+        [said.locator('p', { hasText: '— ✓' }), '✓'],
+        [said.locator('.br-md-code-body'), '}'],
+      ] as const) {
+        await tab.evaluate(() => getSelection()!.removeAllRanges());
+        await tab.mouse.click(...points(await at(target, symbol)), { button: 'right' });
+        expect(await taken(), symbol).toBe(true);
+        expect(await tab.getByRole('menu').count(), symbol).toBe(0);
+        expect(await selected()).toBe('');
+      }
     });
 
     it('opens nothing on empty space or an icon, and not the system’s menu either', async () => {
@@ -739,6 +796,14 @@ describe('selecting text in a conversation', () => {
       await tab.locator('#chat-row').focus();
       await tab.keyboard.press('Shift+F10');
       await tab.evaluate(() => (document.activeElement as HTMLElement).blur());
+      await tab.keyboard.press('Shift+F10');
+      await tab.waitForTimeout(100);
+      expect(await tab.getByRole('menu').count()).toBe(0);
+      // Words are still selected in the conversation while a row beside it has the focus.
+      const point = await at(answer('EPAS1 moved most'), 'moved');
+      await tab.mouse.dblclick(point.x + 4, point.y);
+      await tab.locator('#chat-row').focus();
+      expect((await selected()).trim()).toBe('moved');
       await tab.keyboard.press('Shift+F10');
       await tab.waitForTimeout(100);
       expect(await tab.getByRole('menu').count()).toBe(0);

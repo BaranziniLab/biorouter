@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, type Browser, type Locator, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { wrapArtifactForBrowser } from './artifactSecurity';
 import { withPreviewSizeReporting } from './previewSize';
@@ -274,6 +274,33 @@ describe('HTML preview context actions', () => {
       await frame.locator('#b a').focus();
       await page.keyboard.press('Shift+F10');
       await expect.poll(texts).toEqual(['Dose', 'twofold', 'The register', 'The register']);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('takes a cell of one value whole, no symbol alone, and a link whatever is selected', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const page = await preview(
+      browser,
+      '<html><head><style>body{margin:0}p,td{line-height:24px;padding:0 8px}p{margin:8px 0}</style></head>' +
+        '<body><table><tr><td>&lt;0.001</td><td>n.s.</td><td>...</td><td>−0.4 ± 0.1</td>' +
+        '<td>fell by half</td></tr></table><p id="dots">...</p>' +
+        '<p id="line">Dose rose, as <a href="#x">the register</a> says</p></body></html>'
+    );
+    try {
+      const frame = page.frameLocator('iframe');
+      const press = (target: Locator) =>
+        target.click({ button: 'right', position: { x: 10, y: 12 } });
+      const texts = async () => (await menus(page)).map(({ text }) => text);
+      const cells = ['<0.001', 'n.s.', '...', '−0.4 ± 0.1', 'fell by half'];
+      for (const text of cells) await press(frame.locator('td', { hasText: text }));
+      const read = [...cells.slice(0, 4), 'fell'];
+      await expect.poll(texts).toEqual(read);
+      await press(frame.locator('#dots'));
+      await frame.locator('#line').dblclick({ position: { x: 12, y: 12 } });
+      await press(frame.locator('#line a'));
+      await expect.poll(texts).toEqual([...read, 'the register']);
     } finally {
       await page.close();
     }

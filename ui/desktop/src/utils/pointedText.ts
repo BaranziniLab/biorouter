@@ -10,7 +10,8 @@
 
 /**
  * The word under a point, or null over empty space. Between two words, or on a comma, it is
- * the word beside it.
+ * the word beside it. A symbol with no word beside it on its line is not one. A table's cell
+ * that holds one value is taken whole, with its symbols: "n.s.", "<0.001", "0.4 ± 0.1", "—".
  *
  * ⚠ It also runs inside a previewed page, as its own source text (`previewInteraction.ts`):
  * it may use nothing from this module or any other.
@@ -44,6 +45,15 @@ export function pointedWord(doc: Document, x: number, y: number): Range | null {
     );
   });
   if (under === undefined) return null;
+
+  // One value has no space in it, or no letter. Chinese or Thai (\p{Lo}) puts no space between
+  // words, so there the lack of one says nothing.
+  const cell = node.parentElement.closest<HTMLElement>('td,th');
+  if (cell && /^([^\s\p{Lo}]+|\P{L}+)$/u.test(cell.innerText.trim())) {
+    const value = doc.createRange();
+    value.selectNodeContents(cell);
+    return value;
+  }
 
   // A word can run on through markup: CO<sub>2</sub>, or code in coloured tokens.
   const texts = [pointed];
@@ -79,7 +89,7 @@ export function pointedWord(doc: Document, x: number, y: number): Range | null {
     }
     return found;
   };
-  const word = beside(true) ?? beside(false) ?? (here.segment.trim() ? here : undefined);
+  const word = beside(true) ?? beside(false);
   if (!word) return null;
 
   const range = doc.createRange();
@@ -119,8 +129,9 @@ function* candidates(root: HTMLElement, hit: Element, point: { x: number; y: num
  * selected, and otherwise what is under the pointer, which is selected first. Nothing is when
  * the click was on empty space, or on something that is not text a person may take.
  *
- * A press away from the selected words has already cleared them, so a second click is about
- * its own word. Chromium keeps them on a link or a button, which is then about itself.
+ * A press on text has already cleared the words that were selected. Chromium can keep them for
+ * one on a link, a button or what cannot be selected (the line above a block of code), and the
+ * click is still about its own place.
  */
 export function readPointed<T>(
   root: HTMLElement,
@@ -130,9 +141,7 @@ export function readPointed<T>(
 ): T | null {
   const selected = read();
   const selection = root.ownerDocument.getSelection();
-  const control = hit.closest(CONTROL);
-  const elsewhere =
-    control && selection?.rangeCount && !selection.getRangeAt(0).intersectsNode(control);
+  const elsewhere = selection?.rangeCount && !selection.getRangeAt(0).intersectsNode(hit);
   if (!selection || (selected && !elsewhere)) return selected;
   const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
   for (const range of candidates(root, hit, point)) {
