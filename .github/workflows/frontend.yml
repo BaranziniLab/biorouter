@@ -280,6 +280,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: node --test landing/scripts/look-rules.test.mjs
 
+      # Phones draw some characters, the old typed link arrow among them, from
+      # their emoji font. None may come back, in a page, a script or CSS content.
+      - name: The site has no character a phone draws as an emoji
+        working-directory: ${{ github.workspace }}
+        if: ${{ !cancelled() }}
+        run: node --test landing/scripts/no-emoji.test.mjs
+
       # What search engines, link previews and AI crawlers read: the SEO block
       # build-seo.mjs writes into every page head from seo-pages.mjs, robots.txt,
       # llms.txt and the 404 page. These ran only in the Pages deploy, which is

@@ -261,8 +261,10 @@ a.brxt-chip, a.skill-dl-btn {
   width: 152px; margin: -4px 0 0;
 }
 a.brxt-chip { grid-row: 1 / span 4; }
-.ext-gh-link:not(.tl-link) { display: inline-flex; align-items: center; gap: 4px; }
-.ext-gh-link:not(.tl-link)::after { content: 'GitHub ↗'; font-size: var(--fs-sm); }
+/* Without scripts the link's words come from here; site-tables.css draws the arrow. */
+.ext-gh-link:not(.tl-link) { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); }
+.ext-gh-link:not(.tl-link)::before { content: 'GitHub'; }
+.ext-gh-link:not(.tl-link)::after { margin-top: 0; }
 .ext-gh-link svg { display: none; }
 :is(.brxt-chip, .skill-dl-btn):not(.tl-dl) {
   display: inline-flex; align-items: center; gap: 8px; height: var(--tl-dl-h);

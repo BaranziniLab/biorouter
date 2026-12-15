@@ -45,9 +45,9 @@
     return !/^https?:$/.test(url.protocol) || url.host === location.host ||
       url.hostname.replace(/^www\./, '') === 'biorouter.ucsf.edu';
   }
-  const arrowFor = (target) => isThisSite(target) ? '→' : '↗';
-  function glyph(text, cls = '') {
-    const node = el('span', ('tl-arrow ' + cls).trim(), text);
+  // Drawn by site-tables.css, never typed: phones show the typed arrow as an emoji.
+  function arrow(offsite, cls = '') {
+    const node = el('span', ('tl-arrow ' + (offsite ? 'tl-arrow--out ' : '') + cls).trim());
     node.setAttribute('aria-hidden', 'true');
     return node;
   }
@@ -62,30 +62,31 @@
     const label = base + (offsite ? anotherSite : '') + (a.target === '_blank' ? anotherTab : '');
     if (label && label !== name) a.setAttribute('aria-label', label);
   }
-  function link(a, { label = visibleWords(a), arrow = arrowFor(a), action = false, wrap = false } = {}) {
+  function link(a, { label = visibleWords(a), action = false, wrap = false } = {}) {
+    const offsite = !isThisSite(a);
     a.classList.add('tl-link');
     a.classList.toggle('tl-link--action', action);
     a.classList.toggle('tl-link--wrap', wrap);
-    a.replaceChildren(el('span', 'tl-link-label', label), glyph(arrow));
-    offsiteHint(a, arrow === '↗');
+    a.replaceChildren(el('span', 'tl-link-label', label), arrow(offsite));
+    offsiteHint(a, offsite);
     return a;
   }
   function annotatedArrow(a, chrome) {
     const last = a.lastChild;
     if (!last) return;
-    const arrow = glyph('↗', chrome ? 'tl-chrome-arrow' : '');
+    const mark = arrow(true, chrome ? 'tl-chrome-arrow' : '');
     if (a.matches('.btn, .slack-link')) {
-      a.append(arrow);
+      a.append(mark);
       return;
     }
     // Keep the mark with the last word when footer and documentation links wrap.
     const tail = el('span', chrome ? 'tl-chrome-tail' : 'tl-offsite-tail');
     if (last.nodeType === Node.TEXT_NODE) {
-      last.textContent = last.textContent.replace(/\s*↗\s*$/, '').trimEnd();
+      last.textContent = last.textContent.trimEnd();
       const index = last.textContent.search(/\S+$/);
       if (index > 0) last.splitText(index);
     }
-    tail.append(a.lastChild, arrow);
+    tail.append(a.lastChild, mark);
     a.append(tail);
   }
   function links(root = document) {
@@ -99,8 +100,7 @@
         if (inline) a.classList.add('tl-offsite');
         annotatedArrow(a, chrome);
       }
-      const marked = external && Array.from(a.querySelectorAll('.tl-arrow, [aria-hidden="true"]'))
-        .some(node => node.textContent.trim() === '↗');
+      const marked = external && !!a.querySelector('.tl-arrow--out');
       if (marked || a.target === '_blank') offsiteHint(a, marked);
     }
     if (root.matches?.('a[href]')) annotate(root);
@@ -180,7 +180,7 @@
     return box;
   }
 
-  BR.tables = { download, fileLink, fileOf, extOf, arrowFor, isThisSite, link, links, newTab: links,
+  BR.tables = { download, fileLink, fileOf, extOf, arrow, isThisSite, link, links, newTab: links,
     offsiteHint, more, well, scrollRegion, remeasure };
   links();
 })();

@@ -26,7 +26,7 @@ a.inline:hover { color: var(--coral); text-decoration-color: var(--coral); }
 /* One quiet line under the meta that points to the newest update. */
 .hero-news { margin: 8px 0 0; font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--ink); }
 .hero-news .k { color: var(--coral-ink); }
-.hero-news .arrow { color: var(--coral); }
+.hero-news .tl-arrow { color: var(--coral); }
 /* An optional second phrase from the update's data-hero-note, one step quieter. */
 .hero-news .sep, .hero-news .note { color: var(--muted); }
 /* On a phone the newest headline takes two lines. home.js writes it over the

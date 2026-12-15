@@ -30,6 +30,10 @@
   --tl-g-copy: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 5.5h7v7h-7zM3.5 10.5v-7h7'/%3E%3C/svg%3E");
   --tl-g-check: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-7'/%3E%3C/svg%3E");
   --tl-g-chev: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+  /* The arrows after a link. 16 units are 1em and the text's baseline is at 14. */
+  --tl-g-next: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 9.75h12m-4-4 4 4-4 4'/%3E%3C/svg%3E");
+  --tl-g-out: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m2.75 13.25 9.5-9.5m-7 0h7v7'/%3E%3C/svg%3E");
+  --tl-g-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='currentColor' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.5 13.25v-9.5m-4 4 4-4 4 4'/%3E%3C/svg%3E");
 }
 @media (max-width: 640px) {
   :root { --tl-dl-h: 44px; --tl-link-h: 44px; }
@@ -119,6 +123,30 @@ a.tl-link.tl-link--wrap {
 .tl-link .tl-arrow { color: var(--coral); text-decoration: none; }
 .tl-link:hover { background: none; color: var(--coral-ink); text-decoration: none; }
 .tl-link:hover .tl-link-label { text-decoration-thickness: 2px; }
+
+/* The arrow after a link is drawn, never typed: phones show the typed arrow that
+   points up and right as an emoji in a blue box (scripts/no-emoji.test.mjs).
+   <span class="tl-arrow" aria-hidden="true"></span> points right, .tl-arrow--out up
+   and right (another site), .tl-arrow--up up the page. The word joiner keeps the
+   arrow on the line of the text before it, as a typed arrow would be. The negative
+   margin keeps the drawing from making a line taller. */
+.tl-arrow { white-space: nowrap; }
+.tl-arrow::before { content: '\2060'; }
+.tl-arrow::after,
+.guide .guide-related a::after,
+.ext-gh-link:not(.tl-link)::after {
+  content: ''; display: inline-block; flex: none; width: 1em; height: 1em; margin-top: -.25em; vertical-align: -.125em;
+  background: currentColor; -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  -webkit-mask: var(--tl-arrow, var(--tl-g-next)) center / contain no-repeat; mask: var(--tl-arrow, var(--tl-g-next)) center / contain no-repeat;
+}
+.tl-arrow--out, .ext-gh-link:not(.tl-link) { --tl-arrow: var(--tl-g-out); }
+.tl-arrow--up { --tl-arrow: var(--tl-g-up); }
+@media print {
+  /* Some PDF viewers draw the edge of a mask, so paper gets the drawing itself. */
+  .tl-arrow::after, .guide .guide-related a::after, .ext-gh-link:not(.tl-link)::after {
+    -webkit-mask: none; mask: none; background: var(--tl-arrow, var(--tl-g-next)) center / contain no-repeat;
+  }
+}
 
 .tl-cmd {
   display: inline-flex; align-items: center; gap: 12px; max-width: 100%; box-sizing: border-box;
@@ -288,6 +316,7 @@ table.tl-bleed { width: calc(100% + 24px); max-width: none; }
   .tl-more--glyph::after {
     forced-color-adjust: none; background: currentColor;
   }
+  .tl-arrow::after, .guide .guide-related a::after, .ext-gh-link:not(.tl-link)::after { forced-color-adjust: none; background: LinkText; }
   .tl-status[data-state] { forced-color-adjust: none; background: CanvasText; }
 
   .tl-cmd > [data-tl-scroll] { -webkit-mask-image: none; mask-image: none; }

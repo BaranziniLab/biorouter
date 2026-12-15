@@ -83,9 +83,8 @@ a.inline:hover, .guide a:not([class]):hover { color: var(--coral); text-decorati
 .guide .guide-related a { color: var(--ink); text-decoration: none; }
 .guide .guide-related a:hover { color: var(--coral); text-decoration: underline; text-decoration-color: var(--coral); }
 /* The coral arrow of a .text-link, so a related link reads as a link at rest, not
-   only by its place. Inline-block keeps the hover underline off the arrow, and
-   the empty alternative text keeps screen readers from announcing it. */
-.guide .guide-related a::after { content: '→'; content: '→' / ''; display: inline-block; margin-left: 8px; color: var(--coral); }
+   only by its place. site-tables.css draws it, with no text to announce. */
+.guide .guide-related a::after { margin-left: 8px; color: var(--coral); }
 .guide .guide-related span { display: block; margin-top: 2px; color: var(--muted); font-size: var(--fs-sm); }
 
 @media (forced-colors: active) {

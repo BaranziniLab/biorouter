@@ -1267,9 +1267,7 @@
     const shared = [];
     for (const [href, links] of destinations) {
       if (links.length === 1) {
-        const arrow = el('span', 'tl-arrow', baamTables?.arrowFor(links[0]) || '↗');
-        arrow.setAttribute('aria-hidden', 'true');
-        links[0].appendChild(arrow);
+        if (baamTables) links[0].appendChild(baamTables.arrow(!baamTables.isThisSite(links[0])));
         continue;
       }
       const url = new URL(href);
