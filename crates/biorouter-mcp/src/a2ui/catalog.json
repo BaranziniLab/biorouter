@@ -268,6 +268,13 @@
         },
         {"$ref": "#/$defs/DataBinding"}
       ]
+    },
+    "Look": {
+      "description": "Only what differs from the default, when the person asks for another look, as {\"text\": \"larger\", \"rules\": [{\"marks\": \"TP53\", \"size\": \"larger\"}]}. All words: describe_figure look: true.",
+      "anyOf": [
+        {"type": ["object", "array"]},
+        {"type": "string", "pattern": "^\\s*[\\[{]"}
+      ]
     }
   },
   "components": {
@@ -277,7 +284,8 @@
       "properties": {
         "id": {"$ref": "#/$defs/Id"},
         "component": {"const": "Text"},
-        "text": {"$ref": "#/$defs/DynamicLabel"}
+        "text": {"$ref": "#/$defs/DynamicLabel"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "text"],
       "additionalProperties": false
@@ -288,7 +296,8 @@
       "properties": {
         "id": {"$ref": "#/$defs/Id"},
         "component": {"const": "Row"},
-        "children": {"$ref": "#/$defs/Children"}
+        "children": {"$ref": "#/$defs/Children"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "children"],
       "additionalProperties": false
@@ -299,7 +308,8 @@
       "properties": {
         "id": {"$ref": "#/$defs/Id"},
         "component": {"const": "Column"},
-        "children": {"$ref": "#/$defs/Children"}
+        "children": {"$ref": "#/$defs/Children"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "children"],
       "additionalProperties": false
@@ -310,7 +320,8 @@
       "properties": {
         "id": {"$ref": "#/$defs/Id"},
         "component": {"const": "Card"},
-        "child": {"$ref": "#/$defs/Id"}
+        "child": {"$ref": "#/$defs/Id"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "child"],
       "additionalProperties": false
@@ -318,7 +329,7 @@
     "Divider": {
       "description": "Separate adjacent sections.",
       "type": "object",
-      "properties": {"id": {"$ref": "#/$defs/Id"}, "component": {"const": "Divider"}},
+      "properties": {"id": {"$ref": "#/$defs/Id"}, "component": {"const": "Divider"}, "look": {"$ref": "#/$defs/Look"}},
       "required": ["id", "component"],
       "additionalProperties": false
     },
@@ -329,7 +340,8 @@
         "id": {"$ref": "#/$defs/Id"},
         "component": {"const": "Button"},
         "child": {"$ref": "#/$defs/Id"},
-        "action": {"$ref": "#/$defs/Action"}
+        "action": {"$ref": "#/$defs/Action"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "child", "action"],
       "additionalProperties": false,
@@ -342,7 +354,8 @@
         "id": {"$ref": "#/$defs/Id"},
         "component": {"const": "TextField"},
         "label": {"$ref": "#/$defs/DynamicLabel"},
-        "value": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/DataBinding"}]}
+        "value": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/DataBinding"}]},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "label"],
       "additionalProperties": false
@@ -354,7 +367,8 @@
         "id": {"$ref": "#/$defs/Id"},
         "component": {"const": "CheckBox"},
         "label": {"$ref": "#/$defs/DynamicLabel"},
-        "value": {"anyOf": [{"type": "boolean"}, {"$ref": "#/$defs/DataBinding"}]}
+        "value": {"anyOf": [{"type": "boolean"}, {"$ref": "#/$defs/DataBinding"}]},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "label"],
       "additionalProperties": false
@@ -367,7 +381,8 @@
         "component": {"const": "ChoicePicker"},
         "label": {"$ref": "#/$defs/DynamicLabel"},
         "options": {"$ref": "#/$defs/Options"},
-        "value": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/DataBinding"}]}
+        "value": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/DataBinding"}]},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "label", "options"],
       "additionalProperties": false
@@ -415,10 +430,12 @@
             "class_diagram",
             "map",
             "choropleth",
+            "custom",
             "dashboard"
           ]
         },
-        "summary": {"$ref": "#/$defs/DynamicLabel"}
+        "summary": {"$ref": "#/$defs/DynamicLabel"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "kind", "summary"],
       "additionalProperties": false
@@ -429,7 +446,8 @@
       "properties": {
         "id": {"$ref": "#/$defs/Id"},
         "component": {"const": "Notice"},
-        "text": {"$ref": "#/$defs/DynamicLabel"}
+        "text": {"$ref": "#/$defs/DynamicLabel"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "text"],
       "additionalProperties": false
@@ -441,7 +459,8 @@
         "id": {"$ref": "#/$defs/Id"},
         "component": {"const": "Decision"},
         "question": {"$ref": "#/$defs/DynamicLabel"},
-        "choices": {"$ref": "#/$defs/Options"}
+        "choices": {"$ref": "#/$defs/Options"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "question", "choices"],
       "additionalProperties": false
@@ -471,7 +490,8 @@
             {"type": "number", "minimum": 0, "maximum": 1},
             {"$ref": "#/$defs/DataBinding"}
           ]
-        }
+        },
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "points"],
       "additionalProperties": false
@@ -500,7 +520,8 @@
             {"type": "number", "minimum": 0, "maximum": 1},
             {"$ref": "#/$defs/DataBinding"}
           ]
-        }
+        },
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "points"],
       "additionalProperties": false
@@ -523,7 +544,9 @@
             },
             {"$ref": "#/$defs/DataBinding"}
           ]
-        }
+        },
+        "xTitle": {"$ref": "#/$defs/DynamicLabel"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "series"],
       "additionalProperties": false
@@ -563,7 +586,10 @@
             },
             {"$ref": "#/$defs/DataBinding"}
           ]
-        }
+        },
+        "xTitle": {"$ref": "#/$defs/DynamicLabel"},
+        "yTitle": {"$ref": "#/$defs/DynamicLabel"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "rows", "columns", "values"],
       "additionalProperties": false
@@ -577,7 +603,8 @@
         "title": {"$ref": "#/$defs/DynamicLabel"},
         "caption": {"$ref": "#/$defs/DynamicLabel"},
         "nodes": {"$ref": "#/$defs/Nodes"},
-        "edges": {"$ref": "#/$defs/Edges"}
+        "edges": {"$ref": "#/$defs/Edges"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "nodes", "edges"],
       "additionalProperties": false
@@ -591,7 +618,8 @@
         "title": {"$ref": "#/$defs/DynamicLabel"},
         "caption": {"$ref": "#/$defs/DynamicLabel"},
         "nodes": {"$ref": "#/$defs/Nodes"},
-        "edges": {"$ref": "#/$defs/Edges"}
+        "edges": {"$ref": "#/$defs/Edges"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "nodes", "edges"],
       "additionalProperties": false
@@ -620,7 +648,8 @@
             },
             {"$ref": "#/$defs/DataBinding"}
           ]
-        }
+        },
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "columns", "rows"],
       "additionalProperties": false
@@ -644,7 +673,8 @@
             {"$ref": "#/$defs/DataBinding"}
           ]
         },
-        "submitLabel": {"$ref": "#/$defs/DynamicLabel"}
+        "submitLabel": {"$ref": "#/$defs/DynamicLabel"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "fields"],
       "additionalProperties": false
@@ -658,7 +688,8 @@
         "title": {"$ref": "#/$defs/DynamicLabel"},
         "caption": {"$ref": "#/$defs/DynamicLabel"},
         "language": {"$ref": "#/$defs/DynamicLabel"},
-        "code": {"$ref": "#/$defs/DynamicLabel"}
+        "code": {"$ref": "#/$defs/DynamicLabel"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "language", "code"],
       "additionalProperties": false
@@ -674,7 +705,8 @@
         "name": {"$ref": "#/$defs/DynamicLabel"},
         "mediaType": {"$ref": "#/$defs/DynamicLabel"},
         "description": {"$ref": "#/$defs/DynamicLabel"},
-        "content": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/DataBinding"}]}
+        "content": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/DataBinding"}]},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "name"],
       "additionalProperties": false
@@ -687,7 +719,10 @@
         "component": {"const": "LineChart"},
         "title": {"$ref": "#/$defs/DynamicLabel"},
         "caption": {"$ref": "#/$defs/DynamicLabel"},
-        "points": {"$ref": "#/$defs/ChartPoints"}
+        "points": {"$ref": "#/$defs/ChartPoints"},
+        "xTitle": {"$ref": "#/$defs/DynamicLabel"},
+        "yTitle": {"$ref": "#/$defs/DynamicLabel"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "points"],
       "additionalProperties": false
@@ -700,7 +735,10 @@
         "component": {"const": "BarChart"},
         "title": {"$ref": "#/$defs/DynamicLabel"},
         "caption": {"$ref": "#/$defs/DynamicLabel"},
-        "points": {"$ref": "#/$defs/ChartPoints"}
+        "points": {"$ref": "#/$defs/ChartPoints"},
+        "xTitle": {"$ref": "#/$defs/DynamicLabel"},
+        "yTitle": {"$ref": "#/$defs/DynamicLabel"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "points"],
       "additionalProperties": false
@@ -713,7 +751,10 @@
         "component": {"const": "ScatterPlot"},
         "title": {"$ref": "#/$defs/DynamicLabel"},
         "caption": {"$ref": "#/$defs/DynamicLabel"},
-        "points": {"$ref": "#/$defs/ChartPoints"}
+        "points": {"$ref": "#/$defs/ChartPoints"},
+        "xTitle": {"$ref": "#/$defs/DynamicLabel"},
+        "yTitle": {"$ref": "#/$defs/DynamicLabel"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "points"],
       "additionalProperties": false
@@ -742,7 +783,10 @@
             {"type": "integer", "minimum": 1, "maximum": 256},
             {"$ref": "#/$defs/DataBinding"}
           ]
-        }
+        },
+        "xTitle": {"$ref": "#/$defs/DynamicLabel"},
+        "yTitle": {"$ref": "#/$defs/DynamicLabel"},
+        "look": {"$ref": "#/$defs/Look"}
       },
       "required": ["id", "component", "values"],
       "additionalProperties": false

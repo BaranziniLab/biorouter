@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 
 /**
  * `frame-src` in the two policies that govern the renderer document, and the
@@ -170,9 +170,51 @@ describe('frame-src', () => {
     }
 
     // Non-vacuous: a scan that found nothing would pass while saying nothing.
-    // Four in components plus the one `artifactSecurity` writes as HTML.
-    expect(framesSeen).toBeGreaterThanOrEqual(5);
+    expect(framesSeen).toBeGreaterThanOrEqual(4);
     expect(offenders).toEqual([]);
+  });
+
+  /**
+   * One component writes the artifact iframe, so its sandbox, its policy and
+   * what it may say are decided once (`ArtifactFrame.tsx`). The name is what
+   * `main.ts` guards navigation by, so any other file that spells it is either
+   * on this list, as a reader, or a second frame nobody reviewed.
+   */
+  it('writes the artifact frame in one component, sandboxed to scripts and downloads', () => {
+    const NAME = 'biorouter-artifact-preview';
+    const root = resolveFromPackage('src');
+    const writers: string[] = [];
+    const readers: string[] = [];
+    let attributes = '';
+    for (const file of rendererSources()) {
+      const source = readFileSync(file, 'utf-8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^[ \t]*\/\/.*$/gm, '');
+      if (!source.includes(NAME)) continue;
+      const name = relative(root, file).split(sep).join('/');
+      const frame = [...source.matchAll(/<iframe\b[\s\S]*?\/?>/g)].find((match) =>
+        match[0].includes(`name="${NAME}"`)
+      );
+      if (frame && name.endsWith('.tsx')) {
+        writers.push(name);
+        attributes = source.slice(frame.index, source.indexOf('/>', frame.index));
+      } else {
+        readers.push(name);
+      }
+    }
+    expect(writers).toEqual(['components/artifacts/ArtifactFrame.tsx']);
+    expect(attributes).toContain('sandbox="allow-scripts allow-downloads"');
+    expect(attributes).toMatch(/\bsrcDoc=/);
+    expect(attributes).not.toMatch(/\b(src|allow|allowFullScreen|referrerPolicy)\s*=/);
+    expect(readers.sort()).toEqual([
+      'components/artifacts/panel/contentHeight.ts',
+      'components/artifacts/panel/usePreviewLoader.ts',
+      'components/artifacts/renderedHtmlReview.ts',
+      'main.ts',
+      // The page Open in browser writes: its own frame, with the same sandbox.
+      'utils/artifactSecurity.ts',
+      'utils/previewTextSelection.ts',
+    ]);
   });
 });
 

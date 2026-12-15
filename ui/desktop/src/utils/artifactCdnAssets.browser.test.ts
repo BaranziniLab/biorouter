@@ -73,7 +73,7 @@ const settledWithin = async (work: Promise<unknown>, ms: number): Promise<boolea
  * instead of an unbounded await.
  */
 const launchChromium = async (): Promise<{ server: BrowserServer; browser: Browser } | null> => {
-  for (const options of [{}, { channel: 'chromium' }] as const) {
+  for (const options of [{}, { channel: 'chromium' }, { channel: 'chrome' }] as const) {
     let server: BrowserServer | null = null;
     try {
       server = await chromium.launchServer(options);

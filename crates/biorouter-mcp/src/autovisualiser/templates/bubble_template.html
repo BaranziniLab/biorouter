@@ -3,82 +3,55 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Bubble Chart</title>
+    <title>Bubble plot</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    <style>
-        .chart-wrap { position: relative; height: 480px; }
-    </style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="viz-root">
-        <div class="container">
-            <div class="header"><h1 id="title">Bubble Chart</h1></div>
-            <div class="figure-scroll" tabindex="0" role="region" aria-label="Bubble chart"><div class="chart-wrap" id="chartHost"><canvas id="chart" role="img" aria-label="Bubble chart; exact coordinates and radii follow in the figure data"></canvas></div></div>
-            <div class="figure-legend" id="legend" aria-label="Toggle chart series"></div>
-        </div>
-    </div>
-    <details class="figure-data"><summary>View figure data</summary><div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div></details>
+    <main class="fig"></main>
     <script>
-        const bubbleData = {{BUBBLE_DATA}};
-        BioRouterViz.autoResize();
-        BioRouterViz.guard(function () {
-            BioRouterViz.applyScientificStyles();
-            BioRouterViz.applyChartDefaults();
-            if (bubbleData.title) document.getElementById('title').textContent = bubbleData.title;
-
-            const datasets = bubbleData.datasets.map(function (ds, i) {
-                const color = ds.color || BioRouterViz.palette[i % BioRouterViz.palette.length];
-                const fillColor = Chart.helpers.color(color);
-                return {
-                    label: ds.label,
-                    data: (ds.data || []).map(function (p) { return { x: p.x, y: p.y, r: p.r, _label: p.label }; }),
-                    backgroundColor: fillColor.valid ? fillColor.alpha(fillColor.rgb.a * 0.8).rgbString() : color,
-                    borderColor: color
-                };
+        const DATA = {{BUBBLE_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, S = V.style, host = document.querySelector('main'), look = V.useLook('bubble', DATA);
+            const sets = DATA.datasets, names = sets.map((s) => s.label), many = sets.length > 1, xTitle = DATA.xAxisLabel || '', yTitle = DATA.yAxisLabel || '';
+            const extent = (values) => values.reduce(([lo, hi], v) => [Math.min(lo, v), Math.max(hi, v)], [Infinity, -Infinity]);
+            // A value as a person reads it: whole numbers whole, the rest to three figures.
+            const say = (v) => V.format(v, Number.isInteger(v) ? 1 : Math.abs(v) >= 100 ? 0.1 : 0);
+            // The unit an axis title ends in, for the reading: "Time (Hours)" reads "4 hours", "Serum IL-6 (pg/mL)" reads "5.1 pg/mL".
+            const unitOf = (title) => {
+                const unit = /\(([^()]{1,14})\)\s*$/.exec(title)?.[1] ?? /^(?:%|[^\s\d]+\/\S+|(?:years|months|weeks|days|hours|minutes|seconds)\b)/i.exec(title)?.[0];
+                return !unit || /^(n|count|vs .*)$/i.test(unit) ? '' : unit === '%' ? '%' : ' ' + unit.replace(/^[A-Z][a-z]{3,}$/, (word) => word.toLowerCase());
+            };
+            // A color the request brought, as the hex the palette's own helpers take; null when it is not a color.
+            const pen = document.createElement('canvas').getContext('2d');
+            const hue = (color) => {
+                if (!color || !CSS.supports('color', color)) return null;
+                pen.fillStyle = color;
+                const [r, g, b, alpha] = pen.fillStyle.match(/[\d.]+/g) ?? [];
+                return pen.fillStyle[0] === '#' ? pen.fillStyle : +alpha ? '#' + [r, g, b].map((v) => (+v).toString(16).padStart(2, '0')).join('') : null;
+            };
+            const plain = S.colors(names), color = V.colors(names).map((c, k) => (c !== plain[k] ? c : hue(sets[k].color) ?? c));
+            let i = 0;
+            const all = sets.flatMap((s, k) => s.data.map((p) => ({ ...p, i: i++, s: k }))), shown = all.filter((p) => p.r > 0).sort((p, q) => q.r - p.r), big = shown[0]?.r ?? 1, alike = shown.every((p) => p.r === big);
+            const xUnit = unitOf(xTitle), yUnit = unitOf(yTitle);
+            V.figure(host, {
+                select: 'xy',
+                order: (p, q) => q.rank - p.rank,
+                key: many && names.map((name, k) => ({ name, group: name, color: color[k] })),
+                data: { columns: [...(all.some((p) => p.label) ? ['Name'] : []), ...(many ? ['Group'] : []), xTitle || 'x', yTitle || 'y', 'Size'], rows: all.map((p) => [...(all.some((q) => q.label) ? [p.label] : []), ...(many ? [names[p.s]] : []), p.x, p.y, p.r]) },
+                draw(svg, { width, height, size }) {
+                    // The area is the size, from 4 to 28px across a wide page and less on a narrow one; each circle clears both axes.
+                    const most = alike ? 9 : Math.max(16, Math.min(28, width * 0.04)), r = (p) => Math.max(4, most * Math.sqrt(p.r / big));
+                    const span = (key, px) => { const [lo, hi] = extent(shown.map((p) => p[key])), per = (hi - lo || Math.abs(lo) || 1) / (px - 2 * most - 12); return hi > lo ? extent(shown.flatMap((p) => [p[key] - (r(p) + 6) * per, p[key] + (r(p) + 6) * per])) : V.domain([lo]); };
+                    const a = V.axes(svg, { width, height, size, x: { domain: span('x', width - size * 4), title: xTitle }, y: { domain: span('y', height - size * 4), title: yTitle } });
+                    const marks = V.points(svg, shown.map((p) => ({ i: p.i, s: p.s, x: a.x(p.x), y: a.y(p.y), r: r(p), rank: p.r, color: color[p.s], called: p.label ?? '', value: `${say(p.x)}${xUnit}, ${say(p.y)}${yUnit}, size ${say(p.r)}`, name: [p.label, many ? names[p.s] : ''].filter(Boolean).join(', ') })));
+                    const told = marks.map((m) => m.name);
+                    for (const m of marks) m.name = m.called;
+                    V.nameMarks(svg, marks.filter((m) => m.called).sort((p, q) => q.rank - p.rank).slice(0, 24), marks, { size, plot: a.plot });
+                    marks.forEach((m, k) => { m.name = told[k]; });
+                    return marks;
+                },
             });
-
-            const context = document.getElementById('chart').getContext('2d');
-            const chartHost = document.getElementById('chartHost');
-            function layout() {
-                const xTitle = BioRouterViz.wrapChartAxisLabel(bubbleData.xAxisLabel || '', Math.max(80, chartHost.clientWidth - 130), context);
-                const yTitle = BioRouterViz.wrapChartAxisLabel(bubbleData.yAxisLabel || '', 300, context);
-                chartHost.style.height = 460 + xTitle.length * 19 + 'px';
-                return { xTitle, yTitle };
-            }
-            const titles = layout();
-            const chart = new Chart(context, {
-                type: 'bubble',
-                data: { datasets: datasets },
-                options: {
-                    responsive: true, maintainAspectRatio: false,
-                    plugins: {
-                        legend: { display: false },
-                        tooltip: { callbacks: { label: function (ctx) {
-                            const p = ctx.raw;
-                            const name = p._label ? p._label + ': ' : '';
-                            return BioRouterViz.wrapChartTooltip(name + '(' + p.x + ', ' + p.y + ', r=' + p.r + ')', ctx.chart);
-                        } } }
-                    },
-                    scales: {
-                        x: { title: { display: !!bubbleData.xAxisLabel, text: titles.xTitle }, grid: { color: BioRouterViz.colors.grid } },
-                        y: { title: { display: !!bubbleData.yAxisLabel, text: titles.yTitle }, grid: { color: BioRouterViz.colors.grid } }
-                    }
-                }
-            });
-            BioRouterViz.observeChartWidth(chartHost, () => {
-                    const titles = layout();
-                    chart.options.scales.x.title.text = titles.xTitle;
-                    chart.options.scales.y.title.text = titles.yTitle;
-                    chart.resize(); chart.update('none');
-            });
-            BioRouterViz.renderChartLegend(document.getElementById('legend'), chart);
-            function* rows() {
-                for (const dataset of bubbleData.datasets) for (const point of dataset.data) yield [dataset.label, point.label || '—', point.x, point.y, point.r];
-            }
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Series', 'Observation', bubbleData.xAxisLabel || 'x', bubbleData.yAxisLabel || 'y', 'Radius (px)'], rows(),
-                'Bubble radius is the supplied r in pixels. Zero-radius observations are retained here but have no visible marker.', bubbleData.datasets.reduce((sum, dataset) => sum + dataset.data.length, 0));
-            BioRouterViz.reportSize();
         });
     </script>
 </body>

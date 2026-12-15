@@ -5,109 +5,72 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Histogram</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    <style>
-        .chart-wrap { position: relative; height: clamp(340px, 55vw, 480px); }
-    </style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="viz-root">
-        <div class="container">
-            <div class="header"><h1 id="title">Histogram</h1></div>
-            <p class="figure-description" id="binDescription"></p>
-            <div class="chart-wrap" id="chartHost"><canvas id="chart" role="img" aria-label="Histogram; exact bin boundaries and counts follow in the data table"></canvas></div>
-        </div>
-    </div>
-    <details class="figure-data">
-        <summary>View figure data</summary>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div>
-    </details>
+    <main class="fig"></main>
     <script>
-        const histData = {{HISTOGRAM_DATA}};
-        BioRouterViz.autoResize();
-        BioRouterViz.guard(function () {
-            BioRouterViz.applyScientificStyles();
-            BioRouterViz.applyChartDefaults();
-            if (histData.title) document.getElementById('title').textContent = histData.title;
-
-            const vals = histData.values.slice().filter(function (v) { return typeof v === 'number' && isFinite(v); });
-            if (!vals.length) throw new Error('No finite values to plot.');
-            const min = vals.reduce((a, b) => Math.min(a, b), Infinity);
-            const max = vals.reduce((a, b) => Math.max(a, b), -Infinity);
-            let bins = histData.bins && histData.bins > 0
-                ? Math.floor(histData.bins)
-                : Math.max(1, Math.ceil(Math.log2(vals.length) + 1)); // Sturges
-            bins = Math.max(1, Math.min(bins, 200));
-            if (min === max) bins = 1;
-            const requestedBins = bins;
-            const width = max - min;
-            let edges = Array.from({ length: bins + 1 }, (_, i) => {
-                if (i === 0) return min;
-                if (i === bins) return max;
-                const fraction = i / bins;
-                return Number.isFinite(width) ? min + width * fraction : min * (1 - fraction) + max * fraction;
+        const DATA = {{HISTOGRAM_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, M = V.marks, S = V.style, host = document.querySelector('main'), look = V.useLook('histogram', DATA);
+            const values = DATA.values, xTitle = DATA.xAxisLabel || 'Value', yTitle = DATA.yAxisLabel || 'Count';
+            const extent = (values) => values.reduce(([lo, hi], v) => [Math.min(lo, v), Math.max(hi, v)], [Infinity, -Infinity]);
+            // A value as a person reads it: whole numbers whole, the rest to three figures.
+            const say = (v) => V.format(v, Number.isInteger(v) ? 1 : Math.abs(v) >= 100 ? 0.1 : 0);
+            // The unit an axis title ends in, for the reading: "Time (Hours)" reads "4 hours", "Serum IL-6 (pg/mL)" reads "5.1 pg/mL".
+            const unitOf = (title) => {
+                const unit = /\(([^()]{1,14})\)\s*$/.exec(title)?.[1] ?? /^(?:%|[^\s\d]+\/\S+|(?:years|months|weeks|days|hours|minutes|seconds)\b)/i.exec(title)?.[0];
+                return !unit || /^(n|count|vs .*)$/i.test(unit) ? '' : unit === '%' ? '%' : ' ' + unit.replace(/^[A-Z][a-z]{3,}$/, (word) => word.toLowerCase());
+            };
+            // A color the request brought, as the hex the palette's own helpers take; null when it is not a color.
+            const pen = document.createElement('canvas').getContext('2d');
+            const hue = (color) => {
+                if (!color || !CSS.supports('color', color)) return null;
+                pen.fillStyle = color;
+                const [r, g, b, alpha] = pen.fillStyle.match(/[\d.]+/g) ?? [];
+                return pen.fillStyle[0] === '#' ? pen.fillStyle : +alpha ? '#' + [r, g, b].map((v) => (+v).toString(16).padStart(2, '0')).join('') : null;
+            };
+            const toFront = (svg) => svg.append(svg.querySelector('g[aria-hidden]')); // the axes over filled marks, never under them
+            const [least, most] = extent(values), whole = values.every(Number.isInteger), yearly = whole && least >= 1500 && most <= 2200, unit = unitOf(xTitle);
+            // Bins have round edges, as near as can be to the number asked for, or to Sturges' rule when none was. A number that no
+            // round width gives is cut evenly, and whole numbers one apart each stand on their own tick.
+            const want = Math.min(200, Math.max(1, DATA.bins ?? Math.ceil(Math.log2(values.length) + 1)));
+            const cut = (w) => (whole && w === 1 ? { w, from: least - 0.5, n: most - least + 1 } : { w, from: Math.floor(least / w + 1e-9) * w, n: Math.max(1, Math.ceil(most / w - 1e-9) - Math.floor(least / w + 1e-9)) });
+            const bins = (() => {
+                const ten = Math.floor(Math.log10((most - least) / want || 1));
+                if (least === most) { const w = whole ? 1 : 10 ** Math.floor(Math.log10(Math.abs(least) || 1)); return { w, from: least - w / 2, n: 1, one: true }; }
+                const round = [-1, 0, 1, 2].flatMap((e) => [1, 2, 2.5, 5].map((m) => Number((m * 10 ** (ten + e)).toPrecision(3)))).filter((w) => !whole || Number.isInteger(w)).map(cut);
+                const best = round.sort((p, q) => Math.abs(Math.log(p.n / want)) - Math.abs(Math.log(q.n / want)))[0];
+                return DATA.bins && best.n !== want ? { w: (most - least) / want, from: least, n: want, even: true } : best;
+            })();
+            const counts = new Array(bins.n).fill(0), edge = (k) => Number((bins.from + k * bins.w).toPrecision(12));
+            for (const v of values) counts[Math.min(bins.n - 1, Math.max(0, Math.floor((v - bins.from) / bins.w + 1e-9)))]++;
+            const step = bins.even || !Number.isInteger(Number((bins.w / 10 ** Math.floor(Math.log10(bins.w))).toPrecision(3))) ? bins.w / 10 : bins.w, own = whole && bins.w === 1;
+            const text = (v) => (yearly ? String(Math.round(v)) : V.format(v, step)), range = (k) => (bins.one || own ? (yearly ? String(edge(k) + 0.5) : say(edge(k) + bins.w / 2)) : `${text(edge(k))} to ${text(edge(k + 1))}`);
+            const color = hue(DATA.color) ?? (look.on ? V.colors([yTitle], ['series:0'])[0] : S.series[0]), top = Math.max(...counts);
+            look.use?.('bar', counts.map((count, k) => ({ name: range(k), v: { x: edge(k), count } })));
+            V.figure(host, {
+                select: 'x',
+                data: { columns: [...(bins.one || own ? [xTitle] : ['From', 'To']), yTitle], rows: counts.map((count, k) => [...(bins.one || own ? [range(k)] : [edge(k), edge(k + 1)]), count]) },
+                draw(svg, { width, height, size }) {
+                    const pad = bins.one ? bins.w * 2 : Math.min(bins.w / 2, (bins.n * bins.w) / 40), a = V.axes(svg, {
+                        width, height, size,
+                        x: { domain: [edge(0) - pad, edge(bins.n) + pad], values: bins.one ? [least] : undefined, title: xTitle },
+                        y: { domain: V.domain([0, top], true), values: top <= 5 ? Array.from({ length: top + 1 }, (_, k) => k) : undefined, title: yTitle },
+                    });
+                    if (yearly) for (const t of svg.querySelectorAll('text[data-tick="x"] tspan')) t.textContent = t.textContent.replace(',', '');
+                    const g = V.el(svg, 'g', { 'clip-path': a.clip }), marks = [], floor = a.plot.bottom - M.areaEdge / 2, hold = (y) => Math.max(a.plot.top, Math.min(floor, y));
+                    counts.forEach((count, k) => {
+                        const [x0, x1] = [a.x(edge(k)), a.x(edge(k + 1))].sort((p, q) => p - q), thin = x1 - x0 <= 4, gap = thin ? -0.5 : 0.5;
+                        const box = [x0 + gap, hold(a.y(count)), x1 - gap, hold(a.y(0))], at = (box[0] + box[2]) / 2;
+                        if (!count || at < a.plot.left || at > a.plot.right) return;
+                        const el = V.bar(g, ...box, color, { look: look.style('bar', k, { color }), ...(thin && { stroke: null }) });
+                        if (el) marks.push({ x: at, y: box[1], box, el, value: `n = ${V.format(count, 1)}`, name: range(k) + unit });
+                    });
+                    toFront(svg);
+                    return marks;
+                },
             });
-            if (min !== max) edges = edges.filter((edge, i) => i === 0 || edge > edges[i - 1]);
-            bins = edges.length - 1;
-            const counts = new Array(bins).fill(0);
-            vals.forEach(function (v) {
-                let low = 0;
-                let high = bins;
-                while (low < high) {
-                    const middle = Math.floor((low + high) / 2);
-                    if (v >= edges[middle + 1]) low = middle + 1;
-                    else high = middle;
-                }
-                counts[Math.min(low, bins - 1)]++;
-            });
-            const edgeLabels = BioRouterViz.formatScaleValues(edges);
-            const labels = counts.map((_, i) => min === max ? String(min) : edgeLabels[i] + '–' + edgeLabels[i + 1]);
-            const binNote = min === max
-                ? 'All ' + vals.length + ' observations have the same value: ' + min + '.'
-                : vals.length + ' observations. Bins include the lower boundary and exclude the upper boundary, except the last bin includes both.' +
-                    (bins < requestedBins ? ' Numeric precision limits the distinct boundaries to ' + bins + ' bins.' : '');
-            document.getElementById('binDescription').textContent = binNote;
-            const color = histData.color || BioRouterViz.palette[0];
-
-            const chartHost = document.getElementById('chartHost');
-            const context = document.getElementById('chart').getContext('2d');
-            function layoutTitles() {
-                context.save();
-                context.font = '14px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
-                const measure = (text) => context.measureText(text).width;
-                const x = BioRouterViz.wrapLabel(histData.xAxisLabel || '', Math.max(80, chartHost.clientWidth - 130), measure);
-                const y = BioRouterViz.wrapLabel(histData.yAxisLabel || 'Count', 260, measure);
-                context.restore();
-                chartHost.style.height = Math.max(340, Math.min(480, chartHost.clientWidth * 0.55)) + x.length * 19 + 'px';
-                return { x, y };
-            }
-            const titles = layoutTitles();
-            const chart = new Chart(context, {
-                type: 'bar',
-                data: { labels: labels, datasets: [{ label: histData.yAxisLabel || 'Count', data: counts, backgroundColor: color, borderWidth: 0 }] },
-                options: {
-                    responsive: true, maintainAspectRatio: false,
-                    plugins: { legend: { display: false }, tooltip: { callbacks: {
-                        title: function (items) { return BioRouterViz.wrapChartTooltip(items[0].label, items[0].chart); },
-                        label: function (item) { return BioRouterViz.wrapChartTooltip(item.dataset.label + ': ' + item.formattedValue, item.chart); }
-                    } } },
-                    scales: {
-                        x: { title: { display: !!histData.xAxisLabel, text: titles.x }, grid: { display: false }, ticks: { maxRotation: 60, minRotation: 0 } },
-                        y: { beginAtZero: true, title: { display: true, text: titles.y }, grid: { color: BioRouterViz.colors.grid } }
-                    }
-                }
-            });
-            BioRouterViz.observeChartWidth(chartHost, () => {
-                    const titles = layoutTitles();
-                    chart.options.scales.x.title.text = titles.x;
-                    chart.options.scales.y.title.text = titles.y;
-                    chart.resize();
-                    chart.update('none');
-            });
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Bin', 'Lower boundary', 'Upper boundary', 'Count'],
-                counts.map((count, i) => [i + 1, edges[i], edges[i + 1], count]),
-                (histData.xAxisLabel ? histData.xAxisLabel + '. ' : '') + binNote);
-            BioRouterViz.reportSize();
         });
     </script>
 </body>

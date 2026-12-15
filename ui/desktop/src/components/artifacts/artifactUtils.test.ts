@@ -24,7 +24,6 @@ import {
   resolveArtifactPath,
   resolveMarkdownImageSource,
   sandboxedSurface,
-  withHostTheme,
 } from './artifactUtils';
 import { GENERATED_THEMES, THEME_FAMILY_IDS } from '../../styles/themes.generated';
 import type { ThemeFamily } from '../../contexts/ThemeContext';
@@ -1322,26 +1321,6 @@ describe('fileArtifactPathsFromToolCall — a script result’s call records', (
       executedCallFiles(resultWith([ok('developer__shell', truncated(relative))]), WORKING_DIR)
         ?.complete
     ).toBe(false);
-  });
-});
-
-describe('withHostTheme', () => {
-  it('injects the host theme right after <head> so it runs before the figure runtime', () => {
-    const html =
-      '<!doctype html><html><head><script>/*common*/</script></head><body></body></html>';
-    const out = withHostTheme(html, 'light');
-    expect(out).toContain('<head><script>window.__BR_VIZ_HOST_THEME__="light";</script>');
-    // ...and it precedes the figure's own runtime script.
-    expect(out.indexOf('__BR_VIZ_HOST_THEME__')).toBeLessThan(out.indexOf('/*common*/'));
-  });
-
-  it('carries dark through and falls back to a prefix when there is no <head>', () => {
-    expect(withHostTheme('<html><head></head></html>', 'dark')).toContain(
-      '__BR_VIZ_HOST_THEME__="dark"'
-    );
-    expect(withHostTheme('<div>no head</div>', 'light')).toBe(
-      '<script>window.__BR_VIZ_HOST_THEME__="light";</script><div>no head</div>'
-    );
   });
 });
 

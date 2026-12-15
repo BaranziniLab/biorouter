@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  PREVIEW_SCROLL_MESSAGE_TYPE,
   PREVIEW_SIZE_INSTALL,
   PREVIEW_SIZE_MESSAGE_TYPE,
+  previewScrollInstall,
   withPreviewSizeReporting,
 } from './previewSize';
 
@@ -184,5 +186,36 @@ describe('PREVIEW_SIZE_INSTALL', () => {
     disposeReporter = installReporter();
     vi.advanceTimersByTime(50);
     expect(post).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Where a framed document is scrolled to. The restore itself needs layout, so it
+ * is measured in Chromium (`components/artifacts/ArtifactFrame.browser.test.tsx`).
+ */
+describe('previewScrollInstall', () => {
+  it('is added only when the panel asks for it', () => {
+    const html = '<html><head></head><body></body></html>';
+    expect(withPreviewSizeReporting(html)).not.toContain(PREVIEW_SCROLL_MESSAGE_TYPE);
+    expect(withPreviewSizeReporting(html, '', undefined, {})).toContain(
+      PREVIEW_SCROLL_MESSAGE_TYPE
+    );
+  });
+
+  it('writes whole numbers in range, and nothing else a caller passes', () => {
+    const start = (value: unknown) =>
+      /const want = \{ top: (.*?), left: (.*?) \};/
+        .exec(previewScrollInstall(value as { top: number; left: number }))!
+        .slice(1, 3);
+    expect(start({ top: 120.6, left: 4 })).toEqual(['121', '4']);
+    expect(start(undefined)).toEqual(['0', '0']);
+    expect(start({ top: -5, left: NaN })).toEqual(['0', '0']);
+    expect(start({ top: 1e300, left: '</script>' })).toEqual(['10000000', '0']);
+  });
+
+  it('parses as a script, with and without a start', () => {
+    for (const initial of [undefined, { top: 40, left: 0 }]) {
+      expect(() => new Function(previewScrollInstall(initial))).not.toThrow();
+    }
   });
 });

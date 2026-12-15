@@ -3,313 +3,109 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Donut & Pie Charts</title>
-
+    <title>Donut chart</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    
-    <style>
-        * { box-sizing: border-box; }
-        body { margin: 0; padding: clamp(12px, 2.5vw, 28px); background: var(--bg); color: var(--text); font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
-        .container { max-width: 1200px; min-width: 0; margin: 0 auto; }
-        h1, .chart-title { margin: 0 0 14px; font-size: clamp(18px, 2vw, 22px); font-weight: 600; line-height: 1.3; text-align: left; overflow-wrap: anywhere; }
-        .figure-subtitle { margin: -6px 0 14px; color: var(--muted); overflow-wrap: anywhere; }
-        .figure-scroll { max-width: 100%; overflow: auto; }
-        svg { display: block; }
-        .tooltip { position: absolute; white-space: pre-line; opacity: 0; pointer-events: none; }
-        .figure-data { max-width: 1200px; margin: 16px auto 0; padding-top: 10px; border-top: 1px solid var(--border); }
-        summary { width: fit-content; color: var(--muted); cursor: pointer; }
-        .table-scroll { max-height: 360px; overflow: auto; margin-top: 10px; }
-        table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 14px; text-align: left; }
-        caption { text-align: left; color: var(--muted); padding-bottom: 8px; overflow-wrap: anywhere; }
-        th, td { padding: 7px 10px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-        th { font-weight: 600; overflow-wrap: normal; }
-        td { font-variant-numeric: tabular-nums; }
-        .numeric { white-space: nowrap; }
-        button { color: inherit; font: inherit; }
-        button:focus-visible, summary:focus-visible, .figure-scroll:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
-        .stats-panel { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--muted); }
-        .stat-card, .stat-item { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-        .stat-value { font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text); }
-        .stat-title, .stat-label { font-size: 12px; }
-        .chart-legend, .legend-items { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; }
-        .legend-panel { margin-top: 14px; }
-        .legend-title { font-weight: 500; }
-        .legend-item { display: flex; align-items: baseline; gap: 6px; max-width: 100%; min-width: 0; border: 0; padding: 2px 0; background: none; cursor: pointer; text-align: left; }
-        .legend-label { min-width: 0; overflow-wrap: anywhere; }
-        .legend-value { color: var(--muted); font-variant-numeric: tabular-nums; }
-        .legend-color { width: 14px; height: 3px; flex: 0 0 14px; align-self: center; }
-        .legend-item[aria-pressed="false"] { opacity: 0.55; text-decoration: line-through; }
-        .charts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 24px; }
-        .chart-wrapper { min-width: 0; }
-        .chart-container { position: relative; height: clamp(260px, 35vw, 350px); min-width: 0; }
-        .chart-legend { display: grid; grid-template-columns: minmax(0, 1fr); }
-        .legend-value { margin-left: auto; white-space: nowrap; }
-        .empty-chart { color: var(--muted); margin: 0; padding: 16px 0; }
-    </style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="container">        
-        <div class="charts-grid" id="chartsGrid">
-            <!-- Charts will be dynamically inserted here -->
-        </div>
-        
-        <details class="figure-data"><summary>Summary statistics</summary>
-            <div class="stats-panel" id="statsPanel"></div>
-        </details>
-    </div>
-
-    <details class="figure-data">
-        <summary>View figure data</summary>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div>
-    </details>
-
+    <main class="fig"></main>
     <script>
-
-        BioRouterViz.applyPageTheme();
-
-        // Data will be injected here
-        const chartsData = {{CHARTS_DATA}};
-        BioRouterViz.applyChartDefaults();
-        
-        // Default color palette
-        const defaultColors = BioRouterViz.palette;
-        
-        function getColor(index, alpha = 1) {
-            const color = defaultColors[index % defaultColors.length];
-            return alpha === 1 ? color : color + Math.round(alpha * 255).toString(16).padStart(2, '0');
-        }
-        
-        function processChartData(data) {
-            // Ensure we have an array of charts
-            const charts = Array.isArray(data) ? data : [data];
-            
-            return charts.map(chart => {
-                // Process labels and data
-                const labels = chart.labels || chart.data.map((d, i) => d.label || `Item ${i + 1}`);
-                const values = chart.data.map(d => typeof d === 'object' ? d.value : d);
-                
-                // Auto-assign colors if not provided
-                const backgroundColors = chart.backgroundColor || 
-                    chart.data.map((d, i) => {
-                        if (typeof d === 'object' && d.color) return d.color;
-                        return getColor(i, 0.8);
-                    });
-                    
-                const borderColors = chart.borderColor || 
-                    backgroundColors.map(c => c.replace('0.8)', '1)'));
-                
-                return {
-                    title: chart.title || 'Chart',
-                    type: chart.type || 'doughnut',
-                    labels: labels,
-                    values: values,
-                    backgroundColors: backgroundColors,
-                    borderColors: borderColors
-                };
+        const DATA = {{CHARTS_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, M = V.marks, S = V.style, host = document.querySelector('main'), look = V.useLook('donut', { data: DATA }); // as the request holds it: one chart or a list of them
+            const quiet = (name) => S.colors([name])[0] === S.other;
+            let n = 0;
+            // One ring or several: each chart's parts with their payload index, largest first, past the sixth together as Other.
+            const charts = [DATA].flat().map((chart) => {
+                const all = chart.data.map((d, k) => ({ i: n++, name: d?.label ?? chart.labels?.[k] ?? `Item ${k + 1}`, v: typeof d === 'number' ? d : d.value }));
+                const total = all.reduce((t, d) => t + d.v, 0), parts = all.filter((d) => d.v > 0).sort((p, q) => quiet(p.name) - quiet(q.name) || q.v - p.v), rest = parts.filter((d, k) => k >= M.slices || quiet(d.name));
+                const shown = rest.length > 1 && parts.length > M.slices ? [...parts.filter((d) => !rest.includes(d)), { i: null, name: 'Other', v: rest.reduce((t, d) => t + d.v, 0), many: rest.length }] : parts;
+                return { title: chart.title ?? '', pie: chart.type === 'pie', all, total, shown, counted: Math.abs(total - 100) > 0.6, color: V.colors(shown.map((d) => d.name)) };
             });
-        }
-        
-        function createChart(chartData, canvasId) {
-            const ctx = document.getElementById(canvasId).getContext('2d');
-            
-            return new Chart(ctx, {
-                type: chartData.type,
-                data: {
-                    labels: chartData.labels,
-                    datasets: [{
-                        data: chartData.values,
-                        backgroundColor: chartData.backgroundColors,
-                        borderColor: chartData.borderColors,
-                        borderWidth: 2,
-                        hoverOffset: 4
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                        legend: {
-                            display: false // We'll create custom legend
-                        },
-                        tooltip: {
-                            displayColors: true,
-                            callbacks: {
-                                title: (items) => items.length ? BioRouterViz.wrapChartTooltip(items[0].label, items[0].chart) : [],
-                                label: function(context) {
-                                    const label = context.label || '';
-                                    const value = context.parsed;
-                                    const total = context.dataset.data.reduce((a, b) => a + b, 0);
-                                    const percentage = (total ? (value / total) * 100 : 0).toFixed(1);
-                                    return BioRouterViz.wrapChartTooltip(`${label}: ${value.toLocaleString()} (${percentage}%)`, context.chart);
-                                }
-                            }
-                        }
-                    },
-                    animation: false,
-                    cutout: chartData.type === 'doughnut' ? '50%' : '0%'
-                }
-            });
-        }
-        
-        function createLegend(chartData, container, chart) {
-            const total = chartData.values.reduce((sum, value) => sum + value, 0);
-            chartData.labels.forEach((label, index) => {
-                const button = document.createElement(chart ? 'button' : 'div');
-                button.className = 'legend-item';
-                if (chart) { button.type = 'button'; button.setAttribute('aria-pressed', 'true'); }
-                const swatch = document.createElement('span');
-                swatch.className = 'legend-color'; swatch.style.backgroundColor = chartData.backgroundColors[index];
-                swatch.setAttribute('aria-hidden', 'true');
-                const name = document.createElement('span'); name.className = 'legend-label'; name.textContent = label;
-                const value = document.createElement('span'); value.className = 'legend-value';
-                value.textContent = chartData.values[index].toLocaleString() + ' (' +
-                    (total ? chartData.values[index] / total * 100 : 0).toFixed(1) + '%)';
-                button.append(swatch, name, value);
-                if (chart) button.addEventListener('click', () => {
-                    chart.toggleDataVisibility(index);
-                    button.setAttribute('aria-pressed', String(chart.getDataVisibility(index)));
-                    chart.update();
+            const several = charts.length > 1, share = (c, v) => { const p = (100 * v) / c.total; return (p < 1 ? (p < 0.1 ? '<0.1' : V.format(p, 0.1)) : V.format(p, Number.isInteger(Math.round(p * 1e6) / 1e6) || p >= 10 ? 1 : 0.1)) + '%'; };
+            const count = (v) => V.format(v, Number.isInteger(v) ? 1 : 0);
+            const path = (points) => 'M' + points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L');
+            // A name printed on the drawing, as a look has it: hidden, reworded, recolored or resized.
+            const named = (i, text, size, color = S.ink) => {
+                const st = look.style('name', i, { size, color });
+                return st.hidden || st.label === false || look.labels === 'none' ? null : { text: typeof st.label === 'string' ? st.label : text, size: st.size, color: st.color };
+            };
+            // A drawing that needs more height than it was given sets it here; the frame grows with it.
+            const grow = (svg, width, tall) => { svg.setAttribute('height', tall); svg.setAttribute('viewBox', `0 0 ${width} ${tall}`); };
+            // A height a look asks for, which the drawing keeps while it can still be read; 0 when its content sets the height.
+            const held = (height) => (look.look?.height != null ? height : 0);
+            // Names stand beside the ring when each side has room for the longest word; else they are listed under it.
+            const shape = (c, width, size, given) => {
+                const word = Math.max(0, ...c.shown.flatMap((d) => `${d.name} ${share(c, d.v)}`.split(' ').map((t) => V.measure(t, size))));
+                const across = width / 2 - 18 - word, beside = Math.min(130, width * 0.24, across), listed = beside < (several ? 52 : 68);
+                const title = c.title && several ? V.wrap(c.title, width - 8, size).lines : [], top = title.length * size * 1.25 + (title.length ? 8 : 0);
+                const rows = listed ? c.shown.map((d) => V.wrap(`${d.name} ${share(c, d.v)}`, width - 18, size).lines) : [], below = rows.reduce((t, l) => t + l.length * size * 1.25 + size * 0.15, 14 + size * 0.4);
+                const usual = listed ? Math.min(width / 2 - 8, several ? 80 : Math.min(130, Math.max(96, width * 0.32))) : beside;
+                const R = given && !several ? Math.max(60, listed ? Math.min(width / 2 - 8, (given - below) / 2) : Math.min(across, given / 2 - size * 1.6)) : usual;
+                return { R, listed, title, top, rows, tall: top + (listed ? 2 * R + below : 2 * (R + size * 1.6)) };
+            };
+            const places = (width, size, given) => {
+                const across = several ? Math.max(1, Math.min(charts.length, 4, Math.floor(width / (charts.length === 2 ? 320 : 220)))) : 1, w = (width - (across - 1) * 24) / across, shapes = charts.map((c) => shape(c, w, size, given));
+                let y = 0;
+                const at = [];
+                for (let k = 0; k < charts.length; k += across) { const row = shapes.slice(k, k + across), tall = Math.max(...row.map((s) => s.tall)); row.forEach((s, j) => at.push({ ...s, x: j * (w + 24), y, w })); y += tall + 20; }
+                return { at, tall: Math.ceil(y - 20) };
+            };
+            const ring = (svg, c, s, size) => {
+                const { R } = s, hole = c.pie ? 0 : R * (s.w < 480 ? 0.7 : 0.62), cx = s.x + s.w / 2, cy = s.y + s.top + (s.listed ? R + 4 : R + size * 1.6), marks = [], sides = { r: [], l: [] };
+                s.title.forEach((t, k) => V.write(svg, t, { x: cx, y: s.y + size * 0.95 + k * size * 1.25, 'text-anchor': 'middle', 'font-size': size, 'font-weight': 600 }));
+                const on = (rad, t) => `${(cx + rad * Math.sin(t)).toFixed(2)} ${(cy - rad * Math.cos(t)).toFixed(2)}`;
+                if (!c.shown.length) { V.el(svg, 'circle', { cx, cy, r: (R + hole) / 2, fill: 'none', stroke: S.fill, 'stroke-width': R - hole }); V.write(svg, 'All values are zero.', { x: cx, y: cy + size * 0.35, 'text-anchor': 'middle', 'font-size': size, fill: S.ink }); return marks; }
+                let at = 0;
+                c.shown.forEach((d, k) => {
+                    const from = at * 2 * Math.PI, to = (at += d.v / c.total) * 2 * Math.PI, mid = (from + to) / 2, whole = c.shown.length === 1, big = to - from > Math.PI ? 1 : 0;
+                    const turn = (rad, way) => `M${on(rad, 0)}A${rad} ${rad} 0 1 ${way} ${on(rad, Math.PI)}A${rad} ${rad} 0 1 ${way} ${on(rad, 0)}Z`;
+                    const shape = whole ? turn(R, 1) + (hole ? turn(hole, 0) : '') : `M${on(R, from)}A${R} ${R} 0 ${big} 1 ${on(R, to)}` + (hole ? `L${on(hole, to)}A${hole} ${hole} 0 ${big} 0 ${on(hole, from)}Z` : `L${cx} ${cy}Z`);
+                    const el = V.region(svg, shape, c.color[k], { look: look.style('slice', d.i, { color: c.color[k] }) });
+                    if (!el) return;
+                    const sx = Math.sin(mid), text = named(d.i, d.name, size), r = hole ? (R + hole) / 2 : R * 0.62;
+                    if (text) sides[sx >= 0 ? 'r' : 'l'].push({ ...text, text: `${text.text} ${share(c, d.v)}`, k, x: cx + (R + 12) * sx, y: cy - (R + 12) * Math.cos(mid) });
+                    const inside = (x, y) => { const far = Math.hypot(x - cx, y - cy); let t = Math.atan2(x - cx, cy - y); if (t < 0) t += 2 * Math.PI; return far >= hole && far <= R && t >= from && t <= to; };
+                    marks.push({ x: cx + r * sx, y: cy - r * Math.cos(mid), r: 4, inside, el, label: hole ? [cx, cy, hole] : undefined, value: d.name, name: `${c.counted ? `${count(d.v)} (${share(c, d.v)})` : share(c, d.v)}${d.many ? `, ${d.many} together` : ''}` });
                 });
-                container.appendChild(button);
-            });
-        }
-        
-        function renderCharts() {
-            const processedData = processChartData(chartsData);
-            const chartsGrid = document.getElementById('chartsGrid');
-            
-            // Clear existing content
-            chartsGrid.innerHTML = '';
-            
-            // Create chart elements
-            processedData.forEach((chartData, index) => {
-                const canvasId = `chart-${index}`;
-                const legendId = `legend-${index}`;
-                
-                const chartWrapper = document.createElement('div');
-                chartWrapper.className = 'chart-wrapper';
-                const title = document.createElement('h2');
-                title.className = 'chart-title'; title.id = 'chart-title-' + index; title.textContent = chartData.title;
-                const host = document.createElement('div'); host.className = 'chart-container';
-                const canvas = document.createElement('canvas'); canvas.id = canvasId;
-                canvas.setAttribute('role', 'img'); canvas.setAttribute('aria-labelledby', title.id);
-                const empty = chartData.values.every((value) => value === 0);
-                if (empty) {
-                    host.className = 'empty-chart'; host.setAttribute('role', 'status');
-                    host.textContent = 'All values are zero.';
-                } else host.appendChild(canvas);
-                const legend = document.createElement('div'); legend.className = 'chart-legend'; legend.id = legendId;
-                chartWrapper.append(title, host, legend);
-                
-                chartsGrid.appendChild(chartWrapper);
-                
-                // Create the chart
-                const chart = empty ? null : createChart(chartData, canvasId);
-                
-                // Create the legend
-                createLegend(chartData, document.getElementById(legendId), chart);
-            });
-            
-            // Update statistics
-            updateStats(processedData);
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Figure', 'Category', 'Value'], processedData.flatMap((figure) =>
-                figure.labels.map((label, index) => [figure.title, label, figure.values[index]])),
-                'Values for each figure.');
-        }
-        
-        function updateStats(processedData) {
-            const statsPanel = document.getElementById('statsPanel');
-            
-            // Calculate overall statistics
-            let totalValue = 0;
-            let totalCategories = 0;
-            let maxValue = 0;
-            let minValue = Infinity;
-            
-            processedData.forEach(chart => {
-                const chartTotal = chart.values.reduce((a, b) => a + b, 0);
-                const chartMax = Math.max(...chart.values);
-                const chartMin = Math.min(...chart.values);
-                
-                totalValue += chartTotal;
-                totalCategories += chart.values.length;
-                maxValue = Math.max(maxValue, chartMax);
-                minValue = Math.min(minValue, chartMin);
-            });
-            
-            const avgValue = totalCategories > 0 ? totalValue / totalCategories : 0;
-            
-            statsPanel.innerHTML = `
-                <div class="stat-card">
-                    <div class="stat-title">Total Charts</div>
-                    <div class="stat-value">${processedData.length}</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-title">Total Value</div>
-                    <div class="stat-value">${totalValue.toLocaleString()}</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-title">Total Categories</div>
-                    <div class="stat-value">${totalCategories}</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-title">Average Value</div>
-                    <div class="stat-value">${avgValue.toFixed(0).toLocaleString()}</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-title">Max Value</div>
-                    <div class="stat-value">${maxValue.toLocaleString()}</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-title">Min Value</div>
-                    <div class="stat-value">${minValue.toLocaleString()}</div>
-                </div>
-            `;
-        }
-        
-        // Function to measure and report content size for iframe auto-resizing
-        function reportContentSize() {
-            // Get the actual content height
-            const contentHeight = Math.max(
-                document.body.scrollHeight,
-                document.body.offsetHeight,
-                document.documentElement.clientHeight,
-                document.documentElement.scrollHeight,
-                document.documentElement.offsetHeight
-            );
-            
-            // Send size change message to parent window (for MCP-UI iframe auto-resize)
-            if (window.parent !== window) {
-                window.parent.postMessage({
-                    type: 'ui-size-change',
-                    payload: {
-                        height: contentHeight
+                const line = size * 1.25;
+                if (s.listed) {
+                    const left = s.x + (several ? Math.max(0, (s.w - 18 - Math.max(...s.rows.flat().map((t) => V.measure(t, size)))) / 2) : 0);
+                    let y = cy + R + 14;
+                    for (const it of [...sides.r, ...sides.l].sort((p, q) => p.k - q.k)) {
+                        V.el(svg, 'circle', { cx: left + 6, cy: y + size * 0.48, r: 5, 'stroke-width': M.pointEdge, fill: V.body(c.color[it.k], true).fill, stroke: V.edgeOf(c.color[it.k]) });
+                        const lines = V.wrap(it.text, s.w - 18, it.size).lines;
+                        lines.forEach((t, j) => V.write(svg, t, { x: left + 18, y: y + size * 0.8 + j * line, 'font-size': it.size, fill: it.color }));
+                        y += lines.length * line + size * 0.15;
                     }
-                }, '*');
-            }
-        }
-        
-        // Initialize on load
-        window.onload = function() {
-            renderCharts();
-            BioRouterViz.autoResize();
-            
-            // Report initial size
-            setTimeout(reportContentSize, 100);
-            
-            // Watch for size changes using ResizeObserver if available
-            if (typeof ResizeObserver !== 'undefined') {
-                const resizeObserver = new ResizeObserver(() => {
-                    reportContentSize();
-                });
-                resizeObserver.observe(document.body);
-                resizeObserver.observe(document.documentElement);
-            }
-            
-            // Fallback: also report on window resize
-            window.addEventListener('resize', reportContentSize);
-        };
+                    return marks;
+                }
+                for (const [side, list] of Object.entries(sides)) {
+                    const [edge, sign] = side === 'r' ? [s.x + s.w, 1] : [s.x, -1], low = s.y + s.tall;
+                    // Wrap to the room beside the ring, keep the names apart, then move each clear of the ring at the height of all
+                    // its lines; twice, since the room changes as names move.
+                    for (let pass = 0; pass < 2; pass++) {
+                        for (const it of list) { it.lines = V.wrap(it.text, Math.abs(edge - it.x) - 4, it.size).lines; it.h = it.lines.length * line; }
+                        list.sort((p, q) => p.y - q.y);
+                        for (let k = 1; k < list.length; k++) list[k].y = Math.max(list[k].y, list[k - 1].y + (list[k - 1].h + list[k].h) / 2 + 4);
+                        for (let k = list.length - 1; k >= 0; k--) { const floor = k < list.length - 1 ? list[k + 1].y - (list[k + 1].h + list[k].h) / 2 - 4 : low - list[k].h / 2; list[k].y = Math.max(s.y + s.top + list[k].h / 2, Math.min(list[k].y, floor)); }
+                        for (const it of list) { const [top, bottom] = [it.y - it.h / 2 - cy, it.y + it.h / 2 - cy], near = top <= 0 && bottom >= 0 ? 0 : Math.min(Math.abs(top), Math.abs(bottom)), half = Math.sqrt(Math.max(0, (R + 10) ** 2 - near ** 2)); it.x = sign > 0 ? Math.max(it.x, cx + half) : Math.min(it.x, cx - half); }
+                    }
+                    for (const it of list) it.lines.forEach((t, j) => V.write(svg, t, { x: it.x + 4 * sign, y: it.y + size * 0.35 + (j - (it.lines.length - 1) / 2) * line, 'text-anchor': sign > 0 ? 'start' : 'end', 'font-size': it.size, fill: it.color }));
+                }
+                return marks;
+            };
+            V.figure(host, {
+                label: charts[0].title || 'Parts of a whole',
+                height: (width, size) => places(width, size).tall,
+                data: { columns: [...(several ? ['Chart'] : []), 'Part', 'Value', 'Share (%)'], rows: charts.flatMap((c, k) => c.all.map((d) => [...(several ? [c.title || k + 1] : []), d.name, d.v, c.total ? Math.round((1000 * d.v) / c.total) / 10 : 0])) },
+                draw(svg, { width, height, size }) {
+                    const { at, tall } = places(width, size, held(height));
+                    grow(svg, width, tall);
+                    return at.flatMap((s, k) => ring(svg, charts[k], s, size));
+                },
+            });
+        });
     </script>
 </body>
 </html>

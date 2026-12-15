@@ -5,199 +5,208 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Chart</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    <style>
-        * { box-sizing: border-box; }
-        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: clamp(12px, 2.5vw, 28px); color: var(--text); background: var(--bg); font-size: 14px; line-height: 1.4; }
-        .container { max-width: 1200px; margin: 0 auto; min-width: 0; }
-        .header { padding: 0 0 16px; text-align: left; }
-        .header h1 { margin: 0; font-size: clamp(18px, 2vw, 22px); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
-        .header p { margin: 6px 0 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
-        .chart-container { position: relative; height: 420px; min-width: 0; }
-        .chart-legend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0 0 12px; padding: 0; list-style: none; }
-        .chart-legend[hidden] { display: none; }
-        .chart-legend li { min-width: 0; max-width: 100%; }
-        .chart-legend button { display: flex; align-items: baseline; gap: 8px; border: 0; padding: 2px 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
-        .chart-legend button[aria-pressed="false"] { opacity: 0.55; text-decoration: line-through; }
-        .chart-legend button:focus-visible, summary:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
-        .swatch { width: 18px; height: 3px; flex: 0 0 18px; align-self: center; }
-        details { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--border); }
-        summary { width: fit-content; color: var(--muted); cursor: pointer; }
-        .table-scroll { max-height: 360px; overflow: auto; margin-top: 10px; }
-        table { width: 100%; border-collapse: collapse; font-size: 14px; text-align: left; }
-        caption { text-align: left; color: var(--muted); padding-bottom: 8px; }
-        th, td { padding: 7px 10px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-        th { font-weight: 600; }
-        td { font-variant-numeric: tabular-nums; }
-    </style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <main class="container viz-root">
-        <header class="header">
-            <h1 id="chartTitle">Chart</h1>
-            <p id="chartSubtitle" hidden></p>
-        </header>
-        <ul id="chartLegend" class="chart-legend" aria-label="Data series"></ul>
-        <div class="chart-container">
-            <canvas id="mainChart" role="img" aria-labelledby="chartTitle" aria-describedby="chartSubtitle chartTableSummary"></canvas>
-        </div>
-        <details>
-            <summary id="chartTableSummary">View chart data</summary>
-            <div class="table-scroll"><table id="chartTable"></table></div>
-        </details>
-    </main>
+    <main class="fig"></main>
     <script>
-        const chartData = {{CHART_DATA}};
-        BioRouterViz.applyPageTheme();
-        BioRouterViz.applyChartDefaults();
-        const canvas = document.getElementById('mainChart');
-        const chartHost = canvas.parentElement;
-        const context = canvas.getContext('2d');
-        const chartType = chartData.type || 'line';
-        const categorical = chartType !== 'scatter' && !chartData.datasets.some((dataset) => dataset.data.some((value) => value && typeof value === 'object'));
-        const colors = BioRouterViz.colors;
-        let chart;
+        const DATA = {{CHART_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, M = V.marks, S = V.style, host = document.querySelector('main');
+            const look = V.useLook('chart.' + DATA.type, DATA), sets = DATA.datasets, names = sets.map((s) => s.label), many = sets.length > 1;
+            const xTitle = DATA.xAxisLabel || '', yTitle = DATA.yAxisLabel || (many ? '' : names[0]);
 
-        function layout() {
-            const width = chartHost.clientWidth;
-            const size = width < 600 ? 14 : 16;
-            context.font = size + 'px ' + Chart.defaults.font.family;
-            const measure = (text) => {
-                context.save();
-                context.font = size + 'px ' + Chart.defaults.font.family;
-                const measured = context.measureText(text).width;
-                context.restore();
-                return measured;
+            const path = (points) => 'M' + points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L');
+            const extent = (values) => values.reduce(([lo, hi], v) => [Math.min(lo, v), Math.max(hi, v)], [Infinity, -Infinity]);
+            // A value as a person reads it: whole numbers whole, the rest to three figures.
+            const say = (v) => V.format(v, Number.isInteger(v) ? 1 : Math.abs(v) >= 100 ? 0.1 : 0);
+            // The unit an axis title ends in, for the reading: "Time (Hours)" reads "4 hours", "Serum IL-6 (pg/mL)" reads "5.1 pg/mL".
+            const unitOf = (title) => {
+                const unit = /\(([^()]{1,14})\)\s*$/.exec(title)?.[1] ?? /^(?:%|[^\s\d]+\/\S+|(?:years|months|weeks|days|hours|minutes|seconds)\b)/i.exec(title)?.[0];
+                return !unit || /^(n|count|vs .*)$/i.test(unit) ? '' : unit === '%' ? '%' : ' ' + unit.replace(/^[A-Z][a-z]{3,}$/, (word) => word.toLowerCase());
             };
-            const tickCount = Math.max(2, Math.min((chartData.labels || []).length || 2, Math.floor((width - 80) / 100)));
-            const labelWidth = Math.max(42, Math.min(180, (width - 90) / tickCount - 16));
-            const wrap = (text) => BioRouterViz.wrapLabel(text, labelWidth, measure);
-            const maxLines = (chartData.labels || []).reduce((max, label) => Math.max(max, wrap(label).length), 1);
-            const xTitle = BioRouterViz.wrapLabel(chartData.xAxisLabel || '', Math.max(80, width - 110), measure);
-            chartHost.style.height = Math.max(280, Math.min(500, width * 0.5)) + maxLines * size * 1.3 + xTitle.length * size * 1.3 + 48 + 'px';
-            return { size, tickCount, wrap, xTitle };
-        }
+            const xUnit = unitOf(xTitle), yUnit = unitOf(yTitle);
+            // A color the request brought, as the hex the palette's own helpers take; null when it is not a color.
+            const pen = document.createElement('canvas').getContext('2d');
+            const hue = (color) => {
+                if (!color || !CSS.supports('color', color)) return null;
+                pen.fillStyle = color;
+                const [r, g, b, alpha] = pen.fillStyle.match(/[\d.]+/g) ?? [];
+                return pen.fillStyle[0] === '#' ? pen.fillStyle : +alpha ? '#' + [r, g, b].map((v) => (+v).toString(16).padStart(2, '0')).join('') : null;
+            };
+            // Kept unless the look has since changed that series.
+            const plain = S.colors(names), color = V.colors(names).map((c, k) => (c !== plain[k] ? c : hue(DATA.type === 'line' ? sets[k].borderColor || sets[k].backgroundColor : sets[k].backgroundColor || sets[k].borderColor) ?? c));
 
-        function chartOptions(metrics) {
-            return {
-                responsive: true, maintainAspectRatio: false, animation: false,
-                interaction: { intersect: false, mode: chartType === 'scatter' ? 'nearest' : 'index' },
-                plugins: {
-                    legend: { display: false }, title: { display: false },
-                    tooltip: { callbacks: {
-                        title: (items) => items.length ? BioRouterViz.wrapChartTooltip(items[0].label, items[0].chart) : [],
-                        label: (item) => BioRouterViz.wrapChartTooltip(
-                            (item.dataset.label ? item.dataset.label + ': ' : '') + item.formattedValue,
-                            item.chart
-                        )
-                    } }
-                },
-                layout: { padding: { top: 8, right: 12, bottom: 0, left: 0 } },
-                scales: {
-                    x: {
-                        type: categorical ? 'category' : 'linear',
-                        grid: { display: !categorical, color: colors.grid },
-                        border: { color: colors.border },
-                        ticks: { color: colors.text, font: { size: metrics.size }, autoSkip: true, maxTicksLimit: categorical ? metrics.tickCount : 6, minRotation: 0, maxRotation: 0, padding: 8,
-                            ...(categorical ? { callback: function (value) { return metrics.wrap(this.getLabelForValue(value)); } } : {}) },
-                        title: { display: !!chartData.xAxisLabel, text: metrics.xTitle, color: colors.text, font: { size: metrics.size, weight: '500' }, padding: { top: 12, bottom: 0 } }
-                    },
-                    y: {
-                        beginAtZero: chartType === 'bar',
-                        grid: { color: colors.grid }, border: { display: false },
-                        ticks: { color: colors.text, font: { size: metrics.size }, padding: 8, maxTicksLimit: 7 },
-                        title: { display: !!chartData.yAxisLabel, text: BioRouterViz.wrapLabel(chartData.yAxisLabel || '', 260, (text) => context.measureText(text).width), color: colors.text, font: { size: metrics.size, weight: '500' }, padding: { top: 0, bottom: 8 } }
-                    }
+            // Every observation with its payload index. Plain values take their x from the labels.
+            const pairs = sets.some((s) => s.data.some((p) => p && typeof p === 'object'));
+            const most = Math.max(...sets.map((s) => s.data.length)), given = DATA.labels ?? [];
+            const labels = pairs ? [] : Array.from({ length: Math.max(most, given.length) }, (_, j) => given[j] ?? String(j + 1));
+            // Labels that are one rising run ("12", "Week 12", "50 mg", "2024", "2024-03-01") are places on a scale, not names.
+            const runOf = (labels) => {
+                const found = labels.map((t) => /^([^\d+-]*)([-+]?\d+(?:\.\d+)?)(\D*)$/.exec(t.trim())), days = labels.every((t) => /^\d{4}-\d\d(-\d\d)?$/.test(t));
+                if (!labels.length || (!days && !found.every((m) => m && m[1] === found[0][1] && m[3] === found[0][3]))) return null;
+                const at = days ? labels.map((t) => Date.parse(t) / 864e5) : found.map((m) => Number(m[2])), order = at.map((_, j) => j);
+                if (!at.every((v, j) => Number.isFinite(v) && (!j || v > at[j - 1]))) return null;
+                const plain = !days && !found[0][1] && !found[0][3], years = plain && at.every((v) => Number.isInteger(v) && v >= 1500 && v <= 2200);
+                // Steps that multiply (1, 10, 100) would crowd at one end of a scale, so those stay evenly spaced.
+                const some = at.filter((v, j) => j || v), grows = !days && some.length > 2 && some.every((v, j) => v > 0 && (!j || v >= 2.9 * some[j - 1]));
+                return { labels, at: grows ? order : at, every: days || grows ? order : at, numbers: plain && !years && !grows };
+            };
+            // The labels of a run on one line, every nth where they would touch, drawn as `axes` draws its own ticks.
+            const printRun = (svg, a, run, places, width, size) => {
+                const A = __BR_VIZ_STYLE__.axis, st = look.style('tick', null, { size, color: S.ink }), g = svg.querySelector('g[aria-hidden]');
+                const all = run.labels.map((text, j) => ({ text, x: a.x(places[j]), n: run.every[j], w: V.measure(text, st.size) })).filter((t) => t.x >= a.plot.left - 1 && t.x <= a.plot.right + 1);
+                for (const t of all) t.at = Math.max(t.w / 2, Math.min(width - t.w / 2, t.x));
+                let kept = all;
+                for (const step of [1, 2, 3, 4, 5, 10, 20, 25, 50, 100, 200, 500, 1000]) {
+                    const first = Math.max(0, all.slice(0, step).findIndex((t) => t.n % step === 0));
+                    kept = all.filter((_, j) => j % step === first);
+                    if (kept.every((t, j) => !j || t.at - kept[j - 1].at >= (t.w + kept[j - 1].w) / 2 + size * 0.6)) break;
+                }
+                for (const t of kept) {
+                    V.el(g, 'line', { x1: t.x, x2: t.x, y1: a.plot.bottom, y2: a.plot.bottom + A.tick, stroke: S.ink, 'stroke-width': A.line });
+                    if (!st.hidden) V.write(g, t.text, { 'data-tick': 'x', x: t.at, y: a.plot.bottom + A.tick + A.tickGap + size * 0.78, 'text-anchor': 'middle', 'font-size': st.size, fill: st.color });
                 }
             };
-        }
-
-        function processDatasets() {
-            return chartData.datasets.map((dataset, index) => {
-                const color = BioRouterViz.palette[index % BioRouterViz.palette.length];
-                return {
-                    ...dataset,
-                    backgroundColor: dataset.backgroundColor || dataset.borderColor || color,
-                    borderColor: dataset.borderColor || dataset.backgroundColor || color,
-                    borderWidth: dataset.borderWidth === undefined ? (chartType === 'bar' ? 0 : 2) : dataset.borderWidth,
-                    tension: dataset.tension === undefined ? 0 : dataset.tension,
-                    fill: dataset.fill === undefined ? false : dataset.fill,
-                    pointRadius: chartType === 'scatter' ? 4 : 3,
-                    pointStyle: ['circle', 'rect', 'triangle', 'crossRot'][index % 4],
-                    borderDash: chartType === 'line' && index % 2 ? [6, 3] : []
-                };
+            // Years given as numbers are such a run too, with every year between them.
+            const xsOwn = pairs ? sets.flatMap((s) => s.data.map((p) => p.x)) : [], [from, to] = extent(xsOwn), yearly = pairs && xsOwn.every((v) => Number.isInteger(v) && v >= 1500 && v <= 2200);
+            const run = runOf(yearly ? Array.from({ length: to - from + 1 }, (_, j) => String(from + j)) : labels);
+            let i = 0;
+            const rows = sets.map((s) => s.data.map((p, j) => (p && typeof p === 'object' ? { i: i++, x: p.x, y: p.y } : { i: i++, x: run ? run.at[j] : j + 1, y: p, j })));
+            const data = (xs, text, first) => ({
+                columns: [first, ...(many ? names : [yTitle || names[0]])],
+                rows: xs.map((x, j) => [text(x, j), ...rows.map((r) => r.find((p) => (pairs ? p.x === x : p.j === j))?.y)]),
             });
-        }
+            const keyOf = (mark, dash = []) => names.map((name, k) => ({ name, group: name, color: color[k], mark, dash: dash[k] }));
+            const xText = (x) => (yearly ? String(x) : V.format(x));
+            const finite = (p) => Number.isFinite(p.x) && Number.isFinite(p.y);
 
-        function renderLegend(datasets) {
-            const legend = document.getElementById('chartLegend');
-            if (datasets.length < 2) { legend.hidden = true; return; }
-            datasets.forEach((dataset, index) => {
-                const item = document.createElement('li');
-                const button = document.createElement('button');
-                button.type = 'button';
-                button.setAttribute('aria-pressed', 'true');
-                const swatch = document.createElement('span');
-                swatch.className = 'swatch';
-                swatch.style.backgroundColor = dataset.borderColor;
-                swatch.setAttribute('aria-hidden', 'true');
-                const label = document.createElement('span');
-                label.textContent = dataset.label || 'Series ' + (index + 1);
-                button.append(swatch, label);
-                button.addEventListener('click', () => {
-                    const visible = !chart.isDatasetVisible(index);
-                    chart.setDatasetVisibility(index, visible);
-                    button.setAttribute('aria-pressed', String(visible));
-                    chart.update();
+            if (DATA.type === 'scatter') {
+                const points = rows.flatMap((r, s) => r.map((p) => ({ ...p, s }))).filter(finite);
+                const quiet = (p) => color[p.s] === S.other;
+                points.sort((p, q) => quiet(q) - quiet(p));
+                V.figure(host, {
+                    select: 'xy',
+                    key: many && keyOf(),
+                    data: { columns: [...(many ? ['Series'] : []), xTitle || 'x', yTitle || 'y'], rows: points.map((p) => [...(many ? [names[p.s]] : []), p.x, p.y]) },
+                    draw(svg, { width, height, size }) {
+                        const a = V.axes(svg, { width, height, size, x: { domain: V.domain(points.map((p) => p.x)), values: yearly ? [] : undefined, title: xTitle }, y: { domain: V.domain(points.map((p) => p.y)), title: yTitle } });
+                        if (yearly) printRun(svg, a, run, run.at, width, size);
+                        const marks = V.points(svg, points.map((p) => ({ i: p.i, s: p.s, x: a.x(p.x), y: a.y(p.y), color: color[p.s], value: `${yearly ? p.x : say(p.x) + xUnit}, ${say(p.y)}${yUnit}`, name: many ? names[p.s] : '' })));
+                        V.nameMarks(svg, [], marks, { size, plot: a.plot }); // only what a look names
+                        return marks;
+                    },
                 });
-                item.appendChild(button);
-                legend.appendChild(item);
-            });
-        }
+                return;
+            }
 
-        function renderTable() {
-            const table = document.getElementById('chartTable');
-            const caption = table.createCaption();
-            caption.textContent = chartData.title || 'Chart data';
-            const head = table.createTHead().insertRow();
-            [categorical ? chartData.xAxisLabel || 'Observation' : 'Observation', ...chartData.datasets.map((ds) => ds.label || chartData.yAxisLabel || 'Value')].forEach((label) => {
-                const cell = document.createElement('th'); cell.scope = 'col'; cell.textContent = label; head.appendChild(cell);
-            });
-            const count = chartData.datasets.reduce((max, dataset) => Math.max(max, dataset.data.length), 0);
-            const xLabel = chartData.xAxisLabel || 'x';
-            const yLabel = chartData.yAxisLabel || 'y';
-            const body = table.createTBody();
-            for (let index = 0; index < Math.min(count, 500); index++) {
-                const row = body.insertRow();
-                row.insertCell().textContent = (chartData.labels || [])[index] ?? String(index + 1);
-                chartData.datasets.forEach((dataset) => {
-                    const value = dataset.data[index];
-                    row.insertCell().textContent = value && typeof value === 'object' ? xLabel + ': ' + value.x + '; ' + yLabel + ': ' + value.y : String(value ?? '—');
+            if (DATA.type === 'bar') {
+                // A drawing that needs more height than it was given sets it here; the frame grows with it.
+                const grow = (svg, width, tall) => { svg.setAttribute('height', tall); svg.setAttribute('viewBox', `0 0 ${width} ${tall}`); };
+                const toFront = (svg) => svg.append(svg.querySelector('g[aria-hidden]')); // the axes over filled marks, never under them
+                const xs = pairs ? [...new Set(rows.flat().map((p) => p.x))].sort((p, q) => p - q) : labels, text = pairs ? xs.map(xText) : labels, steps = yearly ? runOf(text) : run;
+                for (const r of rows) for (const p of r) p.j ??= xs.indexOf(p.x);
+                V.figure(host, {
+                    key: many && keyOf('bar'),
+                    data: data(xs, (x, j) => text[j], xTitle),
+                    draw(svg, { width, height, size }) {
+                        const value = { domain: V.domain(rows.flat().map((p) => p.y).filter(Number.isFinite), true), title: yTitle };
+                        // Names that do not fit lay the bars on their side; a run stays upright and prints every nth label.
+                        const fits = V.namesFit(text, (width - size * 3.6) / text.length, size), up = fits || !!steps, thin = up && !fits;
+                        const tall = up ? height : Math.max(height, text.length * (sets.length * size * 1.3 + size) + size * 5);
+                        grow(svg, width, tall);
+                        const a = V.axes(svg, { width, height: tall, size, zero: true, x: thin ? { domain: [0.5, text.length + 0.5], values: [] } : up ? { names: text } : value, y: up ? value : { names: text } });
+                        if (thin) printRun(svg, a, steps, text.map((_, j) => j + 1), width, size);
+                        const n = sets.length, band = thin ? a.x(1) - a.x(0) : a.band, place = (j) => (up ? a.x(thin ? j + 1 : j) : a.y(j));
+                        const w = Math.min(up ? M.barMax : size * 1.6, Math.max(1, (band * look.gap(M.bar) - M.barGap * (n - 1)) / n)), all = w * n + M.barGap * (n - 1);
+                        // Within the plot, also on an axis a look has cut, turned or made logarithmic.
+                        const [low, high] = up ? [a.plot.top, a.plot.bottom - M.areaEdge / 2] : [a.plot.left + M.areaEdge / 2, a.plot.right];
+                        const to = (v) => Math.max(low, Math.min(high, up ? a.y(v) : a.x(v))), g = V.el(svg, 'g'), marks = [];
+                        text.forEach((name, j) => rows.forEach((r, k) => {
+                            const p = r.find((q) => q.j === j);
+                            if (!p || !Number.isFinite(p.y)) return;
+                            const start = place(j) - all / 2 + k * (w + M.barGap), ends = [to(0), to(p.y)].sort((q, s) => q - s);
+                            const box = up ? [start, ends[0], start + w, ends[1]] : [ends[0], start, ends[1], start + w];
+                            const el = V.bar(g, ...box, color[k], { 'data-s': many ? k : null, look: look.style('bar', p.i, { color: color[k] }) });
+                            if (el) marks.push({ x: (box[0] + box[2]) / 2, y: box[1], box, el, s: many ? k : undefined, value: say(p.y) + yUnit, name: many ? `${name}, ${names[k]}` : name });
+                        }));
+                        toFront(svg);
+                        return marks;
+                    },
                 });
+                return;
             }
-            if (count > 500) caption.textContent += ' — first 500 of ' + count + ' observations';
-        }
 
-        BioRouterViz.guard(function () {
-            const title = chartData.title || (chartData.yAxisLabel && chartData.xAxisLabel ? chartData.yAxisLabel + ' by ' + chartData.xAxisLabel : chartData.datasets[0].label || 'Chart');
-            document.getElementById('chartTitle').textContent = title;
-            document.title = title;
-            if (chartData.subtitle) {
-                const subtitle = document.getElementById('chartSubtitle');
-                subtitle.textContent = chartData.subtitle;
-                subtitle.hidden = false;
-            }
-            const metrics = layout();
-            const datasets = processDatasets();
-            renderLegend(datasets);
-            renderTable();
-            chart = new Chart(context, { type: chartType, data: { labels: chartData.labels || [], datasets }, options: chartOptions(metrics) });
-            BioRouterViz.observeChartWidth(chartHost, () => {
-                    chart.options = chartOptions(layout());
-                    chart.resize();
-                    chart.update('none');
+            // A line. A run of labels is drawn to scale, and prints numbers as the axis does, anything else in its own spelling.
+            const scaled = pairs || !!run, spelled = yearly || (scaled && !pairs && !run.numbers);
+            const lines = rows.map((r) => r.map((p) => ({ ...p, x: scaled ? p.x : p.j })));
+            const xs = scaled ? [...new Set(lines.flat().filter(finite).map((p) => p.x))].sort((p, q) => p - q) : labels;
+            const values = lines.flat().filter(finite).map((p) => p.y).concat(sets.some((s) => s.fill) ? 0 : []), [least, top] = extent(values);
+            const cut = (text, room, size) => { let t = text; while (t && V.measure(t + (t === text ? '' : '…'), size) > room) t = t.slice(0, -1); return t === text ? t : t.trimEnd() + '…'; };
+            // The width and the text size the figure will have, read before it is drawn since its key depends on them.
+            const about = { width: host.clientWidth || 720 };
+            if (look.on) about.width = look.width(about.width);
+            about.core = figureCore(__BR_VIZ_STYLE__, V.measure);
+            about.size = about.core.textSize(about.width) * S.scale;
+            if (look.on) about.size = look.text(about.size);
+            // Up to five lines are named at their ends, while the names leave the plot its room; else a key names them.
+            const direct = many && sets.length <= M.endLabelsUpTo && Math.max(...names.map((n) => V.measure(n, about.size))) <= about.width * 0.34;
+            // A line that stops early is named where it stops, beside any other line; the rest at the right edge.
+            const nameEnds = (svg, a, last, lines, dots, size) => {
+                const links = lines.flatMap((line) => line.slice(1).map(([x, y], j) => [{ x: line[j][0], y: line[j][1] }, { x, y }])), far = Math.max(...last.map((m) => m.x));
+                const early = last.filter((m) => m.x < far - 24 && m.x >= a.plot.left && m.x <= a.plot.right);
+                const near = new Set(V.nameMarks(svg, early, dots, { size, plot: a.plot, links }).map((n) => n.mark.s));
+                V.endLabels(svg, last.filter((m) => !near.has(m.s)), { plot: a.plot, size });
+            };
+            // A look that names a whole group names it where the figure does, not at each of its points.
+            const entire = (from, n) => look.on && n > 2 && Array.from({ length: n }, (_, j) => look.style('point', from + j, {})).every((st) => st.label);
+            // A line has no points of its own, until a look gives some a shape, a ring, a size, a color or a name. A look that names
+            // the whole line (`whole`) does not name its points.
+            const asked = (type, i, color, whole) => {
+                const st = look.style(type, i, { color, size: 7 });
+                return look.on && !st.hidden && !!(look.shapes || st.shape || st.ring || st.hollow || (st.label && !whole) || st.size !== 7 || st.color !== color);
+            };
+            // Few values are their own ticks, where each prints exactly and has room beside the next.
+            const ownTicks = (xs, px, size) => {
+                const wide = (v) => V.measure(V.format(v), size);
+                return xs.length > 2 && xs.every((v, j) => Number(v.toPrecision(3)) === v && (!j || (v - xs[j - 1]) * px > (wide(v) + wide(xs[j - 1])) / 2 + size * 0.6)) ? xs : undefined;
+            };
+            const head = xTitle.replace(/\s*\([^()]*\)\s*$/, '');
+            V.figure(host, {
+                cursor: true,
+                select: scaled && !spelled ? 'x' : undefined,
+                direct,
+                key: many && keyOf('line', direct ? [] : __BR_VIZ_STYLE__.dash),
+                data: data(pairs ? xs : labels, (x) => x, xTitle),
+                draw(svg, { width, height, size }) {
+                    const ends = direct && V.ends(), room = width * 0.4, printed = names.map((n) => (ends ? cut(n, room, size) : ''));
+                    const right = ends ? 16 + Math.max(...printed.map((n) => V.measure(n, size))) : 0;
+                    const px = (width - right - size * 4) / (xs.at(-1) - xs[0]);
+                    const a = V.axes(svg, {
+                        width, height, size, right,
+                        x: scaled ? { domain: xs.length > 1 ? [xs[0], xs.at(-1)] : V.domain(xs), values: spelled ? [] : ownTicks(xs, px, size), title: xTitle } : { names: labels },
+                        y: { domain: V.domain(values, least >= 0 && least < top * 0.4), title: yTitle },
+                    });
+                    if (spelled) printRun(svg, a, run, run.at, width, size);
+                    const marks = [], dots = [], floor = Math.max(a.plot.top, Math.min(a.plot.bottom, a.y(0)));
+                    const inside = (x) => x >= a.plot.left - 1 && x <= a.plot.right + 1;
+                    const shown = sets.map((_, k) => k).filter((k) => !look.style('line', k, {}).hidden);
+                    const drawn = shown.map((k) => ({ k, line: lines[k].filter(finite).map((p) => ({ ...p, px: a.x(p.x), py: a.y(p.y) })), style: look.style('line', k, { color: color[k], width: M.line, dash: direct ? null : __BR_VIZ_STYLE__.dash[k] || null }) }));
+                    for (const { k, line, style } of drawn) if (sets[k].fill && line.length > 1) V.el(svg, 'path', { 'data-s': k, 'clip-path': a.clip, d: path([...line.map((p) => [p.px, p.py]), [line.at(-1).px, floor], [line[0].px, floor]]) + 'Z', fill: style.color, 'fill-opacity': M.band });
+                    for (const { k, line, style } of drawn) {
+                        if (line.length > 1) V.el(svg, 'path', { 'data-s': k, 'clip-path': a.clip, d: path(line.map((p) => [p.px, p.py])), fill: 'none', stroke: V.lineOf(style.color), 'stroke-width': style.width, 'stroke-dasharray': style.dash, opacity: style.opacity, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
+                        const whole = line.length > 0 && entire(line[0].i - line[0].j, sets[k].data.length);
+                        for (const p of line.filter((q) => inside(q.px))) {
+                            if (line.length === 1 || asked('point', p.i, color[k], whole)) dots.push({ i: p.i, x: p.px, y: p.py, s: k, color: color[k], r: line.length === 1 ? undefined : 3.5, value: say(p.y), name: names[k] });
+                            const where = yearly ? String(p.x) : !scaled || spelled ? labels[p.j] : xUnit ? say(p.x) + xUnit : `${head} ${say(p.x)}`.trim();
+                            marks.push({ x: p.px, y: p.py, r: 3, s: k, color: style.color, at: where, value: say(p.y) + yUnit, name: names[k] });
+                        }
+                    }
+                    if (dots.length) V.points(svg, dots);
+                    if (ends) nameEnds(svg, a, drawn.filter(({ line }) => line.length).map(({ k, line, style }) => ({ name: printed[k], s: k, i: k, x: line.at(-1).px, y: Math.max(a.plot.top, Math.min(a.plot.bottom, line.at(-1).py)), r: 4, color: style.color })), drawn.map(({ line }) => line.map((p) => [p.px, p.py])), dots, size);
+                    return marks;
+                },
             });
-            BioRouterViz.autoResize();
         });
     </script>
 </body>

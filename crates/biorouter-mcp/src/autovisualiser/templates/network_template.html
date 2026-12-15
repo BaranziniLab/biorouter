@@ -3,137 +3,115 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Network Graph</title>
+    <title>Network</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    <style>.node-label{pointer-events:none;}.tooltip{position:absolute;opacity:0;pointer-events:none;}</style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="viz-root">
-        <div class="container">
-            <div class="header"><h1 id="title">Network Graph</h1></div>
-            <div class="figure-scroll" tabindex="0" role="region" aria-label="Scientific figure"><svg id="graph" role="img" aria-label="Scientific figure; exact values follow in the data table"></svg></div>
-        </div>
-    </div>
-    <div class="tooltip" id="tooltip"></div>
-    <details class="figure-data">
-        <summary>View figure data</summary>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div>
-    </details>
+    <main></main>
     <script>
-        const networkData = {{NETWORK_DATA}};
-        BioRouterViz.autoResize();
-        BioRouterViz.guard(function () {
-            BioRouterViz.applyScientificStyles();
-            if (networkData.title) document.getElementById('title').textContent = networkData.title;
+        const DATA = {{NETWORK_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, { style: S, marks: M } = V, look = V.useLook('network', DATA), { nodes, links } = DATA;
+            const say = (v) => V.format(v, Number.isInteger(v) ? 1 : Math.abs(v) >= 100 ? 0.1 : 0);
+            const index = new Map(nodes.map((n, i) => [n.id, i])), ends = links.map((l) => [index.get(l.source), index.get(l.target)]);
+            const degree = nodes.map(() => 0), gene = (n) => /^genes?$/i.test(n.group);
+            for (const [a, b] of ends) { degree[a]++; if (a !== b) degree[b]++; }
 
-            const svgEl = document.getElementById('graph');
-            let width = 720, height = 560;
-            const svg = d3.select(svgEl);
-            const tooltip = d3.select('#tooltip');
+            // One color a group. Groups past the palette share one gray and one entry in the key.
+            const grouped = nodes.some((n) => n.group), groupOf = (n) => n.group || (grouped ? 'Other' : 'Nodes'), groups = [...new Set(nodes.map(groupOf))], color = V.colors(groups), rest = groups.findIndex((g, i) => i >= S.series.length && color[i] === S.other);
+            const series = groups.map((_, i) => (rest >= 0 && i >= S.series.length && color[i] === S.other ? rest : i));
+            const key = groups.map((name, i) => ({ name: series.filter((s) => s === i).length > 1 ? 'Other' : name, group: name, color: color[i] })).filter((_, i) => series[i] === i);
 
-            const groups = Array.from(new Set(networkData.nodes.map(function (n) { return n.group || 'default'; })));
-            const color = function (g) { return BioRouterViz.palette[groups.indexOf(g) % BioRouterViz.palette.length]; };
+            // A node grows with its value, or with its links. A link is as wide as its value, the widest three times the thinnest.
+            const most = Math.max(...nodes.map((n) => n.value ?? 0)), valued = most > 0 && nodes.every((n) => n.value == null || n.value >= 0), small = Math.max(0.35, Math.min(1, Math.sqrt(60 / nodes.length)));
+            const radius = nodes.map((n, i) => small * (valued ? 7 + 5 * Math.sqrt((n.value ?? 0) / most) : 7 + 1.8 * Math.sqrt(degree[i])));
+            const weights = links.map((l) => Math.abs(l.value ?? 0)), top = Math.max(...weights, 0), even = weights.every((w) => w === top);
+            const wide = weights.map((w) => M.link * (even ? 1 : Math.max(0.8, (3 * w) / top)) * Math.max(0.5, small));
 
-            const nodes = networkData.nodes.map(function (n) { return Object.assign({}, n); });
-            const links = networkData.links.map(function (l) { return Object.assign({}, l); });
-            const maxVal = d3.max(nodes, function (n) { return n.value || 1; }) || 1;
-            const radius = function (n) { return 6 + 14 * Math.sqrt((n.value || 1) / maxVal); };
+            // A graph settled from a given start: each node's place in a 0 to 1 box.
+            const settle = (narrow, start) => {
+                const at = nodes.map((_, i) => { const k = (i + start) % nodes.length, r = 10 * Math.sqrt(0.5 + k), t = k * Math.PI * (3 - Math.sqrt(5)); return { x: r * Math.cos(t), y: r * Math.sin(t) }; });
+                d3.forceSimulation(at)
+                    .force('link', d3.forceLink(ends.filter(([a, b]) => a !== b).map(([source, target]) => ({ source, target }))).distance(70))
+                    .force('charge', d3.forceManyBody().strength(-320)).force('collide', d3.forceCollide(22))
+                    .force('x', d3.forceX().strength(narrow ? 0.1 : 0.06)).force('y', d3.forceY().strength(narrow ? 0.1 : 0.16))
+                    .stop().tick(Math.max(40, Math.min(300, Math.round(240000 / nodes.length))));
+                const unit = (k) => { const [lo, hi] = d3.extent(at, (d) => d[k]); return (d) => (hi > lo ? (d[k] - lo) / (hi - lo) : 0.5); }, ux = unit('x'), uy = unit('y');
+                return at.map((d) => [ux(d), uy(d)]);
+            };
 
-            if (networkData.directed) {
-                svg.append('defs').append('marker')
-                    .attr('id', 'arrow').attr('viewBox', '0 -5 10 10').attr('refX', 10).attr('refY', 0)
-                    .attr('markerUnits', 'userSpaceOnUse').attr('markerWidth', 8).attr('markerHeight', 8).attr('orient', 'auto')
-                    .append('path').attr('d', 'M0,-5L10,0L0,5').attr('fill', BioRouterViz.colors.muted);
-            }
+            // Each name takes the place round its node that touches no node, no other name and no link. A hub with links on every
+            // side may lie across one link, on a sliver of ground; in a large graph only the busiest nodes are named. The rest are read on hover.
+            const called = (n) => n.label || n.id, side = nodes.map((n) => groups.indexOf(groupOf(n))), weight = nodes.map((n, i) => degree[i] + (valued ? (n.value ?? 0) / most : 0));
+            const count = { none: 0, fewer: 12, more: 80, all: nodes.length }[look.labels] ?? (typeof look.labels === 'number' ? look.labels : small < 1 ? 8 : 40);
+            const naming = (at, segs, { width, height, size }) => {
+                const asked = (m) => m.st.label === true || typeof m.st.label === 'string', first = at.filter((m) => !m.st.hidden && m.st.label !== false).sort((p, q) => asked(q) - asked(p) || weight[q.i] - weight[p.i]), names = [];
+                for (const m of first.slice(0, Math.max(count, at.filter(asked).length))) {
+                    let best;
+                    for (const room of [width < 480 ? 110 : 200, width < 480 ? 80 : 120]) {
+                        const lines = V.wrap(typeof m.st.label === 'string' ? m.st.label : called(nodes[m.i]), room, size).lines, w = Math.max(...lines.map((t) => V.measure(t, size))), tall = lines.length * size * 1.2;
+                        // Sixteen directions at two distances; below and to the right first.
+                        for (let d = 0; d < 32; d++) {
+                            const k = d % 16, far = d >= 16, t = (k / 16) * 2 * Math.PI + Math.PI / 2, dx = Math.cos(t), dy = Math.sin(t), gap = m.r + (far ? 12 : 5);
+                            const left = m.x + dx * gap - (dx < -0.35 ? w : dx > 0.35 ? 0 : w / 2), x0 = Math.abs(dx) > 0.35 ? left : Math.max(0, Math.min(width - w, left)), y0 = m.y + dy * gap - (dy < -0.35 ? tall : dy > 0.35 ? 0 : tall / 2), b = [x0, y0, x0 + w, y0 + tall];
+                            const blocked = x0 < 0 || b[2] > width || y0 < 0 || b[3] > height || names.some(({ b: o }) => b[0] < o[2] + 4 && b[2] > o[0] - 4 && b[1] < o[3] + 2 && b[3] > o[1] - 2) || at.some((o) => o !== m && b[0] < o.x + o.r + 3 && b[2] > o.x - o.r - 3 && b[1] < o.y + o.r + 3 && b[3] > o.y - o.r - 3);
+                            const base = (blocked ? 100 : 0) + (far ? 0.25 : 0) + Math.min(k, 16 - k) * 0.02 + (lines.length - 1) * 0.15;
+                            if (best && base >= best.bad) continue;
+                            const across = segs.filter((g) => V.crosses(b, g, 2)).length;
+                            if (!best || base + across < best.bad) best = { bad: base + across, across, b, end: dx < -0.35 ? 2 : dx > 0.35 ? 0 : 1, lines, m };
+                        }
+                    }
+                    if (asked(m) || (best.bad < 100 && (small < 1 || best.across <= (degree[m.i] >= 4 ? 1 : 0)))) names.push(best);
+                }
+                return names;
+            };
 
-            const link = svg.append('g').attr('stroke', BioRouterViz.colors.muted).attr('stroke-opacity', 0.5)
-                .selectAll('line').data(links).join('line')
-                .attr('stroke-width', function (d) { return Math.max(1, Math.sqrt(d.value || 1)); })
-                .attr('marker-end', networkData.directed ? 'url(#arrow)' : null);
-
-            const node = svg.append('g').selectAll('circle').data(nodes).join('circle')
-                .attr('r', radius)
-                .attr('fill', function (d) { return color(d.group || 'default'); })
-                .attr('stroke', BioRouterViz.colors.surface).attr('stroke-width', 1.5)
-                .style('cursor', 'grab')
-                .on('mouseover', function (event, d) {
-                    tooltip.style('opacity', 1)
-                        .text((d.label || d.id) + (d.group ? '\nGroup: ' + d.group : '') + (d.value != null ? '\nValue: ' + d.value : ''))
-                        .style('left', (event.pageX + 12) + 'px').style('top', (event.pageY - 10) + 'px');
-                })
-                .on('mouseout', function () { tooltip.style('opacity', 0); });
-
-            const label = svg.append('g').selectAll('text').data(nodes.slice(0, 40)).join('text')
-                .attr('class', 'node-label').attr('dy', 4);
-
-            const sim = d3.forceSimulation(nodes)
-                .force('link', d3.forceLink(links).id(function (d) { return d.id; }).distance(70))
-                .force('charge', d3.forceManyBody().strength(-220))
-                .force('collide', d3.forceCollide().radius(function (d) { return radius(d) + 4; }))
-                .on('tick', paint);
-
-            function paint() {
-                nodes.forEach(function (d) {
-                    const padding = radius(d) + 8;
-                    d.x = Math.max(padding, Math.min(width - padding, d.x));
-                    d.y = Math.max(padding, Math.min(height - padding, d.y));
+            const kept = {};
+            const draw = (svg, { width, height, size }) => {
+                const st = look.style('name', null, { size, color: S.ink }), own = nodes.map((_, i) => look.style('node', i, { color: color[side[i]], size: radius[i] * 2 })), edge = Math.max(...own.map((o) => o.size)) / 2 + 3;
+                // The start that names the most nodes and crosses the fewest links is kept for this shape of plot, so every width
+                // shows the same graph; a small graph also steps in from the sides when that lets more of its names in.
+                const narrow = width < 480, pairs = ends.filter(([a, b]) => a !== b), lay = (unit, step) => {
+                    const in0 = edge + step * width, at = unit.map(([x, y], i) => ({ i, st: own[i], r: own[i].size / 2, x: in0 + x * (width - 2 * in0), y: edge + y * (height - 2 * edge - size) })), segs = pairs.map(([a, b]) => [at[a], at[b]]);
+                    return { at, segs, names: st.hidden ? [] : naming(at, segs, { width, height, size: st.size }) };
+                };
+                const few = nodes.length <= 40 && pairs.length <= 80, side3 = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+                const cross = ([a, b], [c, d]) => a !== c && a !== d && b !== c && b !== d && side3(a, b, c) * side3(a, b, d) < 0 && side3(c, d, a) * side3(c, d, b) < 0;
+                const score = ({ names, segs }) => names.length - 0.4 * segs.reduce((n, s, i) => n + segs.slice(i + 1).filter((t) => cross(s, t)).length, 0);
+                kept[narrow] ??= few ? d3.greatest(d3.range(Math.min(8, nodes.length)).map((k) => settle(narrow, Math.round((k * nodes.length) / 8))), (unit) => score(lay(unit, 0.07))) : settle(narrow, 0);
+                const { at, names } = d3.greatest((few ? [0, 0.07, 0.14] : [0]).map((step) => lay(kept[narrow], step)), (q) => q.names.length);
+                const under = V.el(svg, 'g');
+                links.forEach((l, k) => {
+                    const [a, b] = ends[k], p = at[a], q = at[b], e = look.style('edge', k, { color: S.link, width: wide[k] }), line = { stroke: e.color, 'stroke-width': e.width, 'stroke-dasharray': e.dash, opacity: e.opacity, 'stroke-linecap': 'round' };
+                    if (e.hidden || p.st.hidden || q.st.hidden) return;
+                    if (a === b) return V.el(under, 'circle', { cx: p.x, cy: p.y - p.r * 1.2, r: p.r * 0.8, fill: 'none', ...line });
+                    const long = Math.hypot(q.x - p.x, q.y - p.y) || 1, [ux, uy] = [(q.x - p.x) / long, (q.y - p.y) / long], head = DATA.directed ? 5 + e.width * 1.6 : 0, tip = DATA.directed ? q.r + 2 : 0;
+                    const [hx, hy] = [q.x - ux * tip, q.y - uy * tip], [bx, by] = [hx - ux * head, hy - uy * head], half = head * 0.45;
+                    V.el(under, 'line', { x1: p.x, y1: p.y, x2: bx, y2: by, ...line });
+                    if (head) V.el(under, 'path', { d: `M${hx} ${hy}L${bx - uy * half} ${by + ux * half}L${bx + uy * half} ${by - ux * half}Z`, fill: e.color, opacity: e.opacity });
                 });
-                link.each(function (d) {
-                    const dx = d.target.x - d.source.x, dy = d.target.y - d.source.y;
-                    const distance = Math.hypot(dx, dy) || 1;
-                    const inset = networkData.directed ? radius(d.target) + 3 : 0;
-                    d3.select(this).attr('x1', d.source.x).attr('y1', d.source.y)
-                        .attr('x2', d.target.x - dx / distance * inset).attr('y2', d.target.y - dy / distance * inset);
-                });
-                node.attr('cx', function (d) { return d.x; }).attr('cy', function (d) { return d.y; });
-                label.attr('x', function (d) { return d.x; }).attr('y', function (d) { return d.y; })
-                    .attr('text-anchor', function (d) { return d.x > width / 2 ? 'end' : 'start'; })
-                    .attr('dx', function (d) { return (radius(d) + 3) * (d.x > width / 2 ? -1 : 1); })
-                    .text(function (d) { return d.displayLabel; })
-                    .each(function (d) {
-                        if (!this.textContent) return;
-                        const box = this.getBBox();
-                        if (nodes.some((other) => other !== d && box.x < other.x + radius(other) && box.x + box.width > other.x - radius(other) && box.y < other.y + radius(other) && box.y + box.height > other.y - radius(other))) this.textContent = '';
-                    });
-                BioRouterViz.hideOverlappingSvgLabels(svg.node(), '.node-label');
-            }
+                const marks = V.points(svg, nodes.map((n, i) => ({
+                    x: at[i].x, y: at[i].y, r: radius[i], i, type: 'node', s: series[side[i]], color: color[side[i]], italic: gene(n), value: called(n),
+                    name: [n.group, valued && n.value != null && `value ${say(n.value)}`, `${degree[i]} link${degree[i] === 1 ? '' : 's'}`].filter(Boolean).join(', '),
+                })));
+                for (const { b, end, lines, m, across, bad } of names) {
+                    const halo = across || bad >= 100 ? { 'paint-order': 'stroke', stroke: S.ground, 'stroke-width': 5, 'stroke-linejoin': 'round' } : {};
+                    lines.forEach((t, j) => V.write(svg, t, { 'data-s': series[side[m.i]], x: [b[0], (b[0] + b[2]) / 2, b[2]][end], y: b[1] + st.size * 0.92 + j * st.size * 1.2, fill: st.color, 'text-anchor': ['start', 'middle', 'end'][end], 'font-size': st.size, 'font-style': gene(nodes[m.i]) ? 'italic' : null, ...halo }));
+                }
+                return marks;
+            };
 
-            node.call(d3.drag()
-                .on('start', function (event, d) { if (!event.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
-                .on('drag', function (event, d) { d.fx = event.x; d.fy = event.y; })
-                .on('end', function (event, d) { if (!event.active) sim.alphaTarget(0); d.fx = null; d.fy = null; }));
-
-            BioRouterViz.responsiveFigure(svgEl, 720, function (nextWidth) {
-                const nextHeight = Math.min(560, Math.max(300, nextWidth * 0.78));
-                nodes.forEach(function (d) {
-                    d.x *= nextWidth / width;
-                    d.y *= nextHeight / height;
-                });
-                width = nextWidth;
-                height = nextHeight;
-                svg.attr('width', width).attr('height', height);
-                tooltip.style('opacity', 0).style('left', '0px').style('top', '0px');
-                label.each(function (d) {
-                    BioRouterViz.fitSvgLabel(this, d.label || d.id, Math.min(140, width / 2 - radius(d) - 8));
-                    d.displayLabel = this.textContent;
-                });
-                // Keep disconnected components near the center of the overview.
-                sim.force('center', d3.forceCenter(width / 2, height / 2))
-                    .force('x', d3.forceX(width / 2).strength(0.025))
-                    .force('y', d3.forceY(height / 2).strength(0.025))
-                    .alpha(Math.max(0.35, sim.alpha())).restart();
-                // Manual ticks do not dispatch events. Position hit targets
-                // before the first paint and immediately after a size change.
-                sim.tick();
-                paint();
+            const named = links.some((l) => l.label), weighed = links.some((l) => l.value != null), row = (from, to, l = {}) => [from, to, ...(named ? [l.label ?? ''] : []), ...(weighed ? [l.value] : [])];
+            V.figure(document.querySelector('main'), {
+                label: DATA.title || 'Network', zoom: true, soften: false, // a node's neighbours are of other groups: fading by group would hide them
+                key: key.length > 1 ? key : undefined, height: (w) => Math.min(580, Math.max(240, Math.min(w < 480 ? 440 : 430, 180 + nodes.length * 22)) + Math.max(0, nodes.length - 24) * 4),
+                data: {
+                    columns: row('From', 'To', { label: 'Link', value: 'Value' }),
+                    rows: [...links.map((l, k) => row(called(nodes[ends[k][0]]), called(nodes[ends[k][1]]), l)), ...nodes.filter((_, i) => !degree[i]).map((n) => row(called(n), ''))],
+                },
+                draw,
             });
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Record', 'Label', 'Node / source ID', 'Target ID', 'Group', 'Value'], [
-                ...networkData.nodes.map((node) => ['Node', node.label || node.id, node.id, '', node.group, node.value]),
-                ...networkData.links.map((link) => ['Edge', link.label, link.source, link.target, '', link.value])
-            ], 'Node and edge records. Up to 40 labels are shown where space permits; all displayed records retain their full labels.');
-
-            BioRouterViz.reportSize();
         });
     </script>
 </body>

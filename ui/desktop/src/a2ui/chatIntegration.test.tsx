@@ -427,11 +427,12 @@ describe('built-in tool views', () => {
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(container.querySelector('iframe')).toBeNull();
     expect(container.querySelectorAll('.br-a2ui-frame')).toHaveLength(1);
-    const slider = screen.getByRole('slider', { name: 'Histogram bin' });
+    const slider = screen.getByRole('slider');
     fireEvent.keyDown(slider, { key: 'End' });
+    fireEvent.keyDown(slider, { key: 'Enter' });
     expect(open).not.toHaveBeenCalled();
     expect(prompt).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Ask about bin' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ask about this' }));
     expect(prompt).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({

@@ -3,86 +3,86 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Forest Plot</title>
+    <title>Forest plot</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    <style>.tooltip{position:absolute;opacity:0;pointer-events:none;}</style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="viz-root">
-        <div class="container">
-            <div class="header"><h1 id="title">Forest Plot</h1></div>
-            <div class="figure-scroll" tabindex="0" role="region" aria-label="Scientific figure"><svg id="chart" role="img" aria-label="Scientific figure; exact values follow in the data table"></svg></div>
-        </div>
-    </div>
-    <details class="figure-data">
-        <summary>View figure data</summary>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div>
-    </details>
+    <main class="fig"></main>
     <script>
-        const forestData = {{FOREST_DATA}};
-        BioRouterViz.autoResize();
-        BioRouterViz.guard(function () {
-            BioRouterViz.applyScientificStyles();
-            if (forestData.title) document.getElementById('title').textContent = forestData.title;
-
-            const rows = forestData.rows;
-            const logScale = !!forestData.logScale;
-            const refLine = (typeof forestData.referenceLine === 'number') ? forestData.referenceLine : (logScale ? 1 : 0);
-
-            const margin = { top: 24, right: 220, bottom: 72, left: 240 };
-            const rowH = 32;
-            const innerW = 520;
-            const innerH = rows.length * rowH;
-            const svg = d3.select('#chart').attr('width', margin.left + innerW + margin.right).attr('height', margin.top + innerH + margin.bottom);
-            const g = svg.append('g').attr('transform', 'translate(' + margin.left + ',' + margin.top + ')');
-
-            const lo = d3.min(rows, function (r) { return r.lower; });
-            const hi = d3.max(rows, function (r) { return r.upper; });
-            let x;
-            if (logScale) {
-                x = d3.scaleLog().domain([Math.max(1e-6, lo * 0.9), hi * 1.1]).range([0, innerW]);
-            } else {
-                const pad = (hi - lo) * 0.1 || 1;
-                x = d3.scaleLinear().domain([lo - pad, hi + pad]).range([0, innerW]);
-            }
-            function markerWeight(row) {
-                const weight = row.weight == null ? 1 : row.weight;
-                if (!Number.isFinite(weight) || weight < 0) throw new Error('Forest weights must be finite and non-negative.');
-                return weight;
-            }
-            const maxW = d3.max(rows, markerWeight) || 1;
-
-            g.append('g').attr('transform', 'translate(0,' + innerH + ')').call(d3.axisBottom(x).ticks(6, '~g'));
-            if (forestData.xAxisLabel) {
-                g.append('text').attr('x', innerW / 2).attr('y', innerH + 52).attr('text-anchor', 'middle')
-                    .each(function () { BioRouterViz.fitSvgLabel(this, forestData.xAxisLabel, innerW); });
-            }
-            // Reference line.
-            if (refLine >= x.domain()[0] && refLine <= x.domain()[1]) {
-                g.append('line').attr('x1', x(refLine)).attr('x2', x(refLine)).attr('y1', 0).attr('y2', innerH)
-                    .attr('stroke', BioRouterViz.colors.muted).attr('stroke-dasharray', '5,4');
-            }
-
-            rows.forEach(function (r, i) {
-                const cy = i * rowH + rowH / 2;
-                g.append('text').attr('x', -margin.left + 4).attr('y', cy + 4)
-                    .each(function () { BioRouterViz.fitSvgLabel(this, r.label, margin.left - 20); });
-                g.append('line').attr('x1', x(r.lower)).attr('x2', x(r.upper)).attr('y1', cy).attr('y2', cy)
-                    .attr('stroke', BioRouterViz.colors.text).attr('stroke-width', 1.5);
-                [r.lower, r.upper].forEach(function (b) {
-                    g.append('line').attr('x1', x(b)).attr('x2', x(b)).attr('y1', cy - 4).attr('y2', cy + 4).attr('stroke', BioRouterViz.colors.text);
-                });
-                const sz = 5 + 8 * Math.sqrt(markerWeight(r) / maxW);
-                g.append('rect').attr('x', x(r.estimate) - sz / 2).attr('y', cy - sz / 2).attr('width', sz).attr('height', sz)
-                    .attr('fill', BioRouterViz.palette[0]);
-                g.append('text').attr('x', innerW + 8).attr('y', cy + 4)
-                    .each(function () { BioRouterViz.fitSvgLabel(this, r.estimate + ' (' + r.lower + '–' + r.upper + ')', margin.right - 16); });
+        const DATA = {{FOREST_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, M = V.marks, S = V.style, host = document.querySelector('main'), look = V.useLook('forest', DATA);
+            const rows = DATA.rows, title = DATA.xAxisLabel || 'Estimate', log = !!DATA.logScale;
+            const extent = (values) => values.reduce(([lo, hi], v) => [Math.min(lo, v), Math.max(hi, v)], [Infinity, -Infinity]);
+            // A name printed on the drawing, as a look has it: hidden, reworded, recolored or resized.
+            const named = (i, text, size, color = S.ink) => {
+                const st = look.style('name', i, { size, color });
+                return st.hidden || st.label === false || look.labels === 'none' ? null : { text: typeof st.label === 'string' ? st.label : text, size: st.size, color: st.color };
+            };
+            // A drawing that needs more height than it was given sets it here; the frame grows with it.
+            const grow = (svg, width, tall) => { svg.setAttribute('height', tall); svg.setAttribute('viewBox', `0 0 ${width} ${tall}`); };
+            // A height a look asks for, which the drawing keeps while it can still be read; 0 when its content sets the height.
+            const held = (height) => (look.look?.height != null ? height : 0);
+            const [least, most] = extent(rows.flatMap((r) => [r.estimate, r.lower, r.upper]).filter((v) => !log || v > 0));
+            const line = DATA.referenceLine ?? (least <= 0 ? 0 : 1); // no difference: 1 for a ratio, 0 where an interval reaches below it
+            const heavy = Math.max(...rows.map((r) => r.weight ?? 0)), pooled = (r) => /^\W*(pooled|overall|summary|total|combined|random[- ]effects?|fixed[- ]effects?|meta[- ]analysis)\b/i.test(r.label);
+            const decimals = Math.min(2, Math.max(0, ...rows.flatMap((r) => [r.estimate, r.lower, r.upper]).map((v) => (String(Number(v.toPrecision(3))).split('.')[1] ?? '').length))), fine = (v) => V.format(v, Math.max(10 ** -decimals, Math.abs(v) >= 100 ? 1 : Math.abs(v) >= 10 ? 0.1 : 0.01)), told = (r) => `${fine(r.estimate)} (${fine(r.lower)} to ${fine(r.upper)})`;
+            const to = (v) => (log ? Math.log10(v) : v), color = V.colors(rows.map((r) => r.label), rows.map(() => 'series:0')).map((c) => (look.on ? c : S.series[0]));
+            // On a log scale a look's own limits are values too.
+            if (log && look.on) { const axis = look.axis; look.axis = (k) => { const ax = axis(k); return ax && k === 'x' ? { ...ax, log: undefined, ticks: undefined, min: ax.min > 0 ? Math.log10(ax.min) : null, max: ax.max > 0 ? Math.log10(ax.max) : null } : ax; }; }
+            // Ticks of a ratio: powers of ten, then 1 2 5 and finer steps until three are in view, each with room for its number.
+            const ratioTicks = ([lo, hi], px, size) => {
+                for (const steps of [[1], [1, 2, 5], [1, 1.5, 2, 3, 5, 7], [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9], Array.from({ length: 90 }, (_, k) => 1 + k / 10)]) {
+                    const found = [];
+                    for (let e = Math.floor(lo); e <= Math.ceil(hi); e++) for (const m of steps) { const v = Number((m * 10 ** e).toPrecision(3)), at = Math.log10(v); if (at >= lo - 1e-9 && at <= hi + 1e-9) found.push(v); }
+                    if (found.length < 3 && steps.length < 90) continue;
+                    const kept = [];
+                    for (const v of [1, ...found].filter((t, k) => found.includes(t) && (k === 0 || t !== 1))) { const x = ((Math.log10(v) - lo) / (hi - lo)) * px, half = V.measure(V.format(v), size) / 2; if (kept.every((q) => Math.abs(q.x - x) > q.half + half + size * 0.7)) kept.push({ v, x, half }); }
+                    return kept.sort((p, q) => p.v - q.v).map((q) => q.v);
+                }
+            };
+            const slim = (width) => width < 560, numbers = rows.map(told);
+            // On a narrow page the name and the numbers stand above the interval, and a long name wraps beside the numbers.
+            const stack = (width, size) => { const names = rows.map((r, k) => V.wrap(r.label, width - V.measure(numbers[k], size) - size, size).lines); let at = 0; const tops = names.map((n) => { const top = at; at += n.length * size * 1.25 + size * 1.75; return top; }); return { names, tops, tall: at }; };
+            const needed = (width, size, row = 2) => Math.ceil((slim(width) ? stack(width, size).tall : rows.length * size * row) + size * 4.2);
+            V.figure(host, {
+                height: (width, size) => needed(width, size),
+                data: { columns: ['Name', 'Estimate', 'Lower', 'Upper', ...(heavy ? ['Weight'] : [])], rows: rows.map((r) => [r.label, r.estimate, r.lower, r.upper, ...(heavy ? [r.weight] : [])]) },
+                draw(svg, { width, height: given, size }) {
+                    const height = held(given) ? Math.max(given, needed(width, size, 1.4)) : needed(width, size);
+                    grow(svg, width, height);
+                    // A table: the name, the interval, the numbers.
+                    const narrow = slim(width), { names, tops, tall: all } = stack(width, size), right = narrow ? 0 : Math.max(...numbers.map((t) => V.measure(t, size))) + size * 1.2;
+                    const ends = extent([to(least), to(most), ...(log && line <= 0 ? [] : [to(line)])]), pad = (ends[1] - ends[0] || 1) * 0.05, domain = [ends[0] - pad, ends[1] + pad];
+                    const a = V.axes(svg, { width, height, size, right, x: { domain, values: log ? [] : undefined, title }, y: narrow ? { domain: [rows.length, 0], values: [] } : { names: rows.map((r) => r.label) } }), p = a.plot;
+                    const A = __BR_VIZ_STYLE__.axis, g = svg.querySelector('g[aria-hidden]'), tick = look.style('tick', null, { size, color: S.ink });
+                    // Only the bottom axis is drawn, and the names begin at the left as a table's do.
+                    g.querySelector('path').setAttribute('d', `M${narrow ? 1 : p.left} ${p.bottom}H${p.right}`);
+                    for (const n of g.querySelectorAll('line')) if (Number(n.getAttribute('x2')) === p.left) n.remove();
+                    for (const t of g.querySelectorAll('text[text-anchor="end"]')) { t.setAttribute('x', 0); t.setAttribute('text-anchor', 'start'); }
+                    if (log) for (const v of ratioTicks(svg.axes.xd, p.right - p.left, tick.size)) {
+                        V.el(g, 'line', { x1: a.x(to(v)), x2: a.x(to(v)), y1: p.bottom, y2: p.bottom + A.tick, stroke: S.ink, 'stroke-width': A.line });
+                        if (!tick.hidden) V.write(g, V.format(v), { 'data-tick': 'x', x: a.x(to(v)), y: p.bottom + A.tick + A.tickGap + size * 0.78, 'text-anchor': 'middle', 'font-size': tick.size, fill: tick.color });
+                    }
+                    const tall = (p.bottom - p.top) / rows.length, per = (p.bottom - p.top) / all, hold = (x) => Math.max(p.left, Math.min(p.right, x)), zero = log && line <= 0 ? null : a.x(to(line)), seen = zero != null && zero >= p.left && zero <= p.right;
+                    if (seen && !narrow) V.rule(svg, zero, p.top, zero, p.bottom);
+                    const dots = [];
+                    rows.forEach((r, k) => {
+                        const top = p.top + (narrow ? tops[k] * per : k * tall), y = narrow ? top + names[k].length * size * 1.25 + size * 0.8 : top + tall / 2, st = look.style('point', k, { color: color[k] });
+                        if (seen && narrow) V.rule(svg, zero, y - size * 0.65, zero, y + size * 0.65);
+                        const name = named(k, r.label, size);
+                        if (narrow && name) (name.text === r.label ? names[k] : [name.text]).forEach((t, j) => V.write(svg, t, { x: 0, y: top + size + j * size * 1.25, 'font-size': name.size, fill: name.color }));
+                        V.write(svg, numbers[k], narrow ? { x: width, y: top + size, 'text-anchor': 'end', 'font-size': size } : { x: width, y: y + size * 0.35, 'text-anchor': 'end', 'font-size': size });
+                        if (st.hidden) return;
+                        const [x0, x1, x] = [r.lower, r.upper, r.estimate].map((v) => (log && v <= 0 ? p.left : hold(a.x(to(v))))), half = size * 0.42;
+                        if (pooled(r)) { V.el(svg, 'path', { d: `M${x0} ${y}L${x} ${y - half}L${x1} ${y}L${x} ${y + half}Z`, ...V.body(st.color), opacity: st.opacity, 'stroke-linejoin': 'round' }); return; }
+                        V.el(svg, 'line', { x1: x0, x2: x1, y1: y, y2: y, stroke: S.ink, 'stroke-width': M.boxLine, opacity: st.opacity });
+                        dots.push({ i: k, x, y, r: heavy && r.weight != null ? 3.5 + 4.5 * Math.sqrt(Math.max(0, r.weight) / heavy) : 5.5, color: color[k] });
+                    });
+                    V.points(svg, dots);
+                },
             });
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Study / variable', 'Estimate', 'Lower CI', 'Upper CI', 'Weight'],
-                rows.map((row) => [row.label, row.estimate, row.lower, row.upper, row.weight]),
-                (forestData.xAxisLabel || 'Effect estimate') + '. ' + (logScale ? 'Logarithmic' : 'Linear') + ' axis; reference value ' + refLine + '. Omitted weights default to 1; zero weights retain a minimum visible marker.');
-            BioRouterViz.reportSize();
         });
     </script>
 </body>

@@ -3,92 +3,98 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Heatmap</title>
+    <title>Heat map</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    <style>.tooltip{position:absolute;opacity:0;pointer-events:none;}</style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="viz-root">
-        <div class="container">
-            <div class="header"><h1 id="title">Heatmap</h1></div>
-            <p class="figure-description" id="axisDescription"></p>
-            <div class="figure-scroll" tabindex="0" role="region" aria-label="Scientific figure"><svg id="chart" role="img" aria-label="Scientific figure; exact values follow in the data table"></svg></div>
-        </div>
-    </div>
-    <div class="tooltip" id="tooltip"></div>
-    <details class="figure-data">
-        <summary>View figure data</summary>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div>
-    </details>
+    <main class="fig"></main>
     <script>
-        const heatmapData = {{HEATMAP_DATA}};
-        BioRouterViz.autoResize();
-        BioRouterViz.guard(function () {
-            BioRouterViz.applyScientificStyles();
-            if (heatmapData.title) document.getElementById('title').textContent = heatmapData.title;
-
-            const xs = heatmapData.xLabels, ys = heatmapData.yLabels, vals = heatmapData.values;
-            const cell = 38;
-            const margin = { top: 40, right: 220, bottom: 30, left: 220 };
-            const w = margin.left + xs.length * cell + margin.right;
-            const h = margin.top + ys.length * cell + margin.bottom;
-            const svg = d3.select('#chart').attr('width', w).attr('height', h);
-            const tooltip = d3.select('#tooltip');
-
-            let flat = [];
-            vals.forEach(function (row) { row.forEach(function (v) { if (Number.isFinite(v)) flat.push(v); }); });
-            const vmin = d3.min(flat), vmax = d3.max(flat);
-            const span = vmax - vmin;
-            const color = (value) => BioRouterViz.sequential(span ? (value - vmin) / span : 0.5);
-            document.getElementById('axisDescription').textContent = 'Rows: ' + (heatmapData.yAxisLabel || 'features') +
-                '. Columns: ' + (heatmapData.xAxisLabel || 'samples') + '. Numbered columns match the data table.';
-
-            const g = svg.append('g').attr('transform', 'translate(' + margin.left + ',' + margin.top + ')');
-            ys.forEach(function (yl, r) {
-                xs.forEach(function (xl, c) {
-                    const v = vals[r][c];
-                    g.append('rect')
-                        .attr('x', c * cell).attr('y', r * cell).attr('width', cell - 2).attr('height', cell - 2)
-                        .attr('rx', 3)
-                        .attr('fill', Number.isFinite(v) ? color(v) : BioRouterViz.colors.muted)
-                        .on('mouseover', function (event) {
-                            tooltip.style('opacity', 1).text(yl + ' × ' + xl + '\n' + v)
-                                .style('left', (event.pageX + 12) + 'px').style('top', (event.pageY - 10) + 'px');
-                        })
-                        .on('mouseout', function () { tooltip.style('opacity', 0); });
-                });
-            });
-            xs.forEach(function (xl, c) {
-                g.append('text').attr('x', c * cell + cell / 2).attr('y', -8)
-                    .attr('text-anchor', 'middle').text(c + 1);
-            });
-            ys.forEach(function (yl, r) {
-                g.append('text').attr('x', -8).attr('y', r * cell + cell / 2).attr('dy', 4)
-                    .attr('text-anchor', 'end').text(yl)
-                    .each(function () { BioRouterViz.fitSvgLabel(this, yl, margin.left - 20); });
-            });
-            // Simple legend.
-            const lg = svg.append('g').attr('transform', 'translate(' + (margin.left + xs.length * cell + 16) + ',' + margin.top + ')');
-            const steps = span ? 40 : 1, lh = Math.min(180, ys.length * cell);
-            for (let i = 0; i < steps; i++) {
-                lg.append('rect').attr('x', 0).attr('y', (lh * i) / steps).attr('width', 14).attr('height', lh / steps + 1)
-                    .attr('fill', BioRouterViz.sequential(span ? 1 - i / (steps - 1) : 0.5));
-            }
-            const legendLabels = BioRouterViz.formatScaleValues([vmin, vmax]);
-            lg.append('text').attr('x', 20).attr('y', span ? 6 : lh / 2).text(legendLabels[1]);
-            if (span) lg.append('text').attr('x', 20).attr('y', lh).text(legendLabels[0]);
-            function* cellRows() {
-                for (let row = 0; row < ys.length; row++) {
-                    for (let column = 0; column < xs.length; column++) {
-                        yield [row + 1, column + 1, ys[row], xs[column], vals[row][column]];
-                    }
+        const DATA = {{HEATMAP_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, S = V.style, host = document.querySelector('main'), look = V.useLook('heatmap', DATA);
+            const rows = DATA.yLabels, cols = DATA.xLabels, values = DATA.values, unit = DATA.valueLabel || '';
+            const extent = (values) => values.reduce(([lo, hi], v) => [Math.min(lo, v), Math.max(hi, v)], [Infinity, -Infinity]);
+            // A name printed on the drawing, as a look has it: hidden, reworded, recolored or resized.
+            const named = (i, text, size, color = S.ink) => {
+                const st = look.style('name', i, { size, color });
+                return st.hidden || st.label === false || look.labels === 'none' ? null : { text: typeof st.label === 'string' ? st.label : text, size: st.size, color: st.color };
+            };
+            // A drawing that needs more height than it was given sets it here; the frame grows with it.
+            const grow = (svg, width, tall) => { svg.setAttribute('height', tall); svg.setAttribute('viewBox', `0 0 ${width} ${tall}`); };
+            // A height a look asks for, which the drawing keeps while it can still be read; 0 when its content sets the height.
+            const held = (height) => (look.look?.height != null ? height : 0);
+            const [least, most] = extent(values.flat().filter(Number.isFinite)), signed = least < 0 && most > 0, far = Math.max(-least, most);
+            // Values on both sides of zero take two colors around it; otherwise one ramp, from zero when zero is near.
+            const [low, high] = signed ? [-far, far] : [least > 0 && least < most * 0.4 ? 0 : least, most > least ? most : least + 1];
+            const whole = values.flat().every((v) => v == null || Number.isInteger(v)), step = whole ? 1 : high - low >= 200 ? 1 : high - low < 1 ? 0.01 : 0.1;
+            // A value that rounds to zero has no sign.
+            const say = (v) => { const r = Math.round(v / step) * step; return (signed && r > 0 ? '+' : '') + V.format(r, step); }, per = /\(([^)]*)\)\s*$/.exec(unit)?.[1];
+            const paint = (v) => (!Number.isFinite(v) ? S.fill : signed ? V.diverge(v / far) : V.ramp((v - low) / (high - low)));
+            // The key of a ramp: what is measured, the low end, the ramp and the high end, from the left like any key. What is
+            // measured takes a line of its own when the four do not fit.
+            const keySize = (width, size, unit) => {
+                const ramp = Math.min(160, width * 0.28), word = unit ? V.measure(unit, size) + 12 : 0, two = word + V.measure(say(low), size) + 16 + ramp + V.measure(say(high), size) > width;
+                return { ramp, word: two ? 0 : word, down: two ? size * 1.25 : 0, tall: size * (two ? 2.5 : 1.25) };
+            };
+            const drawKey = (svg, width, size, unit) => {
+                if (look.legend === 'none') return;
+                const { ramp, word, down } = keySize(width, size, unit), y = down + size * 0.95, x = word + V.measure(say(low), size) + 8, steps = 40, g = V.el(svg, 'g');
+                if (unit) V.write(g, unit, { x: 0, y: size * 0.95, 'font-size': size });
+                V.write(g, say(low), { x: word, y, 'font-size': size });
+                for (let k = 0; k < steps; k++) V.el(g, 'rect', { x: x + (ramp * k) / steps, y: down + size * 0.3, width: ramp / steps + (k < steps - 1 ? 0.5 : 0), height: size * 0.7, fill: paint(low + ((high - low) * k) / (steps - 1)) });
+                V.write(g, say(high), { x: x + ramp + 8, y, 'font-size': size });
+            };
+            // Row names take about a third of the width at most and wrap inside it, and the rows grow to hold them. Column names stand
+            // in a row when they fit, else over two or three rows, never turned; past that every nth is printed and the reading has the rest.
+            const shape = (width, size, given) => {
+                const line = size * 1.25, crowd = rows.length > 40, widths = rows.map((r) => V.measure(r, size)), word = Math.max(...rows.flatMap((r) => r.split(' ').map((t) => V.measure(t, size))));
+                const room = Math.min(Math.max(...widths), Math.max(width * 0.36, Math.min(word, width * 0.5))), names = rows.map((r) => (crowd ? [r] : V.wrap(r, room, size, 9).lines)), left = room + 12;
+                const cell = Math.max(2, (width - left) / cols.length), fits = V.namesFit(cols, cell + 2, size), deep = Math.max(...names.map((l) => l.length)) * line;
+                const least = crowd ? 3 : deep > line ? deep : 8, usual = crowd ? Math.max(3, 860 / rows.length) : Math.max(Math.min(46, Math.max(rows.length > 14 ? line : 34, cell * 0.62)), deep + (rows.length > 14 ? 0 : 6));
+                // Each column name takes the first of three rows where it is clear of the one before it, every nth when all do not fit;
+                // the first and last end at the edge.
+                let heads = [];
+                for (let nth = 1; !fits && nth <= cols.length; nth++) {
+                    const ends = [0, 0, 0], some = cols.map((text, j) => ({ text, j })).filter((_, j) => j % nth === 0);
+                    heads = some.map(({ text, j }) => {
+                        const half = V.measure(text, size) / 2, x = Math.max(half, Math.min(width - half - 1, left + (j + 0.5) * cell)), level = ends.findIndex((end) => x - half >= end);
+                        if (level >= 0) ends[level] = x + half + 12;
+                        return { text, x, level };
+                    });
+                    if (heads.every((h) => h.level >= 0)) break;
                 }
-            }
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Row', 'Column', 'Row label', 'Column label', 'Value'],
-                cellRows(), 'Values are in row-major order. Numbered columns identify the horizontal axis.', ys.length * xs.length);
-
-            BioRouterViz.reportSize();
+                const foot = fits ? Math.max(...cols.map((c) => V.wrap(c, cell - 2, size).lines.length)) * line : (1 + Math.max(...heads.map((h) => h.level))) * line + 6, top = keySize(width, size, unit).tall + size * 1.2;
+                const rh = given ? Math.max(least, (given - top - foot - size * 0.6) / rows.length) : usual;
+                return { line, names, left, cell, fits, rh, every: Math.ceil(line / rh), heads, top, tall: Math.ceil(top + rows.length * rh + foot + size * 0.6) };
+            };
+            V.figure(host, {
+                height: (width, size) => shape(width, size).tall,
+                data: { columns: [DATA.yAxisLabel || '', ...cols], rows: rows.map((r, i) => [r, ...values[i]]) },
+                draw(svg, { width, height, size }) {
+                    const { line, names, left, cell, fits, rh, every, heads, top, tall } = shape(width, size, held(height)), marks = [], rings = V.el(null, 'g');
+                    grow(svg, width, tall);
+                    drawKey(svg, width, size, unit);
+                    const gap = Math.min(cell, rh) < 8 ? 0 : 1, valued = rh >= size * 1.3 && values.flat().every((v) => V.measure(say(v ?? 0), size) < cell - 10);
+                    rows.forEach((row, i) => {
+                        if (i % every === 0) names[i].forEach((text, k) => V.write(svg, text, { x: left - 12, y: top + (i + 0.5) * rh + size * 0.35 + (k - (names[i].length - 1) / 2) * line, 'text-anchor': 'end', 'font-size': size }));
+                        cols.forEach((col, j) => {
+                            const v = values[i][j], index = i * cols.length + j, color = paint(v), st = look.style('cell', index, { color }), x = left + j * cell, y = top + i * rh;
+                            if (st.hidden) return;
+                            const el = V.el(svg, 'rect', { x, y, width: Math.max(0.5, cell - gap), height: Math.max(0.5, rh - gap), fill: st.color, opacity: st.opacity, 'shape-rendering': gap ? null : 'crispEdges' });
+                            const n = named(index, Number.isFinite(v) ? say(v) : '', size, V.inkOn(st.color));
+                            if (n && (valued || typeof st.label === 'string') && st.label !== false) V.write(svg, typeof st.label === 'string' ? st.label : n.text, { x: x + (cell - gap) / 2, y: y + (rh - gap) / 2 + size * 0.35, 'text-anchor': 'middle', 'font-size': n.size, fill: n.color });
+                            if (st.ring) V.el(rings, 'rect', { x: x + 1.5, y: y + 1.5, width: Math.max(1, cell - 4), height: Math.max(1, rh - 4), fill: 'none', stroke: st.ring, 'stroke-width': 2.5 });
+                            marks.push({ x: x + cell / 2, y, box: [x, y, x + cell - gap, y + rh - gap], el, value: Number.isFinite(v) ? say(v) + (per ? ' ' + per : '') : 'No value', name: `${row}, ${col}` });
+                        });
+                    });
+                    svg.append(rings);
+                    const foot = top + rows.length * rh;
+                    if (fits) cols.forEach((col, j) => V.wrap(col, cell - 2, size).lines.forEach((text, k) => V.write(svg, text, { x: left + (j + 0.5) * cell, y: foot + size * 1.05 + k * line, 'text-anchor': 'middle', 'font-size': size })));
+                    for (const h of heads) V.write(svg, h.text, { x: h.x, y: foot + size * 1.05 + h.level * line, 'text-anchor': 'middle', 'font-size': size });
+                    return marks;
+                },
+            });
         });
     </script>
 </body>

@@ -3,126 +3,69 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Manhattan Plot</title>
+    <title>Manhattan plot</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    <style>
-        .chart-wrap { position: relative; height: 480px; }
-    </style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="viz-root">
-        <div class="container">
-            <div class="header"><h1 id="title">Manhattan Plot</h1></div>
-            <p class="figure-description" id="thresholdDescription"></p>
-            <div class="figure-scroll" tabindex="0" role="region" aria-label="Manhattan plot"><div class="chart-wrap" id="chartHost"><canvas id="chart" role="img" aria-label="Manhattan plot; exact chromosome positions and values follow in the figure data"></canvas></div></div>
-        </div>
-    </div>
-    <details class="figure-data"><summary>View figure data</summary><div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div></details>
+    <main class="fig"></main>
     <script>
-        const manhattanData = {{MANHATTAN_DATA}};
-        BioRouterViz.autoResize();
-        BioRouterViz.guard(function () {
-            BioRouterViz.applyScientificStyles();
-            BioRouterViz.applyChartDefaults();
-            if (manhattanData.title) document.getElementById('title').textContent = manhattanData.title;
-
-            const sigLine = (typeof manhattanData.significanceLine === 'number') ? manhattanData.significanceLine : 7.301;
-            const thresholdNote = 'Dashed line: −log₁₀(p) = ' + sigLine + '. Chromosomes are concatenated across their observed position ranges.';
-            document.getElementById('thresholdDescription').textContent = thresholdNote;
-
-            // Natural chromosome order: 1..22, X, Y, MT, then anything else.
-            function chromRank(c) {
-                c = String(c).replace(/^chr/i, '');
-                const n = parseInt(c, 10);
-                if (!isNaN(n)) return n;
-                if (/^x$/i.test(c)) return 23;
-                if (/^y$/i.test(c)) return 24;
-                if (/^(mt|m)$/i.test(c)) return 25;
-                return 99;
-            }
-            const byChrom = new Map();
-            manhattanData.points.forEach(function (p) {
-                const k = String(p.chrom).replace(/^chr/i, '');
-                if (!byChrom.has(k)) byChrom.set(k, []);
-                byChrom.get(k).push(p);
-            });
-            const chroms = Array.from(byChrom.keys()).sort(function (a, b) { return chromRank(a) - chromRank(b) || (a < b ? -1 : 1); });
-
-            // Lay chromosomes side by side on a cumulative axis.
-            let offset = 0;
-            const datasets = [];
-            const tickPositions = [];
-            const colA = BioRouterViz.palette[0], colB = BioRouterViz.palette[1];
-            chroms.forEach(function (chrom, ci) {
-                const pts = byChrom.get(chrom).slice().sort(function (a, b) { return a.pos - b.pos; });
-                const minPos = pts.length ? pts[0].pos : 0;
-                const maxPos = pts.length ? pts[pts.length - 1].pos : 0;
-                const span = (maxPos - minPos) || 1;
-                const data = pts.map(function (p) {
-                    return { x: offset + (p.pos - minPos), y: p.negLog10P, _label: p.label, _chrom: chrom, _pos: p.pos };
-                });
-                tickPositions.push({ chrom: chrom, mid: offset + span / 2 });
-                datasets.push({
-                    label: 'chr' + chrom,
-                    data: data,
-                    backgroundColor: (ci % 2 === 0) ? colA : colB,
-                    pointRadius: 3, pointHoverRadius: 5
-                });
-                offset += span + span * 0.05 + 1;
-            });
-
-            const sig = {
-                id: 'sig',
-                afterDraw: function (chart) {
-                    const ctx = chart.ctx, ys = chart.scales.y, xs = chart.scales.x;
-                    const py = ys.getPixelForValue(sigLine);
-                    ctx.save();
-                    ctx.beginPath(); ctx.rect(xs.left, ys.top, xs.right - xs.left, ys.bottom - ys.top); ctx.clip();
-                    ctx.strokeStyle = BioRouterViz.colors.muted;
-                    ctx.setLineDash([6, 4]);
-                    ctx.beginPath(); ctx.moveTo(xs.left, py); ctx.lineTo(xs.right, py); ctx.stroke();
-                    ctx.restore();
-                }
+        const DATA = {{MANHATTAN_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, S = V.style, host = document.querySelector('main'), look = V.useLook('manhattan', DATA);
+            const extent = (values) => values.reduce(([lo, hi], v) => [Math.min(lo, v), Math.max(hi, v)], [Infinity, -Infinity]);
+            // A P value as a paper prints it: 0.003, or 3.2 times a power of ten.
+            const pText = (y) => {
+                if (y <= 3) return `P = ${V.format(10 ** -y)}`;
+                let ten = Math.ceil(y), lead = Math.round(10 ** (ten - y) * 10) / 10;
+                if (lead >= 10) { lead = 1; ten -= 1; }
+                return `P = ${lead} × 10^{−${ten}}`;
             };
-
-            new Chart(document.getElementById('chart').getContext('2d'), {
-                type: 'scatter',
-                data: { datasets: datasets },
-                options: {
-                    responsive: true, maintainAspectRatio: false,
-                    plugins: {
-                        legend: { display: false },
-                        tooltip: { callbacks: { label: function (ctx) {
-                            const p = ctx.raw;
-                            return BioRouterViz.wrapChartTooltip((p._label ? p._label + ' — ' : '') + 'chr' + p._chrom + ':' + p._pos + ', -log10p=' + p.y, ctx.chart);
-                        } } }
-                    },
-                    scales: {
-                        x: {
-                            title: { display: true, text: 'Chromosome' },
-                            grid: { display: false },
-                            ticks: {
-                                autoSkip: true,
-                                maxRotation: 0,
-                                callback: function (val) {
-                                    let best = null, bestD = Infinity;
-                                    tickPositions.forEach(function (t) { const dd = Math.abs(t.mid - val); if (dd < bestD) { bestD = dd; best = t; } });
-                                    return best ? best.chrom : '';
-                                }
-                            },
-                            afterBuildTicks: function (axis) { axis.ticks = tickPositions.map(function (t) { return { value: t.mid }; }); }
-                        },
-                        y: { title: { display: true, text: '−log₁₀(p)' }, suggestedMax: sigLine, beginAtZero: true, grid: { color: BioRouterViz.colors.grid } }
+            const line = DATA.significanceLine ?? 7.301, bare = (c) => String(c).replace(/^chr/i, '');
+            const sexes = ['X', 'Y', 'XY', 'M', 'MT'], rank = (c) => (/^\d+$/.test(c) ? Number(c) : sexes.includes(c.toUpperCase()) ? 1000 + sexes.indexOf(c.toUpperCase()) : 2000);
+            const rows = DATA.points.map((p, i) => ({ i, chrom: bare(p.chrom), pos: p.pos, p: p.negLog10P, snp: p.label ?? '' }));
+            const chroms = [...new Set(rows.map((r) => r.chrom))].sort((p, q) => rank(p) - rank(q) || p.localeCompare(q)), one = chroms.length === 1;
+            // End to end, each as wide as it is long with a small gap to the next. One alone has its own axis, in megabases.
+            const long = new Map(chroms.map((c) => [c, 0]));
+            for (const r of rows) long.set(r.chrom, Math.max(long.get(r.chrom), r.pos));
+            const genome = [...long.values()].reduce((t, v) => t + v, 0) || 1, gap = genome * 0.006, from = new Map();
+            let whole = 0;
+            for (const [c, v] of long) { from.set(c, whole); long.set(c, Math.max(v, genome * 0.008)); whole += long.get(c) + gap; }
+            const color = V.colors(chroms, chroms.map((_, k) => (k % 2 ? 'other' : 'series:0'))).map((c, k) => (look.on ? c : k % 2 ? S.other : S.series[0])), turn = new Map(chroms.map((c, k) => [c, color[k]]));
+            const best = new Map();
+            for (const r of rows) if (r.snp && r.p >= line && !(best.get(r.chrom)?.p >= r.p)) best.set(r.chrom, r);
+            const mega = (v) => V.format(v / 1e6, v >= 1e8 ? 0.1 : 0.01);
+            V.figure(host, {
+                select: 'x',
+                order: (p, q) => q.rank - p.rank,
+                data: { columns: ['SNP', 'Chromosome', 'Position', '-log10 P'], rows: [...rows].sort((p, q) => q.p - p.p).map((r) => [r.snp, r.chrom, r.pos, r.p]) },
+                draw(svg, { width, height, size }) {
+                    const a = V.axes(svg, {
+                        width, height, size,
+                        x: one ? { domain: V.domain(extent(rows.map((r) => r.pos / 1e6))), title: `Position on Chromosome ${chroms[0]} (Mb)` } : { domain: [-gap, whole], values: [], title: 'Chromosome' },
+                        y: { domain: V.domain([line * 1.08, extent(rows.map((r) => r.p))[1]], true), title: '-log10 P' },
+                    }), p = a.plot;
+                    // The chromosomes' own names, in the middle of what is in view; those with no room are left out.
+                    if (!one) {
+                        const A = __BR_VIZ_STYLE__.axis, st = look.style('tick', null, { size, color: S.ink }), g = svg.querySelector('g[aria-hidden]');
+                        let end = -Infinity;
+                        for (const c of chroms) {
+                            const [x0, x1] = [from.get(c), from.get(c) + long.get(c)].map((v) => Math.max(p.left, Math.min(p.right, a.x(v)))), half = V.measure(c, st.size) / 2, x = Math.min((x0 + x1) / 2, width - half);
+                            if (x1 - x0 < 1 || x - half < end + size * 0.4) continue;
+                            end = x + half;
+                            V.el(g, 'line', { x1: x, x2: x, y1: p.bottom, y2: p.bottom + A.tick, stroke: S.ink, 'stroke-width': A.line });
+                            if (!st.hidden) V.write(g, c, { 'data-tick': 'x', x, y: p.bottom + A.tick + A.tickGap + size * 0.78, 'text-anchor': 'middle', 'font-size': st.size, fill: st.color });
+                        }
                     }
+                    const cutoff = a.y(line), rules = line > 0 && cutoff > p.top && cutoff < p.bottom ? [V.rule(svg, p.left, cutoff, p.right, cutoff)] : [];
+                    const marks = V.points(svg, rows.map((r) => ({ i: r.i, x: a.x(one ? r.pos / 1e6 : from.get(r.chrom) + r.pos), y: a.y(r.p), color: turn.get(r.chrom), rank: r.p, snp: r.snp, top: best.get(r.chrom) === r, value: r.snp || `Chromosome ${r.chrom}, ${mega(r.pos)} Mb`, name: [r.snp && `Chromosome ${r.chrom}, ${mega(r.pos)} Mb`, pText(r.p)].filter(Boolean).join(', ') })));
+                    const told = marks.map((m) => m.name);
+                    for (const m of marks) m.name = m.snp;
+                    V.nameMarks(svg, marks.filter((m) => m.top).sort((q, r) => r.rank - q.rank), marks, { size, plot: p, rules });
+                    marks.forEach((m, k) => { m.name = told[k]; });
+                    return marks;
                 },
-                plugins: [sig]
             });
-            function* rows() {
-                for (const dataset of datasets) for (const point of dataset.data) yield [point._label || '—', point._chrom, point._pos, point.y];
-            }
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Feature', 'Chromosome', 'Position', '−log₁₀(p)'], rows(), thresholdNote, manhattanData.points.length);
-            BioRouterViz.reportSize();
         });
     </script>
 </body>

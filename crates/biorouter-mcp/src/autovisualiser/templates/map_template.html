@@ -3,223 +3,50 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Interactive Map Visualization</title>
-    
+    <title>Map</title>
     {{ASSETS}}
-    <!-- prettier-ignore -->
-    <script>{{COMMON}}</script>
-    <style>
-        * { box-sizing: border-box; }
-        body { margin: 0; padding: clamp(12px, 2.5vw, 28px); background: var(--bg); color: var(--text); font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
-        .container { max-width: 1200px; min-width: 0; margin: 0 auto; }
-        h1, .chart-title { margin: 0 0 14px; font-size: clamp(18px, 2vw, 22px); font-weight: 600; line-height: 1.3; text-align: left; overflow-wrap: anywhere; }
-        .figure-subtitle { margin: -6px 0 14px; color: var(--muted); overflow-wrap: anywhere; }
-        .figure-scroll { max-width: 100%; overflow: auto; }
-        svg { display: block; }
-        .tooltip { position: absolute; white-space: pre-line; opacity: 0; pointer-events: none; }
-        .figure-data { max-width: 1200px; margin: 16px auto 0; padding-top: 10px; border-top: 1px solid var(--border); }
-        summary { width: fit-content; color: var(--muted); cursor: pointer; }
-        .table-scroll { max-height: 360px; overflow: auto; margin-top: 10px; }
-        table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 14px; text-align: left; }
-        caption { text-align: left; color: var(--muted); padding-bottom: 8px; overflow-wrap: anywhere; }
-        th, td { padding: 7px 10px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-        th { font-weight: 600; overflow-wrap: normal; }
-        td { font-variant-numeric: tabular-nums; }
-        .numeric { white-space: nowrap; }
-        button { color: inherit; font: inherit; }
-        button:focus-visible, summary:focus-visible, .figure-scroll:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
-        .stats-panel { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--muted); }
-        .stat-card, .stat-item { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-        .stat-value { font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text); }
-        .stat-title, .stat-label { font-size: 12px; }
-        .chart-legend, .legend-items { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; }
-        .legend-panel { margin-top: 14px; }
-        .legend-title { font-weight: 500; }
-        .legend-item { display: flex; align-items: baseline; gap: 6px; max-width: 100%; min-width: 0; border: 0; padding: 2px 0; background: none; cursor: pointer; text-align: left; }
-        .legend-label { min-width: 0; overflow-wrap: anywhere; }
-        .legend-value { color: var(--muted); font-variant-numeric: tabular-nums; }
-        .legend-color { width: 14px; height: 3px; flex: 0 0 14px; align-self: center; }
-        .legend-item[aria-pressed="false"] { opacity: 0.55; text-decoration: line-through; }
-        #map { width: 100%; height: clamp(360px, 65vh, 600px); background: var(--surface); }
-        .custom-popup { font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
-        .custom-popup h3 { margin: 0 0 8px; font-size: 16px; }
-        .custom-popup p { margin: 5px 0; overflow-wrap: anywhere; }
-        .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--surface); color: var(--text); }
-        .marker-cluster { border-radius: 50%; background: var(--surface); border: 1px solid var(--muted); }
-        .marker-cluster div { width: 30px; height: 30px; margin: 4px; border-radius: 50%; text-align: center; font-size: 14px; line-height: 30px; background: var(--surface); color: var(--text); }
-        .custom-marker { font-family: inherit; }
-    </style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="container">
-        <h1 id="figureTitle">Mapped locations</h1>
-        <p class="figure-subtitle" id="figureSubtitle" hidden></p>
-        <div id="map" aria-label="Mapped locations"></div>
-    </div>
-
-    <details class="figure-data">
-        <summary>View figure data</summary>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div>
-    </details>
-
+    <main></main>
     <script>
+        const DATA = {{MAP_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, { style: S } = V, look = V.useLook('map', DATA), sites = DATA.markers;
+            const view = sites.length && DATA.autoFit !== false ? offlineMap().fit(sites.map((m) => [m.lng, m.lat])) : offlineMap().setView([DATA.center?.lat ?? 20, DATA.center?.lng ?? 0], DATA.zoom ?? (DATA.center ? 4 : 1));
+            const called = (m) => m.label || m.name || '', told = (m) => m.popup || m.description || '', most = sites.reduce((a, m) => Math.max(a, m.value ?? 0), 0), counted = sites.some((m) => m.value != null);
+            // A place grows with its value, by area, when the values differ and none is under zero.
+            const sized = most > 0 && sites.every((m) => !(m.value < 0)) && new Set(sites.map((m) => m.value)).size > 1, nice = (v) => { const one = 10 ** Math.floor(Math.log10(v)); return [5, 2, 1].find((s) => s * one <= v) * one; };
+            const biggest = (width) => Math.max(5, Math.min(1, Math.sqrt(30 / sites.length)) * (width < 480 ? 12 : 16)), plain = sites.length > 2000 ? 2.5 : sites.length > 200 ? 4 : 6, round = (v, width) => Math.max(3, Math.sqrt(v / most) * biggest(width));
+            const steps = sized && biggest(400) > 6 ? [...new Set([nice(most / 5), nice(most)])] : [], top = (width, size) => (steps.length ? Math.max(size * 1.3, 2 * round(nice(most), width)) + 10 : 0);
+            const say = (v) => V.format(v, Number.isInteger(v) ? 1 : Math.abs(v) >= 100 ? 0.1 : 0);
+            const paint = document.createElement('canvas').getContext('2d'), hex = (c) => { paint.fillStyle = S.series[0]; paint.fillStyle = c; return /^#\w{6}$/.test(paint.fillStyle) ? paint.fillStyle : S.series[0]; }; // any CSS color, as hex
 
-        BioRouterViz.applyPageTheme();
-
-        // Data from the tool
-        const mapData = {{MAP_DATA}};
-        
-        // Initialize map
-        let map;
-        let markerClusterGroup;
-        let defaultMarker;
-        
-        function initMap() {
-            const defaultMarkerSvg = 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(
-                '<svg xmlns="http://www.w3.org/2000/svg" width="25" height="41" viewBox="0 0 25 41">' +
-                '<path fill="' + BioRouterViz.palette[0] + '" stroke="#fff" stroke-width="2" d="M12.5 1C6.1 1 1 6.1 1 12.5 1 22 12.5 40 12.5 40S24 22 24 12.5C24 6.1 18.9 1 12.5 1Z"/>' +
-                '<circle cx="12.5" cy="12.5" r="4.5" fill="#fff"/></svg>'
-            );
-            defaultMarker = L.icon({
-                iconUrl: defaultMarkerSvg, iconSize: [25, 41],
-                iconAnchor: [12, 41], popupAnchor: [1, -34]
-            });
-
-            // Determine initial center and zoom
-            let initialLat = mapData.center ? mapData.center.lat : 39.8283;
-            let initialLng = mapData.center ? mapData.center.lng : -98.5795;
-            let initialZoom = mapData.zoom ?? 4;
-            
-            map = offlineMap().setView([initialLat, initialLng], initialZoom);
-
-            // Initialize marker cluster group if clustering is enabled
-            if (mapData.clustering !== false) {
-                markerClusterGroup = L.markerClusterGroup({
-                    chunkedLoading: true,
-                    maxClusterRadius: mapData.clusterRadius || 50,
-                    iconCreateFunction: function(cluster) {
-                        const count = cluster.getChildCount();
-                        let className = 'marker-cluster-small';
-                        
-                        if (count > 10) {
-                            className = 'marker-cluster-medium';
-                        }
-                        if (count > 100) {
-                            className = 'marker-cluster-large';
-                        }
-                        
-                        return new L.DivIcon({
-                            html: '<div><span>' + count + '</span></div>',
-                            className: 'marker-cluster ' + className,
-                            iconSize: new L.Point(40, 40)
-                        });
+            V.figure(document.querySelector('main'), {
+                label: DATA.title || 'Map', zoom: true, height: (width, size) => Math.round(top(width, size) + view.height(width)),
+                data: {
+                    columns: ['Place', 'Latitude', 'Longitude', ...(counted ? ['Value'] : []), ...(sites.some(told) ? ['Details'] : [])],
+                    rows: sites.map((m) => [called(m), m.lat, m.lng, ...(counted ? [m.value ?? ''] : []), ...(sites.some(told) ? [told(m)] : [])]),
+                },
+                draw: (svg, { width, height, size }) => {
+                    const up = top(width, size), r = biggest(width), map = view.draw(svg, [0, up, width, height], Math.max(r + 6, size * 1.6));
+                    // The key for size, on one line above the map.
+                    let x = 1;
+                    for (const v of steps) {
+                        const q = round(v, width), y = Math.max(size * 0.65, round(nice(most), width) + 1), text = say(v);
+                        V.el(svg, 'circle', { cx: x + q, cy: y, r: q, fill: 'none', stroke: S.muted, 'stroke-width': 1.25 });
+                        V.write(svg, text, { x: x + 2 * q + 7, y: y + size * 0.35, 'font-size': size }); x += 2 * q + V.measure(text, size) + 25;
                     }
-                });
-            }
-        }
-        
-        function renderMarkers() {
-            const markers = mapData.markers || [];
-            const maxValue = Math.max(...markers.map(m => m.value || 1), 1);
-            
-            markers.forEach(point => {
-                // Create custom icon based on value
-                const value = point.value ?? 1;
-                const size = Math.max(10, Math.min(30, (value / maxValue) * 30));
-                const color = point.color || getColorByValue(value, maxValue);
-                
-                const bubble = document.createElement('div');
-                bubble.style.cssText = 'display:flex;align-items:center;justify-content:center;border-radius:50%;border:1px solid var(--bg);font-size:14px;font-weight:500;';
-                bubble.style.backgroundColor = color;
-                bubble.style.width = size + 'px'; bubble.style.height = size + 'px';
-                bubble.style.color = BioRouterViz.theme === 'dark' ? '#1b1b19' : '#ffffff';
-                const label = point.label || String(value > 1000 ? Math.round(value / 1000) + 'k' : value);
-                const measure = document.createElement('canvas').getContext('2d');
-                measure.font = '14px ' + getComputedStyle(document.body).fontFamily;
-                if (size >= 24 && measure.measureText(label).width <= size - 6) bubble.textContent = label;
-                const customIcon = L.divIcon({
-                    className: 'custom-marker', html: bubble.outerHTML,
-                    iconSize: [size, size], iconAnchor: [size / 2, size / 2]
-                });
-                
-                const marker = L.marker([point.lat, point.lng], { 
-                    icon: point.useDefaultIcon ? defaultMarker : customIcon,
-                    alt: point.name || point.label || 'Mapped observation',
-                    title: point.name || point.label || 'Mapped observation'
-                });
-                
-                // Create popup content if provided
-                if (point.popup) {
-                    const popup = document.createElement('div');
-                    popup.textContent = point.popup;
-                    marker.bindPopup(popup);
-                } else {
-                    const popup = document.createElement('div'); popup.className = 'custom-popup';
-                    const heading = document.createElement('h3'); heading.textContent = point.name || point.label || 'Mapped observation';
-                    popup.appendChild(heading);
-                    [point.value === undefined ? null : 'Value: ' + point.value.toLocaleString(),
-                        'Location: ' + point.lat.toFixed(4) + ', ' + point.lng.toFixed(4), point.description]
-                        .filter((text) => text != null).forEach((text) => {
-                            const line = document.createElement('p'); line.textContent = text; popup.appendChild(line);
-                        });
-                    marker.bindPopup(popup);
-                }
-                
-                // Add to cluster group or directly to map
-                if (markerClusterGroup) {
-                    markerClusterGroup.addLayer(marker);
-                } else {
-                    marker.addTo(map);
-                }
-            });
-            
-            // Add cluster group to map if using clustering
-            if (markerClusterGroup) {
-                map.addLayer(markerClusterGroup);
-            }
-            
-            // Fit map to marker bounds if autoFit is enabled
-            fitMarkerBounds();
-        }
-        
-        function fitMarkerBounds() {
-            if (mapData.autoFit === false || !mapData.markers.length) return;
-            const bounds = L.latLngBounds(mapData.markers.map((point) => [point.lat, point.lng]));
-            const maxZoom = mapData.markers.length === 1 ? (mapData.zoom ?? 6) : 16;
-            map.fitBounds(bounds.pad(0.1), { maxZoom, animate: false });
-        }
-
-        function getColorByValue(value, maxValue) {
-            const alpha = Math.round((0.55 + Math.max(0, Math.min(1, value / maxValue)) * 0.45) * 255);
-            return BioRouterViz.palette[0] + alpha.toString(16).padStart(2, '0');
-        }
-        
-        // Initialize everything when page loads
-        window.addEventListener('load', function() {
-            BioRouterViz.autoResize();
-            BioRouterViz.guard(function () {
-                initMap();
-                renderMarkers();
-                document.getElementById('figureTitle').textContent = mapData.title || 'Mapped locations';
-                if (mapData.subtitle) {
-                    const subtitle = document.getElementById('figureSubtitle');
-                    subtitle.textContent = mapData.subtitle; subtitle.hidden = false;
-                }
-                BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Name', 'Latitude (°)', 'Longitude (°)', 'Value', 'Description'],
-                    mapData.markers.map((point) => [point.name || point.label, point.lat, point.lng, point.value, point.description]),
-                    'Mapped observations; marker size represents value when supplied.');
-                let previousWidth = document.getElementById('map').clientWidth;
-                new ResizeObserver(() => {
-                    const width = document.getElementById('map').clientWidth;
-                    if (width === previousWidth) return;
-                    previousWidth = width; map.invalidateSize(); fitMarkerBounds();
-                }).observe(document.getElementById('map'));
-                // Leaflet needs a redraw once it knows its real size, and the
-                // iframe needs the reported height so its dimensions match the map.
-                setTimeout(function () {
-                    if (map) map.invalidateSize();
-                    BioRouterViz.reportSize();
-                }, 200);
+                    const seen = sites.flatMap((m, i) => {
+                        const [px, py] = map.at(m.lng, m.lat), q = sized ? (m.value == null ? 3 : round(m.value, width)) : plain, about = told(m);
+                        if (px < -q || px > width + q || py < up - q || py > height + q) return [];
+                        return [{ x: px, y: py, r: q, i, s: 0, color: m.color ? hex(m.color) : S.series[0], value: [m.value != null && say(m.value), about.length < 60 && about].filter(Boolean).join(', '), name: called(m) || `${V.format(m.lat, 0.01)}, ${V.format(m.lng, 0.01)}`, named: !!called(m), size: m.value ?? 0 }];
+                    }).sort((a, b) => b.size - a.size); // a large circle never hides a small one
+                    const marks = V.points(svg, seen);
+                    V.nameMarks(svg, marks.filter((m) => m.named), marks, { plot: { left: 0, top: up, right: width, bottom: height }, size });
+                    map.bar(Math.max(12, size * 0.8), marks);
+                    return marks;
+                },
             });
         });
     </script>

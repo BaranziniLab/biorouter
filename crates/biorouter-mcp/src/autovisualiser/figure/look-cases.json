@@ -1,0 +1,5313 @@
+{
+ "about": "Conformance table for look.rs and look.mjs. Inputs by hand; outputs from look.mjs, reviewed. Modes use figure-style.json, family parchment.",
+ "payloads": {
+  "volcano": {
+   "title": "Test",
+   "fcThreshold": 1,
+   "pThreshold": 1.301,
+   "points": [
+    {
+     "label": "TP53",
+     "log2fc": -1.4,
+     "negLog10P": 2.6
+    },
+    {
+     "label": "MYC",
+     "log2fc": 2.2,
+     "negLog10P": 8.1
+    },
+    {
+     "label": "GAPDH",
+     "log2fc": 0.1,
+     "negLog10P": 0.2
+    },
+    {
+     "label": "EGFR",
+     "log2fc": 1.6,
+     "negLog10P": 3.3
+    },
+    {
+     "label": "TP63",
+     "log2fc": -0.4,
+     "negLog10P": 0.9
+    },
+    {
+     "label": "BRCA1",
+     "log2fc": -2.5,
+     "negLog10P": 11.2
+    }
+   ]
+  },
+  "bar": {
+   "type": "bar",
+   "labels": [
+    "A",
+    "B",
+    "C"
+   ],
+   "datasets": [
+    {
+     "label": "Baseline",
+     "data": [
+      5,
+      20,
+      12
+     ]
+    },
+    {
+     "label": "Two years",
+     "data": [
+      7,
+      31,
+      0
+     ]
+    }
+   ]
+  },
+  "bar2": {
+   "type": "bar",
+   "labels": [
+    "A",
+    "B"
+   ],
+   "datasets": [
+    {
+     "label": "Count",
+     "data": [
+      12,
+      4800
+     ]
+    }
+   ]
+  },
+  "line": {
+   "type": "line",
+   "labels": [
+    "0",
+    "4",
+    "8"
+   ],
+   "datasets": [
+    {
+     "label": "Placebo",
+     "data": [
+      0,
+      -0.4,
+      -0.6
+     ]
+    },
+    {
+     "label": "1.0 mg",
+     "data": [
+      0,
+      -2,
+      -4
+     ]
+    }
+   ]
+  },
+  "heatmap": {
+   "xLabels": [
+    "D0",
+    "D1"
+   ],
+   "yLabels": [
+    "IL6",
+    "TNF",
+    "IL10"
+   ],
+   "values": [
+    [
+     2.7,
+     -0.3
+    ],
+    [
+     0.4,
+     -2.2
+    ],
+    [
+     1.1,
+     0.9
+    ]
+   ]
+  },
+  "scatter": {
+   "points": [
+    {
+     "x": 1,
+     "y": 2,
+     "label": "a",
+     "series": "WT"
+    },
+    {
+     "x": 2,
+     "y": 3,
+     "label": "b",
+     "series": "KO"
+    },
+    {
+     "x": 3,
+     "y": 5,
+     "label": "c",
+     "series": "WT"
+    }
+   ]
+  },
+  "bar4": {
+   "type": "bar",
+   "labels": [
+    "A",
+    "B"
+   ],
+   "datasets": [
+    {
+     "label": "One",
+     "data": [
+      3,
+      4
+     ]
+    },
+    {
+     "label": "Two",
+     "data": [
+      5,
+      2
+     ]
+    },
+    {
+     "label": "Three",
+     "data": [
+      4,
+      6
+     ]
+    },
+    {
+     "label": "Four",
+     "data": [
+      2,
+      5
+     ]
+    }
+   ]
+  },
+  "line5": {
+   "type": "line",
+   "labels": [
+    "0",
+    "4"
+   ],
+   "datasets": [
+    {
+     "label": "A",
+     "data": [
+      0,
+      0
+     ]
+    },
+    {
+     "label": "B",
+     "data": [
+      0,
+      -1
+     ]
+    },
+    {
+     "label": "C",
+     "data": [
+      0,
+      -2
+     ]
+    },
+    {
+     "label": "D",
+     "data": [
+      0,
+      -3
+     ]
+    },
+    {
+     "label": "E",
+     "data": [
+      0,
+      -4
+     ]
+    }
+   ]
+  },
+  "odd": {
+   "title": "Odd names",
+   "fcThreshold": 1,
+   "pThreshold": 1.301,
+   "points": [
+    {
+     "label": "<A>",
+     "log2fc": 2,
+     "negLog10P": 4
+    },
+    {
+     "label": "points",
+     "log2fc": -2,
+     "negLog10P": 5
+    },
+    {
+     "label": "ABC",
+     "log2fc": 0.2,
+     "negLog10P": 0.3
+    },
+    {
+     "label": "abc",
+     "log2fc": 0.3,
+     "negLog10P": 0.4
+    },
+    {
+     "label": "HLA-DRB1*15:01",
+     "log2fc": 1.5,
+     "negLog10P": 6
+    }
+   ]
+  }
+ },
+ "cases": [
+  {
+   "name": "absent look is no look",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": null,
+   "canonical": null,
+   "say": "",
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#2394AF",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#2394AF",
+      "size": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "empty object is no look",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {},
+   "canonical": null,
+   "say": "",
+   "styles": []
+  },
+  {
+   "name": "JSON text is parsed",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": "{\"rules\":[{\"marks\":\"TP53\",\"size\":\"larger\"}]}",
+   "canonical": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "size": "x1.5"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#2394AF",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#2394AF",
+      "size": 12,
+      "lift": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "bad JSON keeps the default",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": "{\"color\": \"green\"",
+   "canonical": null,
+   "say": "Look: Not applied as asked: look is not JSON, so the default look stays.",
+   "styles": []
+  },
+  {
+   "name": "a bare list is rules",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": [
+    {
+     "marks": "MYC",
+     "color": "navy"
+    }
+   ],
+   "canonical": {
+    "rules": [
+     {
+      "marks": "MYC",
+      "color": "navy"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    },
+    {
+     "name": "MYC",
+     "color": "#03266D",
+     "mark": "point"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 1,
+     "base": {
+      "color": "#E64835",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#03266D",
+      "size": 8,
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 1,
+     "base": {
+      "color": "#FF7A66",
+      "size": 8
+     },
+     "mode": "dark",
+     "out": {
+      "color": "#72A8DA",
+      "size": 8,
+      "lift": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "a set key at the top is a rule on the main marks",
+   "kind": "ScatterPlot",
+   "payload": "scatter",
+   "look": {
+    "color": "green"
+   },
+   "canonical": {
+    "rules": [
+     {
+      "color": "green"
+     }
+    ]
+   },
+   "say": "Look: Done as asked, but every group now has one color, so color no longer tells them apart; a shape per group (shapes: true) would.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#359658",
+    "#359658"
+   ],
+   "key": [
+    {
+     "name": "WT and KO",
+     "group": "WT",
+     "color": "#359658"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#0072B2",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#359658",
+      "size": 8
+     }
+    },
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#4A9FE0",
+      "size": 8
+     },
+     "mode": "dark",
+     "out": {
+      "color": "#5EBC7B",
+      "size": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "aliases: colour, alpha, pch, style",
+   "kind": "ScatterPlot",
+   "payload": "scatter",
+   "look": {
+    "colour": "blue",
+    "rules": [
+     {
+      "marks": "WT",
+      "alpha": 0.5,
+      "pch": 17
+     }
+    ],
+    "style": "poster"
+   },
+   "canonical": {
+    "rules": [
+     {
+      "color": "blue"
+     },
+     {
+      "marks": "WT",
+      "opacity": 0.5,
+      "shape": "triangle"
+     }
+    ],
+    "preset": "poster"
+   },
+   "say": "Look: Done as asked, but every group now has one color, so color no longer tells them apart; a shape per group (shapes: true) would.",
+   "labels": "fewer",
+   "frame": {
+    "text": 22.400000000000002,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#5083B2"
+   ],
+   "key": [
+    {
+     "name": "WT",
+     "group": "WT",
+     "color": "#5083B2",
+     "opacity": 0.5,
+     "shape": "triangle"
+    },
+    {
+     "name": "KO",
+     "group": "KO",
+     "color": "#5083B2"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#0072B2",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 12,
+      "opacity": 0.5,
+      "shape": "triangle"
+     }
+    }
+   ]
+  },
+  {
+   "name": "a name, larger, and its label",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "size": "larger",
+      "label": true
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "size": "x1.5",
+      "label": true
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#2394AF",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#2394AF",
+      "size": 12,
+      "label": true,
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 1,
+     "base": {
+      "color": "#E64835",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#E64835",
+      "size": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "a misspelt name is skipped and the nearest names are said",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "TP35",
+      "size": 2
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "TP35",
+      "size": 2
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: rule 1: nothing is named \"TP35\" here (names include \"TP53\", \"TP63\", \"Down\", \"Up\", \"Not significant\", \"MYC\" and 3 more).",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#2394AF",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#2394AF",
+      "size": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "a wildcard name (string, not a pattern)",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "TP*",
+      "shape": "triangle"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "TP*",
+      "shape": "triangle"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    },
+    {
+     "name": "TP*",
+     "color": "#2a2520",
+     "mark": "point",
+     "shape": "triangle"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "size": 8,
+      "shape": "triangle",
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 4,
+     "base": {
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "size": 8,
+      "shape": "triangle",
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 1,
+     "base": {
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "size": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "groups by name, renamed in the key",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "group": [
+        "Up",
+        "Down"
+       ]
+      },
+      "color": "red",
+      "key": "Significant"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "group": [
+        "Up",
+        "Down"
+       ]
+      },
+      "color": "red",
+      "key": "Significant"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#C25E51",
+    "#C25E51",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Significant",
+     "group": "Up",
+     "color": "#C25E51"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#2394AF",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#C25E51",
+      "size": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "where on a computed field (p from -log10 P)",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "labels": "none",
+    "rules": [
+     {
+      "marks": {
+       "where": "p < 1e-6"
+      },
+      "label": true
+     }
+    ]
+   },
+   "canonical": {
+    "labels": "none",
+    "rules": [
+     {
+      "marks": {
+       "where": "p < 0.000001"
+      },
+      "label": true
+     }
+    ]
+   },
+   "say": "",
+   "labels": "none",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 1,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "label": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 5,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "label": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 3,
+     "base": {},
+     "mode": "light",
+     "out": {}
+    }
+   ]
+  },
+  {
+   "name": "where that matches nothing says the range",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "where": "p < 1e-20"
+      },
+      "label": true
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "where": "p < 1e-20"
+      },
+      "label": true
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: rule 1: no point matches P < 1e-20; p here runs from 6.3e-12 to 0.631.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "where with abs and a field word",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "where": "|fold change| > 2"
+      },
+      "ring": true
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "where": "|fold change| > 2"
+      },
+      "ring": true
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 1,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "ring": "#2a2520",
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 5,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "ring": "#2a2520",
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 3,
+     "base": {},
+     "mode": "light",
+     "out": {}
+    }
+   ]
+  },
+  {
+   "name": "an unknown field is said with the fields that exist",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "where": "foo > 1"
+      },
+      "color": "red"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "where": "foo > 1"
+      },
+      "color": "red"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: rule 1: point marks have no field \"foo\" (fields: x (log2 fold change), y (-log10 P), p (P)).",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "top N by the rank field, and not",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "not": {
+        "top": 2
+       }
+      },
+      "opacity": 0.35
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "not": {
+        "top": 2
+       }
+      },
+      "opacity": 0.35
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Baseline",
+     "group": "Baseline",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Two years",
+     "group": "Two years",
+     "color": "#C57849"
+    }
+   ],
+   "styles": [
+    {
+     "type": "bar",
+     "i": 1,
+     "base": {
+      "color": "#0072B2",
+      "size": 1
+     },
+     "mode": "light",
+     "out": {
+      "color": "#0072B2",
+      "size": 1
+     }
+    },
+    {
+     "type": "bar",
+     "i": 4,
+     "base": {
+      "color": "#D55E00",
+      "size": 1
+     },
+     "mode": "light",
+     "out": {
+      "color": "#D55E00",
+      "size": 1
+     }
+    },
+    {
+     "type": "bar",
+     "i": 0,
+     "base": {
+      "color": "#0072B2",
+      "size": 1
+     },
+     "mode": "light",
+     "out": {
+      "color": "#0072B2",
+      "size": 1,
+      "opacity": 0.35
+     }
+    }
+   ]
+  },
+  {
+   "name": "a series by name, dashed",
+   "kind": "chart.line",
+   "payload": "line",
+   "look": {
+    "rules": [
+     {
+      "marks": "Placebo",
+      "dash": "dashed"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "Placebo",
+      "dash": "6 4"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Placebo",
+     "group": "Placebo",
+     "color": "#5083B2",
+     "dash": "6 4"
+    },
+    {
+     "name": "1.0 mg",
+     "group": "1.0 mg",
+     "color": "#C57849"
+    }
+   ],
+   "styles": [
+    {
+     "type": "line",
+     "i": 0,
+     "base": {
+      "color": "#0072B2",
+      "width": 2
+     },
+     "mode": "light",
+     "out": {
+      "color": "#0072B2",
+      "width": 2,
+      "dash": "6 4"
+     }
+    },
+    {
+     "type": "line",
+     "i": 1,
+     "base": {
+      "color": "#D55E00",
+      "width": 2
+     },
+     "mode": "light",
+     "out": {
+      "color": "#D55E00",
+      "width": 2
+     }
+    }
+   ]
+  },
+  {
+   "name": "mark-type words: lines twice as thick",
+   "kind": "chart.line",
+   "payload": "line",
+   "look": {
+    "rules": [
+     {
+      "marks": "lines",
+      "width": "twice"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "lines",
+      "width": "x2"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Placebo",
+     "group": "Placebo",
+     "color": "#5083B2"
+    },
+    {
+     "name": "1.0 mg",
+     "group": "1.0 mg",
+     "color": "#C57849"
+    }
+   ],
+   "styles": [
+    {
+     "type": "line",
+     "i": 1,
+     "base": {
+      "color": "#D55E00",
+      "width": 2
+     },
+     "mode": "light",
+     "out": {
+      "color": "#D55E00",
+      "width": 4
+     }
+    }
+   ]
+  },
+  {
+   "name": "size on a line means width",
+   "kind": "chart.line",
+   "payload": "line",
+   "look": {
+    "rules": [
+     {
+      "marks": "lines",
+      "size": "bigger"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "lines",
+      "size": "x1.5"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Placebo",
+     "group": "Placebo",
+     "color": "#5083B2"
+    },
+    {
+     "name": "1.0 mg",
+     "group": "1.0 mg",
+     "color": "#C57849"
+    }
+   ],
+   "styles": [
+    {
+     "type": "line",
+     "i": 0,
+     "base": {
+      "width": 2
+     },
+     "mode": "light",
+     "out": {
+      "width": 3
+     }
+    }
+   ]
+  },
+  {
+   "name": "a shape on a line goes to its points, which are then drawn",
+   "kind": "chart.line",
+   "payload": "line",
+   "look": {
+    "rules": [
+     {
+      "marks": "Placebo",
+      "shape": "triangle"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "Placebo",
+      "shape": "triangle"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Placebo",
+     "group": "Placebo",
+     "color": "#5083B2",
+     "shape": "triangle"
+    },
+    {
+     "name": "1.0 mg",
+     "group": "1.0 mg",
+     "color": "#C57849"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "shape": "triangle"
+     }
+    },
+    {
+     "type": "point",
+     "i": 3,
+     "base": {},
+     "mode": "light",
+     "out": {}
+    }
+   ]
+  },
+  {
+   "name": "a dash on points does not apply and is said",
+   "kind": "ScatterPlot",
+   "payload": "scatter",
+   "look": {
+    "rules": [
+     {
+      "marks": "WT",
+      "dash": "dashed"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "WT",
+      "dash": "6 4"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: rule 1: dash does not apply to point marks here (they take color, size, shape, hollow, opacity, edge, label, hidden, order, ring).",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "WT",
+     "group": "WT",
+     "color": "#5083B2"
+    },
+    {
+     "name": "KO",
+     "group": "KO",
+     "color": "#C57849"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "cells by value: below zero blue, above zero orange",
+   "kind": "heatmap",
+   "payload": "heatmap",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "where": "value < 0"
+      },
+      "color": "blue"
+     },
+     {
+      "marks": {
+       "where": "value > 0"
+      },
+      "color": "orange"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "where": "value < 0"
+      },
+      "color": "blue"
+     },
+     {
+      "marks": {
+       "where": "value > 0"
+      },
+      "color": "orange"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "value < 0",
+     "color": "#5083B2",
+     "mark": "point"
+    },
+    {
+     "name": "value > 0",
+     "color": "#C57849",
+     "mark": "point"
+    }
+   ],
+   "styles": [
+    {
+     "type": "cell",
+     "i": 0,
+     "base": {
+      "color": "#000000"
+     },
+     "mode": "light",
+     "out": {
+      "color": "#C57849",
+      "lift": true
+     }
+    },
+    {
+     "type": "cell",
+     "i": 1,
+     "base": {
+      "color": "#000000"
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "lift": true
+     }
+    },
+    {
+     "type": "cell",
+     "i": 1,
+     "base": {
+      "color": "#000000"
+     },
+     "mode": "dark",
+     "out": {
+      "color": "#72A8DA",
+      "lift": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "later rules win",
+   "kind": "heatmap",
+   "payload": "heatmap",
+   "look": {
+    "rules": [
+     {
+      "marks": "cells",
+      "color": "blue"
+     },
+     {
+      "marks": "IL6",
+      "color": "green"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "cells",
+      "color": "blue"
+     },
+     {
+      "marks": "IL6",
+      "color": "green"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#359658",
+    "#5083B2",
+    "#5083B2"
+   ],
+   "key": [
+    {
+     "name": "cells",
+     "color": "#5083B2",
+     "mark": "point"
+    },
+    {
+     "name": "IL6",
+     "color": "#359658",
+     "mark": "point"
+    }
+   ],
+   "styles": [
+    {
+     "type": "cell",
+     "i": 0,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "color": "#359658"
+     }
+    },
+    {
+     "type": "cell",
+     "i": 2,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "color": "#5083B2"
+     }
+    }
+   ]
+  },
+  {
+   "name": "shapes per group, and the key follows",
+   "kind": "ScatterPlot",
+   "payload": "scatter",
+   "look": {
+    "shapes": true
+   },
+   "canonical": {
+    "shapes": true
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "WT",
+     "group": "WT",
+     "color": "#5083B2",
+     "shape": "circle"
+    },
+    {
+     "name": "KO",
+     "group": "KO",
+     "color": "#C57849",
+     "shape": "square"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "size": 8,
+      "shape": "circle"
+     }
+    },
+    {
+     "type": "point",
+     "i": 1,
+     "base": {
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "size": 8,
+      "shape": "square"
+     }
+    }
+   ]
+  },
+  {
+   "name": "hollow and cross",
+   "kind": "ScatterPlot",
+   "payload": "scatter",
+   "look": {
+    "rules": [
+     {
+      "marks": "WT",
+      "shape": "open circle"
+     },
+     {
+      "marks": "KO",
+      "shape": "x"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "WT",
+      "shape": "circle",
+      "hollow": true
+     },
+     {
+      "marks": "KO",
+      "shape": "cross"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "WT",
+     "group": "WT",
+     "color": "#5083B2",
+     "shape": "circle",
+     "hollow": true
+    },
+    {
+     "name": "KO",
+     "group": "KO",
+     "color": "#C57849",
+     "shape": "cross"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "shape": "circle",
+      "hollow": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 1,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "shape": "cross"
+     }
+    }
+   ]
+  },
+  {
+   "name": "exact colours: hex, short hex, CSS name, brand",
+   "kind": "ScatterPlot",
+   "payload": "scatter",
+   "look": {
+    "palette": {
+     "WT": "#18A0FB",
+     "KO": "steelblue"
+    },
+    "rules": [
+     {
+      "marks": "c",
+      "edge": "UCSF navy"
+     }
+    ]
+   },
+   "canonical": {
+    "palette": {
+     "WT": "#18A0FB",
+     "KO": "steelblue"
+    },
+    "rules": [
+     {
+      "marks": "c",
+      "edge": "UCSF navy"
+     }
+    ]
+   },
+   "say": "Look: Done as asked, but UCSF navy would be hard to see on the dark ground, so dark mode draws it #466493 (give {\"light\": ..., \"dark\": ...} to choose).",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#18A0FB",
+    "#4682B4"
+   ],
+   "key": [
+    {
+     "name": "WT",
+     "group": "WT",
+     "color": "#18A0FB"
+    },
+    {
+     "name": "KO",
+     "group": "KO",
+     "color": "#4682B4"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 2,
+     "base": {
+      "color": "#0072B2"
+     },
+     "mode": "light",
+     "out": {
+      "color": "#0072B2",
+      "edge": "#052049"
+     }
+    }
+   ]
+  },
+  {
+   "name": "an exact colour that would vanish is lifted in that mode and said",
+   "kind": "ScatterPlot",
+   "payload": "scatter",
+   "look": {
+    "color": "UCSF navy"
+   },
+   "canonical": {
+    "rules": [
+     {
+      "color": "UCSF navy"
+     }
+    ]
+   },
+   "say": "Look: Done as asked, but UCSF navy would be hard to see on the dark ground, so dark mode draws it #1E3A66 (give {\"light\": ..., \"dark\": ...} to choose); every group now has one color, so color no longer tells them apart; a shape per group (shapes: true) would.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#052049",
+    "#052049"
+   ],
+   "key": [
+    {
+     "name": "WT and KO",
+     "group": "WT",
+     "color": "#052049"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "color": "#052049"
+     }
+    },
+    {
+     "type": "point",
+     "i": 0,
+     "base": {},
+     "mode": "dark",
+     "out": {
+      "color": "#1E3A66"
+     }
+    }
+   ]
+  },
+  {
+   "name": "{light, dark} pins each mode",
+   "kind": "ScatterPlot",
+   "payload": "scatter",
+   "look": {
+    "color": {
+     "light": "#052049",
+     "dark": "#B4975A"
+    }
+   },
+   "canonical": {
+    "rules": [
+     {
+      "color": {
+       "light": "#052049",
+       "dark": "#B4975A"
+      }
+     }
+    ]
+   },
+   "say": "Look: Done as asked, but every group now has one color, so color no longer tells them apart; a shape per group (shapes: true) would.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#052049",
+    "#052049"
+   ],
+   "key": [
+    {
+     "name": "WT and KO",
+     "group": "WT",
+     "color": "#052049"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "color": "#052049"
+     }
+    },
+    {
+     "type": "point",
+     "i": 0,
+     "base": {},
+     "mode": "dark",
+     "out": {
+      "color": "#B4975A"
+     }
+    }
+   ]
+  },
+  {
+   "name": "shade words on the current colour",
+   "kind": "chart.line",
+   "payload": "line",
+   "look": {
+    "rules": [
+     {
+      "marks": "Placebo",
+      "color": "slightly lighter"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "Placebo",
+      "color": "slightly lighter"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5F92C2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Placebo",
+     "group": "Placebo",
+     "color": "#6598C8"
+    },
+    {
+     "name": "1.0 mg",
+     "group": "1.0 mg",
+     "color": "#C57849"
+    }
+   ],
+   "styles": [
+    {
+     "type": "line",
+     "i": 0,
+     "base": {
+      "color": "#0072B2"
+     },
+     "mode": "light",
+     "out": {
+      "color": "#2081C2"
+     }
+    }
+   ]
+  },
+  {
+   "name": "a role: other",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "not": {
+        "top": 1
+       }
+      },
+      "color": "other"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "not": {
+        "top": 1
+       }
+      },
+      "color": "other"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#8B8B88",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Two years",
+     "group": "Two years",
+     "color": "#C57849"
+    },
+    {
+     "name": "5 marked",
+     "color": "#8B8B88",
+     "mark": "bar"
+    }
+   ],
+   "styles": [
+    {
+     "type": "bar",
+     "i": 0,
+     "base": {
+      "color": "#0072B2"
+     },
+     "mode": "light",
+     "out": {
+      "color": "#8B8B88",
+      "lift": true
+     }
+    },
+    {
+     "type": "bar",
+     "i": 4,
+     "base": {
+      "color": "#D55E00"
+     },
+     "mode": "light",
+     "out": {
+      "color": "#D55E00"
+     }
+    }
+   ]
+  },
+  {
+   "name": "palettes by name and by list",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "palette": "okabe-ito"
+   },
+   "canonical": {
+    "palette": "okabe-ito"
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#E69F00",
+    "#56B4E9"
+   ],
+   "key": [
+    {
+     "name": "Baseline",
+     "group": "Baseline",
+     "color": "#E69F00"
+    },
+    {
+     "name": "Two years",
+     "group": "Two years",
+     "color": "#56B4E9"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "figure-wide: text, width, height, legend, grid, labels, font",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "text": "8pt",
+    "width": "85mm",
+    "height": "4:3",
+    "legend": "below",
+    "grid": "off",
+    "labels": "fewer",
+    "font": "arial"
+   },
+   "canonical": {
+    "text": "8pt",
+    "width": "85mm",
+    "height": 0.75,
+    "legend": "bottom",
+    "grid": false,
+    "labels": "fewer",
+    "font": "Arial"
+   },
+   "say": "Look: Done as asked, but the default draws no grid, so nothing changed there; at this width the bars may run sideways so their names fit.",
+   "labels": "fewer",
+   "frame": {
+    "text": 10.666666666666666,
+    "width": 321.2598425196851,
+    "height": 606,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Baseline",
+     "group": "Baseline",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Two years",
+     "group": "Two years",
+     "color": "#C57849"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "text under the floor is held there and said",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "text": "7pt"
+   },
+   "canonical": {
+    "text": "7.5pt"
+   },
+   "say": "Look: Not applied as asked: text 9.3 px is below the 10 px floor (8 px when the width is in mm or the preset is print), so 10 px is used.",
+   "labels": "auto",
+   "frame": {
+    "text": 10,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Baseline",
+     "group": "Baseline",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Two years",
+     "group": "Two years",
+     "color": "#C57849"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "amounts: x1.2, 120%, +2, a bit larger, half",
+   "kind": "ScatterPlot",
+   "payload": "scatter",
+   "look": {
+    "text": "x1.2",
+    "rules": [
+     {
+      "marks": "a",
+      "size": "120%"
+     },
+     {
+      "marks": "b",
+      "size": "+2"
+     },
+     {
+      "marks": "c",
+      "size": "a bit larger"
+     }
+    ]
+   },
+   "canonical": {
+    "text": "x1.2",
+    "rules": [
+     {
+      "marks": "a",
+      "size": "x1.2"
+     },
+     {
+      "marks": "b",
+      "size": "+2"
+     },
+     {
+      "marks": "c",
+      "size": "x1.2"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 16.8,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "WT",
+     "group": "WT",
+     "color": "#5083B2"
+    },
+    {
+     "name": "KO",
+     "group": "KO",
+     "color": "#C57849"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "size": 9.6,
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 1,
+     "base": {
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "size": 10
+     }
+    },
+    {
+     "type": "point",
+     "i": 2,
+     "base": {
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "size": 9.6,
+      "lift": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "axes: log, min, title",
+   "kind": "ScatterPlot",
+   "payload": "scatter",
+   "look": {
+    "y": {
+     "log": true,
+     "title": "Count (log)"
+    },
+    "x": {
+     "min": 0
+    }
+   },
+   "canonical": {
+    "y": {
+     "log": true,
+     "title": "Count (log)"
+    },
+    "x": {
+     "min": 0
+    }
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "WT",
+     "group": "WT",
+     "color": "#5083B2"
+    },
+    {
+     "name": "KO",
+     "group": "KO",
+     "color": "#C57849"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "a cut bar axis is said in the figure",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "y": {
+     "min": 4
+    }
+   },
+   "canonical": {
+    "y": {
+     "min": 4
+    }
+   },
+   "say": "Look: Done as asked, but the cut y axis is said in the figure's note.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Baseline",
+     "group": "Baseline",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Two years",
+     "group": "Two years",
+     "color": "#C57849"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "a log bar axis is said in the figure",
+   "kind": "chart.bar",
+   "payload": "bar2",
+   "look": {
+    "y": "log"
+   },
+   "canonical": {
+    "y": {
+     "log": true
+    }
+   },
+   "say": "Look: Done as asked, but bars on a log axis are said in the figure's note.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2"
+   ],
+   "key": [
+    {
+     "name": "Count",
+     "group": "Count",
+     "color": "#5083B2"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "log with a zero value is not used",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "y": {
+     "log": true
+    },
+    "rules": []
+   },
+   "canonical": {
+    "y": {
+     "log": true
+    }
+   },
+   "say": "Look: Not applied as asked: y log scale was not used: 1 value is 0 or below.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Baseline",
+     "group": "Baseline",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Two years",
+     "group": "Two years",
+     "color": "#C57849"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "legend marks is only for kinds with direct labels",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "legend": "marks"
+   },
+   "canonical": {
+    "legend": "marks"
+   },
+   "say": "Look: Not applied as asked: legend \"marks\" is not available for chart.bar; the key stays at the top.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": null,
+   "styles": []
+  },
+  {
+   "name": "hidden marks are counted in the figure note",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "GAPDH",
+      "hidden": true
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "GAPDH",
+      "hidden": true
+     }
+    ]
+   },
+   "say": "Look: Done as asked, but 1 hidden mark is said in the figure's note.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 2,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "hidden": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "every group one colour is said",
+   "kind": "ScatterPlot",
+   "payload": "scatter",
+   "look": {
+    "color": "green"
+   },
+   "canonical": {
+    "rules": [
+     {
+      "color": "green"
+     }
+    ]
+   },
+   "say": "Look: Done as asked, but every group now has one color, so color no longer tells them apart; a shape per group (shapes: true) would.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#359658",
+    "#359658"
+   ],
+   "key": [
+    {
+     "name": "WT and KO",
+     "group": "WT",
+     "color": "#359658"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "red with green is said only when the look brings them",
+   "kind": "heatmap",
+   "payload": "heatmap",
+   "look": {
+    "rules": [
+     {
+      "marks": "IL6",
+      "color": "red"
+     },
+     {
+      "marks": "TNF",
+      "color": "green"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "IL6",
+      "color": "red"
+     },
+     {
+      "marks": "TNF",
+      "color": "green"
+     }
+    ]
+   },
+   "say": "Look: Done as asked, but red with green is hard to tell apart for about 1 in 12 men; blue with orange would not be.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#C25E51",
+    "#359658",
+    "#355F51"
+   ],
+   "key": [
+    {
+     "name": "IL6",
+     "color": "#C25E51",
+     "mark": "point"
+    },
+    {
+     "name": "TNF",
+     "color": "#359658",
+     "mark": "point"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "already opaque is said",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "points",
+      "opacity": "less transparent"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "points",
+      "opacity": "x1.5"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: point marks are already fully opaque.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849",
+     "opacity": 1
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2",
+     "opacity": 1
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88",
+     "opacity": 1
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "unknown setting and unknown property are said",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "colour": "grean",
+    "sparkle": true,
+    "rules": [
+     {
+      "marks": "TP53",
+      "sizee": "big"
+     }
+    ]
+   },
+   "canonical": null,
+   "say": "Look: Not applied as asked: \"sparkle\" is not a look setting (settings: text, width, height, gap, palette, legend, grid, labels, font, x, y, shapes, rules, preset, reset); \"sizee\" is not something a rule can set (color, size, shape, hollow, opacity, width, dash, label, hidden, order, ring, edge, key); rule 1 sets nothing, so it was skipped; color \"grean\" is not a color (green, light blue, #1b9e77, a CSS name, {light, dark} or \"default\").",
+   "styles": []
+  },
+  {
+   "name": "no CSS, URL or script can enter",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "color": "url(javascript:alert(1))",
+    "font": "Arial; } body{background:url(x)}",
+    "rules": [
+     {
+      "marks": "TP53",
+      "label": "<script>alert(1)</script>"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "label": "<script>alert(1)</script>"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: font \"Arial; } body{background:url(x)}\" is not a font Biorouter has (Arial, Helvetica, Helvetica Neue, Times New Roman, Times, Georgia, Verdana, Courier New, sans-serif, serif, monospace); color \"url(javascript:alert(1))\" is not a color (green, light blue, #1b9e77, a CSS name, {light, dark} or \"default\").",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "label": "<script>alert(1)</script>"
+     }
+    }
+   ]
+  },
+  {
+   "name": "at most 24 rules",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "MYC",
+      "size": 4
+     },
+     {
+      "marks": "MYC",
+      "size": 5
+     },
+     {
+      "marks": "MYC",
+      "size": 6
+     },
+     {
+      "marks": "MYC",
+      "size": 7
+     },
+     {
+      "marks": "MYC",
+      "size": 8
+     },
+     {
+      "marks": "MYC",
+      "size": 9
+     },
+     {
+      "marks": "MYC",
+      "size": 10
+     },
+     {
+      "marks": "MYC",
+      "size": 11
+     },
+     {
+      "marks": "MYC",
+      "size": 12
+     },
+     {
+      "marks": "MYC",
+      "size": 13
+     },
+     {
+      "marks": "MYC",
+      "size": 14
+     },
+     {
+      "marks": "MYC",
+      "size": 15
+     },
+     {
+      "marks": "MYC",
+      "size": 16
+     },
+     {
+      "marks": "MYC",
+      "size": 17
+     },
+     {
+      "marks": "MYC",
+      "size": 18
+     },
+     {
+      "marks": "MYC",
+      "size": 19
+     },
+     {
+      "marks": "MYC",
+      "size": 20
+     },
+     {
+      "marks": "MYC",
+      "size": 21
+     },
+     {
+      "marks": "MYC",
+      "size": 22
+     },
+     {
+      "marks": "MYC",
+      "size": 23
+     },
+     {
+      "marks": "MYC",
+      "size": 24
+     },
+     {
+      "marks": "MYC",
+      "size": 25
+     },
+     {
+      "marks": "MYC",
+      "size": 26
+     },
+     {
+      "marks": "MYC",
+      "size": 27
+     },
+     {
+      "marks": "MYC",
+      "size": 28
+     },
+     {
+      "marks": "MYC",
+      "size": 29
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "MYC",
+      "size": 6
+     },
+     {
+      "marks": "MYC",
+      "size": 7
+     },
+     {
+      "marks": "MYC",
+      "size": 8
+     },
+     {
+      "marks": "MYC",
+      "size": 9
+     },
+     {
+      "marks": "MYC",
+      "size": 10
+     },
+     {
+      "marks": "MYC",
+      "size": 11
+     },
+     {
+      "marks": "MYC",
+      "size": 12
+     },
+     {
+      "marks": "MYC",
+      "size": 13
+     },
+     {
+      "marks": "MYC",
+      "size": 14
+     },
+     {
+      "marks": "MYC",
+      "size": 15
+     },
+     {
+      "marks": "MYC",
+      "size": 16
+     },
+     {
+      "marks": "MYC",
+      "size": 17
+     },
+     {
+      "marks": "MYC",
+      "size": 18
+     },
+     {
+      "marks": "MYC",
+      "size": 19
+     },
+     {
+      "marks": "MYC",
+      "size": 20
+     },
+     {
+      "marks": "MYC",
+      "size": 21
+     },
+     {
+      "marks": "MYC",
+      "size": 22
+     },
+     {
+      "marks": "MYC",
+      "size": 23
+     },
+     {
+      "marks": "MYC",
+      "size": 24
+     },
+     {
+      "marks": "MYC",
+      "size": 25
+     },
+     {
+      "marks": "MYC",
+      "size": 26
+     },
+     {
+      "marks": "MYC",
+      "size": 27
+     },
+     {
+      "marks": "MYC",
+      "size": 28
+     },
+     {
+      "marks": "MYC",
+      "size": 29
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: only the last 24 rules are used.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 1,
+     "base": {
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "size": 29,
+      "lift": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "a point size past the ceiling is held and said",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "MYC",
+      "size": 400
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "MYC",
+      "size": 400
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: point size 400 px is outside 2 to 48 px, so 48 px is used.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 1,
+     "base": {
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "size": 48,
+      "lift": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "changes nested under \"changes\" are read like flat ones",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "changes": {
+       "size": "larger",
+       "label": true
+      }
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "size": "x1.5",
+      "label": true
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#2394AF",
+      "size": 6
+     },
+     "mode": "light",
+     "out": {
+      "color": "#2394AF",
+      "size": 9,
+      "label": true,
+      "lift": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "\"set\", \"style\" and a \"select\" key are read too",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "select": "MYC",
+      "style": {
+       "color": "green"
+      }
+     },
+     {
+      "marks": "EGFR",
+      "set": {
+       "shape": "cross"
+      }
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "MYC",
+      "color": "green"
+     },
+     {
+      "marks": "EGFR",
+      "shape": "cross"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    },
+    {
+     "name": "MYC",
+     "color": "#359658",
+     "mark": "point"
+    },
+    {
+     "name": "EGFR",
+     "color": "#C57849",
+     "mark": "point",
+     "shape": "cross"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 1,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "color": "#359658",
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 3,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "shape": "cross",
+      "lift": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "a label rule by value names exactly those marks",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "top": 3
+      },
+      "label": true
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "top": 3
+      },
+      "label": true
+     }
+    ]
+   },
+   "say": "",
+   "labels": "none",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 5,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "label": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 0,
+     "base": {},
+     "mode": "light",
+     "out": {}
+    }
+   ]
+  },
+  {
+   "name": "a label rule by name adds to the default names",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "GAPDH",
+      "label": true
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "GAPDH",
+      "label": true
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 2,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "label": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "significant red and the rest grey: the key says the rules",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "where": "p < 0.05"
+      },
+      "color": "red"
+     },
+     {
+      "marks": {
+       "where": "p >= 0.05"
+      },
+      "color": "grey"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "where": "p < 0.05"
+      },
+      "color": "red"
+     },
+     {
+      "marks": {
+       "where": "p >= 0.05"
+      },
+      "color": "grey"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#C25E51",
+    "#C25E51",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "P < 0.05",
+     "color": "#C25E51",
+     "mark": "point"
+    },
+    {
+     "name": "P ≥ 0.05",
+     "color": "#8B8B88",
+     "mark": "point"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "legend bottom on lines asks for a key",
+   "kind": "chart.line",
+   "payload": "line",
+   "look": {
+    "legend": "bottom"
+   },
+   "canonical": {
+    "legend": "bottom"
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Placebo",
+     "group": "Placebo",
+     "color": "#5083B2"
+    },
+    {
+     "name": "1.0 mg",
+     "group": "1.0 mg",
+     "color": "#C57849"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "a change that is already the default is said",
+   "kind": "chart.line",
+   "payload": "line",
+   "look": {
+    "legend": "marks",
+    "grid": false
+   },
+   "canonical": {
+    "legend": "marks",
+    "grid": false
+   },
+   "say": "Look: Done as asked, but legend \"marks\" is how this figure already names its series; the default draws no grid, so nothing changed there.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": null,
+   "styles": []
+  },
+  {
+   "name": "the key is already at the top of a volcano",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "legend": "top"
+   },
+   "canonical": {
+    "legend": "top"
+   },
+   "say": "Look: Done as asked, but the key is already at the top, so nothing changed there.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "a print width allows print text, and narrow bars may turn",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "width": "85mm",
+    "text": "7pt",
+    "font": "Arial"
+   },
+   "canonical": {
+    "width": "85mm",
+    "text": "7pt",
+    "font": "Arial"
+   },
+   "say": "Look: Done as asked, but at this width the bars may run sideways so their names fit.",
+   "labels": "auto",
+   "frame": {
+    "text": 9.333333333333332,
+    "width": 321.2598425196851,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Baseline",
+     "group": "Baseline",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Two years",
+     "group": "Two years",
+     "color": "#C57849"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "height x6 is held at the ceiling",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "height": "x6"
+   },
+   "canonical": {
+    "height": "x6"
+   },
+   "say": "Look: Done as asked, but the height is held at 2400 px.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 2400,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Baseline",
+     "group": "Baseline",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Two years",
+     "group": "Two years",
+     "color": "#C57849"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "a pale palette colour is lifted on white and said",
+   "kind": "chart.bar",
+   "payload": "bar4",
+   "look": {
+    "palette": "okabe-ito"
+   },
+   "canonical": {
+    "palette": "okabe-ito"
+   },
+   "say": "Look: Done as asked, but okabe-ito's #F0E442 would be hard to see on the light ground, so light mode draws it #DCD022 (give {\"light\": ..., \"dark\": ...} to choose).",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#E69F00",
+    "#56B4E9",
+    "#009E73",
+    "#DCD022"
+   ],
+   "key": [
+    {
+     "name": "One",
+     "group": "One",
+     "color": "#E69F00"
+    },
+    {
+     "name": "Two",
+     "group": "Two",
+     "color": "#56B4E9"
+    },
+    {
+     "name": "Three",
+     "group": "Three",
+     "color": "#009E73"
+    },
+    {
+     "name": "Four",
+     "group": "Four",
+     "color": "#DCD022"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "grey preset greys alternate dark and light",
+   "kind": "chart.line",
+   "payload": "line5",
+   "look": {
+    "preset": "grey"
+   },
+   "canonical": {
+    "preset": "grey"
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#2A2520",
+    "#979492",
+    "#46413C",
+    "#827F7B",
+    "#635F5B"
+   ],
+   "key": null,
+   "styles": []
+  },
+  {
+   "name": "gap between bars",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "gap": "larger"
+   },
+   "canonical": {
+    "gap": "x1.5"
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.7000000000000001
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Baseline",
+     "group": "Baseline",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Two years",
+     "group": "Two years",
+     "color": "#C57849"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "a word that is not look says what does that job",
+   "kind": "ScatterPlot",
+   "payload": "scatter",
+   "look": {
+    "jitter": 0.2,
+    "dpi": 600
+   },
+   "canonical": null,
+   "say": "Look: Not applied as asked: \"jitter\" is not a look setting: jitter moves the data; hollow points (hollow: true) or opacity show overlap, or use kind custom to jitter; \"dpi\" is not a look setting: resolution is set when the figure is saved, not in its look; the PNG export is 300 dpi.",
+   "styles": []
+  },
+  {
+   "name": "names keep < and > and *",
+   "kind": "volcano",
+   "payload": "odd",
+   "look": {
+    "rules": [
+     {
+      "marks": "<A>",
+      "color": "red"
+     },
+     {
+      "marks": {
+       "name": "HLA-DRB1*15:01"
+      },
+      "shape": "diamond"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "<A>",
+      "color": "red"
+     },
+     {
+      "marks": {
+       "name": [
+        "HLA-DRB1*15:01"
+       ]
+      },
+      "shape": "diamond"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    },
+    {
+     "name": "<A>",
+     "color": "#C25E51",
+     "mark": "point"
+    },
+    {
+     "name": "HLA-DRB1*15:01",
+     "color": "#C57849",
+     "mark": "point",
+     "shape": "diamond"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "color": "#C25E51",
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 4,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "shape": "diamond",
+      "lift": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "a mark word that is also a name is the name, and said",
+   "kind": "volcano",
+   "payload": "odd",
+   "look": {
+    "rules": [
+     {
+      "marks": "points",
+      "size": "larger"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "points",
+      "size": "x1.5"
+     }
+    ]
+   },
+   "say": "Look: Done as asked, but \"points\" is both a mark word and a name here, so the name was used; {\"mark\": \"point\"} means every point.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 1,
+     "base": {
+      "size": 6
+     },
+     "mode": "light",
+     "out": {
+      "size": 9
+     }
+    },
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "size": 6
+     },
+     "mode": "light",
+     "out": {
+      "size": 6
+     }
+    }
+   ]
+  },
+  {
+   "name": "an exact-case match wins over one that differs in case",
+   "kind": "volcano",
+   "payload": "odd",
+   "look": {
+    "rules": [
+     {
+      "marks": "ABC",
+      "color": "green"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "ABC",
+      "color": "green"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    },
+    {
+     "name": "ABC",
+     "color": "#359658",
+     "mark": "point"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 2,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "color": "#359658",
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 3,
+     "base": {},
+     "mode": "light",
+     "out": {}
+    }
+   ]
+  },
+  {
+   "name": "white on the light ground is moved and said",
+   "kind": "ScatterPlot",
+   "payload": "scatter",
+   "look": {
+    "color": "#FFFFFF"
+   },
+   "canonical": {
+    "rules": [
+     {
+      "color": "#FFFFFF"
+     }
+    ]
+   },
+   "say": "Look: Done as asked, but #FFFFFF would be hard to see on the light ground, so light mode draws it #CACACA (give {\"light\": ..., \"dark\": ...} to choose); every group now has one color, so color no longer tells them apart; a shape per group (shapes: true) would.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#CACACA",
+    "#CACACA"
+   ],
+   "key": [
+    {
+     "name": "WT and KO",
+     "group": "WT",
+     "color": "#CACACA"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "color": "#CACACA"
+     }
+    },
+    {
+     "type": "point",
+     "i": 0,
+     "base": {},
+     "mode": "dark",
+     "out": {
+      "color": "#FFFFFF"
+     }
+    }
+   ]
+  },
+  {
+   "name": "black on the dark ground is moved and said",
+   "kind": "ScatterPlot",
+   "payload": "scatter",
+   "look": {
+    "color": "#000000"
+   },
+   "canonical": {
+    "rules": [
+     {
+      "color": "#000000"
+     }
+    ]
+   },
+   "say": "Look: Done as asked, but #000000 would be hard to see on the dark ground, so dark mode draws it #3A3A3A (give {\"light\": ..., \"dark\": ...} to choose); every group now has one color, so color no longer tells them apart; a shape per group (shapes: true) would.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#000000",
+    "#000000"
+   ],
+   "key": [
+    {
+     "name": "WT and KO",
+     "group": "WT",
+     "color": "#000000"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "color": "#000000"
+     }
+    },
+    {
+     "type": "point",
+     "i": 0,
+     "base": {},
+     "mode": "dark",
+     "out": {
+      "color": "#3A3A3A"
+     }
+    }
+   ]
+  },
+  {
+   "name": "where with or and parentheses",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "where": "(p < 1e-8) or (y > 8)"
+      },
+      "ring": true
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "where": "p < 1e-8 or y > 8"
+      },
+      "ring": true
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 1,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "ring": "#2a2520",
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 5,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "ring": "#2a2520",
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 3,
+     "base": {},
+     "mode": "light",
+     "out": {}
+    }
+   ]
+  },
+  {
+   "name": "a word where a number is needed is said",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "where": "p < small"
+      },
+      "color": "red"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "where": "p < small"
+      },
+      "color": "red"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: rule 1: p is a number here, so \"p < small\" needs a number.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "a where on a line chart reaches its points",
+   "kind": "chart.line",
+   "payload": "line",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "where": "y < -3"
+      },
+      "shape": "triangle"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "where": "y < -3"
+      },
+      "shape": "triangle"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Placebo",
+     "group": "Placebo",
+     "color": "#5083B2"
+    },
+    {
+     "name": "1.0 mg",
+     "group": "1.0 mg",
+     "color": "#C57849"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 5,
+     "base": {},
+     "mode": "light",
+     "out": {
+      "shape": "triangle",
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 1,
+     "base": {},
+     "mode": "light",
+     "out": {}
+    }
+   ]
+  },
+  {
+   "name": "red with green is not said when the red matched nothing",
+   "kind": "heatmap",
+   "payload": "heatmap",
+   "look": {
+    "rules": [
+     {
+      "marks": "NOPE",
+      "color": "red"
+     },
+     {
+      "marks": "TNF",
+      "color": "green"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "NOPE",
+      "color": "red"
+     },
+     {
+      "marks": "TNF",
+      "color": "green"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: rule 1: nothing is named \"NOPE\" here (names include \"IL6\", \"TNF\", \"IL10\", \"IL6 · D0\", \"IL6 · D1\", \"TNF · D0\" and 3 more).",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#359658",
+    "#355F51"
+   ],
+   "key": [
+    {
+     "name": "TNF",
+     "color": "#359658",
+     "mark": "point"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "a palette name that is no group is said",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "palette": {
+     "Baseline": "navy",
+     "Treated": "gold"
+    }
+   },
+   "canonical": {
+    "palette": {
+     "Baseline": "navy",
+     "Treated": "gold"
+    }
+   },
+   "say": "Look: Not applied as asked: palette names \"Treated\", which is not a group here (groups: \"Baseline\", \"Two years\").",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#03266D",
+    "#C57849"
+   ],
+   "key": [
+    {
+     "name": "Baseline",
+     "group": "Baseline",
+     "color": "#03266D"
+    },
+    {
+     "name": "Two years",
+     "group": "Two years",
+     "color": "#C57849"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "an oversize look keeps its later rules",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx0",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx1",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx2",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx3",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx4",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx5",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx6",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx7",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx8",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx9",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx10",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx11",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx12",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx13",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx14",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx15",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx16",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx17",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx18",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx19",
+      "why": "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx4"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx5"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx6"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx7"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx8"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx9"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx10"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx11"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx12"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx13"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx14"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx15"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx16"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx17"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx18"
+     },
+     {
+      "marks": "MYC",
+      "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx19"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: look was over 8 KiB, so the first 4 rules were dropped.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": []
+  },
+  {
+   "name": "colour \"default\" in a rule takes the colour back",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "MYC",
+      "color": "red"
+     },
+     {
+      "marks": "MYC",
+      "color": "default"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "MYC",
+      "color": "red"
+     },
+     {
+      "marks": "MYC",
+      "color": "default"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 1,
+     "base": {
+      "color": "#C57849",
+      "size": 6
+     },
+     "mode": "light",
+     "out": {
+      "color": "#C57849",
+      "size": 6,
+      "lift": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "a larger point grows by a step that shows",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "size": "larger"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "size": "x1.5"
+     }
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#8B8B88"
+   ],
+   "key": [
+    {
+     "name": "Up",
+     "group": "Up",
+     "color": "#C57849"
+    },
+    {
+     "name": "Down",
+     "group": "Down",
+     "color": "#5083B2"
+    },
+    {
+     "name": "Not significant",
+     "group": "Not significant",
+     "color": "#8B8B88"
+    }
+   ],
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "size": 4
+     },
+     "mode": "light",
+     "out": {
+      "size": 7,
+      "lift": true
+     }
+    }
+   ]
+  }
+ ],
+ "merges": [
+  {
+   "name": "text amounts compose, rules append",
+   "stored": {
+    "text": "x1.2",
+    "rules": [
+     {
+      "marks": "TP53",
+      "size": "larger"
+     }
+    ]
+   },
+   "next": {
+    "text": "x1.2",
+    "palette": "other",
+    "rules": [
+     {
+      "marks": "TP53",
+      "color": "navy"
+     }
+    ]
+   },
+   "merged": {
+    "text": "x1.44",
+    "rules": [
+     {
+      "marks": "TP53",
+      "size": "x1.5",
+      "color": "navy"
+     }
+    ],
+    "palette": "other"
+   }
+  },
+  {
+   "name": "a setting replaces",
+   "stored": {
+    "legend": "bottom",
+    "palette": "other"
+   },
+   "next": {
+    "legend": "right"
+   },
+   "merged": {
+    "legend": "right",
+    "palette": "other"
+   }
+  },
+  {
+   "name": "axes merge per key",
+   "stored": {
+    "y": {
+     "log": true
+    }
+   },
+   "next": {
+    "y": {
+     "title": "Count"
+    }
+   },
+   "merged": {
+    "y": {
+     "log": true,
+     "title": "Count"
+    }
+   }
+  },
+  {
+   "name": "reset a list of keys",
+   "stored": {
+    "text": "x1.2",
+    "palette": "other",
+    "rules": [
+     {
+      "marks": "TP53",
+      "size": "larger"
+     }
+    ]
+   },
+   "next": {
+    "reset": [
+     "rules",
+     "palette"
+    ]
+   },
+   "merged": {
+    "text": "x1.2"
+   }
+  },
+  {
+   "name": "reset true clears, then the rest applies",
+   "stored": {
+    "text": "x1.2",
+    "palette": "other"
+   },
+   "next": {
+    "reset": true,
+    "grid": false
+   },
+   "merged": {
+    "grid": false
+   }
+  },
+  {
+   "name": "the oldest rules drop past 24",
+   "stored": {
+    "rules": [
+     {
+      "marks": "G0",
+      "size": 4
+     },
+     {
+      "marks": "G1",
+      "size": 5
+     },
+     {
+      "marks": "G2",
+      "size": 6
+     },
+     {
+      "marks": "G3",
+      "size": 7
+     },
+     {
+      "marks": "G4",
+      "size": 8
+     },
+     {
+      "marks": "G5",
+      "size": 9
+     },
+     {
+      "marks": "G6",
+      "size": 10
+     },
+     {
+      "marks": "G7",
+      "size": 11
+     },
+     {
+      "marks": "G8",
+      "size": 12
+     },
+     {
+      "marks": "G9",
+      "size": 13
+     },
+     {
+      "marks": "G10",
+      "size": 14
+     },
+     {
+      "marks": "G11",
+      "size": 15
+     },
+     {
+      "marks": "G12",
+      "size": 16
+     },
+     {
+      "marks": "G13",
+      "size": 17
+     },
+     {
+      "marks": "G14",
+      "size": 18
+     },
+     {
+      "marks": "G15",
+      "size": 19
+     },
+     {
+      "marks": "G16",
+      "size": 20
+     },
+     {
+      "marks": "G17",
+      "size": 21
+     },
+     {
+      "marks": "G18",
+      "size": 22
+     },
+     {
+      "marks": "G19",
+      "size": 23
+     }
+    ]
+   },
+   "next": {
+    "rules": [
+     {
+      "marks": "H0",
+      "size": 4
+     },
+     {
+      "marks": "H1",
+      "size": 5
+     },
+     {
+      "marks": "H2",
+      "size": 6
+     },
+     {
+      "marks": "H3",
+      "size": 7
+     },
+     {
+      "marks": "H4",
+      "size": 8
+     },
+     {
+      "marks": "H5",
+      "size": 9
+     }
+    ]
+   },
+   "merged": {
+    "rules": [
+     {
+      "marks": "G2",
+      "size": 6
+     },
+     {
+      "marks": "G3",
+      "size": 7
+     },
+     {
+      "marks": "G4",
+      "size": 8
+     },
+     {
+      "marks": "G5",
+      "size": 9
+     },
+     {
+      "marks": "G6",
+      "size": 10
+     },
+     {
+      "marks": "G7",
+      "size": 11
+     },
+     {
+      "marks": "G8",
+      "size": 12
+     },
+     {
+      "marks": "G9",
+      "size": 13
+     },
+     {
+      "marks": "G10",
+      "size": 14
+     },
+     {
+      "marks": "G11",
+      "size": 15
+     },
+     {
+      "marks": "G12",
+      "size": 16
+     },
+     {
+      "marks": "G13",
+      "size": 17
+     },
+     {
+      "marks": "G14",
+      "size": 18
+     },
+     {
+      "marks": "G15",
+      "size": 19
+     },
+     {
+      "marks": "G16",
+      "size": 20
+     },
+     {
+      "marks": "G17",
+      "size": 21
+     },
+     {
+      "marks": "G18",
+      "size": 22
+     },
+     {
+      "marks": "G19",
+      "size": 23
+     },
+     {
+      "marks": "H0",
+      "size": 4
+     },
+     {
+      "marks": "H1",
+      "size": 5
+     },
+     {
+      "marks": "H2",
+      "size": 6
+     },
+     {
+      "marks": "H3",
+      "size": 7
+     },
+     {
+      "marks": "H4",
+      "size": 8
+     },
+     {
+      "marks": "H5",
+      "size": 9
+     }
+    ]
+   }
+  },
+  {
+   "name": "a rule for the same marks joins the stored one",
+   "stored": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "color": "red",
+      "size": "larger"
+     }
+    ]
+   },
+   "next": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "color": "navy"
+     }
+    ]
+   },
+   "merged": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "color": "navy",
+      "size": "x1.5"
+     }
+    ]
+   }
+  },
+  {
+   "name": "\"default\" takes one change back",
+   "stored": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "color": "red",
+      "size": "larger"
+     }
+    ]
+   },
+   "next": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "color": "default"
+     }
+    ]
+   },
+   "merged": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "size": "x1.5"
+     }
+    ]
+   }
+  },
+  {
+   "name": "a rule left with no change goes",
+   "stored": {
+    "palette": "other",
+    "rules": [
+     {
+      "marks": "TP53",
+      "color": "red"
+     }
+    ]
+   },
+   "next": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "color": "default"
+     }
+    ]
+   },
+   "merged": {
+    "palette": "other"
+   }
+  },
+  {
+   "name": "a setting set to \"default\" is taken back",
+   "stored": {
+    "text": "x1.2",
+    "palette": "other"
+   },
+   "next": {
+    "palette": "default"
+   },
+   "merged": {
+    "text": "x1.2"
+   }
+  }
+ ]
+}

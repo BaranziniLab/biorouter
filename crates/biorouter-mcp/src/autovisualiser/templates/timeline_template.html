@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Timeline</title>
+    {{ASSETS}}
+    <script>{{FIGURE}}</script>
+</head>
+<body>
+    <main class="fig"></main>
+    <script>
+        const DATA = {{TIMELINE_DATA}};
+        BioRouterViz.guard(() => {
+            const { text, style } = BioRouterViz;
+            const main = document.querySelector('main'), root = document.documentElement.style;
+            const add = (parent, name, words) => {
+                const node = document.createElement(name);
+                if (words) node.textContent = words;
+                parent.append(node);
+                return node;
+            };
+
+            if (text.title) add(main, 'h1', document.title = text.title);
+            const list = add(main, 'dl');
+            list.className = 'fig-time';
+            for (const { period, events } of DATA.periods) {
+                add(list, 'dt', period);
+                const told = add(list, 'dd');
+                for (const event of events) add(told, 'div', event);
+            }
+            if (text.caption) add(main, 'p', text.caption);
+
+            const core = figureCore(__BR_VIZ_STYLE__, BioRouterViz.measure);
+            const fit = () => {
+                root.setProperty('--fig-scale', style.scale);
+                root.setProperty('--fig-text', core.textSize(main.clientWidth) * style.scale + 'px');
+                root.setProperty('--fig-title', core.titleSize(main.clientWidth) * style.scale + 'px');
+            };
+            fit();
+            addEventListener('resize', fit);
+        });
+    </script>
+</body>
+</html>

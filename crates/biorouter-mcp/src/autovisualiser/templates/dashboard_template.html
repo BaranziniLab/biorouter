@@ -4,174 +4,37 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>{{TITLE}}</title>
-<script>{{COMMON}}</script>
+<script id="figure-runtime">{{FIGURE}}</script>
 <style>
-  *, *::before, *::after { box-sizing: border-box; }
-
-  html, body {
-    margin: 0;
-    padding: 0;
-    background: var(--bg, #f5f7fa);
-    color: var(--text, #2b2f36);
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-    font-size: 15px;
-    line-height: 1.6;
-    -webkit-font-smoothing: antialiased;
-  }
-
-  .report { max-width: 1180px; margin: 0 auto; padding: 0 clamp(12px, 2.5vw, 28px) 40px; overflow-wrap: anywhere; }
-
-  /* ---- Masthead ---------------------------------------------------- */
-  .masthead { padding: 24px 0 20px; border-bottom: 1px solid var(--border, #e5e7eb); }
-  .eyebrow {
-    font-size: 14px; font-weight: 400;
-    color: var(--muted, #6b7280); margin-bottom: 8px;
-    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  }
-  .eyebrow .dot { width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: 0.5; }
-  h1.report-title { margin: 0; font-size: clamp(20px, 2vw, 24px); line-height: 1.3; font-weight: 600; }
-  .report-subtitle { margin: 8px 0 0; font-size: 15px; color: var(--muted, #6b7280); font-weight: 400; }
-  .report-summary { margin-top: 20px; max-width: 76ch; }
-  .report-summary p { margin: 0 0 10px; }
-  .report-summary p:last-child { margin-bottom: 0; }
-  .report-summary ul { margin: 0 0 10px; padding-left: 20px; }
-
-  /* ---- Contents ---------------------------------------------------- */
-  .toc { margin: 26px 0 0; padding: 16px 18px; border: 1px solid var(--border, #e5e7eb); border-radius: 10px; background: var(--surface, #fff); }
-  .toc-heading { font-size: 11px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted, #6b7280); margin-bottom: 10px; }
-  .toc ol { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 2px 20px; }
-  .toc li { display: flex; align-items: baseline; gap: 9px; padding: 3px 0; min-width: 0; }
-  .toc .fignum { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted, #6b7280); min-width: 2.4em; }
-  .toc a { color: inherit; text-decoration: none; border-bottom: 1px solid transparent; min-width: 0; }
-  .toc a:hover { border-bottom-color: var(--muted, #6b7280); }
-
-  /* ---- Sections ---------------------------------------------------- */
-  section.group { margin-top: 44px; }
-  .group-header { margin-bottom: 20px; }
-  h2.group-title { margin: 0; font-size: 20px; font-weight: 620; letter-spacing: -0.012em; }
-  .group-desc { margin: 8px 0 0; color: var(--muted, #6b7280); max-width: 76ch; font-size: 14.5px; }
-  .group-desc p { margin: 0 0 8px; }
-  .group-desc p:last-child { margin-bottom: 0; }
-
-  /* `align-items: start` so a short figure beside a tall one keeps its own
-     height instead of stretching and leaving dead space under its iframe. */
-  .panel-grid {
-    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 22px; align-items: start;
-  }
-  @media (max-width: 860px) { .panel-grid { grid-template-columns: minmax(0, 1fr); } }
-
-  /* ---- Figure cards ------------------------------------------------ */
-  figure.panel {
-    margin: 0; min-width: 0;
-    background: var(--surface, #fff);
-    border: 1px solid var(--border, #e5e7eb);
-    border-radius: 6px;
-    overflow: hidden;
-    display: flex; flex-direction: column;
-    scroll-margin-top: 16px;
-  }
-  figure.panel.span-full { grid-column: 1 / -1; }
-
-  .panel-head { padding: 15px 18px 12px; border-bottom: 1px solid var(--border, #e5e7eb); display: flex; gap: 12px; align-items: flex-start; }
-  .panel-head-text { min-width: 0; flex: 1; }
-  .panel-label { font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted, #6b7280); font-variant-numeric: tabular-nums; }
-  .panel-title { margin: 3px 0 0; font-size: 15.5px; font-weight: 600; line-height: 1.35; }
-  .panel-caption { margin: 7px 0 0; font-size: 13.5px; color: var(--muted, #6b7280); line-height: 1.55; }
-
-  .panel-actions { display: flex; gap: 4px; flex-shrink: 0; }
-  .icon-btn {
-    appearance: none; border: 1px solid transparent; background: transparent; cursor: pointer;
-    color: var(--muted, #6b7280); border-radius: 7px; width: 28px; height: 28px;
-    display: inline-flex; align-items: center; justify-content: center; padding: 0;
-    transition: background 0.14s ease, color 0.14s ease;
-  }
-  .icon-btn:hover { background: var(--bg, #f5f7fa); color: var(--text, #2b2f36); border-color: var(--border, #e5e7eb); }
-  .icon-btn svg { width: 15px; height: 15px; display: block; }
-
-  .panel-body { position: relative; flex: 1; min-height: 0; background: var(--surface, #fff); }
-  .panel-body iframe { display: block; width: 100%; border: 0; background: transparent; }
-  .panel-skeleton {
-    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    color: var(--muted, #6b7280); font-size: 13px; gap: 9px; pointer-events: none;
-    transition: opacity 0.25s ease;
-  }
-  .panel-skeleton.hidden { opacity: 0; }
-  .spinner {
-    width: 13px; height: 13px; border-radius: 50%;
-    border: 2px solid currentColor; border-top-color: transparent;
-    animation: spin 0.72s linear infinite; opacity: 0.55;
-  }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
-
-  /* ---- Notes / methods --------------------------------------------- */
-  .panel-notes { border-top: 1px solid var(--border, #e5e7eb); }
-  .panel-notes summary {
-    cursor: pointer; list-style: none; padding: 10px 18px;
-    font-size: 12.5px; font-weight: 550; color: var(--muted, #6b7280);
-    display: flex; align-items: center; gap: 7px; user-select: none;
-  }
-  .panel-notes summary::-webkit-details-marker { display: none; }
-  .panel-notes summary:hover { color: var(--text, #2b2f36); }
-  .panel-notes summary .chev { transition: transform 0.16s ease; width: 12px; height: 12px; }
-  .panel-notes[open] summary .chev { transform: rotate(90deg); }
-  .notes-body { padding: 0 18px 15px; font-size: 13.5px; color: var(--muted, #6b7280); line-height: 1.6; }
-  .notes-body p { margin: 0 0 8px; }
-  .notes-body p:last-child { margin-bottom: 0; }
-  .notes-body ul { margin: 0 0 8px; padding-left: 19px; }
-
-  /* ---- Failed panel ------------------------------------------------- */
-  .panel-error { padding: 22px 18px; font-size: 13.5px; }
-  .panel-error .err-title { font-weight: 600; margin-bottom: 6px; }
-  .panel-error .err-detail { font-size: 12.5px; opacity: 0.85; white-space: pre-wrap; word-break: break-word; }
-
-  /* ---- Footer ------------------------------------------------------- */
-  .report-footer { margin-top: 52px; padding-top: 20px; border-top: 1px solid var(--border, #e5e7eb); font-size: 13px; color: var(--muted, #6b7280); max-width: 76ch; }
-  .report-footer p { margin: 0 0 8px; }
-  .report-footer p:last-child { margin-bottom: 0; }
-
-  /* ---- Inline markdown ---------------------------------------------- */
-  code {
-    font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace;
-    font-size: 0.88em; padding: 0.12em 0.36em; border-radius: 4px;
-    background: rgba(127, 127, 127, 0.14);
-  }
-  a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
-  a:hover { text-decoration: underline; }
-  button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
-  .toc-heading, .toc .fignum, .panel-label, .panel-caption, .panel-notes summary, .notes-body, .panel-error, .panel-error .err-detail, .report-footer { font-size: 14px; }
-  .toc-heading, .panel-label { text-transform: none; letter-spacing: normal; }
-
-  @media print {
-    .toc, .panel-actions { display: none; }
-    figure.panel { break-inside: avoid; box-shadow: none; }
-    .panel-notes[open] summary .chev { display: none; }
-  }
+  /* A plain page in the figure style. Sizes follow the Text size; every color and the font come from the style. */
+  .report { max-width: 1180px; margin: 0 auto; overflow-wrap: anywhere; font-size: calc(16px * var(--fig-scale, 1)); line-height: 1.5; }
+  .report > h1 { margin: 0; font-size: calc(24px * var(--fig-scale, 1)); }
+  .report h2 { margin: 0; font-size: calc(18px * var(--fig-scale, 1)); line-height: 1.3; font-weight: 600; text-wrap: balance; }
+  .report .prose { max-width: 72ch; text-wrap: pretty; }
+  .report .prose > * { margin: 10px 0 0; }
+  .report .prose ul { padding-left: 1.25em; }
+  .report > .fig-caption { margin-top: 6px; }
+  .report code { padding: 1px 4px; border-radius: 4px; background: var(--fig-fill); font: inherit; }
+  .report section { margin-top: 40px; }
+  .report section:first-of-type { margin-top: 28px; }
+  /* A short figure beside a tall one keeps its own height. */
+  .panels { display: grid; gap: 36px 32px; align-items: start; }
+  .panels:not(:first-child) { margin-top: 20px; }
+  .panels > figure { margin: 0; min-width: 0; }
+  .panels .name { margin: 0 0 10px; font-size: inherit; line-height: 1.3; font-weight: 600; text-wrap: balance; }
+  /* As in the chat, a frame is 8px larger than its figure, so a key or a focus edge is never cut. */
+  .panels iframe { display: block; width: calc(100% + 16px); margin: -8px -8px 0; border: 0; }
+  .panels figcaption { margin-top: 10px; }
+  .panels figcaption b { margin-right: .5em; color: var(--fig-ink); font-weight: 600; }
+  .panels .fig-data > .prose { max-height: none; color: var(--fig-muted); }
+  .report > footer { margin-top: 40px; color: var(--fig-muted); font-size: var(--fig-caption, 15px); }
+  body { overflow-x: clip; }
+  @media (min-width: 900px) { .panels { grid-template-columns: repeat(2, minmax(0, 1fr)); } .panels > .full { grid-column: 1 / -1; } }
+  @media print { .panels > figure { break-inside: avoid; } }
 </style>
 </head>
 <body>
-<main class="report">
-  <header class="masthead">
-    <div class="eyebrow">
-      <span>Figures</span>
-      <span class="dot"></span>
-      <span id="figure-count"></span>
-    </div>
-    <h1 class="report-title" id="report-title"></h1>
-    <p class="report-subtitle" id="report-subtitle" hidden></p>
-    <div class="report-summary" id="report-summary" hidden></div>
-  </header>
-
-  <nav class="toc" id="toc" hidden aria-label="Figures in this report">
-    <div class="toc-heading">Contents</div>
-    <ol id="toc-list"></ol>
-  </nav>
-
-  <div id="sections"></div>
-
-  <footer class="report-footer" id="report-footer" hidden></footer>
-</main>
+<main class="fig report"></main>
 
 <!-- Shared library sources: stored once, spliced into every panel at render time. -->
 {{ASSET_STORE}}
@@ -184,395 +47,208 @@
   'use strict';
 
   var DATA = {{DASHBOARD_DATA}};
+  BioRouterViz.guard(function () {
+    var style = BioRouterViz.style, root = document.documentElement, main = document.querySelector('main');
+    root.style.setProperty('--fig-scale', style.scale);
+    root.style.setProperty('--fig-caption', __BR_VIZ_STYLE__.type.caption * style.scale + 'px');
+    // A report asked for in the other mode keeps the ground its ink was chosen for.
+    if (window.__BR_VIZ_HOST_THEME__ && window.__BR_VIZ_HOST_THEME__ !== style.mode) root.style.background = style.ground;
 
-  // -- tiny inline markdown (input is plain text; we escape first) ----------
-  function escapeHtml(s) {
-    return String(s)
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-  }
+    function add(parent, name, text, kind) {
+      var node = parent.appendChild(document.createElement(name));
+      if (kind) node.className = kind;
+      if (text) node.textContent = text;
+      return node;
+    }
 
-  // Keep citations inert even when the report opens as a standalone file.
-  function inlineMd(escaped) {
-    return escaped
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
-  }
+    // -- tiny inline markdown (input is plain text; we escape first) ----------
+    function escapeHtml(s) {
+      return String(s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
 
-  // Render a block of prose: blank-line paragraphs plus "- " bullet lists.
-  function renderProse(host, text) {
-    if (!text) return false;
-    var blocks = String(text).split(/\n{2,}/);
-    var html = '';
-    blocks.forEach(function (block) {
-      var lines = block.split('\n').filter(function (l) { return l.trim() !== ''; });
-      if (!lines.length) return;
-      var isList = lines.every(function (l) { return /^\s*[-*]\s+/.test(l); });
-      if (isList) {
-        html += '<ul>' + lines.map(function (l) {
-          return '<li>' + inlineMd(escapeHtml(l.replace(/^\s*[-*]\s+/, ''))) + '</li>';
-        }).join('') + '</ul>';
-      } else {
-        html += '<p>' + inlineMd(escapeHtml(lines.join('\n'))).replace(/\n/g, '<br>') + '</p>';
-      }
-    });
-    host.innerHTML = html;
-    host.hidden = false;
-    return true;
-  }
+    // Links stay plain text, so a citation is inert even in a saved file.
+    function inlineMd(escaped) {
+      return escaped
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+    }
 
-  function decodeB64(text) {
-    var bin = atob(text.replace(/\s+/g, ''));
-    var bytes = new Uint8Array(bin.length);
-    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return new TextDecoder('utf-8').decode(bytes);
-  }
+    // Render a block of prose: blank-line paragraphs plus "- " bullet lists.
+    function renderProse(host, text) {
+      var html = '';
+      String(text).split(/\n{2,}/).forEach(function (block) {
+        var lines = block.split('\n').filter(function (l) { return l.trim() !== ''; });
+        if (!lines.length) return;
+        if (lines.every(function (l) { return /^\s*[-*]\s+/.test(l); })) {
+          html += '<ul>' + lines.map(function (l) {
+            return '<li>' + inlineMd(escapeHtml(l.replace(/^\s*[-*]\s+/, ''))) + '</li>';
+          }).join('') + '</ul>';
+        } else {
+          html += '<p>' + inlineMd(escapeHtml(lines.join('\n'))).replace(/\n/g, '<br>') + '</p>';
+        }
+      });
+      host.innerHTML = html;
+    }
 
-  // -- shared library store -------------------------------------------------
-  // Each <script type="text/plain" data-autovis-asset="..."> holds one library's
-  // source. Panels reference them by key; we splice the source into each panel's
-  // srcdoc so the document as a whole carries only one copy of D3/Mermaid/etc.
-  var ASSETS = Object.create(null);
-  Array.prototype.forEach.call(
-    document.querySelectorAll('script[data-autovis-asset]'),
-    function (el) {
+    function decodeB64(text) {
+      var bin = atob(text.replace(/\s+/g, ''));
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new TextDecoder('utf-8').decode(bytes);
+    }
+
+    // -- shared library store -------------------------------------------------
+    // Each <script type="text/plain" data-autovis-asset="..."> holds one library's
+    // source. Panels reference them by key; we splice the source into each panel's
+    // srcdoc so the document as a whole carries only one copy of D3/Mermaid/etc.
+    var ASSETS = Object.create(null);
+    document.querySelectorAll('script[data-autovis-asset]').forEach(function (el) {
       var key = el.getAttribute('data-autovis-asset');
       var raw = el.getAttribute('data-b64') === '1' ? decodeB64(el.textContent) : el.textContent;
       (ASSETS[key] = ASSETS[key] || []).push({ kind: el.getAttribute('data-kind') || 'js', src: raw });
-    }
-  );
-
-  // Every figure template is a standalone page: it paints its own background,
-  // wraps itself in a rounded white card, and prints its own title banner. Inside
-  // a report that reads as a card within a card, with the title said twice. These
-  // rules strip that chrome so the figure sits flush in the panel we drew for it.
-  // They are `!important` because `_common.js` sets the page background inline.
-  function embedStyle(hideOwnTitle) {
-    return '<style>' +
-      'html,body{background:transparent!important;margin:0!important;padding:0!important;}' +
-      '.viz-root,.container{max-width:none!important;margin:0!important;width:auto!important;' +
-      'border:0!important;border-radius:0!important;box-shadow:none!important;' +
-      'background:transparent!important;overflow:visible!important;}' +
-      '.header{background:transparent!important;color:inherit!important;' +
-      'padding:14px 18px 0!important;text-align:left!important;}' +
-      '.header h1{font-size:14px!important;font-weight:600!important;margin:0!important;' +
-      'letter-spacing:0!important;}' +
-      '.header p{font-size:14px!important;opacity:.85!important;margin:4px 0 0!important;}' +
-      (hideOwnTitle ? '.header{display:none!important;}' : '') +
-      '</style>\n';
-  }
-
-  // Library sources are always inlined: the host renderer's CSP blocks remote
-  // scripts, so a `<script src>` panel would render an empty figure.
-  function assetTagsFor(keys, hideOwnTitle) {
-    var out = '';
-    (keys || []).forEach(function (key) {
-      (ASSETS[key] || []).forEach(function (part) {
-        out += part.kind === 'css'
-          ? '<style>' + part.src + '</style>\n'
-          : '<script>' + part.src + '<\/script>\n';
-      });
     });
-    return out + embedStyle(hideOwnTitle);
-  }
 
-  function panelHtml(index) {
-    var el = document.getElementById('autovis-panel-' + index);
-    return el ? decodeB64(el.textContent) : null;
-  }
-
-  // -- icons ---------------------------------------------------------------
-  var ICON_EXPAND = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2H2v4M10 14h4v-4M14 6V2h-4M2 10v4h4"/></svg>';
-  var ICON_COLLAPSE = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h4V2M14 10h-4v4M10 2v4h4M6 14v-4H2"/></svg>';
-  var ICON_CHEV = '<svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3l5 5-5 5"/></svg>';
-
-  // -- build ----------------------------------------------------------------
-  var titleEl = document.getElementById('report-title');
-  titleEl.textContent = DATA.title;
-  document.title = DATA.title;
-
-  if (DATA.subtitle) {
-    var sub = document.getElementById('report-subtitle');
-    sub.textContent = DATA.subtitle;
-    sub.hidden = false;
-  }
-  renderProse(document.getElementById('report-summary'), DATA.summary);
-  renderProse(document.getElementById('report-footer'), DATA.footer);
-
-  var totalPanels = DATA.sections.reduce(function (n, s) { return n + s.panels.length; }, 0);
-  document.getElementById('figure-count').textContent =
-    totalPanels + (totalPanels === 1 ? ' figure' : ' figures');
-
-  var sectionsHost = document.getElementById('sections');
-  var tocList = document.getElementById('toc-list');
-  var iframes = [];          // { el, index, fixedHeight }
-  var figureNumber = 0;
-
-  DATA.sections.forEach(function (section) {
-    var sectionEl = document.createElement('section');
-    sectionEl.className = 'group';
-
-    if (section.title || section.description) {
-      var head = document.createElement('div');
-      head.className = 'group-header';
-      if (section.title) {
-        var h2 = document.createElement('h2');
-        h2.className = 'group-title';
-        h2.textContent = section.title;
-        head.appendChild(h2);
-      }
-      if (section.description) {
-        var desc = document.createElement('div');
-        desc.className = 'group-desc';
-        renderProse(desc, section.description);
-        head.appendChild(desc);
-      }
-      sectionEl.appendChild(head);
-    }
-
-    var grid = document.createElement('div');
-    grid.className = 'panel-grid';
-
-    section.panels.forEach(function (panel) {
-      figureNumber += 1;
-      var num = figureNumber;
-      var anchor = 'figure-' + num;
-
-      var fig = document.createElement('figure');
-      fig.className = 'panel' + (panel.width === 'half' ? '' : ' span-full');
-      fig.id = anchor;
-
-      // --- header
-      var phead = document.createElement('div');
-      phead.className = 'panel-head';
-      var ptext = document.createElement('div');
-      ptext.className = 'panel-head-text';
-
-      var label = document.createElement('div');
-      label.className = 'panel-label';
-      label.textContent = 'Figure ' + num;
-      ptext.appendChild(label);
-
-      if (panel.title) {
-        var ptitle = document.createElement('figcaption');
-        ptitle.className = 'panel-title';
-        ptitle.textContent = panel.title;
-        ptext.appendChild(ptitle);
-      }
-      if (panel.caption) {
-        var pcap = document.createElement('div');
-        pcap.className = 'panel-caption';
-        pcap.innerHTML = inlineMd(escapeHtml(panel.caption));
-        ptext.appendChild(pcap);
-      }
-      phead.appendChild(ptext);
-
-      var actions = document.createElement('div');
-      actions.className = 'panel-actions';
-      var expandBtn = document.createElement('button');
-      expandBtn.type = 'button';
-      expandBtn.className = 'icon-btn';
-      function updateExpandControl(full) {
-        expandBtn.innerHTML = full ? ICON_COLLAPSE : ICON_EXPAND;
-        expandBtn.title = full ? 'Collapse figure to half width' : 'Expand figure to full width';
-        expandBtn.setAttribute('aria-label', expandBtn.title);
-        expandBtn.setAttribute('aria-expanded', String(full));
-      }
-      updateExpandControl(fig.classList.contains('span-full'));
-      expandBtn.addEventListener('click', function () {
-        var full = fig.classList.toggle('span-full');
-        updateExpandControl(full);
-        // Layout width changed: let the figure re-measure itself.
-        window.setTimeout(function () {
-          try { frame.contentWindow.dispatchEvent(new Event('resize')); } catch (e) { /* cross-doc */ }
-        }, 60);
-      });
-      actions.appendChild(expandBtn);
-      phead.appendChild(actions);
-      fig.appendChild(phead);
-
-      // --- body
-      var body = document.createElement('div');
-      body.className = 'panel-body';
-
-      if (panel.error) {
-        var errBox = document.createElement('div');
-        errBox.className = 'panel-error';
-        errBox.setAttribute('role', 'alert');
-        errBox.style.color = BioRouterViz.dark ? '#f3b0b0' : '#9b2c2c';
-        errBox.innerHTML =
-          '<div class="err-title">⚠ This figure could not be generated.</div>' +
-          '<div class="err-detail"></div>';
-        errBox.querySelector('.err-detail').textContent = panel.error;
-        body.appendChild(errBox);
-        fig.appendChild(body);
-      } else {
-        var initialHeight = panel.height || 420;
-        var frame = document.createElement('iframe');
-        frame.setAttribute('sandbox', 'allow-scripts');
-        frame.setAttribute('title', panel.title || 'Figure ' + num);
-        frame.setAttribute('loading', 'lazy');
-        frame.setAttribute('scrolling', 'auto');
-        frame.style.height = initialHeight + 'px';
-
-        var skeleton = document.createElement('div');
-        skeleton.className = 'panel-skeleton';
-        skeleton.innerHTML = '<span class="spinner"></span><span>Rendering figure ' + num + '…</span>';
-
-        body.appendChild(skeleton);
-        body.appendChild(frame);
-        fig.appendChild(body);
-
-        iframes.push({
-          el: frame,
-          skeleton: skeleton,
-          index: panel.index,
-          assets: panel.assets,
-          fixedHeight: !!panel.height,
-          title: panel.title || 'Figure ' + num,
-          // The card already names the figure; don't repeat it inside the frame.
-          // With no panel title, the figure's own heading is the only label there is.
-          hideOwnTitle: !!panel.title,
+    // Library sources are always inlined: the host renderer's CSP blocks remote
+    // scripts, so a `<script src>` panel would render an empty figure.
+    function assetTagsFor(keys) {
+      var out = '';
+      (keys || []).forEach(function (key) {
+        (ASSETS[key] || []).forEach(function (part) {
+          out += part.kind === 'css'
+            ? '<style>' + part.src + '</style>\n'
+            : '<script>' + part.src + '<\/script>\n';
         });
+      });
+      return out;
+    }
+
+    // The figure runtime is stored once too: this page's own. A panel brings its words and its
+    // look, then this mark in place of the runtime. Data cannot spell the mark: its `<` is escaped.
+    var own = document.getElementById('figure-runtime').textContent;
+    var runtime = own.slice(own.lastIndexOf('window.__BR_VIZ_STYLE__='));
+
+    function panelHtml(index) {
+      var el = document.getElementById('autovis-panel-' + index);
+      return el && decodeB64(el.textContent).replace('/*AUTOVIS_FIGURE*/<\/script>', function () {
+        return runtime + '<\/script>';
+      });
+    }
+
+    // -- what a panel is told -------------------------------------------------
+    // A panel is a document of its own: it gets the report's place, theme, family,
+    // Text size and font, so the two cannot differ. The report prints the title and
+    // the caption, so the panel does not say them again.
+    var faces = null;
+    function fontFaces() {
+      if (faces === null) {
+        faces = Array.from(document.styleSheets).flatMap(function (sheet) { return Array.from(sheet.cssRules); })
+          .filter(function (rule) { return rule instanceof CSSFontFaceRule; })
+          .map(function (rule) { return rule.cssText; }).join('');
       }
+      return faces;
+    }
+    function withReportHost(docHtml, panel) {
+      var looks = [].concat(window.__BR_VIZ_HOST_LOOK__ || []).concat(panel.height ? { height: panel.height } : []);
+      var told = { THEME: style.mode, FAMILY: style.family, SCALE: style.scale, PLACE: style.place, LOOK: looks };
+      var head = '<script>window.__BR_VIZ_IN_REPORT__=true;' + Object.keys(told).map(function (key) {
+        return 'window.__BR_VIZ_HOST_' + key + '__=' + JSON.stringify(told[key]).replace(/</g, '\\u003c') + ';';
+      }).join('') + '<\/script><style>' + fontFaces() + 'body{padding:8px 8px 0!important;overflow:hidden}' +
+        '.fig>h1{' + (panel.title ? 'display:none' : 'font-size:' + 16 * style.scale + 'px') + '!important}' +
+        (panel.caption ? '.fig>.fig-caption:not(.fig-look-note),.fig>p:not([class]){display:none!important}' : '') + '</style>';
+      var idx = docHtml.indexOf('<head>');
+      return idx === -1 ? head + docHtml : docHtml.slice(0, idx + 6) + head + docHtml.slice(idx + 6);
+    }
 
-      // --- notes
-      if (panel.notes) {
-        var details = document.createElement('details');
-        details.className = 'panel-notes';
-        var summary = document.createElement('summary');
-        summary.innerHTML = ICON_CHEV + '<span>Notes &amp; methods</span>';
-        details.appendChild(summary);
-        var notesBody = document.createElement('div');
-        notesBody.className = 'notes-body';
-        renderProse(notesBody, panel.notes);
-        details.appendChild(notesBody);
-        fig.appendChild(details);
-      }
+    // -- build ----------------------------------------------------------------
+    var iframes = [];          // { el, panel, title }
+    var figureNumber = 0;
 
-      grid.appendChild(fig);
+    add(main, 'h1', document.title = DATA.title);
+    if (DATA.subtitle) add(main, 'p', DATA.subtitle, 'fig-caption');
+    if (DATA.summary) renderProse(add(main, 'div', '', 'prose'), DATA.summary);
 
-      // --- table of contents entry
-      var li = document.createElement('li');
-      var numSpan = document.createElement('span');
-      numSpan.className = 'fignum';
-      numSpan.textContent = num + '.';
-      var link = document.createElement('a');
-      link.href = '#' + anchor;
-      link.textContent = panel.title || 'Figure ' + num;
-      li.appendChild(numSpan);
-      li.appendChild(link);
-      tocList.appendChild(li);
+    DATA.sections.forEach(function (section) {
+      var part = add(main, 'section');
+      if (section.title) add(part, 'h2', section.title);
+      if (section.description) renderProse(add(part, 'div', '', 'prose'), section.description);
+      var panels = add(part, 'div', '', 'panels');
+
+      section.panels.forEach(function (panel) {
+        var label = 'Figure ' + (figureNumber += 1);
+        var fig = add(panels, 'figure', '', panel.width === 'half' ? '' : 'full');
+        fig.id = 'figure-' + figureNumber;
+        if (panel.title) add(fig, section.title ? 'h3' : 'h2', panel.title, 'name');
+
+        if (panel.error) {
+          var note = add(fig, 'div', '', 'fig-note');
+          note.setAttribute('role', 'alert');
+          add(note, 'strong', 'This figure could not be drawn.');
+          add(note, 'span', panel.error);
+        } else {
+          var frame = document.createElement('iframe');
+          frame.setAttribute('sandbox', 'allow-scripts');
+          frame.setAttribute('title', panel.title || label);
+          frame.style.height = (panel.height || 360) + 'px';
+          fig.appendChild(frame);
+          iframes.push({ el: frame, panel: panel, title: panel.title || label });
+        }
+
+        var caption = add(fig, 'figcaption', '', 'fig-caption');
+        add(caption, 'b', label);
+        if (panel.caption) add(caption, 'span').innerHTML = inlineMd(escapeHtml(panel.caption));
+        if (panel.notes) {
+          var notes = add(fig, 'details', '', 'fig-data');
+          add(notes, 'summary', 'Notes');
+          renderProse(add(notes, 'div', '', 'prose'), panel.notes);
+        }
+      });
     });
+    if (DATA.footer) renderProse(add(main, 'footer', '', 'prose'), DATA.footer);
 
-    sectionEl.appendChild(grid);
-    sectionsHost.appendChild(sectionEl);
-  });
-
-  if (totalPanels > 2) document.getElementById('toc').hidden = false;
-
-  // A panel is its own srcdoc document, so it has no query string and its
-  // shared runtime would otherwise fall back to the OS prefers-color-scheme —
-  // making a panel's chart colours drift from the report that contains it.
-  // Lock every panel to the report's own resolved theme so the whole report
-  // reads as one coherent light (or dark) surface. This tag runs before the
-  // panel's shared runtime, which sits right after its head.
-  function withReportTheme(docHtml) {
-    var tag = '<script>window.__BR_VIZ_THEME__=' + JSON.stringify(BioRouterViz.theme) + ';<\/script>';
-    var idx = docHtml.indexOf('<head>');
-    return idx === -1 ? tag + docHtml : docHtml.slice(0, idx + 6) + tag + docHtml.slice(idx + 6);
-  }
-
-  // -- panel hydration (lazy: only build the srcdoc when it nears the viewport)
-  function hydrate(entry) {
-    if (entry.loaded) return;
-    entry.loaded = true;
-    var html = panelHtml(entry.index);
-    if (html == null) return;
-    entry.el.srcdoc = withReportTheme(
-      html.replace('{{ASSET_PLACEHOLDER}}', function () {
-        return assetTagsFor(entry.assets, entry.hideOwnTitle);
-      })
-    );
-    entry.el.addEventListener('load', function () {
-      entry.skeleton.classList.add('hidden');
-      window.setTimeout(function () { entry.skeleton.remove(); }, 300);
-    });
-  }
-
-  if (typeof IntersectionObserver !== 'undefined') {
-    var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (e) {
+    // -- panel hydration (lazy: only build the srcdoc when it nears the viewport)
+    function hydrate(entry) {
+      var html = panelHtml(entry.panel.index);
+      if (html == null) return;
+      entry.el.srcdoc = withReportHost(
+        html.replace('{{ASSET_PLACEHOLDER}}', function () { return assetTagsFor(entry.panel.assets); }),
+        entry.panel
+      );
+    }
+    var io = new IntersectionObserver(function (seen) {
+      seen.forEach(function (e) {
         if (!e.isIntersecting) return;
-        var entry = iframes.filter(function (f) { return f.el === e.target; })[0];
-        if (entry) { hydrate(entry); io.unobserve(e.target); }
+        io.unobserve(e.target);
+        hydrate(iframes.find(function (f) { return f.el === e.target; }));
       });
     }, { rootMargin: '600px 0px' });
     iframes.forEach(function (entry) { io.observe(entry.el); });
-  } else {
-    iframes.forEach(hydrate);
-  }
 
-  // -- messages from panels -------------------------------------------------
-  // Panels post `ui-size-change` at their own natural height; we grow the iframe
-  // to fit instead of forwarding the message on (the host must size the report,
-  // not one figure inside it). Render errors are forwarded up, tagged with the
-  // figure that failed, so the chat surfaces them like a standalone figure's.
-  window.addEventListener('message', function (event) {
-    var data = event.data;
-    if (!data || !data.type) return;
-
-    var entry = iframes.filter(function (f) {
-      try { return f.el.contentWindow === event.source; } catch (e) { return false; }
-    })[0];
-    if (!entry) return;
-
-    if (data.type === 'ui-size-change') {
-      if (entry.fixedHeight) return;
-      var h = data.payload && data.payload.height;
-      if (typeof h === 'number' && h > 0) {
-        entry.el.style.height = Math.min(Math.max(Math.ceil(h), 220), 1600) + 'px';
-        reportOwnSize();
+    // -- messages from panels -------------------------------------------------
+    // A panel posts its own height and its frame takes it. The shared runtime posts the
+    // report's height where an application frames it. A fault goes up with the figure's
+    // name, so the chat treats it like a figure's own.
+    window.addEventListener('message', function (event) {
+      var data = event.data;
+      var entry = data && data.type && iframes.find(function (f) { return f.el.contentWindow === event.source; });
+      if (!entry) return;
+      var said = data.payload || {};
+      if (data.type === 'ui-size-change' && said.height > 0) {
+        entry.el.style.height = Math.min(Math.max(Math.ceil(said.height), 40), 2400) + 'px';
+      } else if (data.type === 'biorouter-viz-render-error' && window.parent !== window) {
+        window.parent.postMessage({
+          type: 'biorouter-viz-render-error',
+          payload: Object.assign({}, said, {
+            message: entry.title + ': ' + (said.message || 'This figure could not be drawn.'),
+            title: document.title,
+            href: window.location.href,
+          }),
+        }, '*');
       }
-      return;
-    }
-
-    if (data.type === 'biorouter-viz-render-error' && window.parent !== window) {
-      var payload = data.payload || {};
-      window.parent.postMessage({
-        type: 'biorouter-viz-render-error',
-        payload: {
-          message: entry.title + ': ' + (payload.message || 'This figure could not be rendered.'),
-          detail: payload.detail,
-          title: document.title,
-          href: window.location.href,
-        },
-      }, '*');
-    }
+    });
   });
-
-  BioRouterViz.applyPageTheme();
-
-  // A report is a scrollable page, not a single figure. Reporting its full
-  // height would make the chat transcript grow by thousands of pixels, so we
-  // ask the host for a reading-pane height and scroll the rest internally.
-  // (In the artifact side panel the host ignores this and gives us full height.)
-  var MAX_REPORTED_HEIGHT = 820;
-  function reportOwnSize() {
-    if (window.parent === window) return;
-    var natural = Math.max(
-      document.body ? document.body.scrollHeight : 0,
-      document.documentElement.scrollHeight
-    );
-    window.parent.postMessage(
-      { type: 'ui-size-change', payload: { height: Math.min(natural, MAX_REPORTED_HEIGHT) } },
-      '*'
-    );
-  }
-  window.setTimeout(reportOwnSize, 80);
-  window.setTimeout(reportOwnSize, 400);
-  window.addEventListener('resize', reportOwnSize);
 })();
 </script>
 </body>

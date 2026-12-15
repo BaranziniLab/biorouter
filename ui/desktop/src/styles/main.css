@@ -5240,6 +5240,29 @@ body:has(.biorouter-modal-surface [data-slot='select-content'][data-state='open'
   }
 }
 
+/* The letter of a menu item (`ui/menu-key.tsx`): at the end of the line, so every letter of a menu
+   shares one edge, on the left in a right-to-left interface. After a trailing value or check the
+   letter follows it. A screen with no pointer that hovers (a phone, a tablet) has no keyboard to
+   press it on, so it is not drawn there; with a keyboard it still works. */
+.br-menu-key {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-inline-start: auto;
+  padding-inline-start: 12px;
+}
+
+:is(.br-menu-row-trailing, [data-slot='dropdown-menu-shortcut']) + .br-menu-key {
+  margin-inline-start: 0;
+  padding-inline-start: 0;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .br-menu-key {
+    display: none;
+  }
+}
+
 /* Six pixels around the glyph increase the hit area without increasing line height. */
 .br-info-tip {
   position: relative;

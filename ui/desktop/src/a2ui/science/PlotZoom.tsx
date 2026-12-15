@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useId,
   useLayoutEffect,
   useRef,
@@ -9,6 +10,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Button } from '../../components/ui/button';
+import { FigurePlaceContext } from '../figurePlace';
 import { useViewDetails } from '../viewInteraction';
 import './PlotZoom.css';
 
@@ -28,30 +30,42 @@ function positionText(box: HTMLElement) {
     .join(', ');
 }
 
-// Keyboard selection should reveal the mark without moving the surrounding transcript.
-export function revealPlotPoint(plot: HTMLElement | null, x: number, y: number) {
-  const box = plot?.closest<HTMLElement>('.br-plot-viewport');
-  if (!plot || !box || !plot.offsetWidth || !plot.offsetHeight) return;
-  const bounds = box.getBoundingClientRect();
-  if (!bounds.width || !bounds.height) return;
-  const rect = plot.getBoundingClientRect();
-  const offset = (point: number, size: number) => {
-    const margin = Math.min(32, size / 2);
-    return point - Math.min(size - margin, Math.max(margin, point));
-  };
-  const left = rect.left - bounds.left + (x * rect.width) / plot.offsetWidth;
-  const top = rect.top - bounds.top + (y * rect.height) / plot.offsetHeight;
-  box.scrollLeft += offset((left * box.offsetWidth) / bounds.width, box.clientWidth);
-  box.scrollTop += offset((top * box.offsetHeight) / bounds.height, box.clientHeight);
+/**
+ * Scrolls what scrolls inside a figure until the place (x, y) of a plot `width` px wide is in view:
+ * a diagram wider than its column, and a plot looked at closer. Never the page around it.
+ */
+export function revealPlotPoint(plot: Element | null, x: number, y: number, width: number) {
+  for (const scroller of ['.br-figure__plot[data-scrolls]', '.br-plot-viewport']) {
+    const box = plot?.closest<HTMLElement>(scroller);
+    if (!box) continue;
+    const bounds = box.getBoundingClientRect();
+    const rect = plot!.getBoundingClientRect();
+    if (!bounds.width || !rect.width) continue;
+    const scale = rect.width / width;
+    const own = box.offsetWidth / bounds.width; // its own px, where it stands inside a closer look
+    const past = (point: number, size: number) => {
+      const margin = Math.min(32, size / 2);
+      return point - Math.min(size - margin, Math.max(margin, point));
+    };
+    box.scrollLeft += past((rect.left - bounds.left + x * scale) * own, box.clientWidth);
+    box.scrollTop += past((rect.top - bounds.top + y * scale) * own, box.clientHeight);
+  }
 }
 
+/** In the conversation a plot is read where it stands; the side panel has the room to look closer. */
 export function PlotZoom({ children }: { children: ReactNode }) {
+  return useContext(FigurePlaceContext) === 'panel' ? <Closer>{children}</Closer> : children;
+}
+
+function Closer({ children }: { children: ReactNode }) {
   const viewport = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const center = useRef<{ x: number; y: number } | null>(null);
   const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
   const moved = useRef(false);
   const [zoom, setZoom] = useState(100);
+  /** The height the plot has at 100%. Looked at closer it keeps that place and pans inside it. */
+  const [height, setHeight] = useState<number>();
   const [position, setPosition] = useState('');
   const help = useId();
   const label = zoom + '%';
@@ -86,6 +100,7 @@ export function PlotZoom({ children }: { children: ReactNode }) {
       x: (box.scrollLeft + box.clientWidth / 2) / (box.scrollWidth || 1),
       y: (box.scrollTop + box.clientHeight / 2) / (box.scrollHeight || 1),
     };
+    if (zoom === 100) setHeight(box.offsetHeight || undefined);
     setZoom(next);
   }
 
@@ -166,54 +181,17 @@ export function PlotZoom({ children }: { children: ReactNode }) {
 
   return (
     <div className="br-plot-zoom">
-      <div className="br-plot-toolbar">
-        <div role="group" aria-label="Plot zoom" className="br-plot-controls">
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            aria-label="Zoom out"
-            title="Zoom out"
-            disabled={zoom === 100}
-            onClick={() => change(zoom - STEP)}
-          >
-            −
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            aria-label="Reset zoom"
-            title="Reset zoom and position"
-            onClick={reset}
-          >
-            <span aria-live="polite">{label}</span>
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            aria-label="Zoom in"
-            title="Zoom in"
-            disabled={zoom === MAX}
-            onClick={() => change(zoom + STEP)}
-          >
-            +
-          </Button>
-        </div>
-        {position && <span>Drag or scroll to pan · {position}</span>}
-      </div>
       <span className="sr-only" id={help}>
         Zoom with plus and minus. Use the arrow keys to pan. Press zero to reset.
       </span>
       <div
         className="br-plot-viewport"
         ref={viewport}
-        style={{ '--plot-scale': zoom / 100 } as React.CSSProperties}
+        style={{ maxHeight: zoom > 100 ? height : undefined }}
         role="region"
         aria-label="Plot viewport"
         aria-describedby={help}
-        tabIndex={0}
+        tabIndex={position ? 0 : undefined}
         onScroll={measure}
         onKeyDown={navigate}
         onPointerDownCapture={start}
@@ -230,11 +208,49 @@ export function PlotZoom({ children }: { children: ReactNode }) {
           }
         }}
       >
-        {/* Percentage width keeps the child's layout width stable under CSS zoom.
-            Native scrolling, sticky table headers and hit testing share the enlarged geometry. */}
+        {/* Percentage width keeps the child's layout width stable under CSS zoom. */}
         <div ref={stage} className="br-plot-stage" style={{ width: label, zoom: zoom / 100 }}>
           {children}
         </div>
+      </div>
+      <div
+        role="group"
+        aria-label="Plot zoom"
+        className="br-plot-controls"
+        data-zoomed={zoom > 100 || undefined}
+      >
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-label="Zoom out"
+          title="Zoom out"
+          disabled={zoom === 100}
+          onClick={() => change(zoom - STEP)}
+        >
+          −
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-label="Reset zoom"
+          title="Reset zoom and position"
+          onClick={reset}
+        >
+          <span aria-live="polite">{label}</span>
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-label="Zoom in"
+          title="Zoom in"
+          disabled={zoom === MAX}
+          onClick={() => change(zoom + STEP)}
+        >
+          +
+        </Button>
       </div>
     </div>
   );

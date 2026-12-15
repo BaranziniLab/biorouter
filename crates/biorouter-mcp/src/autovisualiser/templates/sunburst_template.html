@@ -5,98 +5,102 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sunburst</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    <style>.tooltip{position:absolute;opacity:0;pointer-events:none;}#chart{display:block;}#chart text{pointer-events:none;}#layoutNote{overflow-wrap:anywhere;}</style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="viz-root">
-        <div class="container">
-            <div class="header"><h1 id="title">Sunburst</h1></div>
-            <div class="figure-scroll" tabindex="0" role="region" aria-label="Scientific figure"><svg id="chart" role="img" aria-label="Scientific figure; exact values follow in the data table"></svg></div>
-            <p class="figure-description" id="layoutNote"></p>
-        </div>
-    </div>
-    <div class="tooltip" id="tooltip"></div>
-    <details class="figure-data"><summary>View figure data</summary>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div>
-    </details>
+    <main class="fig"></main>
     <script>
-        const sunburstData = {{SUNBURST_DATA}};
-        BioRouterViz.autoResize();
-        BioRouterViz.guard(function () {
-            BioRouterViz.applyScientificStyles();
-            document.getElementById('title').textContent = sunburstData.name || 'Sunburst';
-
-            const chart = d3.select('#chart');
-            const svg = chart.append('g');
-            const tooltip = d3.select('#tooltip');
-
-            const root = d3.hierarchy(sunburstData)
-                .sum(function (d) {
-                    if (d.value != null && (!Number.isFinite(d.value) || d.value < 0)) throw new Error('Sunburst values must be finite and non-negative.');
-                    return d.value || 0;
-                })
-                .sort(function (a, b) { return b.value - a.value; });
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Node', 'Hierarchy path', 'Category', 'Own value', 'Aggregate value'],
-                root.descendants().map(function (node) { return [node.data.name, node.ancestors().reverse().map(function (parent) { return parent.data.name; }).join(' / '), node.data.category, node.data.value, node.value]; }),
-                'Aggregate values add each node’s own supplied value and all descendant values. Internal own values are not assigned to child sectors.');
-            if (!root.value || !root.children) {
-                document.getElementById('chart').style.display = 'none';
-                const hasValues = root.descendants().some(function (node) { return node.data.value != null; });
-                document.getElementById('layoutNote').textContent = !hasValues ? 'No values supplied; no sectors to compare.' : !root.value ? 'All values are zero; no sectors to compare.' : 'A single root has no child sectors; its value is shown in the table.';
-                BioRouterViz.reportSize();
-                return;
-            }
-
-            const arc = d3.arc()
-                .startAngle(function (d) { return d.x0; }).endAngle(function (d) { return d.x1; })
-                .innerRadius(function (d) { return d.y0; }).outerRadius(function (d) { return d.y1 - 1; });
-
-            const palette = BioRouterViz.palette;
-            function topColor(d) { let n = d; while (n.depth > 1) n = n.parent; return n; }
-            const tops = root.children || [];
-
-            const descendants = root.descendants().filter(function (d) { return d.depth; });
-            const sectors = svg.selectAll('path').data(descendants).join('path')
-                .attr('fill', function (d) {
-                    const key = topColor(d);
-                    const idx = tops.indexOf(key);
-                    const base = palette[(idx < 0 ? 0 : idx) % palette.length];
-                    return base;
-                })
-                .attr('fill-opacity', 1)
-                .attr('stroke', BioRouterViz.colors.surface)
-                .on('mouseover', function (event, d) {
-                    const path = d.ancestors().map(function (n) { return n.data.name; }).reverse().join(' › ');
-                    tooltip.style('opacity', 1).text(path + '\nAggregate value: ' + d.value + '\nOwn value: ' + (d.data.value == null ? 'not supplied' : d.data.value))
-                        .style('left', (event.pageX + 12) + 'px').style('top', (event.pageY - 10) + 'px');
-                })
-                .on('mouseout', function () { tooltip.style('opacity', 0); });
-
-            BioRouterViz.responsiveFigure(chart.node(), 700, function (width) {
-                const size = Math.min(700, width), radius = size / 2;
-                chart.attr('width', size).attr('height', size);
-                svg.attr('transform', 'translate(' + radius + ',' + radius + ')');
-                tooltip.style('opacity', 0).style('left', '0px').style('top', '0px');
-                d3.partition().size([2 * Math.PI, radius])(root);
-                sectors.attr('d', arc);
-                const readable = descendants.filter(function (d) {
-                    return d.y1 - d.y0 >= 30 && (d.x1 - d.x0) * (d.y0 + d.y1) / 2 >= 20;
-                });
-                svg.selectAll('text').data(readable).join('text')
-                    .attr('text-anchor', 'middle').attr('dy', 4).style('font-size', '14px')
-                    .style('fill', BioRouterViz.dark ? '#171713' : '#fff')
-                    .attr('transform', function (d) {
-                        const ang = (d.x0 + d.x1) / 2 * 180 / Math.PI - 90;
-                        const r = (d.y0 + d.y1) / 2;
-                        return 'rotate(' + ang + ') translate(' + r + ',0) rotate(' + (ang > 90 ? 180 : 0) + ')';
-                    })
-                    .each(function (d) { BioRouterViz.fitSvgLabel(this, d.data.name, d.y1 - d.y0 - 16); });
-                BioRouterViz.hideOverlappingSvgLabels(chart.node(), 'text');
+        const DATA = {{SUNBURST_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, M = V.marks, S = V.style, host = document.querySelector('main'), look = V.useLook('sunburst', DATA);
+            // A value as a person reads it: whole numbers whole, the rest to three figures.
+            const say = (v) => V.format(v, Number.isInteger(v) ? 1 : Math.abs(v) >= 100 ? 0.1 : 0);
+            // Every node with its payload index, depth first. A node's own value beside its children's is a part of its own.
+            let count = 0;
+            const grown = (node, depth, above) => {
+                const it = { i: count++, name: node.name, depth, above, own: Math.max(0, node.value ?? 0) };
+                it.kids = (node.children ?? []).map((kid) => grown(kid, depth + 1, it));
+                it.total = it.own + it.kids.reduce((t, kid) => t + kid.total, 0);
+                return it;
+            };
+            const root = grown(DATA, 0, null), leaves = [], deepest = (it) => (it.kids.length ? Math.max(...it.kids.map(deepest)) : it.depth);
+            (function gather(it) { if (!it.kids.length) leaves.push(it); else it.kids.forEach(gather); })(root);
+            const trail = (it) => (it.above ? [...trail(it.above), it] : []), branchOf = (it) => trail(it)[0] ?? root;
+            // A drawing that needs more height than it was given sets it here; the frame grows with it.
+            const grow = (svg, width, tall) => { svg.setAttribute('height', tall); svg.setAttribute('viewBox', `0 0 ${width} ${tall}`); };
+            // A height a look asks for, which the drawing keeps while it can still be read; 0 when its content sets the height.
+            const held = (height) => (look.look?.height != null ? height : 0);
+            // The branches, largest first, take the colors in turn; past the sixth the rest are one gray.
+            const order = [...root.kids].sort((p, q) => q.total - p.total), crowd = order.length > M.slices + 1, groups = crowd ? [...order.slice(0, M.slices).map((b) => b.name), 'Other'] : order.map((b) => b.name);
+            const color = V.colors(groups), groupOf = (it) => Math.min(Math.max(0, order.findIndex((b) => b.i === branchOf(it).i)), groups.length - 1);
+            const part = (v) => { const p = (100 * v) / root.total; return p < 0.1 && p > 0 ? '<0.1%' : V.format(p, p < 10 ? 0.1 : 1) + '%'; };
+            const listed = () => { const out = []; (function add(it) { if (!it.kids.length || it.own) out.push([trail(it).map((n) => n.name).join(' / ') || it.name, it.kids.length ? it.own : it.total, root.total ? Math.round((1000 * (it.kids.length ? it.own : it.total)) / root.total) / 10 : 0]); it.kids.forEach(add); })(root); return { columns: ['Name', 'Value', 'Share (%)'], rows: out }; };
+            // The names on one figure's regions keep one ink, black on a light page and white on a dark one, wherever it reads 4.5:1 on
+            // the region; on the others they take the stronger of the two.
+            const pageInk = V.inkOn(S.ground), { contrast } = figureCore(__BR_VIZ_STYLE__, V.measure), onRegion = (fill) => (contrast(pageInk, fill) >= 4.5 ? pageInk : V.inkOn(fill));
+            const levels = Math.max(1, deepest(root)), shape = (width, size, given) => { const R = Math.min(given ? Math.max(70, given / 2 - 2) : size * (levels > 2 ? 16.5 : 14), width / 2 - 2), hole = R * (levels > 2 ? 0.25 : 0.29); return { R, hole, deep: (R - hole) / levels }; };
+            // Where each node stands: a turn and a ring. Siblings run from the largest, from twelve o'clock.
+            const placed = [];
+            (function place(it, from) {
+                if (it.depth) placed.push({ it, from, to: from + it.total / root.total });
+                if (it.kids.length) [...it.kids].sort((p, q) => q.total - p.total).reduce((at, kid) => { if (kid.total) place(kid, at); return at + kid.total / root.total; }, from);
+                else if (!it.depth && it.total) placed.push({ it: { ...it, depth: 1 }, from: 0, to: 1 });
+            })(root, 0);
+            // A name is printed level in the ring's piece, in whole words, at the place nearest its middle where the box of its lines
+            // lies inside the piece.
+            const fit = (p, text, size, { hole, deep }) => {
+                const [r0, r1] = [hole + (p.it.depth - 1) * deep + 4, hole + p.it.depth * deep - 4], r = (r0 + r1) / 2, whole = p.to - p.from > 0.999, words = text.split(' ');
+                const boxes = [...new Set(words.map((_, k) => V.wrap(text, k ? Math.max(...words.map((w) => V.measure(w, size)), V.measure(text, size) / (k + 1) + 4) : Infinity, size).lines.join('|')))].slice(0, 4).map((t) => t.split('|')).map((lines) => ({ lines, w: Math.max(...lines.map((l) => V.measure(l, size))) / 2 + 2, h: (lines.length * size * 1.2) / 2 }));
+                const holds = (px, py) => {
+                    const far = Math.hypot(px, py), edge = 3 / (2 * Math.PI * far); let turn = Math.atan2(px, -py) / (2 * Math.PI); if (turn < 0) turn += 1;
+                    return far > r0 && far < r1 && (whole || (turn > p.from + edge && turn < p.to - edge));
+                };
+                for (let k = 0; k <= 40; k++) {
+                    const t = p.from + (p.to - p.from) * (0.5 + ((k % 2 ? 1 : -1) * Math.ceil(k / 2)) / 44), x = r * Math.sin(2 * Math.PI * t), y = -r * Math.cos(2 * Math.PI * t);
+                    const box = boxes.find(({ w, h }) => [-1, -0.5, 0, 0.5, 1].every((u) => [-1, 0, 1].every((v) => holds(x + u * w, y + v * h))));
+                    if (box) return { lines: box.lines, x, y };
+                }
+                return null;
+            };
+            // A key only when a branch cannot carry its own name.
+            // The width and the text size the figure will have, read before it is drawn since its key depends on them.
+            const about = { width: host.clientWidth || 720 };
+            if (look.on) about.width = look.width(about.width);
+            about.core = figureCore(__BR_VIZ_STYLE__, V.measure);
+            about.size = about.core.textSize(about.width) * S.scale;
+            if (look.on) about.size = look.text(about.size);
+            const spoken = !crowd && placed.filter((p) => p.it.depth === 1).every((p) => fit(p, p.it.name, about.size * 1.06, shape(about.width, about.size)));
+            V.figure(host, {
+                label: root.name,
+                height: (width, size) => Math.ceil(2 * shape(width, size).R + 4),
+                direct: spoken,
+                key: order.length > 1 && groups.map((name, k) => ({ name, group: name, color: color[k], mark: 'bar' })),
+                data: listed(),
+                draw(svg, { width, height, size }) {
+                    const at = shape(width, size, held(height)), { R, hole, deep } = at, cx = width / 2, cy = R + 2, marks = [], words = V.el(null, 'g');
+                    grow(svg, width, Math.ceil(2 * R + 4));
+                    if (!root.total) { V.el(svg, 'circle', { cx, cy, r: (R + hole) / 2, fill: 'none', stroke: S.fill, 'stroke-width': R - hole }); V.write(svg, 'All values are zero.', { x: cx, y: cy + size * 0.35, 'text-anchor': 'middle', 'font-size': size }); return marks; }
+                    const on = (r, t) => `${(cx + r * Math.sin(t)).toFixed(2)} ${(cy - r * Math.cos(t)).toFixed(2)}`, ring = (r, way) => `M${on(r, 0)}A${r} ${r} 0 1 ${way} ${on(r, Math.PI)}A${r} ${r} 0 1 ${way} ${on(r, 0)}Z`;
+                    // A ring is named when most of it can be, and the branches all or in the key: a lone name says nothing about the rest.
+                    const called = Array.from({ length: levels + 1 }, (_, d) => {
+                        if (d === 1 && !spoken && !crowd && order.length > 1) return false;
+                        const ring = placed.filter((p) => p.it.depth === d), all = ring.reduce((t, p) => t + p.to - p.from, 0);
+                        return ring.filter((p) => fit(p, p.it.name, size, at)).reduce((t, p) => t + p.to - p.from, 0) > all * 0.5;
+                    });
+                    for (const p of placed) {
+                        const [r0, r1] = [hole + (p.it.depth - 1) * deep, hole + p.it.depth * deep], [a, b] = [p.from, p.to].map((t) => t * 2 * Math.PI), whole = p.to - p.from > 0.9999, wide = b - a > Math.PI ? 1 : 0, s = groupOf(p.it), own = color[s] ?? S.series[0], st = look.style('slice', p.it.i, { color: own });
+                        const el = V.region(svg, whole ? ring(r1, 1) + ring(r0, 0) : `M${on(r1, a)}A${r1} ${r1} 0 ${wide} 1 ${on(r1, b)}L${on(r0, b)}A${r0} ${r0} 0 ${wide} 0 ${on(r0, a)}Z`, own, { 'data-s': groups.length > 1 ? s : null, look: st });
+                        if (!el) continue;
+                        const inside = (x, y) => { const far = Math.hypot(x - cx, y - cy); let t = Math.atan2(x - cx, cy - y) / (2 * Math.PI); if (t < 0) t += 1; return far >= r0 && far < r1 && t >= p.from && t <= p.to; };
+                        const mid = (a + b) / 2, r = (r0 + r1) / 2;
+                        marks.push({ x: cx + r * Math.sin(mid), y: cy - r * Math.cos(mid), r: 4, inside, el, s: groups.length > 1 ? s : undefined, label: [cx, cy, hole], value: p.it.name, name: `${say(p.it.total)} (${part(p.it.total)})` });
+                        const told = look.style('name', p.it.i, { size, color: onRegion(V.body(st.color, true).fill) }), name = told.hidden || (!called[p.it.depth] && typeof told.label !== 'string') ? null : fit(p, typeof told.label === 'string' ? told.label : p.it.name, told.size, at), line = told.size * 1.2;
+                        name?.lines.forEach((t, k) => V.write(words, t, { 'data-s': groups.length > 1 ? s : null, x: cx + name.x, y: cy + name.y + told.size * 0.35 + (k - (name.lines.length - 1) / 2) * line, 'text-anchor': 'middle', 'font-size': told.size, fill: told.color }));
+                    }
+                    svg.append(words);
+                    return marks;
+                },
             });
-            document.getElementById('layoutNote').textContent = 'Colors distinguish top-level branches. Labels are shown where they fit. Full hierarchy paths appear in the bounded data table; its caption states any row limit.';
-
-            BioRouterViz.reportSize();
         });
     </script>
 </body>

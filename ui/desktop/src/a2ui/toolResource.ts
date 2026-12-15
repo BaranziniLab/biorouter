@@ -10,7 +10,7 @@ const tool =
 // These are the existing local artwork addresses emitted by the figure tools.
 const dashboardAddress = /^ui:\/\/dashboard\/[a-z0-9-]{1,60}$/;
 const figureAddress =
-  /^ui:\/\/(?:(?:line|scatter|bar|radar|donut|histogram|bubble|area|gauge|volcano|manhattan|heatmap|sunburst|dendrogram|boxplot|wordcloud|kaplanmeier|forest)\/chart|(?:chord|mermaid|sankey)\/diagram|(?:map|treemap)\/visualization|network\/graph|calendar\/heatmap|choropleth\/map)$/;
+  /^ui:\/\/(?:(?:line|scatter|bar|radar|donut|histogram|bubble|area|gauge|volcano|manhattan|heatmap|sunburst|dendrogram|boxplot|wordcloud|kaplanmeier|forest)\/chart|(?:chord|mermaid|sankey)\/diagram|(?:map|treemap)\/visualization|network\/graph|calendar\/heatmap|choropleth\/map|custom\/view)$/;
 
 // Neither a malformed surface nor an untrusted resource at a reserved address
 // may fall through to a generic artifact renderer (including its HTML path).

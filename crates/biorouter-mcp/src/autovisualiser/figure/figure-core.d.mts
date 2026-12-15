@@ -1,0 +1,55 @@
+import type style from './figure-style.json';
+export type FigureStyle = typeof style;
+export type Mode = 'light' | 'dark';
+export type Family = keyof FigureStyle['families'];
+/** Where a figure sits: the side panel has its own ground; everywhere else takes the conversation's. */
+export type Place = 'chat' | 'panel' | 'page' | 'embed';
+export interface Part { text: string; sub?: 1 | -1 }
+export type Axis = { domain: [number, number]; title?: string; values?: number[]; names?: undefined } | { names: string[]; title?: string; domain?: undefined; values?: undefined };
+export interface Plot { left: number; right: number; top: number; bottom: number }
+export type Box = [number, number, number, number];
+export type Segment = [{ x: number; y: number }, { x: number; y: number }];
+/** `dodge`, `at` and `every` only for names along the bottom that do not fit their band: the row of each name, where it is printed, and which are printed (every nth). */
+export interface Ticks { values: number[]; step: number; text: (string | string[])[]; dodge?: number[]; at?: number[]; every?: number }
+/** `needs` is the height at which names down the side keep apart; 0 when there are none. `grid` is false unless the style asks. */
+export interface AxisLayout { plot: Plot; line: number; needs: number; xTitle: string[]; yTitle: string[]; xTicks: Ticks; yTicks: Ticks; grid: boolean; band: number; x(v: number): number; y(v: number): number }
+/** SVG attributes for a filled mark: the fill a step nearer the ground, and a thin edge of its own hue. */
+export interface Body { fill: string; stroke: string; 'stroke-width': number }
+export interface Look {
+  ground: string; panel: string; ink: string; muted: string; hairline: string; fill: string; low: string; zero: string; focus: string; font: string; edge: string;
+  series: string[]; lines: string[]; other: string; otherPoint: string; otherArea: string; link: string;
+  up: string; down: string; high: string; negative: string; positive: string; onFill: string[];
+  colors(names: string[]): string[]; ramp(t: number): string; diverge(t: number): string; inkOn(hex: string): string;
+  /** The thin edge of a filled mark of colour `hex`. */ edgeOf(hex: string): string;
+  /** The line value of a series colour, which reaches 3:1 on the ground by itself. */ lineOf(hex: string): string;
+  dot(color: string): { fill: string; stroke: string };
+  /** A bar (`wide` false) or a slice or stacked layer (`wide` true, a further step nearer the ground). */ body(color: string, wide?: boolean): Body;
+}
+/** A mark the pointer and the keys reach: a point {x, y, r}, a bar or cell {box}, or a shape with its own `inside` test. */
+/** `label`: [cx, cy, r] of an empty middle (a ring's hole), where the reading is printed instead of beside the mark. */
+export interface Mark { x: number; y: number; r?: number; box?: Box; inside?(x: number, y: number): boolean; s?: number; value?: string; name?: string; text?: string; at?: string; rank?: number; label?: [number, number, number] }
+export interface Placed { name: string; lines: string[]; mark: { x: number; y: number; r?: number }; x: number; y: number; anchor: 'start' | 'middle' | 'end'; box: Box }
+/** Where a reading goes; `far` is true when no place beside the mark was free, `hidden` is what the chosen place covers. */
+export type Spot = [number, number] & { far: boolean; hidden: number };
+export interface FigureCore {
+  parts(text: string): Part[]; widthOf(text: string, size: number): number;
+  wrap(text: string, width: number, size: number, most?: number): { lines: string[]; fits: boolean }; namesFit(names: string[], band: number, size: number): boolean;
+  format(n: number, step?: number): string; ticks(min: number, max: number, length: number, every: number, room?: (text: string) => number): Ticks; domain(values: Iterable<number>, zero?: boolean): [number, number]; places(values: (number | null)[]): number;
+  /** Text and title sizes step with the width (`type.text`, `type.title`); one size for everything in a plot. */
+  textSize(width: number): number; titleSize(width: number): number; height(width: number): number; diameter(count: number, width?: number): number;
+  mix(from: string, to: string, t: number): string; contrast(a: string, b: string): number; isQuiet(name: string): boolean; look(family: string, mode: Mode, place?: Place): Look;
+  box(values: number[]): { values: number[]; q1: number; median: number; q3: number; low: number; high: number };
+  swarm(groups: number[][], y: (v: number) => number, room: number): { diameter: number; groups: { v: number; dx: number; y: number }[][] };
+  spread<T extends { y: number }>(items: T[], gap: number, bottom: number): (T & { at: number })[];
+  crosses(box: Box, segment: Segment, pad?: number): boolean;
+  /** At most `marks.namesUpTo` names, highest first, each clear of other marks, the `lines` (thresholds, links), the `boxes` and each other. */
+  placeNames(picks: { name: string; x: number; y: number; r?: number }[], marks: { x: number; y: number; r?: number }[], size: number, plot: Plot, avoid?: { lines?: Segment[]; boxes?: Box[]; width?: number; most?: number }): Placed[];
+  layout(spec: { width: number; height: number; size: number; x: Axis; y: Axis; right?: number }): AxisLayout;
+  nearest(marks: Mark[], x: number, y: number, reach?: number, free?: (m: Mark) => boolean): number;
+  told(m: Mark): string;
+  placeLabel(w: number, h: number, b: Box, opts: { plot: Plot; width: number; size: number; hides?: (x: number, y: number, w: number, h: number) => number; kind?: 'up' | 'along' | 'cell'; inside?: boolean }): Spot;
+  within(marks: Mark[], b: Box, free?: (m: Mark) => boolean): Mark[];
+  rangeWords(inside: Mark[], cursor: boolean): string;
+  question(what: string, inside: Mark[]): string;
+}
+export const figureCore: (style: FigureStyle, measure: (text: string, size: number) => number) => FigureCore;

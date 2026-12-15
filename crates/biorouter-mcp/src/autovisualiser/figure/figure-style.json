@@ -1,0 +1,214 @@
+{
+  "version": 2,
+  "name": "Quiet blue and terracotta",
+  "type": {
+    "text": [{ "upTo": 480, "size": 15 }, { "upTo": 900, "size": 18 }, { "size": 20 }],
+    "title": [{ "upTo": 480, "size": 15 }, { "upTo": 900, "size": 18 }, { "size": 20 }],
+    "caption": 15,
+    "textWeight": 400,
+    "titleWeight": 600,
+    "lineHeight": 1.25
+  },
+  "size": {
+    "aspect": 0.58,
+    "minHeight": 320,
+    "maxHeight": 580,
+    "titleGap": 10,
+    "keyGap": 8,
+    "captionGap": 12
+  },
+  "axis": {
+    "line": 1.5,
+    "tick": 6,
+    "tickGap": 6,
+    "titleGap": 6,
+    "grid": 0,
+    "zero": 1,
+    "pad": 0.04,
+    "xEvery": 130,
+    "yEvery": 72,
+    "labelLines": 3,
+    "valuesUpTo": 8,
+    "nameGap": 6
+  },
+  "marks": {
+    "points": [{ "upTo": 300, "diameter": 9.5 }, { "upTo": 1500, "diameter": 7.5 }, { "diameter": 4.5 }],
+    "narrowDense": 0.82,
+    "pointEdge": 0.75,
+    "observationsUpTo": 2000,
+    "line": 2.75,
+    "bar": 0.72,
+    "barMax": 76,
+    "barGap": 2,
+    "box": 0.6,
+    "boxMax": 120,
+    "swarm": 0.84,
+    "boxLine": 1.5,
+    "median": 3,
+    "rule": 1.25,
+    "ruleDash": "5 4",
+    "endLabelsUpTo": 5,
+    "namesUpTo": 8,
+    "slices": 6,
+    "arc": 14,
+    "link": 1.25,
+    "hit": 24,
+    "ring": 1.75,
+    "region": { "light": 0.62, "dark": 0.72 },
+    "area": { "light": 0.88, "dark": 0.92 },
+    "areaEdge": 1,
+    "regionGap": 2.5,
+    "edge": { "light": 0.38, "dark": 0.45 },
+    "band": 0.2
+  },
+  "dim": {
+    "fade": 0.16,
+    "soft": 0.42,
+    "after": 180
+  },
+  "dash": ["", "", "", "7 4", "2 4", "9 4 2 4"],
+  "shape": ["circle", "circle", "circle", "square", "triangle", "diamond"],
+  "quiet": ["other", "others", "not significant", "ns", "n.s.", "background", "rest", "unassigned"],
+  "modes": {
+    "light": {
+      "series": ["#5083B2", "#C57849", "#355F51", "#674373", "#A0687A", "#7C5F2F"],
+      "lines": ["#5083B2", "#C57849", "#355F51", "#674373", "#A0687A", "#7C5F2F"],
+      "other": "#8B8B88",
+      "otherPoint": "#CFCFCC",
+      "otherArea": "#D6D6D3",
+      "link": "#BDBDB8",
+      "up": "#C57849",
+      "down": "#5083B2",
+      "upLine": "#C57849",
+      "downLine": "#5083B2",
+      "high": "#3A6797",
+      "negative": "#3B6998",
+      "positive": "#A35137",
+      "onFill": ["#FFFFFF", "#000000"]
+    },
+    "dark": {
+      "series": ["#72A8DA", "#DA8C62", "#A5CFC4", "#937398", "#B47E88", "#EACC97"],
+      "lines": ["#72A8DA", "#DA8C62", "#A5CFC4", "#937398", "#B47E88", "#EACC97"],
+      "other": "#85857F",
+      "otherPoint": "#6A6A66",
+      "otherArea": "#4F4F4B",
+      "link": "#55554F",
+      "up": "#DA8C62",
+      "down": "#72A8DA",
+      "upLine": "#DA8C62",
+      "downLine": "#72A8DA",
+      "high": "#A3C3E3",
+      "negative": "#87AFD9",
+      "positive": "#E2947C",
+      "onFill": ["#FFFFFF", "#000000"]
+    }
+  },
+  "families": {
+    "parchment": {
+      "font": "\"Schibsted Grotesk\", \"Helvetica Neue\", Arial, sans-serif",
+      "light": {
+        "ground": "#ffffff",
+        "panel": "#ffffff",
+        "ink": "#2a2520",
+        "muted": "#635c54",
+        "hairline": "#e4e4e0",
+        "fill": "#ecece9",
+        "low": "#E3EDF4",
+        "zero": "#F4F4F2",
+        "focus": "#6b6963"
+      },
+      "dark": {
+        "ground": "#131312",
+        "panel": "#1b1b19",
+        "ink": "#f4f0e6",
+        "muted": "#b0a892",
+        "hairline": "#302f2c",
+        "fill": "#2c2c29",
+        "low": "#26333D",
+        "zero": "#2c2c29",
+        "focus": "#9c9a93"
+      }
+    },
+    "alma-mater": {
+      "font": "\"Helvetica Neue\", Helvetica, Arial, Arimo, \"Liberation Sans\", sans-serif",
+      "light": {
+        "ground": "#ffffff",
+        "panel": "#ffffff",
+        "ink": "#052049",
+        "muted": "#506380",
+        "hairline": "#d9dade",
+        "fill": "#e6e9ed",
+        "low": "#E3EDF4",
+        "zero": "#F2F3F4",
+        "focus": "#052049"
+      },
+      "dark": {
+        "ground": "#0a1327",
+        "panel": "#052049",
+        "ink": "#f2f3f4",
+        "muted": "#b4b9bf",
+        "hairline": "#1f3760",
+        "fill": "#16325e",
+        "low": "#1D3556",
+        "zero": "#16325e",
+        "focus": "#f2f3f4"
+      }
+    },
+    "roche-limit": {
+      "font": "\"Schibsted Grotesk\", \"Helvetica Neue\", Arial, sans-serif",
+      "light": {
+        "ground": "#ffffff",
+        "panel": "#ffffff",
+        "ink": "#1f1e1c",
+        "muted": "#5c5a55",
+        "hairline": "#e4e4e0",
+        "fill": "#ecece9",
+        "low": "#E3EDF4",
+        "zero": "#F4F4F2",
+        "focus": "#6b6963"
+      },
+      "dark": {
+        "ground": "#131312",
+        "panel": "#1b1b19",
+        "ink": "#ededea",
+        "muted": "#a5a39d",
+        "hairline": "#302f2c",
+        "fill": "#2c2c29",
+        "low": "#26333D",
+        "zero": "#2c2c29",
+        "focus": "#9c9a93"
+      }
+    }
+  },
+  "quick": {
+    "larger": {
+      "type": {
+        "text": [{ "upTo": 480, "size": 17 }, { "upTo": 900, "size": 21 }, { "size": 23 }],
+        "title": [{ "upTo": 480, "size": 17 }, { "upTo": 900, "size": 21 }, { "size": 23 }],
+        "caption": 17
+      }
+    },
+    "fewer": { "marks": { "namesUpTo": 3 } },
+    "other": {
+      "modes": {
+        "light": {
+          "series": ["#6A74B7", "#EA8379", "#9CC3D5", "#FFBC5C", "#B395BD", "#929292"],
+          "lines": ["#48519A", "#B9493F", "#4F92AF", "#AC7C2B", "#8A5C8C", "#6E6E6E"],
+          "up": "#E46C51",
+          "down": "#4DBBD5",
+          "upLine": "#C4492F",
+          "downLine": "#1F8AA5"
+        },
+        "dark": {
+          "series": ["#757FC8", "#EA8379", "#A9D0E1", "#FFBC5C", "#A587B1", "#92918B"],
+          "lines": ["#757FC8", "#EA8379", "#A9D0E1", "#FFBC5C", "#A587B1", "#92918B"],
+          "up": "#EE7C62",
+          "down": "#4DBBD5",
+          "upLine": "#EE7C62",
+          "downLine": "#4DBBD5"
+        }
+      },
+      "marks": { "region": { "light": 1, "dark": 1 }, "edge": { "light": 1, "dark": 1 }, "area": { "light": 1, "dark": 1 } }
+    }
+  }
+}

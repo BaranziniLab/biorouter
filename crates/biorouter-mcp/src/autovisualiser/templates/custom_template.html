@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Custom view</title>
+    {{ASSETS}}
+    <script>{{FIGURE}}</script>
+</head>
+<body>
+    <main class="fig"></main>
+    <script>
+        BioRouterViz.guard(() => {
+            const parts = {{CUSTOM_DATA}};
+            const { text, style } = BioRouterViz;
+            const main = document.querySelector('main'), root = document.documentElement.style;
+            const add = (parent, name, words) => {
+                const node = document.createElement(name);
+                if (words) node.textContent = words;
+                parent.append(node);
+                return node;
+            };
+
+            // The words first, then gone from `text`: a `figure()` the script calls must not print them again.
+            if (text.title) add(main, 'h1', document.title = text.title);
+            const view = add(main, 'div');
+            view.id = 'figure';
+            if (text.caption) add(main, 'p', text.caption);
+            delete text.title;
+            delete text.caption;
+
+            const core = figureCore(__BR_VIZ_STYLE__, BioRouterViz.measure);
+            const fit = () => {
+                root.setProperty('--fig-scale', style.scale);
+                root.setProperty('--fig-text', core.textSize(main.clientWidth) * style.scale + 'px');
+                root.setProperty('--fig-title', core.titleSize(main.clientWidth) * style.scale + 'px');
+            };
+            view.style.fontSize = 'var(--fig-text)';
+            fit();
+            addEventListener('resize', fit);
+
+            if (window.Chart) {
+                Object.assign(Chart.defaults.font, { family: style.font, size: core.textSize(main.clientWidth) * style.scale });
+                Object.assign(Chart.defaults, { color: style.ink, borderColor: style.hairline, animation: false });
+            }
+            if (window.mermaid) mermaid.initialize({ startOnLoad: true, theme: style.mode === 'dark' ? 'dark' : 'neutral', fontFamily: style.font });
+
+            // Parsed apart from the page, so nothing in it loads before it is sorted out. Scripts that arrive as markup never run: make each one anew, in order.
+            const markup = document.createElement('template');
+            markup.innerHTML = parts.html;
+            for (const node of markup.content.querySelectorAll('script[src], link, iframe, object, embed, base, meta, title')) node.remove();
+            for (const old of markup.content.querySelectorAll('script')) {
+                const fresh = document.createElement('script');
+                for (const { name, value } of old.attributes) fresh.setAttribute(name, value);
+                fresh.textContent = old.textContent;
+                old.replaceWith(fresh);
+            }
+            if (parts.css) add(document.head, 'style', parts.css);
+            view.append(markup.content);
+            if (parts.script) add(document.body, 'script', parts.script);
+
+            // A window with no width is hidden, not empty.
+            setTimeout(() => { if (innerWidth && view.offsetHeight < 8) BioRouterViz.fail('Nothing was drawn.'); }, 1500);
+        });
+    </script>
+</body>
+</html>

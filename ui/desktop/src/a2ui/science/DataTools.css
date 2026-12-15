@@ -45,6 +45,7 @@
 }
 
 .br-data-tools__scroll {
+  position: relative;
   overflow: auto;
   max-height: min(400px, 55vh);
   overscroll-behavior-inline: contain;

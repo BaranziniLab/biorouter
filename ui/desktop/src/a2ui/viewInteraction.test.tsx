@@ -92,6 +92,40 @@ describe('inspect a response', () => {
     }
   });
 
+  it('gives up a selection that runs past the view, and takes the next click back', async () => {
+    const ask = vi.fn();
+    const around = vi.fn();
+    render(
+      <div onContextMenu={around}>
+        <p>Words before</p>
+        <ViewInteraction onAsk={ask}>
+          <Mark zoom={125} />
+        </ViewInteraction>
+      </div>
+    );
+    const target = screen.getByText('Target');
+    const selection = window.getSelection()!;
+    try {
+      selection.setBaseAndExtent(
+        screen.getByText('Words before').firstChild!,
+        0,
+        target.firstChild!,
+        3
+      );
+      fireEvent.contextMenu(target);
+      expect(around).toHaveBeenCalledOnce();
+      expect(screen.queryByRole('menu')).toBeNull();
+
+      selection.setBaseAndExtent(target.firstChild!, 0, target.firstChild!, 3);
+      fireEvent.contextMenu(target);
+      expect(around).toHaveBeenCalledOnce();
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
+      expect(ask).toHaveBeenCalledExactlyOnceWith('Tar', { excerpt: 'Tar' }, { Zoom: '125%' });
+    } finally {
+      selection.removeAllRanges();
+    }
+  });
+
   it.each(['touch', 'pen'])(
     'keeps the pressed cell and its sort order on %s long press',
     async (pointerType) => {

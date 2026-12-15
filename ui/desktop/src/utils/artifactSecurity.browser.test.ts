@@ -24,7 +24,7 @@ const PRE_FIX_WRAPPER_CSP = "default-src 'none'; style-src 'unsafe-inline'; fram
 
 /** Launch whichever Chromium build this machine downloaded (full or headless shell). */
 const launchChromium = async (): Promise<Browser | null> => {
-  for (const options of [{}, { channel: 'chromium' }] as const) {
+  for (const options of [{}, { channel: 'chromium' }, { channel: 'chrome' }] as const) {
     try {
       return await chromium.launch(options);
     } catch {
@@ -60,14 +60,21 @@ describe('a figure inside the standalone wrapper page', () => {
   const openWrapped = async (wrapperCsp: string) => {
     const page = await browser!.newPage();
     const requests: string[] = [];
+    // Served from an origin, not `setContent` on about:blank, where installed
+    // Chrome closes on a sandboxed srcdoc frame. The app opens a file.
+    const address = 'http://artifact-wrapper.test/';
     await page.route(/^https?:/, (route) => {
-      requests.push(route.request().url());
+      const url = route.request().url();
+      if (url === address) {
+        return route.fulfill({
+          contentType: 'text/html',
+          body: wrapArtifactForBrowser(figure).replace(ARTIFACT_WRAPPER_CSP, wrapperCsp),
+        });
+      }
+      requests.push(url);
       return route.abort();
     });
-    await page.setContent(
-      wrapArtifactForBrowser(figure).replace(ARTIFACT_WRAPPER_CSP, wrapperCsp),
-      { waitUntil: 'load' }
-    );
+    await page.goto(address, { waitUntil: 'load' });
     expect(requests).toEqual([]);
     return page;
   };

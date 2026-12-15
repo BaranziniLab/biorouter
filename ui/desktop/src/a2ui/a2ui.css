@@ -154,6 +154,7 @@
   padding: 0;
 }
 .br-a2ui-options {
+  position: relative;
   margin-block: 6px 10px;
   max-height: 260px;
   overflow-y: auto;

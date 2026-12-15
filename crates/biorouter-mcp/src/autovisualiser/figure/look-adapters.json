@@ -1,0 +1,1840 @@
+{
+ "volcano": {
+  "main": "point",
+  "axes": {
+   "x": {
+    "mark": "point",
+    "field": "x"
+   },
+   "y": {
+    "mark": "point",
+    "field": "y"
+   }
+  },
+  "directKey": false,
+  "marks": {
+   "point": {
+    "each": [
+     "points"
+    ],
+    "name": "label",
+    "group": "@volcanoSide",
+    "rank": "y",
+    "fields": {
+     "x": {
+      "at": "log2fc",
+      "label": "log2 fold change",
+      "words": [
+       "log2fc",
+       "fc",
+       "fold change",
+       "log2 fold change",
+       "lfc",
+       "logfc",
+       "effect"
+      ]
+     },
+     "y": {
+      "at": "negLog10P",
+      "label": "-log10 P",
+      "words": [
+       "neglog10p",
+       "-log10 p",
+       "-log10p",
+       "significance",
+       "log p",
+       "-log10(p)"
+      ]
+     },
+     "p": {
+      "from": "y",
+      "fn": "pow10neg",
+      "label": "P",
+      "words": [
+       "p",
+       "pvalue",
+       "p value",
+       "p-value",
+       "padj",
+       "adjusted p",
+       "fdr",
+       "q",
+       "qvalue"
+      ]
+     }
+    }
+   },
+   "name": {
+    "of": "point"
+   },
+   "rule": {}
+  }
+ },
+ "chart.bar": {
+  "main": "bar",
+  "zero": "y",
+  "axes": {
+   "y": {
+    "mark": "bar",
+    "field": "value"
+   }
+  },
+  "directKey": false,
+  "marks": {
+   "bar": {
+    "each": [
+     "datasets",
+     "data"
+    ],
+    "name": {
+     "of": [
+      "/labels/#1",
+      "../label"
+     ],
+     "join": ", "
+    },
+    "group": "../label",
+    "rank": "value",
+    "fields": {
+     "value": {
+      "at": [
+       ".",
+       "y"
+      ],
+      "label": "value",
+      "words": [
+       "y",
+       "height",
+       "value",
+       "count",
+       "percent",
+       "%"
+      ]
+     },
+     "category": {
+      "at": "/labels/#1",
+      "words": [
+       "x",
+       "category",
+       "label",
+       "bar"
+      ]
+     }
+    }
+   },
+   "name": {
+    "of": "bar"
+   }
+  }
+ },
+ "chart.line": {
+  "main": "line",
+  "axes": {
+   "x": {
+    "mark": "point",
+    "field": "x"
+   },
+   "y": {
+    "mark": "point",
+    "field": "y"
+   }
+  },
+  "directKey": true,
+  "marks": {
+   "line": {
+    "each": [
+     "datasets"
+    ],
+    "name": "label",
+    "group": "label",
+    "fields": {}
+   },
+   "point": {
+    "each": [
+     "datasets",
+     "data"
+    ],
+    "name": {
+     "of": [
+      "../label",
+      "/labels/#1"
+     ],
+     "join": ", "
+    },
+    "group": "../label",
+    "rank": "y",
+    "fields": {
+     "y": {
+      "at": [
+       ".",
+       "y"
+      ],
+      "words": [
+       "value",
+       "change"
+      ]
+     },
+     "x": {
+      "at": [
+       "/labels/#1",
+       "x"
+      ],
+      "words": [
+       "time",
+       "week",
+       "weeks"
+      ]
+     }
+    }
+   },
+   "name": {
+    "of": "line"
+   }
+  }
+ },
+ "heatmap": {
+  "main": "cell",
+  "directKey": false,
+  "marks": {
+   "cell": {
+    "each": [
+     "values",
+     "[]"
+    ],
+    "name": {
+     "of": [
+      "/yLabels/#0",
+      "/xLabels/#1"
+     ],
+     "join": " · "
+    },
+    "group": "/yLabels/#0",
+    "rank": "value",
+    "fields": {
+     "value": {
+      "at": ".",
+      "words": [
+       "z",
+       "score",
+       "z-score",
+       "v",
+       "expression"
+      ]
+     },
+     "row": {
+      "at": "/yLabels/#0",
+      "words": [
+       "y",
+       "gene",
+       "rows"
+      ]
+     },
+     "column": {
+      "at": "/xLabels/#1",
+      "words": [
+       "x",
+       "col",
+       "sample",
+       "condition",
+       "columns",
+       "time"
+      ]
+     }
+    }
+   },
+   "name": {
+    "of": "cell"
+   }
+  },
+  "colorBy": "value"
+ },
+ "ScatterPlot": {
+  "main": "point",
+  "axes": {
+   "x": {
+    "mark": "point",
+    "field": "x"
+   },
+   "y": {
+    "mark": "point",
+    "field": "y"
+   }
+  },
+  "directKey": false,
+  "marks": {
+   "point": {
+    "each": [
+     "points"
+    ],
+    "name": "label",
+    "group": "series",
+    "rank": "y",
+    "fields": {
+     "x": {
+      "at": "x"
+     },
+     "y": {
+      "at": "y"
+     }
+    }
+   },
+   "name": {
+    "of": "point"
+   }
+  }
+ },
+ "custom": {
+  "main": "point",
+  "marks": {},
+  "deferred": true
+ },
+ "chart.scatter": {
+  "main": "point",
+  "axes": {
+   "x": {
+    "mark": "point",
+    "field": "x"
+   },
+   "y": {
+    "mark": "point",
+    "field": "y"
+   }
+  },
+  "marks": {
+   "point": {
+    "each": [
+     "datasets",
+     "data"
+    ],
+    "name": {
+     "of": [
+      "../label",
+      "label"
+     ],
+     "join": ", "
+    },
+    "group": "../label",
+    "rank": "y",
+    "fields": {
+     "x": {
+      "at": "x"
+     },
+     "y": {
+      "at": "y"
+     }
+    }
+   },
+   "name": {
+    "of": "point"
+   }
+  }
+ },
+ "histogram": {
+  "main": "bar",
+  "zero": "y",
+  "computed": [
+   "bar"
+  ],
+  "axes": {
+   "x": {
+    "mark": "bar",
+    "field": "x"
+   },
+   "y": {
+    "mark": "bar",
+    "field": "count"
+   }
+  },
+  "marks": {
+   "bar": {
+    "fields": {
+     "x": {
+      "label": "bin start",
+      "words": [
+       "value",
+       "bin"
+      ]
+     },
+     "count": {
+      "words": [
+       "n",
+       "height",
+       "y"
+      ]
+     }
+    },
+    "note": "bins are computed in the page"
+   }
+  }
+ },
+ "bubble": {
+  "main": "point",
+  "axes": {
+   "x": {
+    "mark": "point",
+    "field": "x"
+   },
+   "y": {
+    "mark": "point",
+    "field": "y"
+   }
+  },
+  "marks": {
+   "point": {
+    "each": [
+     "datasets",
+     "data"
+    ],
+    "name": [
+     "label",
+     {
+      "of": [
+       "../label",
+       "#"
+      ],
+      "join": " "
+     }
+    ],
+    "group": "../label",
+    "rank": "r",
+    "fields": {
+     "x": {
+      "at": "x"
+     },
+     "y": {
+      "at": "y"
+     },
+     "r": {
+      "at": "r",
+      "label": "size",
+      "words": [
+       "radius",
+       "size",
+       "area"
+      ]
+     }
+    }
+   },
+   "name": {
+    "of": "point"
+   }
+  }
+ },
+ "area": {
+  "main": "area",
+  "directKey": true,
+  "axes": {
+   "y": {
+    "mark": "point",
+    "field": "y"
+   }
+  },
+  "marks": {
+   "area": {
+    "each": [
+     "datasets"
+    ],
+    "name": "label",
+    "group": "label",
+    "fields": {}
+   },
+   "line": {
+    "of": "area"
+   },
+   "point": {
+    "each": [
+     "datasets",
+     "data"
+    ],
+    "name": {
+     "of": [
+      "../label",
+      "/labels/#1"
+     ],
+     "join": ", "
+    },
+    "group": "../label",
+    "fields": {
+     "y": {
+      "at": ".",
+      "words": [
+       "value"
+      ]
+     },
+     "x": {
+      "at": "/labels/#1"
+     }
+    }
+   },
+   "name": {
+    "of": "area"
+   }
+  }
+ },
+ "manhattan": {
+  "main": "point",
+  "axes": {
+   "y": {
+    "mark": "point",
+    "field": "y"
+   }
+  },
+  "marks": {
+   "point": {
+    "each": [
+     "points"
+    ],
+    "name": "label",
+    "group": "chrom",
+    "rank": "y",
+    "fields": {
+     "chromosome": {
+      "at": "chrom",
+      "words": [
+       "chr",
+       "chrom"
+      ]
+     },
+     "position": {
+      "at": "pos",
+      "words": [
+       "pos",
+       "bp"
+      ]
+     },
+     "y": {
+      "at": "negLog10P",
+      "label": "-log10 P",
+      "words": [
+       "-log10 p",
+       "significance"
+      ]
+     },
+     "p": {
+      "fn": "pow10neg",
+      "from": "y",
+      "label": "P",
+      "words": [
+       "pvalue",
+       "p value",
+       "p-value"
+      ]
+     }
+    }
+   },
+   "name": {
+    "of": "point"
+   },
+   "rule": {}
+  }
+ },
+ "kaplan_meier": {
+  "main": "line",
+  "directKey": true,
+  "axes": {
+   "x": {
+    "mark": "censor",
+    "field": "time"
+   },
+   "y": {
+    "mark": "censor",
+    "field": "survival"
+   }
+  },
+  "marks": {
+   "line": {
+    "each": [
+     "groups"
+    ],
+    "name": "label",
+    "group": "label",
+    "fields": {}
+   },
+   "censor": {
+    "each": [
+     "groups",
+     "points"
+    ],
+    "keep": "censored",
+    "name": {
+     "of": [
+      "../label",
+      "time"
+     ],
+     "join": ", "
+    },
+    "group": "../label",
+    "fields": {
+     "time": {
+      "at": "time"
+     },
+     "survival": {
+      "at": "survival"
+     }
+    }
+   },
+   "name": {
+    "of": "line"
+   }
+  }
+ },
+ "boxplot": {
+  "main": "box",
+  "axes": {
+   "y": {
+    "mark": "point",
+    "field": "value"
+   }
+  },
+  "marks": {
+   "box": {
+    "each": [
+     "groups"
+    ],
+    "name": "label",
+    "group": "label",
+    "fields": {}
+   },
+   "point": {
+    "each": [
+     "groups",
+     "values"
+    ],
+    "name": {
+     "of": [
+      "../label",
+      "#"
+     ],
+     "join": " "
+    },
+    "group": "../label",
+    "rank": "value",
+    "fields": {
+     "value": {
+      "at": "."
+     }
+    }
+   },
+   "name": {
+    "of": "box"
+   }
+  }
+ },
+ "forest": {
+  "main": "point",
+  "axes": {
+   "x": {
+    "mark": "point",
+    "field": "estimate"
+   }
+  },
+  "marks": {
+   "point": {
+    "each": [
+     "rows"
+    ],
+    "name": "label",
+    "rank": "weight",
+    "fields": {
+     "estimate": {
+      "at": "estimate",
+      "words": [
+       "or",
+       "hr",
+       "rr",
+       "effect",
+       "x"
+      ]
+     },
+     "lower": {
+      "at": "lower"
+     },
+     "upper": {
+      "at": "upper"
+     },
+     "weight": {
+      "at": "weight"
+     }
+    }
+   },
+   "name": {
+    "of": "point"
+   },
+   "rule": {}
+  }
+ },
+ "donut": {
+  "main": "slice",
+  "marks": {
+   "slice": {
+    "each": [
+     [
+      ".data",
+      "data"
+     ],
+     [
+      ".data",
+      "[]",
+      "data"
+     ]
+    ],
+    "name": [
+     "label",
+     "../labels/#"
+    ],
+    "group": [
+     "label",
+     "../labels/#"
+    ],
+    "rank": "value",
+    "fields": {
+     "value": {
+      "at": [
+       "value",
+       "."
+      ]
+     }
+    }
+   },
+   "name": {
+    "of": "slice"
+   }
+  }
+ },
+ "gauge": {
+  "main": "arc",
+  "marks": {
+   "arc": {
+    "single": true,
+    "name": "value"
+   },
+   "rule": {
+    "each": [
+     "thresholds"
+    ],
+    "name": "value",
+    "fields": {
+     "value": {
+      "at": "value"
+     }
+    }
+   }
+  }
+ },
+ "radar": {
+  "main": "area",
+  "marks": {
+   "area": {
+    "each": [
+     "datasets"
+    ],
+    "name": "label",
+    "group": "label",
+    "fields": {}
+   },
+   "line": {
+    "of": "area"
+   },
+   "point": {
+    "each": [
+     "datasets",
+     "data"
+    ],
+    "name": {
+     "of": [
+      "../label",
+      "/labels/#1"
+     ],
+     "join": ", "
+    },
+    "group": "../label",
+    "fields": {
+     "value": {
+      "at": "."
+     }
+    }
+   },
+   "name": {
+    "of": "area"
+   }
+  }
+ },
+ "calendar_heatmap": {
+  "main": "cell",
+  "colorBy": "value",
+  "marks": {
+   "cell": {
+    "each": [
+     "values"
+    ],
+    "name": "date",
+    "rank": "value",
+    "fields": {
+     "value": {
+      "at": "value"
+     },
+     "date": {
+      "at": "date",
+      "words": [
+       "day"
+      ]
+     }
+    }
+   }
+  }
+ },
+ "treemap": {
+  "main": "node",
+  "marks": {
+   "node": {
+    "each": [
+     "**children"
+    ],
+    "name": "name",
+    "group": [
+     "^1.name",
+     "category"
+    ],
+    "rank": "value",
+    "fields": {
+     "value": {
+      "at": "value"
+     },
+     "depth": {
+      "at": "#depth",
+      "words": [
+       "level"
+      ]
+     }
+    }
+   },
+   "name": {
+    "of": "node"
+   }
+  }
+ },
+ "sunburst": {
+  "main": "slice",
+  "marks": {
+   "slice": {
+    "each": [
+     "**children"
+    ],
+    "name": "name",
+    "group": "^1.name",
+    "rank": "value",
+    "fields": {
+     "value": {
+      "at": "value"
+     },
+     "depth": {
+      "at": "#depth",
+      "words": [
+       "ring",
+       "level"
+      ]
+     }
+    }
+   },
+   "name": {
+    "of": "slice"
+   }
+  }
+ },
+ "dendrogram": {
+  "main": "node",
+  "marks": {
+   "node": {
+    "each": [
+     "**children"
+    ],
+    "name": "name",
+    "group": "^1.name",
+    "fields": {
+     "depth": {
+      "at": "#depth",
+      "words": [
+       "level"
+      ]
+     }
+    }
+   },
+   "edge": {
+    "of": "node"
+   },
+   "name": {
+    "of": "node"
+   }
+  }
+ },
+ "wordcloud": {
+  "main": "word",
+  "marks": {
+   "word": {
+    "each": [
+     "words"
+    ],
+    "name": "text",
+    "rank": "weight",
+    "fields": {
+     "weight": {
+      "at": "weight",
+      "words": [
+       "count",
+       "frequency",
+       "size"
+      ]
+     }
+    }
+   }
+  }
+ },
+ "network": {
+  "main": "node",
+  "marks": {
+   "node": {
+    "each": [
+     "nodes"
+    ],
+    "name": [
+     "label",
+     "id"
+    ],
+    "group": "group",
+    "rank": "value",
+    "fields": {
+     "value": {
+      "at": "value",
+      "words": [
+       "degree",
+       "size"
+      ]
+     }
+    }
+   },
+   "edge": {
+    "each": [
+     "links"
+    ],
+    "name": {
+     "of": [
+      "source",
+      "target"
+     ],
+     "join": " → "
+    },
+    "group": "source",
+    "rank": "value",
+    "fields": {
+     "value": {
+      "at": "value",
+      "words": [
+       "weight"
+      ]
+     }
+    }
+   },
+   "name": {
+    "of": "node"
+   }
+  }
+ },
+ "sankey": {
+  "main": "node",
+  "marks": {
+   "node": {
+    "each": [
+     "nodes"
+    ],
+    "name": "name",
+    "group": "category",
+    "fields": {}
+   },
+   "edge": {
+    "each": [
+     "links"
+    ],
+    "name": {
+     "of": [
+      "source",
+      "target"
+     ],
+     "join": " → "
+    },
+    "group": "source",
+    "rank": "value",
+    "fields": {
+     "value": {
+      "at": "value",
+      "words": [
+       "flow",
+       "weight"
+      ]
+     }
+    }
+   },
+   "name": {
+    "of": "node"
+   }
+  }
+ },
+ "chord": {
+  "main": "slice",
+  "marks": {
+   "slice": {
+    "each": [
+     "labels"
+    ],
+    "name": ".",
+    "group": ".",
+    "fields": {}
+   },
+   "edge": {
+    "each": [
+     "matrix",
+     "[]"
+    ],
+    "keep": ".",
+    "name": {
+     "of": [
+      "/labels/#0",
+      "/labels/#1"
+     ],
+     "join": " → "
+    },
+    "group": "/labels/#0",
+    "rank": "value",
+    "fields": {
+     "value": {
+      "at": "."
+     }
+    }
+   },
+   "name": {
+    "of": "slice"
+   }
+  }
+ },
+ "map": {
+  "main": "point",
+  "marks": {
+   "point": {
+    "each": [
+     "markers"
+    ],
+    "name": [
+     "name",
+     "label"
+    ],
+    "rank": "value",
+    "fields": {
+     "value": {
+      "at": "value"
+     },
+     "lat": {
+      "at": "lat"
+     },
+     "lng": {
+      "at": "lng",
+      "words": [
+       "lon",
+       "longitude"
+      ]
+     }
+    }
+   },
+   "name": {
+    "of": "point"
+   }
+  }
+ },
+ "choropleth": {
+  "main": "region",
+  "colorBy": "value",
+  "marks": {
+   "region": {
+    "each": [
+     ".geojson",
+     "features"
+    ],
+    "name": "@choroName",
+    "rank": "value",
+    "fields": {
+     "value": {
+      "fn": "choroValue"
+     }
+    }
+   },
+   "name": {
+    "of": "region"
+   }
+  }
+ },
+ "flowchart": {
+  "main": "node",
+  "engine": "mermaid",
+  "marks": {
+   "node": {
+    "each": [
+     "nodes"
+    ],
+    "name": [
+     "label",
+     "id"
+    ],
+    "fields": {
+     "id": {
+      "at": "id"
+     },
+     "shape": {
+      "at": "shape"
+     }
+    }
+   },
+   "edge": {
+    "each": [
+     "edges"
+    ],
+    "name": {
+     "of": [
+      "from",
+      "to"
+     ],
+     "join": " → "
+    },
+    "fields": {
+     "label": {
+      "at": "label"
+     }
+    }
+   }
+  }
+ },
+ "sequence": {
+  "main": "node",
+  "engine": "mermaid",
+  "marks": {
+   "node": {
+    "each": [
+     "participants"
+    ],
+    "name": ".",
+    "fields": {}
+   },
+   "edge": {
+    "each": [
+     "messages"
+    ],
+    "name": "text",
+    "group": "from",
+    "fields": {
+     "from": {
+      "at": "from"
+     },
+     "to": {
+      "at": "to"
+     }
+    }
+   }
+  }
+ },
+ "state_diagram": {
+  "main": "edge",
+  "engine": "mermaid",
+  "marks": {
+   "edge": {
+    "each": [
+     "transitions"
+    ],
+    "name": {
+     "of": [
+      "from",
+      "to"
+     ],
+     "join": " → "
+    },
+    "group": "from",
+    "fields": {
+     "from": {
+      "at": "from"
+     },
+     "to": {
+      "at": "to"
+     }
+    }
+   },
+   "node": {
+    "note": "states are named by the transitions; the page declares them with look.use"
+   }
+  }
+ },
+ "class_diagram": {
+  "main": "node",
+  "engine": "mermaid",
+  "marks": {
+   "node": {
+    "each": [
+     "classes"
+    ],
+    "name": "name",
+    "fields": {}
+   },
+   "edge": {
+    "each": [
+     "relationships"
+    ],
+    "name": {
+     "of": [
+      "from",
+      "to"
+     ],
+     "join": " → "
+    },
+    "fields": {
+     "type": {
+      "at": "type"
+     }
+    }
+   }
+  }
+ },
+ "er_diagram": {
+  "main": "node",
+  "engine": "mermaid",
+  "marks": {
+   "node": {
+    "each": [
+     "entities"
+    ],
+    "name": "name",
+    "fields": {}
+   },
+   "edge": {
+    "each": [
+     "relationships"
+    ],
+    "name": {
+     "of": [
+      "from",
+      "to"
+     ],
+     "join": " → "
+    },
+    "fields": {}
+   }
+  }
+ },
+ "mindmap": {
+  "main": "node",
+  "engine": "mermaid",
+  "marks": {
+   "node": {
+    "each": [
+     ".root",
+     "**children"
+    ],
+    "name": "text",
+    "group": "^2.text",
+    "fields": {
+     "depth": {
+      "at": "#depth",
+      "words": [
+       "level"
+      ]
+     }
+    }
+   }
+  }
+ },
+ "gantt": {
+  "main": "task",
+  "engine": "mermaid",
+  "marks": {
+   "task": {
+    "each": [
+     "sections",
+     "tasks"
+    ],
+    "name": "name",
+    "group": "../name",
+    "fields": {
+     "status": {
+      "at": "status"
+     }
+    }
+   }
+  }
+ },
+ "timeline": {
+  "main": "step",
+  "marks": {
+   "step": {
+    "each": [
+     "periods"
+    ],
+    "name": "period",
+    "fields": {}
+   },
+   "event": {
+    "each": [
+     "periods",
+     "events"
+    ],
+    "name": ".",
+    "group": "../period",
+    "fields": {}
+   }
+  }
+ },
+ "mermaid": {
+  "main": "node",
+  "engine": "mermaid",
+  "marks": {},
+  "note": "a raw Mermaid figure takes only figure-wide settings and a palette; style one node with a classDef line in its code"
+ },
+ "LineChart": {
+  "main": "line",
+  "directKey": false,
+  "axes": {
+   "x": {
+    "mark": "point",
+    "field": "x"
+   },
+   "y": {
+    "mark": "point",
+    "field": "y"
+   }
+  },
+  "marks": {
+   "line": {
+    "each": [
+     "points"
+    ],
+    "keep": "series",
+    "name": "series",
+    "group": "series",
+    "fields": {}
+   },
+   "point": {
+    "each": [
+     "points"
+    ],
+    "name": [
+     "label",
+     {
+      "of": [
+       "series",
+       "x"
+      ],
+      "join": " "
+     }
+    ],
+    "group": "series",
+    "rank": "y",
+    "fields": {
+     "x": {
+      "at": "x"
+     },
+     "y": {
+      "at": "y"
+     }
+    }
+   },
+   "name": {
+    "of": "point"
+   }
+  }
+ },
+ "BarChart": {
+  "main": "bar",
+  "zero": "y",
+  "axes": {
+   "y": {
+    "mark": "bar",
+    "field": "y"
+   }
+  },
+  "marks": {
+   "bar": {
+    "each": [
+     "points"
+    ],
+    "name": [
+     "label",
+     {
+      "of": [
+       "series",
+       "x"
+      ],
+      "join": " "
+     }
+    ],
+    "group": "series",
+    "rank": "y",
+    "fields": {
+     "x": {
+      "at": "x"
+     },
+     "y": {
+      "at": "y",
+      "words": [
+       "value",
+       "height"
+      ]
+     }
+    }
+   },
+   "name": {
+    "of": "bar"
+   }
+  }
+ },
+ "Histogram": {
+  "main": "bar",
+  "zero": "y",
+  "computed": [
+   "bar"
+  ],
+  "axes": {
+   "x": {
+    "mark": "bar",
+    "field": "x"
+   },
+   "y": {
+    "mark": "bar",
+    "field": "count"
+   }
+  },
+  "marks": {
+   "bar": {
+    "fields": {
+     "x": {
+      "label": "bin start",
+      "words": [
+       "value",
+       "bin"
+      ]
+     },
+     "count": {
+      "words": [
+       "n",
+       "height",
+       "y"
+      ]
+     }
+    },
+    "note": "bins are computed in the page"
+   }
+  }
+ },
+ "VolcanoPlot": {
+  "main": "point",
+  "axes": {
+   "x": {
+    "mark": "point",
+    "field": "x"
+   },
+   "y": {
+    "mark": "point",
+    "field": "p"
+   }
+  },
+  "marks": {
+   "point": {
+    "each": [
+     "points"
+    ],
+    "name": "label",
+    "group": "@volcanoSideP",
+    "rank": "p",
+    "fields": {
+     "x": {
+      "at": "log2FoldChange",
+      "label": "log2 fold change",
+      "words": [
+       "log2fc",
+       "fc",
+       "fold change"
+      ]
+     },
+     "p": {
+      "at": "pValue",
+      "label": "P",
+      "words": [
+       "pvalue",
+       "p value",
+       "p-value",
+       "padj"
+      ]
+     }
+    }
+   },
+   "name": {
+    "of": "point"
+   },
+   "rule": {}
+  }
+ },
+ "ManhattanPlot": {
+  "main": "point",
+  "marks": {
+   "point": {
+    "each": [
+     "points"
+    ],
+    "name": "label",
+    "group": "chromosome",
+    "rank": "p",
+    "fields": {
+     "chromosome": {
+      "at": "chromosome",
+      "words": [
+       "chr",
+       "chrom"
+      ]
+     },
+     "position": {
+      "at": "position",
+      "words": [
+       "pos",
+       "bp"
+      ]
+     },
+     "p": {
+      "at": "pValue",
+      "label": "P",
+      "words": [
+       "pvalue",
+       "p value",
+       "p-value"
+      ]
+     }
+    }
+   },
+   "name": {
+    "of": "point"
+   },
+   "rule": {}
+  },
+  "axes": {
+   "y": {
+    "mark": "point",
+    "field": "p"
+   }
+  }
+ },
+ "KaplanMeierPlot": {
+  "main": "line",
+  "directKey": false,
+  "marks": {
+   "line": {
+    "each": [
+     "series"
+    ],
+    "name": "label",
+    "group": "label",
+    "fields": {}
+   },
+   "censor": {
+    "each": [
+     "series",
+     "points"
+    ],
+    "keep": "censored",
+    "name": {
+     "of": [
+      "../label",
+      "time"
+     ],
+     "join": ", "
+    },
+    "group": "../label",
+    "fields": {
+     "time": {
+      "at": "time"
+     },
+     "survival": {
+      "at": "survival"
+     }
+    }
+   },
+   "name": {
+    "of": "line"
+   }
+  },
+  "axes": {
+   "x": {
+    "mark": "censor",
+    "field": "time"
+   },
+   "y": {
+    "mark": "censor",
+    "field": "survival"
+   }
+  }
+ },
+ "Heatmap": {
+  "main": "cell",
+  "colorBy": "value",
+  "marks": {
+   "cell": {
+    "each": [
+     "values",
+     "[]"
+    ],
+    "name": {
+     "of": [
+      "/rows/#0",
+      "/columns/#1"
+     ],
+     "join": " · "
+    },
+    "group": "/rows/#0",
+    "rank": "value",
+    "fields": {
+     "value": {
+      "at": "."
+     },
+     "row": {
+      "at": "/rows/#0"
+     },
+     "column": {
+      "at": "/columns/#1"
+     }
+    }
+   },
+   "name": {
+    "of": "cell"
+   }
+  }
+ },
+ "NetworkGraph": {
+  "main": "node",
+  "marks": {
+   "node": {
+    "each": [
+     "nodes"
+    ],
+    "name": [
+     "label",
+     "id"
+    ],
+    "group": "group",
+    "fields": {}
+   },
+   "edge": {
+    "each": [
+     "edges"
+    ],
+    "name": {
+     "of": [
+      "source",
+      "target"
+     ],
+     "join": " → "
+    },
+    "group": "source",
+    "rank": "weight",
+    "fields": {
+     "weight": {
+      "at": "weight",
+      "words": [
+       "value"
+      ]
+     }
+    }
+   },
+   "name": {
+    "of": "node"
+   }
+  }
+ },
+ "PipelineGraph": {
+  "main": "node",
+  "marks": {
+   "node": {
+    "each": [
+     "nodes"
+    ],
+    "name": [
+     "label",
+     "id"
+    ],
+    "group": "group",
+    "fields": {}
+   },
+   "edge": {
+    "each": [
+     "edges"
+    ],
+    "name": {
+     "of": [
+      "source",
+      "target"
+     ],
+     "join": " → "
+    },
+    "fields": {}
+   }
+  }
+ },
+ "DataFrameViewer": {
+  "main": "cell",
+  "marks": {
+   "cell": {
+    "each": [
+     "rows",
+     "[]"
+    ],
+    "name": {
+     "of": [
+      "/columns/#1"
+     ],
+     "join": ""
+    },
+    "group": "/columns/#1",
+    "fields": {
+     "value": {
+      "at": "."
+     }
+    }
+   }
+  }
+ },
+ "dashboard": {
+  "main": "panel",
+  "marks": {},
+  "note": "a look at the top applies to every panel; a panel's own look (in its figure params) is merged over it"
+ },
+ "Text": {
+  "main": "text",
+  "tone": true,
+  "marks": {
+   "text": {
+    "single": true
+   }
+  }
+ },
+ "Row": {
+  "main": "text",
+  "tone": true,
+  "marks": {
+   "text": {
+    "single": true
+   }
+  }
+ },
+ "Column": {
+  "main": "text",
+  "tone": true,
+  "marks": {
+   "text": {
+    "single": true
+   }
+  }
+ },
+ "Divider": {
+  "main": "text",
+  "tone": true,
+  "marks": {
+   "text": {
+    "single": true
+   }
+  }
+ },
+ "Card": {
+  "main": "text",
+  "tone": true,
+  "marks": {
+   "text": {
+    "single": true
+   }
+  }
+ },
+ "Button": {
+  "main": "text",
+  "tone": true,
+  "marks": {
+   "text": {
+    "single": true
+   }
+  }
+ },
+ "TextField": {
+  "main": "text",
+  "tone": true,
+  "marks": {
+   "text": {
+    "single": true
+   }
+  }
+ },
+ "CheckBox": {
+  "main": "text",
+  "tone": true,
+  "marks": {
+   "text": {
+    "single": true
+   }
+  }
+ },
+ "ChoicePicker": {
+  "main": "text",
+  "tone": true,
+  "marks": {
+   "text": {
+    "single": true
+   }
+  }
+ },
+ "Notice": {
+  "main": "text",
+  "tone": true,
+  "marks": {
+   "text": {
+    "single": true
+   }
+  }
+ },
+ "Decision": {
+  "main": "text",
+  "tone": true,
+  "marks": {
+   "text": {
+    "single": true
+   }
+  }
+ },
+ "ParameterForm": {
+  "main": "text",
+  "tone": true,
+  "marks": {
+   "text": {
+    "single": true
+   }
+  }
+ },
+ "CodePreview": {
+  "main": "text",
+  "tone": true,
+  "marks": {
+   "text": {
+    "single": true
+   }
+  }
+ },
+ "ArtifactViewer": {
+  "main": "text",
+  "tone": true,
+  "marks": {
+   "text": {
+    "single": true
+   }
+  }
+ },
+ "Figure": {
+  "main": "panel",
+  "marks": {},
+  "note": "a Figure passes its look to the kind it shows"
+ }
+}
