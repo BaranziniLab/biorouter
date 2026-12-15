@@ -1,3 +1,5 @@
+import type { ReportCut } from './frameMessages';
+
 /**
  * Which figures of the chat hold a live frame (artifacts.md 3.2, 3.3).
  *
@@ -181,25 +183,48 @@ export function watchFrame(slot: FrameSlot): () => void {
 
 // The height of a figure, so its place is the right size before it is drawn again.
 
-const heights = new Map<string, { width: number; height: number }>();
+interface Height {
+  width: number;
+  height: number;
+  /** A report's: where it may be cut. */
+  cuts?: readonly ReportCut[];
+}
+const heights = new Map<string, Height>();
 const MAX_HEIGHTS = 500;
 const SAME_WIDTH = 40;
 
-export function rememberHeight(key: string, width: number, height: number) {
+export function rememberHeight(
+  key: string,
+  width: number,
+  height: number,
+  cuts?: readonly ReportCut[]
+) {
   heights.delete(key);
-  heights.set(key, { width, height });
+  heights.set(key, { width, height, cuts });
   if (heights.size > MAX_HEIGHTS) heights.delete(heights.keys().next().value!);
 }
 
 /** The height a figure last had at about this width. */
-export function rememberedHeight(key: string, width: number): number | undefined {
+export function rememberedHeight(key: string, width: number): Height | undefined {
   const known = heights.get(key);
-  return known && Math.abs(known.width - width) <= SAME_WIDTH ? known.height : undefined;
+  return known && Math.abs(known.width - width) <= SAME_WIDTH ? known : undefined;
 }
 
 /** A figure at this size is shown whole; a taller one is cut and opens beside the chat. */
 export const TALLEST_WHOLE = 720;
 export const CUT_HEIGHT = 560;
+/** Less than this below the last figure is words, and is shown with it. */
+const REST = 160;
+
+/**
+ * Where a tall report is cut in an answer: under the last whole figure that fits, or under the first
+ * when that alone is taller. Null when no more than a few words would be hidden.
+ */
+export function reportCut(cuts: readonly ReportCut[], height: number): ReportCut | null {
+  const fits = cuts.filter(({ at }) => at <= CUT_HEIGHT);
+  const cut = fits[fits.length - 1] ?? cuts[0];
+  return !cut || (cut.hidden === 0 && height - cut.at < REST) ? null : cut;
+}
 
 const DIAGRAMS = new Set([
   'mermaid',

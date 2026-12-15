@@ -7,6 +7,8 @@ import { toastWarning } from '../toasts';
 import { getToolRequests, getToolResponses } from '../types/message';
 import { createAskHost, type AskHost } from './ask/askHost';
 import { continueFits } from './ask/openState';
+import type { AskState } from './ask/types';
+import { literal } from './composerDraft';
 import { VERSION, type Prompt, type RendererAction } from './protocol';
 
 /** What the composer does for the questions of its pane. `ChatInput` fills it in. */
@@ -27,6 +29,8 @@ export interface AskPane {
   seat: RefObject<ComposerSeat | null>;
   /** The turn ended: sends the words as the person's own message. `false` when they were not sent. */
   send(words: string): boolean;
+  /** Puts the words in the composer, for the person to change and send. */
+  edit(words: string): void;
   /** The agent waits: answers it. `words` go to the composer if it went on in the meantime. */
   answer(id: string, data: Record<string, unknown>, words: string): Promise<boolean>;
   /** The agent waits: words of the person's own. They join the turn, and only then does the wait end. */
@@ -66,18 +70,25 @@ export function createAskPane(parts: () => AskPaneParts): AskPane {
     return result;
   };
   const pass = (id: string) => parts().answerWaiting(id, null);
+  /** The question stays and can be answered again, so a failure only needs saying. */
+  const orSay = (failure: unknown) => {
+    const { title, message } = COMPOSER_COPY.toasts.answerNotSent;
+    toastWarning({ title, msg: message });
+    throw failure;
+  };
   return {
     host: createAskHost(() => seat.current?.isFree() ?? false),
     seat,
     send(words) {
-      const added = parts().prompt?.(words, pressed('answer'), 'submit');
+      const added = parts().prompt?.(literal(words), pressed('answer'), 'submit');
       // Added to a draft, or held by one of the composer's own questions: not sent yet.
       return added === true && (seat.current?.isEmpty() ?? false);
     },
+    edit: (words) => void parts().prompt?.(literal(words), pressed('edit'), 'draft'),
     answer: (id, data, words) =>
       thenFocus(async () => {
-        if ((await parts().answerWaiting(id, data)) === 'taken') return true;
-        if (parts().draft(words)) {
+        if ((await parts().answerWaiting(id, data).catch(orSay)) === 'taken') return true;
+        if (parts().draft(literal(words))) {
           const { title, message } = COMPOSER_COPY.toasts.agentWentOn;
           toastWarning({ title, msg: message });
         }
@@ -85,14 +96,14 @@ export function createAskPane(parts: () => AskPaneParts): AskPane {
       }),
     say: (id, words) =>
       thenFocus(async () => {
-        if (!(await parts().steer(words))) return false;
+        if (!(await parts().steer(literal(words)))) return false;
         // The words are on their way. A wait that could not be ended here ends by itself.
         await pass(id).catch(() => undefined);
         return true;
       }),
     skip: (id) =>
       thenFocus(async () => {
-        await pass(id);
+        await pass(id).catch(orSay);
       }),
   };
 }
@@ -118,6 +129,12 @@ export const AskPaneContext = createContext<AskPane | undefined>(undefined);
 /** The pane a question in the transcript belongs to. Absent in History and in a shared chat. */
 export const useAskPane = () => useContext(AskPaneContext);
 
+/**
+ * Whether what a message asks can be answered, worked out from the chat's messages (`askState`).
+ * Closed wherever nobody says otherwise, so a view that may not ask never can.
+ */
+export const AskStateContext = createContext<AskState>('closed');
+
 const DRAWS_IN_THE_ANSWER = /^(?:a2ui|autovisualiser|autovisualizer)__/;
 
 /**
@@ -136,7 +153,7 @@ export function offersContinue(messages: Message[]): boolean {
   );
 }
 
-function toolName(toolCall: unknown): string {
+export function toolName(toolCall: unknown): string {
   const call = toolCall as { value?: { name?: string }; name?: string } | undefined;
   return call?.value?.name ?? call?.name ?? '';
 }

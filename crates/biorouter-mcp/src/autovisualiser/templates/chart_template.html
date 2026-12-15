@@ -73,26 +73,112 @@
             const run = runOf(yearly ? Array.from({ length: to - from + 1 }, (_, j) => String(from + j)) : labels);
             let i = 0;
             const rows = sets.map((s) => s.data.map((p, j) => (p && typeof p === 'object' ? { i: i++, x: p.x, y: p.y } : { i: i++, x: run ? run.at[j] : j + 1, y: p, j })));
-            const data = (xs, text, first) => ({
-                columns: [first, ...(many ? names : [yTitle || names[0]])],
-                rows: xs.map((x, j) => [text(x, j), ...rows.map((r) => r.find((p) => (pairs ? p.x === x : p.j === j))?.y)]),
-            });
+            // The spread of each value: where its error bar ends, how long one side is, and the raw values behind it. Past
+            // `rawUpTo` every nth of them is drawn, lowest to highest; the data has them all.
+            let e = 0, w = 0;
+            rows.forEach((r, k) => r.forEach((p, j) => {
+                const { low, high, error, points } = sets[k], raw = (points?.[j] ?? []).map((v) => ({ v, i: w++ })).sort((a, b) => a.v - b.v), most = M.rawUpTo;
+                Object.assign(p, { lo: low?.[j] ?? null, hi: high?.[j] ?? null, by: error?.[j] ?? null, e: low ? e++ : null, n: raw.length });
+                p.raw = raw.length > most ? Array.from({ length: most }, (_, q) => raw[Math.round((q * (raw.length - 1)) / (most - 1))]) : raw;
+            }));
+            const all = rows.flat(), spread = all.some((p) => p.lo != null || p.hi != null), rawest = all.some((p) => p.n);
+            const reach = (points) => points.flatMap((p) => [p.y, p.lo, p.hi, p.raw[0]?.v, p.raw.at(-1)?.v]).filter(Number.isFinite);
+            // "6.8 ± 0.9 pg/mL", or "6.8 pg/mL (5.1 to 9.3)" where the two sides differ.
+            // One side is said to as many places as its value: 13.3 ± 0.6.
+            const side = (p) => { const of = (v) => say(v).match(/^−?[\d,]+(?:\.(\d+))?$/), places = of(p.y)?.[1]?.length, own = of(p.by)?.[1]?.length; return own > places && +p.by.toFixed(places) ? p.by.toFixed(places) : say(p.by); };
+            const told = (p, unit) => (p.by != null ? `${say(p.y)} ± ${side(p)}${unit}` : say(p.y) + unit + (p.lo != null && p.hi != null ? ` (${say(p.lo)} to ${say(p.hi)})` : ''));
+            const count = (p) => (p.n ? `, n = ${V.format(p.n, 1)}` : '');
+            // One error bar: a line from end to end and a cap across each, in ink, over the mark it belongs to. `up` is false for a bar
+            // on its side, `[from, to]` is the plot, past which an axis a look has cut leaves neither line nor cap.
+            const errorBar = (g, p, c, at, cap, up, [from, to], s) => {
+                if (p.e == null || (p.lo == null && p.hi == null)) return;
+                const st = look.style('error', p.e, { color: S.ink, width: M.boxLine });
+                if (st.hidden) return;
+                const ends = [p.lo ?? p.y, p.hi ?? p.y].map(at).sort((a, b) => a - b), [a, b] = ends.map((v) => Math.max(from, Math.min(to, v))), half = cap / 2;
+                if (a > b || ends[1] < from || ends[0] > to) return;
+                const seg = (along0, across0, along1, across1) => (up ? `M${across0} ${along0}L${across1} ${along1}` : `M${along0} ${across0}L${along1} ${across1}`);
+                const capped = [p.lo, p.hi].filter((v) => v != null).map(at).filter((v) => v >= from - 0.5 && v <= to + 0.5).map((v) => seg(v, c - half, v, c + half)).join('');
+                V.el(g, 'path', { 'data-s': s, 'data-error': '', d: seg(a, c, b, c) + capped, fill: 'none', stroke: st.color, 'stroke-width': st.width, opacity: st.opacity });
+            };
+            // What a look has taken out of the drawing leaves the caption as well.
+            const gone = (type, has, at) => !all.some((p) => has(p) && !look.style(type, at(p), {}).hidden), words = window.__BR_VIZ_TEXT__;
+            if (words?.caption && spread && gone('error', (p) => p.e != null, (p) => p.e)) words.caption = words.caption.replace(/\s*Error bars show [^.]+\.(?!\d)/, '').trim() || undefined;
+            if (words?.caption && rawest && gone('raw', (p) => p.raw.length, (p) => p.raw[0].i)) words.caption = words.caption.replace(/\s*At most \d+ of each group's points are drawn\./, '').trim() || undefined;
+            // What a value, its error bar and its raw points take up around `c`, which a reading stands clear of.
+            const takes = (p, c, half, at, up, [from, to]) => {
+                const v = [p.lo, p.hi, p.raw[0]?.v, p.raw.at(-1)?.v].filter((v) => v != null), past = p.raw.length ? 8 : 5;
+                if (!v.length) return;
+                const px = [...v, p.y].map((v) => Math.max(from, Math.min(to, at(v)))), [low, high] = [Math.min(...px) - past, Math.max(...px) + past];
+                return up ? [c - half, low, c + half, high] : [low, c - half, high, c + half];
+            };
+            const capOf = (w) => Math.max(5, Math.min(M.capMax, w * M.cap));
+            // The raw values as small outlined points side by side around `c`, on both sides of `clear` px kept free for the error bar and
+            // the mean. `sites` is [{p, c, s, edge}], one for each value.
+            const rawPoints = (svg, sites, at, room, clear, up) => {
+                if (!rawest) return;
+                if (room < clear + 18) clear = 0;
+                const cloud = V.swarm(sites.map(({ p }) => p.raw.map((q) => q.v)), at, room - clear), d = Math.min(cloud.diameter, 7);
+                const aside = (dx, j) => (clear && spread ? dx + ((Math.sign(dx) || (j % 2 ? 1 : -1)) * (clear + d)) / 2 : dx);
+                V.points(svg, sites.flatMap(({ p, c, s, edge }, k) => cloud.groups[k].map((q, j) => { const across = c + aside(q.dx, j); return { type: 'raw', i: p.raw[j].i, s, x: up ? across : q.y, y: up ? q.y : across, color: edge, open: true, dot: { fill: S.ground, stroke: edge, 'stroke-width': 1.1 } }; })), d);
+            };
+            // The table: each series' values, then its spread and its raw values where it has them.
+            const shows = DATA.error_is || 'Error', cells = (k) => {
+                const name = many ? names[k] : yTitle || names[0], own = rows[k], even = own.some((p) => p.by != null), sided = !even && own.some((p) => p.lo != null || p.hi != null);
+                return [[name, (p) => p?.y], ...(even ? [[`${many ? `${name}, ` : ''}${shows}`, (p) => p?.by]] : []), ...(sided ? [['low', 'lo'], ['high', 'hi']].map(([side, key]) => [`${many ? `${name}, ` : ''}${shows}, ${side}`, (p) => p?.[key]]) : []), ...(own.some((p) => p.n) ? [[`${many ? `${name}, ` : ''}Raw values`, (p) => (p ? (sets[k].points[p.at] ?? []).join(', ') : '')]] : [])];
+            };
+            rows.forEach((r) => r.forEach((p, j) => { p.at = j; }));
+            const data = (xs, text, first) => {
+                const columns = sets.map((_, k) => cells(k));
+                return { columns: [first, ...columns.flat().map(([name]) => name)], rows: xs.map((x, j) => [text(x, j), ...columns.flatMap((own, k) => { const p = rows[k].find((p) => (pairs ? p.x === x : p.j === j)); return own.map(([, cell]) => cell(p)); })]) };
+            };
             const keyOf = (mark, dash = []) => names.map((name, k) => ({ name, group: name, color: color[k], mark, dash: dash[k] }));
             const xText = (x) => (yearly ? String(x) : V.format(x));
             const finite = (p) => Number.isFinite(p.x) && Number.isFinite(p.y);
+
+            // A drawing that needs more height than it was given sets it here; the frame grows with it.
+            const grow = (svg, width, tall) => { svg.setAttribute('height', tall); svg.setAttribute('viewBox', `0 0 ${width} ${tall}`); };
+            // Points over names: each value above its own name, the series side by side, and the spread of each behind it.
+            if (DATA.type === 'scatter' && !pairs && given.length && !run) {
+                V.figure(host, {
+                    key: many && keyOf(),
+                    data: data(labels, (x) => x, xTitle),
+                    draw(svg, { width, height, size }) {
+                        const value = { domain: V.domain(reach(all)), title: yTitle }, up = V.namesFit(labels, (width - size * 3.6) / labels.length, size), n = sets.length, big = spread || rawest;
+                        const tall = up ? height : Math.max(height, labels.length * Math.max(size * 2.2, n * 16 + size) + size * 5);
+                        grow(svg, width, tall);
+                        const a = V.axes(svg, { width, height: tall, size, x: up ? { names: labels } : value, y: up ? value : { names: labels } });
+                        const apart = Math.min(64, (a.band * look.gap(M.bar)) / n), at = up ? a.y : a.x, room = up ? [a.plot.top, a.plot.bottom] : [a.plot.left, a.plot.right];
+                        const sites = rows.flatMap((r, k) => r.filter((p) => Number.isFinite(p.y)).map((p) => ({ p, c: (up ? a.x(p.j) : a.y(p.j)) + (k - (n - 1) / 2) * apart, s: many ? k : undefined, edge: V.lineOf(color[k]), color: color[k], k })));
+                        rawPoints(svg, sites, at, apart * 0.9, 16, up);
+                        const g = V.el(svg, 'g');
+                        for (const { p, c, s } of sites) errorBar(g, p, c, at, capOf(Math.min(apart, 34)), up, room, s);
+                        const marks = V.points(svg, sites.map(({ p, c, s, color, k }) => ({ i: p.i, s, x: up ? c : at(p.y), y: up ? at(p.y) : c, color, r: big ? 6 : undefined, reach: takes(p, c, rawest ? apart * 0.45 : 10, at, up, room), value: told(p, yUnit), name: (many ? `${labels[p.j]}, ${names[k]}` : labels[p.j]) + count(p) })));
+                        V.nameMarks(svg, [], marks, { size, plot: a.plot }); // only what a look names
+                        return marks;
+                    },
+                });
+                return;
+            }
 
             if (DATA.type === 'scatter') {
                 const points = rows.flatMap((r, s) => r.map((p) => ({ ...p, s }))).filter(finite);
                 const quiet = (p) => color[p.s] === S.other;
                 points.sort((p, q) => quiet(q) - quiet(p));
+                const extra = !spread ? [] : points.some((p) => p.by != null) ? [[shows, (p) => p.by]] : [['low', 'lo'], ['high', 'hi']].map(([side, key]) => [`${shows}, ${side}`, (p) => p[key]]);
                 V.figure(host, {
                     select: 'xy',
                     key: many && keyOf(),
-                    data: { columns: [...(many ? ['Series'] : []), xTitle || 'x', yTitle || 'y'], rows: points.map((p) => [...(many ? [names[p.s]] : []), p.x, p.y]) },
+                    data: { columns: [...(many ? ['Series'] : []), xTitle || 'x', yTitle || 'y', ...extra.map(([name]) => name)], rows: points.map((p) => [...(many ? [names[p.s]] : []), p.x, p.y, ...extra.map(([, cell]) => cell(p))]) },
                     draw(svg, { width, height, size }) {
-                        const a = V.axes(svg, { width, height, size, x: { domain: V.domain(points.map((p) => p.x)), values: yearly ? [] : undefined, title: xTitle }, y: { domain: V.domain(points.map((p) => p.y)), title: yTitle } });
+                        const a = V.axes(svg, { width, height, size, x: { domain: V.domain(points.map((p) => p.x)), values: yearly ? [] : undefined, title: xTitle }, y: { domain: V.domain(reach(points)), title: yTitle } });
                         if (yearly) printRun(svg, a, run, run.at, width, size);
-                        const marks = V.points(svg, points.map((p) => ({ i: p.i, s: p.s, x: a.x(p.x), y: a.y(p.y), color: color[p.s], value: `${yearly ? p.x : say(p.x) + xUnit}, ${say(p.y)}${yUnit}`, name: many ? names[p.s] : '' })));
+                        if (spread || rawest) {
+                            const sites = points.map((p) => ({ p, c: a.x(p.x), s: p.s, edge: V.lineOf(color[p.s]) })).filter(({ c }) => c >= a.plot.left - 1 && c <= a.plot.right + 1);
+                            rawPoints(svg, sites, a.y, 44, 13, true);
+                            const g = V.el(svg, 'g');
+                            for (const { p, c, s } of sites) errorBar(g, p, c, a.y, 10, true, [a.plot.top, a.plot.bottom], s);
+                        }
+                        const marks = V.points(svg, points.map((p) => ({ i: p.i, s: p.s, x: a.x(p.x), y: a.y(p.y), color: color[p.s], reach: takes(p, a.x(p.x), rawest ? 22 : 10, a.y, true, [a.plot.top, a.plot.bottom]), value: `${yearly ? p.x : say(p.x) + xUnit}, ${told(p, yUnit)}`, name: many ? names[p.s] : '' })));
                         V.nameMarks(svg, [], marks, { size, plot: a.plot }); // only what a look names
                         return marks;
                     },
@@ -101,8 +187,6 @@
             }
 
             if (DATA.type === 'bar') {
-                // A drawing that needs more height than it was given sets it here; the frame grows with it.
-                const grow = (svg, width, tall) => { svg.setAttribute('height', tall); svg.setAttribute('viewBox', `0 0 ${width} ${tall}`); };
                 const toFront = (svg) => svg.append(svg.querySelector('g[aria-hidden]')); // the axes over filled marks, never under them
                 const xs = pairs ? [...new Set(rows.flat().map((p) => p.x))].sort((p, q) => p - q) : labels, text = pairs ? xs.map(xText) : labels, steps = yearly ? runOf(text) : run;
                 for (const r of rows) for (const p of r) p.j ??= xs.indexOf(p.x);
@@ -110,7 +194,7 @@
                     key: many && keyOf('bar'),
                     data: data(xs, (x, j) => text[j], xTitle),
                     draw(svg, { width, height, size }) {
-                        const value = { domain: V.domain(rows.flat().map((p) => p.y).filter(Number.isFinite), true), title: yTitle };
+                        const value = { domain: V.domain(reach(all), true), title: yTitle };
                         // Names that do not fit lay the bars on their side; a run stays upright and prints every nth label.
                         const fits = V.namesFit(text, (width - size * 3.6) / text.length, size), up = fits || !!steps, thin = up && !fits;
                         const tall = up ? height : Math.max(height, text.length * (sets.length * size * 1.3 + size) + size * 5);
@@ -118,19 +202,30 @@
                         const a = V.axes(svg, { width, height: tall, size, zero: true, x: thin ? { domain: [0.5, text.length + 0.5], values: [] } : up ? { names: text } : value, y: up ? value : { names: text } });
                         if (thin) printRun(svg, a, steps, text.map((_, j) => j + 1), width, size);
                         const n = sets.length, band = thin ? a.x(1) - a.x(0) : a.band, place = (j) => (up ? a.x(thin ? j + 1 : j) : a.y(j));
-                        const w = Math.min(up ? M.barMax : size * 1.6, Math.max(1, (band * look.gap(M.bar) - M.barGap * (n - 1)) / n)), all = w * n + M.barGap * (n - 1);
+                        const w = Math.min(up ? M.barMax : size * 1.6, Math.max(1, (band * look.gap(M.bar) - M.barGap * (n - 1)) / n)), group = w * n + M.barGap * (n - 1);
                         // Within the plot, also on an axis a look has cut, turned or made logarithmic.
                         const [low, high] = up ? [a.plot.top, a.plot.bottom - M.areaEdge / 2] : [a.plot.left + M.areaEdge / 2, a.plot.right];
-                        const to = (v) => Math.max(low, Math.min(high, up ? a.y(v) : a.x(v))), g = V.el(svg, 'g'), marks = [];
+                        const to = (v) => Math.max(low, Math.min(high, up ? a.y(v) : a.x(v))), g = V.el(svg, 'g'), marks = [], sites = [];
                         text.forEach((name, j) => rows.forEach((r, k) => {
                             const p = r.find((q) => q.j === j);
                             if (!p || !Number.isFinite(p.y)) return;
-                            const start = place(j) - all / 2 + k * (w + M.barGap), ends = [to(0), to(p.y)].sort((q, s) => q - s);
+                            const start = place(j) - group / 2 + k * (w + M.barGap), ends = [to(0), to(p.y)].sort((q, s) => q - s);
                             const box = up ? [start, ends[0], start + w, ends[1]] : [ends[0], start, ends[1], start + w];
                             const el = V.bar(g, ...box, color[k], { 'data-s': many ? k : null, look: look.style('bar', p.i, { color: color[k] }) });
-                            if (el) marks.push({ x: (box[0] + box[2]) / 2, y: box[1], box, el, s: many ? k : undefined, value: say(p.y) + yUnit, name: many ? `${name}, ${names[k]}` : name });
+                            // A reading stands clear of the bar with its error bar and raw points, or in the part of the bar they leave free.
+                            const base = to(0), span = takes(p, start + w / 2, w / 2, to, up, [low, high]), [first, last] = span ? (up ? [span[1], span[3]] : [span[0], span[2]]) : [];
+                            const along = (from, till) => (up ? [box[0], from, box[2], till] : [from, box[1], till, box[3]]);
+                            const reach = span && along(Math.min(ends[0] - 4, first), Math.max(ends[1] + 4, last)), inner = span && (up === p.y >= 0 ? along(last, base) : along(base, first));
+                            if (el) marks.push({ x: (box[0] + box[2]) / 2, y: box[1], box, reach, inner, el, s: many ? k : undefined, value: told(p, yUnit), name: (many ? `${name}, ${names[k]}` : name) + count(p) });
+                            if (el) sites.push({ p, c: start + w / 2, s: many ? k : undefined, edge: S.ink });
                         }));
                         toFront(svg);
+                        if (spread || rawest) {
+                            const at = up ? a.y : a.x, over = V.el(svg, 'g'), room = up ? [a.plot.top, a.plot.bottom] : [a.plot.left, a.plot.right];
+                            rawPoints(svg, sites, at, w * 0.9, 4, up);
+                            for (const { p, c, s } of sites) errorBar(over, p, c, at, capOf(w), up, room, s);
+                            svg.append(over);
+                        }
                         return marks;
                     },
                 });
@@ -141,8 +236,7 @@
             const scaled = pairs || !!run, spelled = yearly || (scaled && !pairs && !run.numbers);
             const lines = rows.map((r) => r.map((p) => ({ ...p, x: scaled ? p.x : p.j })));
             const xs = scaled ? [...new Set(lines.flat().filter(finite).map((p) => p.x))].sort((p, q) => p - q) : labels;
-            const values = lines.flat().filter(finite).map((p) => p.y).concat(sets.some((s) => s.fill) ? 0 : []), [least, top] = extent(values);
-            const cut = (text, room, size) => { let t = text; while (t && V.measure(t + (t === text ? '' : '…'), size) > room) t = t.slice(0, -1); return t === text ? t : t.trimEnd() + '…'; };
+            const values = reach(lines.flat().filter(finite)).concat(sets.some((s) => s.fill) ? 0 : []), [least, top] = extent(values);
             // The width and the text size the figure will have, read before it is drawn since its key depends on them.
             const about = { width: host.clientWidth || 720 };
             if (look.on) about.width = look.width(about.width);
@@ -155,7 +249,7 @@
             const nameEnds = (svg, a, last, lines, dots, size) => {
                 const links = lines.flatMap((line) => line.slice(1).map(([x, y], j) => [{ x: line[j][0], y: line[j][1] }, { x, y }])), far = Math.max(...last.map((m) => m.x));
                 const early = last.filter((m) => m.x < far - 24 && m.x >= a.plot.left && m.x <= a.plot.right);
-                const near = new Set(V.nameMarks(svg, early, dots, { size, plot: a.plot, links }).map((n) => n.mark.s));
+                const near = new Set(V.nameMarks(svg, early, dots, { size, plot: a.plot, links, of: 's' }).map((n) => n.mark.s));
                 V.endLabels(svg, last.filter((m) => !near.has(m.s)), { plot: a.plot, size });
             };
             // A look that names a whole group names it where the figure does, not at each of its points.
@@ -179,31 +273,40 @@
                 key: many && keyOf('line', direct ? [] : __BR_VIZ_STYLE__.dash),
                 data: data(pairs ? xs : labels, (x) => x, xTitle),
                 draw(svg, { width, height, size }) {
-                    const ends = direct && V.ends(), room = width * 0.4, printed = names.map((n) => (ends ? cut(n, room, size) : ''));
-                    const right = ends ? 16 + Math.max(...printed.map((n) => V.measure(n, size))) : 0;
-                    const px = (width - right - size * 4) / (xs.at(-1) - xs[0]);
+                    const ends = direct && V.ends(), { printed, right } = V.endNames(names, ends, width, size);
+                    const px = (width - right - size * 4) / (xs.at(-1) - xs[0]), aside = spread || rawest ? (rawest ? 24 : 12) / px : 0; // no error bar on the axis line
                     const a = V.axes(svg, {
                         width, height, size, right,
-                        x: scaled ? { domain: xs.length > 1 ? [xs[0], xs.at(-1)] : V.domain(xs), values: spelled ? [] : ownTicks(xs, px, size), title: xTitle } : { names: labels },
+                        x: scaled ? { domain: xs.length > 1 ? [xs[0] - aside, xs.at(-1) + aside] : V.domain(xs), values: spelled ? [] : ownTicks(xs, px, size), title: xTitle } : { names: labels },
                         y: { domain: V.domain(values, least >= 0 && least < top * 0.4), title: yTitle },
                     });
                     if (spelled) printRun(svg, a, run, run.at, width, size);
                     const marks = [], dots = [], floor = Math.max(a.plot.top, Math.min(a.plot.bottom, a.y(0)));
                     const inside = (x) => x >= a.plot.left - 1 && x <= a.plot.right + 1;
+                    // Where a line leaves the plot: its last value, or in a closer look the place the right edge cuts it.
+                    const exit = (line) => {
+                        const j = line.findIndex((p) => p.px > a.plot.right + 1), p = line[j - 1], q = line[j];
+                        return j < 1 ? line.at(-1).py : p.py + ((q.py - p.py) * (a.plot.right - p.px)) / (q.px - p.px);
+                    };
                     const shown = sets.map((_, k) => k).filter((k) => !look.style('line', k, {}).hidden);
                     const drawn = shown.map((k) => ({ k, line: lines[k].filter(finite).map((p) => ({ ...p, px: a.x(p.x), py: a.y(p.y) })), style: look.style('line', k, { color: color[k], width: M.line, dash: direct ? null : __BR_VIZ_STYLE__.dash[k] || null }) }));
                     for (const { k, line, style } of drawn) if (sets[k].fill && line.length > 1) V.el(svg, 'path', { 'data-s': k, 'clip-path': a.clip, d: path([...line.map((p) => [p.px, p.py]), [line.at(-1).px, floor], [line[0].px, floor]]) + 'Z', fill: style.color, 'fill-opacity': M.band });
+                    const sites = drawn.flatMap(({ k, line }) => line.filter((p) => inside(p.px)).map((p) => ({ p, c: p.px, s: k, edge: V.lineOf(color[k]) })));
+                    if (rawest) rawPoints(svg, sites, a.y, Math.min(48, Math.max(14, ((a.plot.right - a.plot.left) / Math.max(1, xs.length - 1)) * 0.6)), 13, true);
+                    const bars = spread && V.el(svg, 'g');
                     for (const { k, line, style } of drawn) {
                         if (line.length > 1) V.el(svg, 'path', { 'data-s': k, 'clip-path': a.clip, d: path(line.map((p) => [p.px, p.py])), fill: 'none', stroke: V.lineOf(style.color), 'stroke-width': style.width, 'stroke-dasharray': style.dash, opacity: style.opacity, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
                         const whole = line.length > 0 && entire(line[0].i - line[0].j, sets[k].data.length);
                         for (const p of line.filter((q) => inside(q.px))) {
-                            if (line.length === 1 || asked('point', p.i, color[k], whole)) dots.push({ i: p.i, x: p.px, y: p.py, s: k, color: color[k], r: line.length === 1 ? undefined : 3.5, value: say(p.y), name: names[k] });
+                            const own = line.length === 1 || p.lo != null || p.hi != null || p.n > 0; // a mean with a spread is a point of its own
+                            if (own || asked('point', p.i, color[k], whole)) dots.push({ i: p.i, x: p.px, y: p.py, s: k, color: color[k], r: own ? undefined : 3.5, value: say(p.y), name: names[k] });
                             const where = yearly ? String(p.x) : !scaled || spelled ? labels[p.j] : xUnit ? say(p.x) + xUnit : `${head} ${say(p.x)}`.trim();
-                            marks.push({ x: p.px, y: p.py, r: 3, s: k, color: style.color, at: where, value: say(p.y) + yUnit, name: names[k] });
+                            marks.push({ x: p.px, y: p.py, r: 3, s: k, color: style.color, at: where, value: told(p, yUnit), name: names[k] + count(p) });
                         }
                     }
+                    if (bars) { svg.append(bars); for (const { p, c, s } of sites) errorBar(bars, p, c, a.y, 10, true, [a.plot.top, a.plot.bottom], s); }
                     if (dots.length) V.points(svg, dots);
-                    if (ends) nameEnds(svg, a, drawn.filter(({ line }) => line.length).map(({ k, line, style }) => ({ name: printed[k], s: k, i: k, x: line.at(-1).px, y: Math.max(a.plot.top, Math.min(a.plot.bottom, line.at(-1).py)), r: 4, color: style.color })), drawn.map(({ line }) => line.map((p) => [p.px, p.py])), dots, size);
+                    if (ends) nameEnds(svg, a, drawn.filter(({ line }) => line.length).map(({ k, line, style }) => ({ name: printed[k], s: k, i: k, x: line.at(-1).px, y: Math.max(a.plot.top, Math.min(a.plot.bottom, exit(line))), r: 4, color: style.color })), drawn.map(({ line }) => line.map((p) => [p.px, p.py])), dots, size);
                     return marks;
                 },
             });

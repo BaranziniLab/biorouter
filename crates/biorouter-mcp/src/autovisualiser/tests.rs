@@ -437,12 +437,18 @@ async fn test_show_chart() {
                 background_color: None,
                 border_color: None,
                 fill: None,
+                error: None,
+                low: None,
+                high: None,
+                points: None,
             }],
             labels: None,
             title: None,
             subtitle: None,
             x_axis_label: None,
             y_axis_label: None,
+            error_is: None,
+            worked_out: None,
         },
     });
     let result = router.show_chart(params).await.unwrap();

@@ -1,4 +1,6 @@
 import { A2UIAnswer } from '../a2ui/Answer';
+import { askState, wasSkipped } from '../a2ui/ask/openState';
+import { AskStateContext, toolName, useAskPane } from '../a2ui/askPane';
 import { assistantAnswer } from '../a2ui/assistantMessage';
 import type { Prompt } from '../a2ui/protocol';
 import { useContext, useMemo, useRef, useState } from 'react';
@@ -18,6 +20,7 @@ import {
   getCrewStepContent,
   getModelStepContent,
   NotificationEvent,
+  type ToolRequestMessageContent,
 } from '../types/message';
 import { Message } from '../api';
 import ToolCallConfirmation from './ToolCallConfirmation';
@@ -37,7 +40,7 @@ import {
   StoredTurnErrorRetryContext,
   TurnErrorRow,
 } from './conversation/ChatTurnError';
-import { isTurnStoppedNotice, messageTurnWasStopped } from './conversation/turnStoppedNotice';
+import { messageTurnWasStopped } from './conversation/turnStoppedNotice';
 import { splitAssistantText } from './transcript/transcriptRhythm';
 import { ThinkingClock, thoughtTook, useThoughtDuration } from './transcript/thinkingClock';
 import type { ArtifactSource } from './artifacts/artifactTypes';
@@ -50,6 +53,10 @@ import { messageDecisionId } from '../utils/sessionDecisions';
 import { approvalCardExpired } from '../utils/approvalExpiry';
 import { readSubagentResult } from './transcript/subagentResult';
 import { SubagentResultRow } from './transcript/SubagentResultRow';
+
+/** A call whose view may ask. What a figure's tool returns is there to be looked at. */
+const presentsSurface = ({ toolCall }: ToolRequestMessageContent) =>
+  toolName(toolCall) === 'a2ui__present_surface';
 
 interface BioRouterMessageProps {
   sessionId: string;
@@ -70,10 +77,6 @@ interface BioRouterMessageProps {
   // O(n²) per streaming frame). Falls back to a local scan when omitted, so the
   // component still works standalone.
   messageIndex?: number;
-  submitElicitationResponse?: (
-    elicitationId: string,
-    userData: Record<string, unknown> | null
-  ) => Promise<void>;
   onOpenArtifact: (artifact: ArtifactSource) => void;
   workingDir?: string;
   /**
@@ -110,7 +113,6 @@ export default function BioRouterMessage({
   isStreaming = false,
   turnActive = false,
   messageIndex: messageIndexProp,
-  submitElicitationResponse,
   onOpenArtifact,
   onRunInTerminal,
   workingDir,
@@ -205,10 +207,8 @@ export default function BioRouterMessage({
       onRunInTerminal={isStreaming ? undefined : (onRunInTerminal ?? undefined)}
     />
   );
-  const prompt =
-    liveChat && message.role === 'assistant' && !message.metadata?.provenance
-      ? onA2UIPrompt
-      : undefined;
+  const agentsOwn = message.role === 'assistant' && !message.metadata?.provenance;
+  const prompt = liveChat && agentsOwn ? onA2UIPrompt : undefined;
   const hasToolConfirmation = toolConfirmationContent !== undefined;
   const confirmationCancelled =
     hasToolConfirmation && messageTurnWasStopped(messages, messageIndex);
@@ -219,37 +219,17 @@ export default function BioRouterMessage({
       : undefined;
   const confirmationExpired =
     confirmationId !== undefined && approvalCardExpired(messages, messageIndex, confirmationId);
-  const hasElicitation = elicitationContent !== undefined;
-  const elicitationId =
-    elicitationContent?.data.actionType === 'elicitation' ? elicitationContent.data.id : undefined;
-  const elicitationState = useMemo(() => {
-    if (elicitationId === undefined || messageIndex < 0) return 'waiting';
-    // Keep the first durable outcome: a later Stop cannot undo an answer,
-    // and a stale answer after Stop cannot revive the canceled request.
-    for (let next = messageIndex + 1; next < messages.length; next++) {
-      const row = messages[next];
-      if (
-        row.role === 'user' &&
-        row.content.some(
-          (content) =>
-            content.type === 'actionRequired' &&
-            content.data.actionType === 'elicitationResponse' &&
-            content.data.id === elicitationId
-        )
-      ) {
-        return 'sent';
-      }
-      if (isTurnStoppedNotice(row)) return 'canceled';
-      if (
-        row.role === 'user' &&
-        row.metadata.userVisible &&
-        row.content.some((content) => content.type !== 'toolResponse')
-      ) {
-        break;
-      }
-    }
-    return 'waiting';
-  }, [elicitationId, messageIndex, messages]);
+  const elicitation =
+    elicitationContent?.data.actionType === 'elicitation' ? elicitationContent.data : undefined;
+  // Worked out from the messages alone, so a question another window answered closes here too.
+  const asks = !!elicitation || !!answer || toolRequests.some(presentsSurface);
+  const canAnswer = useAskPane() !== undefined && agentsOwn;
+  // With the composer held for a moment, what was filled in stays and only Send waits.
+  const busy = turnActive || !prompt;
+  const askStanding = useMemo(
+    () => (asks ? askState(messages, messageIndex, canAnswer, busy) : 'closed'),
+    [asks, messages, messageIndex, canAnswer, busy]
+  );
 
   const { responses: toolResponsesMap, surfaceRequests } = useMemo(
     () => getToolResponsePairs(messages, messageIndex, toolRequests),
@@ -330,7 +310,7 @@ export default function BioRouterMessage({
     );
   }
 
-  return (
+  const row = (
     <div className="biorouter-message flex w-full justify-start min-w-0">
       <div className="flex flex-col w-full min-w-0">
         {/* Chain of thought is a transcript row, the same line a tool call is
@@ -461,7 +441,7 @@ export default function BioRouterMessage({
         {/* The cards that ask the person to act. They are blocks of the turn,
             so they sit 8px under anything above them in this message. */}
         {(hasToolConfirmation ||
-          (hasElicitation && submitElicitationResponse) ||
+          elicitation ||
           secretRequestContent ||
           crewStepContent ||
           modelStepContent) && (
@@ -482,12 +462,12 @@ export default function BioRouterMessage({
               />
             )}
 
-            {hasElicitation && submitElicitationResponse && (
+            {elicitation && (
               <ElicitationRequest
-                isCancelledMessage={elicitationState === 'canceled'}
-                isClicked={elicitationState === 'sent'}
-                actionRequiredContent={elicitationContent}
-                onSubmit={submitElicitationResponse}
+                request={elicitation}
+                skipped={wasSkipped(messages, messageIndex)}
+                onPrompt={prompt}
+                onOpenArtifact={onOpenArtifact}
               />
             )}
 
@@ -529,4 +509,5 @@ export default function BioRouterMessage({
       </div>
     </div>
   );
+  return <AskStateContext.Provider value={askStanding}>{row}</AskStateContext.Provider>;
 }

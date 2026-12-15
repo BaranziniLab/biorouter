@@ -1,7 +1,9 @@
+use super::answer::{cell, choices, label_for};
 use super::{Checked, CATALOG, MAX_DEPTH};
+use crate::untrusted_text::plain_text;
 use regex::Regex;
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 // Only compile this embedded catalog. No schema identifier, definition or
@@ -167,30 +169,55 @@ pub(super) fn resolve(component: &mut Value, model: &Value, budget: &mut usize) 
     semantic_checks(component)
 }
 
+/// What no question asks for or suggests: the catalog's `neverAsked`, which the app reads too. An
+/// extra check for what is plainly a secret. A model that asks in other words is why a key shape in
+/// an answer is held back as well, and the secret guard still refuses to read a protected file.
+struct NeverAsked {
+    label_parts: Vec<&'static str>,
+    label_words: Vec<&'static str>,
+    key: Regex,
+    path: Regex,
+}
+
+static NEVER_ASKED: LazyLock<NeverAsked> = LazyLock::new(|| {
+    let words = |key: &str| {
+        let words = list(&CATALOG["neverAsked"][key]).iter();
+        words.filter_map(Value::as_str).collect()
+    };
+    let pattern = |key: &str| CATALOG["neverAsked"][key].as_str().expect("a pattern");
+    NeverAsked {
+        label_parts: words("labelParts"),
+        label_words: words("labelWords"),
+        key: Regex::new(pattern("keys")).expect("a valid pattern"),
+        path: Regex::new(&format!("(?i){}", pattern("paths"))).expect("a valid pattern"),
+    }
+});
+
+const CREDENTIALS: &str = "A2UI cannot request credentials.";
+
 fn input_label(value: &Value) -> Checked<()> {
-    let label: String = value
-        .as_str()
-        .unwrap_or_default()
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    if [
-        "password",
-        "passphrase",
-        "apikey",
-        "privatekey",
-        "accesstoken",
-        "refreshtoken",
-        "clientsecret",
-        "secretkey",
-    ]
-    .iter()
-    .any(|&term| label.contains(term))
+    let label = plain_text(value.as_str().unwrap_or_default(), false).to_lowercase();
+    let words: Vec<&str> = label.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+    let joined = words.concat();
+    let never = &*NEVER_ASKED;
+    if never.label_parts.iter().any(|&part| joined.contains(part))
+        || words.iter().any(|word| never.label_words.contains(word))
     {
-        return Err("A2UI cannot request credentials.");
+        return Err(CREDENTIALS);
     }
     Ok(())
+}
+
+/// No text of a question, its answers and suggested values included, holds a provider's key.
+fn no_key(value: &Value) -> Checked<()> {
+    match value {
+        Value::String(text) if NEVER_ASKED.key.is_match(&plain_text(text, false)) => {
+            Err(CREDENTIALS)
+        }
+        Value::Array(items) => items.iter().try_for_each(no_key),
+        Value::Object(fields) => fields.values().try_for_each(no_key),
+        _ => Ok(()),
+    }
 }
 
 fn list(value: &Value) -> &[Value] {
@@ -243,8 +270,222 @@ fn form(fields: &[Value]) -> Checked<()> {
     Ok(())
 }
 
+/// The options of a question or a field, and the one the author would pick.
+fn choice(c: &Value) -> Checked<()> {
+    let options = choices(&c["options"]);
+    let mut seen = HashSet::new();
+    if options
+        .iter()
+        .any(|o| o.label.is_empty() || !seen.insert(&o.label))
+    {
+        return Err("Give each option a label of its own.");
+    }
+    let many = c["many"].as_bool().unwrap_or(false);
+    let known = |value: &Value| label_for(&options, value).is_some();
+    match c.get("value") {
+        None => Ok(()),
+        Some(Value::Array(_)) if !many => Err("Only a choice with many takes a list as its value."),
+        Some(Value::Array(values)) if values.iter().all(known) => Ok(()),
+        Some(Value::Array(_)) => Err("A suggested value must be one of the options."),
+        Some(_) if many => Err("A choice with many takes a list as its value."),
+        Some(value) if known(value) => Ok(()),
+        Some(_) => Err("A suggested value must be one of the options."),
+    }
+}
+
+fn number(c: &Value) -> Checked<()> {
+    let min = c["min"].as_f64().unwrap_or(f64::NEG_INFINITY);
+    let max = c["max"].as_f64().unwrap_or(f64::INFINITY);
+    if min >= max || c["step"].as_f64().is_some_and(|step| step <= 0.0) {
+        return Err("A number needs min below max and a step above zero.");
+    }
+    let value = &c["value"];
+    let parts = value.as_array().map_or(std::slice::from_ref(value), |v| v);
+    let inside = |n: &f64| (min..=max).contains(n);
+    let parts: Vec<f64> = parts.iter().filter_map(Value::as_f64).collect();
+    if !parts.iter().all(inside) || !parts.is_sorted() {
+        return Err("A suggested number must be inside its range.");
+    }
+    Ok(())
+}
+
+const ROW_NAME: usize = 120;
+const EDITED_CELL: usize = 60;
+
+fn table(c: &Value) -> Checked<()> {
+    let columns: Vec<String> = list(&c["columns"]).iter().map(cell).collect();
+    let rows: Vec<Vec<String>> = list(&c["rows"])
+        .iter()
+        .map(|row| list(row).iter().map(cell).collect())
+        .collect();
+    if rows.iter().any(|row| row.len() != columns.len()) {
+        return Err("Every row of a table needs one cell for each column.");
+    }
+    let mut names = HashSet::new();
+    for row in &rows {
+        let name = row[0].as_str();
+        if name.is_empty() || name.chars().count() > ROW_NAME || !names.insert(name) {
+            return Err(
+                "The first column names each row, differently and in at most 120 characters.",
+            );
+        }
+    }
+    let edit = list(&c["edit"]);
+    let picked = list(&c["value"]);
+    if !edit.is_empty() && !picked.is_empty() {
+        return Err("A table is to pick from or to edit, not both.");
+    }
+    if picked
+        .iter()
+        .any(|name| !names.contains(cell(name).as_str()))
+    {
+        return Err("A picked row must be one of the rows.");
+    }
+    let mut edited = HashSet::new();
+    for name in edit {
+        input_label(name)?;
+        let name = cell(name);
+        let mut found = (0..columns.len()).filter(|&i| columns[i] == name);
+        let at = match (found.next(), found.next()) {
+            (Some(at), None) if at > 0 => at,
+            _ => return Err("Only a column after the first can be edited, by its own name."),
+        };
+        if rows.iter().any(|row| row[at].chars().count() > EDITED_CELL) {
+            return Err("A cell to edit holds at most 60 characters.");
+        }
+        if !edited.insert(name) {
+            return Err("Name each column to edit once.");
+        }
+    }
+    Ok(())
+}
+
+/// A path as a person would write it: from the root, the home folder or a drive, on one line. Never
+/// one that holds keys or passwords.
+fn file(c: &Value) -> Checked<()> {
+    static START: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:~?/|[A-Za-z]:[\\/])[^\r\n]*$").unwrap());
+    let Some(path) = c["value"].as_str() else {
+        return Ok(());
+    };
+    if !START.is_match(path) {
+        return Err("A suggested path starts with / or ~/ and is on one line.");
+    }
+    if NEVER_ASKED.path.is_match(&plain_text(path, false)) {
+        return Err(CREDENTIALS);
+    }
+    Ok(())
+}
+
+fn fields(c: &Value) -> Checked<()> {
+    let mut names = HashSet::new();
+    for field in list(&c["fields"]) {
+        for key in ["name", "label", "help"] {
+            input_label(&field[key])?;
+        }
+        if cell(&field["label"]).is_empty() {
+            return Err("A field needs a label.");
+        }
+        let when = &field["when"]["name"];
+        if when.as_str().is_some_and(|name| !names.contains(name)) {
+            return Err("A field can only wait for a field before it.");
+        }
+        if !names.insert(id(&field["name"])?) {
+            return Err("Duplicate field name.");
+        }
+        if field["more"] == true && field["required"] == true {
+            return Err("A field behind More options cannot be required.");
+        }
+        let kind = field["type"].as_str().unwrap_or_default();
+        if c["component"] == "Controls"
+            && (!matches!(kind, "number" | "choice" | "boolean") || field["many"] == true)
+        {
+            return Err("Controls take a number, a choice of one, or a boolean.");
+        }
+        match kind {
+            "choice" => choice(field)?,
+            "number" => number(field)?,
+            "table" => table(field)?,
+            "file" => file(field)?,
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Every binding in a component, as its path.
+fn bound<'a>(value: &'a Value, paths: &mut Vec<&'a str>) {
+    match value {
+        Value::Object(map) => {
+            paths.extend(map.get("@path").and_then(Value::as_str));
+            map.values().for_each(|item| bound(item, paths));
+        }
+        Value::Array(items) => items.iter().for_each(|item| bound(item, paths)),
+        _ => {}
+    }
+}
+
+/// What one block may ask, read before any value is filled in. An answer has one Send, so a block
+/// holds up to three questions or one form. A question is plain text, so it cannot change while a
+/// person reads it; only `Controls` follow the data, and only data the view shows.
+pub(super) fn questions<'a>(
+    surfaces: impl Iterator<Item = &'a HashMap<String, Value>>,
+) -> Checked<()> {
+    let (mut questions, mut forms) = (0, 0);
+    for components in surfaces {
+        let mut shown = Vec::new();
+        for c in components.values().filter(|c| c["component"] != "Controls") {
+            let before = shown.len();
+            bound(c, &mut shown);
+            let count = match c["component"].as_str() {
+                Some("Question") => &mut questions,
+                Some("Form") => &mut forms,
+                _ => continue,
+            };
+            *count += 1;
+            if shown.len() > before {
+                return Err("A question or form is plain text. Only Controls use a $/ path.");
+            }
+        }
+        let shown: Vec<Vec<String>> = shown.into_iter().map(pointer).collect::<Checked<_>>()?;
+        for c in components.values().filter(|c| c["component"] == "Controls") {
+            for field in list(&c["fields"]) {
+                let path = field["value"]["@path"]
+                    .as_str()
+                    .ok_or("Set the value of each control to a $/ path.")?;
+                let path = pointer(path)?;
+                if !shown.iter().any(|read| path.starts_with(read)) {
+                    return Err("Nothing in this view reads the path of a control.");
+                }
+            }
+        }
+    }
+    if questions > 3 || forms > 1 || (questions > 0 && forms > 0) {
+        return Err("One block asks up to three Questions, or one Form.");
+    }
+    Ok(())
+}
+
 fn semantic_checks(c: &Value) -> Checked<()> {
-    match c["component"].as_str().unwrap_or_default() {
+    let kind = c["component"].as_str().unwrap_or_default();
+    if matches!(kind, "Question" | "Form" | "Controls") {
+        no_key(c)?;
+    }
+    match kind {
+        "Question" => {
+            input_label(&c["question"])?;
+            input_label(&c["note"])?;
+            if cell(&c["question"]).is_empty() {
+                return Err("A question needs words.");
+            }
+            choice(c)?;
+        }
+        "Form" => {
+            input_label(&c["title"])?;
+            input_label(&c["note"])?;
+            fields(c)?;
+        }
+        "Controls" => fields(c)?,
         "TextField" => {
             input_label(&c["label"])?;
             input_label(&c["id"])?;
@@ -306,4 +547,46 @@ fn semantic_checks(c: &Value) -> Checked<()> {
         _ => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NEVER_ASKED;
+    use crate::secret_guard::SecretGuard;
+
+    /// A path the secret guard would refuse to read is not one to suggest either, and an ordinary
+    /// data file is.
+    #[test]
+    fn a_suggested_file_agrees_with_the_secret_guard() {
+        let folder = tempfile::tempdir().unwrap();
+        let guard = SecretGuard::for_dir(folder.path());
+        for (path, secret) in [
+            ("/data/.ssh/id_rsa", true),
+            ("/data/id_ed25519", true),
+            ("/data/.aws/credentials", true),
+            ("/data/run/.env", true),
+            ("/data/run/.env.local", true),
+            ("/data/run/secrets.yaml", true),
+            ("/data/tls/server.pem", true),
+            ("/data/.netrc", true),
+            ("/data/.pgpass", true),
+            ("/data/.git-credentials", true),
+            ("/data/.claude/.credentials.json", true),
+            ("/data/.codex/auth.json", true),
+            ("/data/.docker/config.json", true),
+            ("/data/.kube/config", true),
+            ("/data/.config/gh/hosts.yml", true),
+            ("/data/run/.env.example", false),
+            ("/data/run/config.json", false),
+            ("/data/run/secretome.csv", false),
+            ("/data/run/samples.csv", false),
+        ] {
+            assert_eq!(NEVER_ASKED.path.is_match(path), secret, "{path}");
+            assert_eq!(
+                guard.is_denied(std::path::Path::new(path)),
+                secret,
+                "the guard on {path}"
+            );
+        }
+    }
 }

@@ -723,6 +723,99 @@ fn expand_workflow_bundle(
     Ok(())
 }
 
+/// A workflow may name a BUNDLE as well as a skill, and both arrive in the
+/// same `skills:` list.
+///
+/// That is not a convenience — it is what the workflow resource picker has
+/// always written. It offers bundle rows (`id: bundle.name, badge: 'bundle'`)
+/// beside skill rows, merges the two and stores the selection in
+/// `workflow.skills`; resolving names against `view.skills` alone answered
+/// "workflow requires skill '<bundle>', but it is not installed" for every
+/// one of them. It went unnoticed because the only bundle on a stock machine
+/// is `knowledge-bases`, which is a Context, and `pickerBundles` strips
+/// Contexts before a row renders — so the feature has never worked and could
+/// not fail either, until an extension-bundled skill pack (BiorOffice's four
+/// office skills) provides the first non-Context bundle. Which is precisely
+/// the case #113 added it for.
+///
+/// Each entry is a skill to inline and, when an old name led to it, the
+/// notice that says so (J-P06).
+fn expand_workflow_skills(
+    requested: &[String],
+    catalog: &skill_catalog::SkillCatalog,
+    view: &skill_catalog::CatalogView,
+    redirects: &crate::agents::skill_redirects::Redirects,
+    notices: &mut Vec<String>,
+) -> Result<Vec<(String, Option<String>)>> {
+    let skills = catalog.skills();
+    let choices = catalog.choice_index();
+    let mut out: Vec<(String, Option<String>)> = Vec::new();
+    for name in requested {
+        let name = &current_skill_name(name, view);
+        // An entry is read as a saved choice is: a bundle's choice (`kit`
+        // for a folder, `pen/` for links) adds every member, a skill's
+        // choice or spelling (`kit/kit`, `pen:pen-mail`) adds that skill.
+        let name = &match choices.resolve_choice(name) {
+            Some(crate::agents::skill_bundles::SwitchTarget::Bundle { id, .. }) => {
+                expand_workflow_bundle(&id, None, view, &skills, redirects, &mut out, notices)?;
+                continue;
+            }
+            Some(crate::agents::skill_bundles::SwitchTarget::Skill { name, .. }) => name,
+            None => name.clone(),
+        };
+        // A retired name moved its content nowhere: the run would get a
+        // notice as its required procedure.
+        if let Some(stub) = skills.get(name).filter(|skill| skill.metadata.retired) {
+            return Err(retired_workflow_skill(name, &stub.metadata.description));
+        }
+        match redirects.get(name) {
+            // J-P06: an old name runs what replaced it. Inlining the stub
+            // instead would hand the run a pointer as its required
+            // procedure; with the replacement missing, the run is refused
+            // naming it.
+            Some(redirect) => match &redirect.replacement {
+                Some(replacement) => {
+                    let notice = redirect.notice();
+                    push_once(notices, &notice);
+                    match replacement.kind {
+                        ReplacementKind::Skill => {
+                            out.push((replacement.name.clone(), Some(notice)))
+                        }
+                        ReplacementKind::Bundle => expand_workflow_bundle(
+                            &replacement.name,
+                            Some(&notice),
+                            view,
+                            &skills,
+                            redirects,
+                            &mut out,
+                            notices,
+                        )?,
+                    }
+                }
+                None => match redirect.dead_end() {
+                    Some(end) => return Err(dead_end_workflow_skill(name, &end, &skills)),
+                    None => anyhow::bail!(
+                        "workflow requires skill '{name}'. {} Then run the workflow again, \
+                         or change its skills to name the replacement.",
+                        redirect.notice()
+                    ),
+                },
+            },
+            // By choice, not name: a links bundle shares its name with
+            // the one skill that name has always meant.
+            None if view.bundles.iter().any(|bundle| bundle.choice == *name) => {
+                expand_workflow_bundle(name, None, view, &skills, redirects, &mut out, notices)?
+            }
+            None => out.push((name.clone(), None)),
+        }
+    }
+    // A workflow naming a bundle AND one of its members must not inline that
+    // member's body twice.
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|(name, _)| seen.insert(name.clone()));
+    Ok(out)
+}
+
 /// Resolve workflow-declared skills to the exact installed bodies visible to
 /// one session. This is intentionally stricter than the model-facing search:
 /// a workflow names required procedure, so missing or disabled instructions
@@ -740,108 +833,7 @@ pub async fn workflow_skill_instructions(
     let mut notices: Vec<String> = Vec::new();
     let mut rendered = String::new();
 
-    // A workflow may name a BUNDLE as well as a skill, and both arrive in the
-    // same `skills:` list.
-    //
-    // That is not a convenience — it is what the workflow resource picker has
-    // always written. It offers bundle rows (`id: bundle.name, badge: 'bundle'`)
-    // beside skill rows, merges the two and stores the selection in
-    // `workflow.skills`; resolving names against `view.skills` alone answered
-    // "workflow requires skill '<bundle>', but it is not installed" for every
-    // one of them. It went unnoticed because the only bundle on a stock machine
-    // is `knowledge-bases`, which is a Context, and `pickerBundles` strips
-    // Contexts before a row renders — so the feature has never worked and could
-    // not fail either, until an extension-bundled skill pack (BiorOffice's four
-    // office skills) provides the first non-Context bundle. Which is precisely
-    // the case #113 added it for.
-    //
-    // Each entry is a skill to inline and, when an old name led to it, the
-    // notice that says so (J-P06).
-    let choices = catalog.choice_index();
-    let expanded: Vec<(String, Option<String>)> = {
-        let mut out: Vec<(String, Option<String>)> = Vec::new();
-        for name in requested {
-            let name = &current_skill_name(name, &view);
-            // An entry is read as a saved choice is: a bundle's choice (`kit`
-            // for a folder, `pen/` for links) adds every member, a skill's
-            // choice or spelling (`kit/kit`, `pen:pen-mail`) adds that skill.
-            let name = &match choices.resolve_choice(name) {
-                Some(crate::agents::skill_bundles::SwitchTarget::Bundle { id, .. }) => {
-                    expand_workflow_bundle(
-                        &id,
-                        None,
-                        &view,
-                        &skills,
-                        &redirects,
-                        &mut out,
-                        &mut notices,
-                    )?;
-                    continue;
-                }
-                Some(crate::agents::skill_bundles::SwitchTarget::Skill { name, .. }) => name,
-                None => name.clone(),
-            };
-            // A retired name moved its content nowhere: the run would get a
-            // notice as its required procedure.
-            if let Some(stub) = skills.get(name).filter(|skill| skill.metadata.retired) {
-                return Err(retired_workflow_skill(name, &stub.metadata.description));
-            }
-            match redirects.get(name) {
-                // J-P06: an old name runs what replaced it. Inlining the stub
-                // instead would hand the run a pointer as its required
-                // procedure; with the replacement missing, the run is refused
-                // naming it.
-                Some(redirect) => match &redirect.replacement {
-                    Some(replacement) => {
-                        let notice = redirect.notice();
-                        push_once(&mut notices, &notice);
-                        match replacement.kind {
-                            ReplacementKind::Skill => {
-                                out.push((replacement.name.clone(), Some(notice)))
-                            }
-                            ReplacementKind::Bundle => expand_workflow_bundle(
-                                &replacement.name,
-                                Some(&notice),
-                                &view,
-                                &skills,
-                                &redirects,
-                                &mut out,
-                                &mut notices,
-                            )?,
-                        }
-                    }
-                    None => match redirect.dead_end() {
-                        Some(end) => return Err(dead_end_workflow_skill(name, &end, &skills)),
-                        None => anyhow::bail!(
-                            "workflow requires skill '{name}'. {} Then run the workflow again, \
-                             or change its skills to name the replacement.",
-                            redirect.notice()
-                        ),
-                    },
-                },
-                // By choice, not name: a links bundle shares its name with
-                // the one skill that name has always meant.
-                None if view.bundles.iter().any(|bundle| bundle.choice == *name) => {
-                    expand_workflow_bundle(
-                        name,
-                        None,
-                        &view,
-                        &skills,
-                        &redirects,
-                        &mut out,
-                        &mut notices,
-                    )?
-                }
-                None => out.push((name.clone(), None)),
-            }
-        }
-        // A workflow naming a bundle AND one of its members must not inline that
-        // member's body twice.
-        let mut seen = std::collections::HashSet::new();
-        out.retain(|(name, _)| seen.insert(name.clone()));
-        out
-    };
-
+    let expanded = expand_workflow_skills(requested, &catalog, &view, &redirects, &mut notices)?;
     if !notices.is_empty() {
         rendered.push_str(
             "Note on this workflow's skills, to mention once to the person so the workflow \

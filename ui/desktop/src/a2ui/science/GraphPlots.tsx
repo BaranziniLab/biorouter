@@ -589,8 +589,10 @@ export function NetworkGraph({ component: given, ask, readOnly }: ScientificProp
       if (!model) return [];
       const { nodes, edges, pairs, degree, small, radius, wide, side, color, series, kept } = model;
       const { width, height, colors } = pen;
-      const st = look.style('name', null, { size: pen.size, color: colors.ink });
-      const { size } = st;
+      const told = nodes.map((_, i) =>
+        look.style('name', i, { size: pen.size, color: colors.ink })
+      );
+      const size = Math.max(pen.size, ...told.map((st) => st.size));
       const own = nodes.map((_, i) =>
         look.style('node', i, { color: color[side[i]], size: radius[i] * 2 })
       );
@@ -607,11 +609,17 @@ export function NetworkGraph({ component: given, ask, readOnly }: ScientificProp
       const naming = (at: Spot[], lines: Segment[]) => {
         const asked = (m: Spot) => m.st.label === true || typeof m.st.label === 'string';
         const first = at
-          .filter((m) => !m.st.hidden && m.st.label !== false)
-          .sort((p, q) => Number(asked(q)) - Number(asked(p)) || degree[q.i] - degree[p.i]);
+          .filter((m) => !m.st.hidden && m.st.label !== false && !told[m.i].hidden)
+          .sort(
+            (p, q) =>
+              Number(asked(q)) - Number(asked(p)) ||
+              Number(!!told[q.i].lift) - Number(!!told[p.i].lift) ||
+              degree[q.i] - degree[p.i]
+          );
         const names: NodeName[] = [];
         for (const m of first.slice(0, Math.max(count, at.filter(asked).length))) {
           let found: NodeName | undefined;
+          const { size } = told[m.i];
           for (const room of narrow ? [110, 80] : [200, 120]) {
             const text = typeof m.st.label === 'string' ? m.st.label : called(nodes[m.i]);
             const rows = core
@@ -684,7 +692,7 @@ export function NetworkGraph({ component: given, ask, readOnly }: ScientificProp
           })
         );
         const lines = straight.map(([a, b]): Segment => [at[a], at[b]]);
-        return { at, lines, names: st.hidden ? [] : naming(at, lines) };
+        return { at, lines, names: naming(at, lines) };
       };
       // The start that names the most nodes and crosses the fewest links is kept; a small graph also
       // steps in from the sides when that lets more of its names in.
@@ -758,19 +766,21 @@ export function NetworkGraph({ component: given, ask, readOnly }: ScientificProp
         undefined,
         'node'
       );
-      for (const { b, end, lines, m, across, bad } of names)
+      for (const { b, end, lines, m, across, bad } of names) {
+        const { size, color: fill } = told[m.i];
         lines.forEach((t, j) =>
           pen.write(t, {
             'data-s': series[side[m.i]],
             x: f([b[0], (b[0] + b[2]) / 2, b[2]][end]),
             y: f(b[1] + size * 0.92 + j * size * 1.2),
-            fill: st.color,
+            fill,
             textAnchor: ['start', 'middle', 'end'][end],
             fontSize: size,
             fontStyle: isGene(nodes[m.i]) ? 'italic' : undefined,
             ...((across || bad >= 100) && halo(colors.ground)),
           })
         );
+      }
       return marks;
     },
     [model, core, look]

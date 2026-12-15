@@ -35,11 +35,11 @@
             // on is mixed with the ground until it reads 4.5:1 there.
             const pageInk = V.inkOn(S.ground), core = figureCore(__BR_VIZ_STYLE__, V.measure), reads = (ink, fill) => core.contrast(ink, fill) >= 4.5;
             const carrying = (color, wide = true) => { let c = color; for (let t = 0.97; t > 0.4 && S.series.includes(color) && !reads(pageInk, V.body(c, wide).fill); t -= 0.03) c = core.mix(S.ground, color, t); return c; };
-            // Colors a look asks for stay as asked. Then the ink that reads on every named region is taken, or the one that reads on the
-            // most, and only the others take the stronger ink.
+            // A color a look asks for is kept in its hue. Of the rest, the ink that reads on every named region is taken, or the one that reads on the
+            // most, is taken, and only the others take the stronger ink.
             const ink = (said) => {
                 const [own, other] = [pageInk, V.inkOn(pageInk)], count = (c) => said.filter((n) => reads(c, n.fill)).length, one = count(other) > count(own) ? other : own;
-                for (const n of said) if (n.color === pageInk) n.words.forEach((t) => t.setAttribute('fill', reads(one, n.fill) ? one : V.inkOn(n.fill)));
+                for (const n of said) { const c = n.color !== pageInk ? V.onFill(n.color, n.fill) : reads(one, n.fill) ? one : V.inkOn(n.fill); n.words.forEach((t) => t.setAttribute('fill', c)); }
             };
             const nested = root.kids.some((kid) => kid.kids.length), tone = nested ? (it) => color[groupOf(it)] : () => (look.on ? V.colors(['value'], ['series:0'])[0] : S.series[0]);
             // Rows of rectangles as near square as they can be, largest first.
@@ -74,8 +74,11 @@
                         // A name is printed where all of it fits, in whole words.
                         const told = look.style('name', it.i, { size, color: pageInk });
                         if (told.hidden || w < size * 1.6 || h < size * 1.5) return;
-                        const text = V.wrap(typeof told.label === 'string' ? told.label : it.name, w - 14, told.size, 9), line = told.size * 1.25;
-                        if (text.fits && text.lines.length * line <= h - 8) said.push({ fill: V.body(st.color, !many).fill, color: told.color, words: text.lines.map((t, k) => V.write(words, t, { 'data-s': s, x: x0 + 8, y: y0 + 4 + told.size + k * line, 'font-size': told.size, fill: told.color })) });
+                        const put = (px) => { const t = V.wrap(typeof told.label === 'string' ? told.label : it.name, w - 14, px, 9); return t.fits && t.lines.length * px * 1.25 <= h - 8 ? t : null; };
+                        // One a look made larger takes the largest size its tile still holds.
+                        let px = told.size, text = put(px);
+                        while (!text && px > size) text = put((px = Math.max(size, px - 1)));
+                        if (text) said.push({ fill: V.body(st.color, !many).fill, color: told.color, words: text.lines.map((t, k) => V.write(words, t, { 'data-s': s, x: x0 + 8, y: y0 + 4 + px + k * px * 1.25, 'font-size': px, fill: told.color })) });
                     });
                     ink(said);
                     svg.append(words);

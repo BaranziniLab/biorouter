@@ -2,7 +2,9 @@
 mod path_sandbox;
 
 use biorouter_mcp::{
-    a2ui::{compile_express, parse_messages, project_text, summarize, CATALOG_JSON},
+    a2ui::{
+        compile_express, parse_messages, project_text, summarize, summarize_in_prose, CATALOG_JSON,
+    },
     autovisualiser::{FigureKind, RenderFigureParams},
 };
 use serde_json::Value;
@@ -13,7 +15,10 @@ const PROMPT: &str = include_str!("../../biorouter/src/prompts/system_tool_state
 
 #[test]
 fn express_examples_compile_and_read_well_without_a_renderer() {
-    for (source, minimum) in [(PROMPT, 1), (GUIDE, 2)] {
+    for (source, minimum, words) in [
+        (PROMPT, 1, ["1. Stage II", "3. Both"]),
+        (GUIDE, 2, ["North", "South"]),
+    ] {
         let source = source.replace("\r\n", "\n");
         let mut count = 0;
         for block in source.split("\n<a2ui>\n").skip(1) {
@@ -23,10 +28,10 @@ fn express_examples_compile_and_read_well_without_a_renderer() {
             assert_eq!(parse_messages(&tagged).unwrap(), messages);
             let wire = serde_json::to_string(&messages).unwrap();
             assert_eq!(parse_messages(&wire).unwrap(), messages);
-            let text = summarize(&messages);
+            let text = summarize_in_prose(&messages);
             let projected = project_text(&tagged);
             assert!(projected.contains(&text));
-            assert!(text.contains("North") && text.contains("South"));
+            assert!(words.iter().all(|words| text.contains(words)), "{text}");
             assert!(!projected.contains("root ="));
             count += 1;
         }
@@ -61,11 +66,18 @@ fn guide_matches_the_shipped_catalog_and_figure_dispatcher() {
     let (_, catalog) = guide.split_once("## Local component catalog").unwrap();
     let (components, figures) = catalog.split_once("## Visualization types").unwrap();
     let catalog: Value = serde_json::from_str(CATALOG_JSON).unwrap();
+    let retired = catalog["retired"].as_array().unwrap();
     let names = catalog["components"].as_object().unwrap().keys();
     assert_eq!(
         documented_names(components),
-        names.map(String::as_str).collect()
+        names
+            .map(String::as_str)
+            .filter(|&name| !retired.contains(&name.into()))
+            .collect()
     );
+    for name in retired {
+        assert!(!guide.contains(name.as_str().unwrap()), "{name}");
+    }
     assert_eq!(
         documented_names(figures),
         FigureKind::ALL.iter().map(|kind| kind.slug()).collect()

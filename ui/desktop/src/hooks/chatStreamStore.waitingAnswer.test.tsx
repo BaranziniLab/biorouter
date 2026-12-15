@@ -32,7 +32,7 @@ beforeEach(() => {
   Object.assign(window, { electron: { showNotification: vi.fn(), logInfo: vi.fn() } });
 });
 
-it('sends the values, and passes a question as today when there are none', async () => {
+it('sends the values, and declines a question that was passed', async () => {
   respond.mockResolvedValue({ data: { status: 'delivered' } } as never);
   const answers = controller();
 
@@ -41,7 +41,7 @@ it('sends the values, and passes a question as today when there are none', async
 
   expect(respond.mock.calls.map(([options]) => options.body)).toEqual([
     { session_id: chat, id: 'q1', data: { arm: 'Stage II' } },
-    { session_id: chat, id: 'q1', cancelled: true },
+    { session_id: chat, id: 'q1', declined: true },
   ]);
 });
 

@@ -2,11 +2,12 @@
 //! session state, or renderer actions are introduced by negotiation.
 
 use biorouter::a2ui::{
-    agent_capabilities, parse_messages, summarize, TextProjector, CATALOG_ID, MIME,
+    agent_capabilities, parse_messages, summarize, summarize_in_prose, TextProjector, CATALOG_ID,
+    MIME,
 };
 use biorouter::conversation::message::{Message, ToolRequest};
 use biorouter::guardrails::tool_output_display::a2ui_summary_sibling;
-use rmcp::model::{CallToolResult, ResourceContents, Role};
+use rmcp::model::{CallToolResult, RawContent, ResourceContents, Role};
 use sacp::schema::{
     ContentBlock, ContentChunk, InitializeRequest, Meta, SessionUpdate, TextContent,
 };
@@ -164,6 +165,25 @@ fn surface_source(resource: &ResourceContents) -> Option<&str> {
     (mime_type.as_deref() == Some(MIME) && ID.is_match(id)).then_some(text)
 }
 
+/// The text beside each question in a result, by its place, with its lines kept apart for a client
+/// that reads Markdown, as they are in an answer. A guard's warning above one stays.
+pub(crate) fn questions_in_prose(result: &CallToolResult) -> HashMap<usize, String> {
+    if result.is_error == Some(true) {
+        return HashMap::new();
+    }
+    let questions = result.content.iter().filter_map(|content| {
+        let RawContent::Resource(shown) = &content.raw else {
+            return None;
+        };
+        let messages = parse_messages(surface_source(&shown.resource)?).ok()?;
+        let summary = summarize(&messages);
+        let prose = summarize_in_prose(&messages);
+        let (at, warning) = a2ui_summary_sibling(result, &summary)?;
+        (prose != summary).then(|| (at, format!("{warning}{prose}")))
+    });
+    questions.collect()
+}
+
 #[derive(Default)]
 pub(crate) struct ToolSurfaces {
     groups: Vec<Vec<Value>>,
@@ -185,16 +205,15 @@ impl ToolSurfaces {
         else {
             return Some(UNAVAILABLE.into());
         };
-        let summary = summarize(&messages);
+        // The tool normally includes a text sibling. Keep that block, including
+        // any guardrail warning, and fill in only a missing summary.
+        let missing = a2ui_summary_sibling(result, &summarize(&messages))
+            .is_none()
+            .then(|| summarize_in_prose(&messages));
         if structured {
             self.groups.push(messages);
         }
-
-        // The tool normally includes a text sibling. Keep that exact block,
-        // including any guardrail warning, and fill in only a missing summary.
-        a2ui_summary_sibling(result, &summary)
-            .is_none()
-            .then_some(summary)
+        missing
     }
 
     pub fn into_meta(self) -> Option<Meta> {
@@ -205,6 +224,51 @@ impl ToolSurfaces {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A client without controls gets a question as numbered text, in an answer and from a tool.
+    /// Its next message answers it.
+    #[test]
+    fn a_question_reads_as_numbered_text() {
+        const ASKED: &str = "Which patients next?\n1. Stage II\n2. Stage III (12 patients)\nOr write your own answer.";
+        let view = r#"root = Question("Which patients next?", ["Stage II", {label:"Stage III", note:"12 patients"}])"#;
+        let mut output = Output::new(false);
+        let sent = [
+            output.push(&format!("Two groups fit.\n<a2ui>\n{view}\n</a2ui>\n")),
+            output.finish(),
+        ];
+        let mut said = String::new();
+        for update in sent.into_iter().flatten() {
+            let SessionUpdate::AgentMessageChunk(chunk) = update else {
+                panic!("expected a piece of the answer");
+            };
+            assert!(chunk.meta.is_none());
+            let ContentBlock::Text(text) = chunk.content else {
+                panic!("expected text");
+            };
+            said.push_str(&text.text);
+        }
+        let asked = ASKED.replace("\nOr", "\n\nOr");
+        assert_eq!(said.trim_end(), format!("Two groups fit.\n{asked}"));
+
+        let messages = biorouter::a2ui::compile_express(view).unwrap();
+        let resource = ResourceContents::TextResourceContents {
+            uri: "ui://biorouter/a2ui/2360e7bd-28f2-4d09-8b12-19f0f62dc8bc".into(),
+            mime_type: Some(MIME.into()),
+            text: serde_json::to_string(&messages).unwrap(),
+            meta: None,
+        };
+        let shown = rmcp::model::Content::resource(resource.clone());
+        let result = CallToolResult::success(vec![shown.clone()]);
+        let text = ToolSurfaces::default().project(&resource, &result, true, false);
+        assert_eq!(text, Some(asked.clone()));
+
+        // The tool sends the text beside the view. It is shown once, with the same breaks.
+        let beside = rmcp::model::Content::text(ASKED);
+        let result = CallToolResult::success(vec![shown, beside]);
+        let text = ToolSurfaces::default().project(&resource, &result, true, false);
+        assert_eq!(text, None);
+        assert_eq!(questions_in_prose(&result), HashMap::from([(1, asked)]));
+    }
 
     #[test]
     fn a_guard_warning_stays_on_the_visible_summary_without_an_extra_fallback() {

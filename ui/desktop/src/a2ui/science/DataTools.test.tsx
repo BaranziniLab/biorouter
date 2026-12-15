@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { FigurePlaceContext } from '../figurePlace';
 import type { Component } from '../protocol';
 import { ScientificView } from '../ScientificView';
-import { ArtifactViewer, CodePreview, DataFrameViewer, ParameterForm } from './DataTools';
+import { ArtifactViewer, CodePreview, DataFrameViewer } from './DataTools';
 
 const { itemMenu, viewDetails } = vi.hoisted(() => ({ itemMenu: vi.fn(), viewDetails: vi.fn() }));
 vi.mock('../viewInteraction', async (importOriginal) => ({
@@ -32,18 +32,6 @@ const forest = {
     ...(table.rows as unknown[]),
     ...Array.from({ length: 10 }, (_, i) => [`Elm ${i}`, 20 + i]),
   ],
-};
-
-const form: Component = {
-  id: 'root',
-  component: 'ParameterForm',
-  fields: [
-    { name: 'limit', label: 'Limit', type: 'number', min: -1, max: 10, required: true },
-    { name: 'group', label: 'Grouping', type: 'select', options: ['Day', 'Week'], required: true },
-    { name: 'labels', label: 'Show labels', type: 'boolean', required: true, value: false },
-    { name: 'note', label: 'Notes', type: 'text' },
-  ],
-  submitLabel: 'Compare groupings',
 };
 
 function pointerDown(target: HTMLElement, pointerType: 'mouse' | 'touch' | 'pen') {
@@ -348,73 +336,6 @@ describe('DataFrameViewer', () => {
     expect(asked.tinted).toEqual(['12']);
     expect(parseFloat(asked.size)).toBeGreaterThan(15);
     expect(asked.width).toBe('400px');
-  });
-});
-
-describe('ParameterForm', () => {
-  it('explains bounds once and preserves field names that distinguish similar labels', () => {
-    const { rerender } = render(<ParameterForm component={form} ask={vi.fn()} readOnly={false} />);
-    expect(screen.queryByText('limit')).toBeNull();
-    expect(screen.getByRole('textbox', { name: /Limit/ })).toHaveAccessibleDescription('-1 to 10');
-    expect(screen.getByRole('combobox', { name: 'Grouping *' })).toHaveAccessibleDescription(
-      'group'
-    );
-    const fields = ['rate', 'Rate'].map((name) => ({ name, label: 'Rate', type: 'number' }));
-    rerender(<ParameterForm component={{ ...form, fields }} ask={vi.fn()} readOnly={false} />);
-    const rates = screen.getAllByRole('textbox', { name: 'Rate' });
-    expect(rates[0]).toHaveAccessibleDescription('rate');
-    expect(rates[1]).toHaveAccessibleDescription('Rate');
-  });
-
-  it('validates edits, preserves false and zero, and requires the explicit draft button', async () => {
-    const ask = vi.fn();
-    const user = userEvent.setup();
-    render(<ParameterForm component={form} ask={ask} readOnly={false} />);
-    const limit = screen.getByRole('textbox', { name: /Limit/ });
-    const draft = button('Draft a question');
-    await user.click(draft);
-    expect(limit).toHaveFocus();
-    expect(limit).toHaveAttribute('aria-invalid', 'true');
-    await user.selectOptions(screen.getByRole('combobox', { name: /Grouping/ }), 'Day');
-    for (const invalid of ['11', '-1.01', '1e999', '0x09', '1.2.3', '1e-9999']) {
-      fireEvent.change(limit, { target: { value: invalid } });
-      await user.click(draft);
-      expect(limit).toHaveAttribute('aria-invalid', 'true');
-    }
-    await user.clear(limit);
-    await user.type(limit, '0{Enter}');
-    expect(ask).not.toHaveBeenCalled();
-    await user.click(draft);
-    expect(ask).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
-      parameters: { limit: 0, group: 'Day', labels: false },
-    });
-  });
-
-  it('does not leak local edits across schema replacements or read-only transitions', () => {
-    const ask = vi.fn();
-    viewDetails.mockClear();
-    itemMenu.mockClear();
-    const { rerender } = render(<ParameterForm component={form} ask={ask} readOnly={false} />);
-    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'local value' } });
-    rerender(<ParameterForm component={{ ...form }} ask={ask} readOnly={false} />);
-    expect(screen.getByLabelText('Notes')).toHaveValue('local value');
-    pointerDown(screen.getByLabelText('Notes'), 'touch');
-    pointerDown(screen.getByRole('textbox', { name: /Limit/ }), 'pen');
-    fireEvent.contextMenu(screen.getByLabelText('Notes'));
-    expect(viewDetails).not.toHaveBeenCalled();
-    expect(itemMenu).not.toHaveBeenCalled();
-    rerender(<ParameterForm component={form} ask={ask} readOnly />);
-    expect(screen.getByLabelText('Notes')).toHaveValue('');
-    expect(screen.getByLabelText('Notes')).toBeDisabled();
-    expect(screen.queryByRole('button')).toBeNull();
-    expect(ask).not.toHaveBeenCalled();
-  });
-
-  it.each(['__proto__', 'prototype', 'constructor'])('rejects the reserved field %s', (name) => {
-    const component = { ...form, fields: [{ name, type: 'text', label: 'Label' }] };
-    render(<ParameterForm component={component} ask={vi.fn()} readOnly={false} />);
-    expect(screen.queryByRole('textbox')).toBeNull();
-    expect(screen.getByText(/Could not display/)).toBeInTheDocument();
   });
 });
 

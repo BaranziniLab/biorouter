@@ -37,7 +37,7 @@ import { TranscriptScrollArea } from './TranscriptSelectionMenu';
 import { AppTooltipProvider } from './ui/Tooltip';
 import { ArtifactChatProvider, useArtifactIndexStore } from './artifacts/ArtifactChatContext';
 import { buildArtifactIndex } from './artifacts/artifactIndex';
-import { ThemeProvider } from '../contexts/ThemeContext';
+import { ThemeProvider, useTheme } from '../contexts/ThemeContext';
 
 Object.assign(window, { opened: [], prompts: [], pictures: [], words: [], errors: [] });
 window.electron = {
@@ -101,8 +101,13 @@ function figureRows(figure, n) {
   ];
 }
 
+function Theme() {
+  window.theme = useTheme().setUserThemePreference;
+  return null;
+}
+
 let add;
-function Chat({ figures, live, answer }) {
+function Chat({ figures, live, answer, follow }) {
   const [all, setAll] = useState(figures);
   add = (figure) => setAll((known) => [...known, figure]);
   const messages = useMemo(
@@ -128,6 +133,7 @@ function Chat({ figures, live, answer }) {
           quoteTarget={live ? { sessionId: 'chat', scope: undefined } : undefined}
           paddingX={6}
           paddingY={0}
+          autoScroll={follow}
         >
           <div className="biorouter-chat-column mx-auto w-full max-w-measure-chat">
             <ProgressiveMessageList
@@ -151,7 +157,7 @@ function Chat({ figures, live, answer }) {
 window.add = (figure) => add(figure);
 window.mount = (props) =>
   createRoot(document.getElementById('root')).render(
-    <ThemeProvider><AppTooltipProvider><Chat live {...props} /></AppTooltipProvider></ThemeProvider>
+    <ThemeProvider><Theme /><AppTooltipProvider><Chat live {...props} /></AppTooltipProvider></ThemeProvider>
   );
 `;
 
@@ -338,8 +344,15 @@ interface Mount {
   figures: Drawn[];
   live?: boolean;
   answer?: string;
+  /** The list follows its end, as a live chat's does. */
+  follow?: boolean;
 }
-type Harness = Kept & { mount(props: Mount): void; add(figure: Drawn): void; refuseCopy?: boolean };
+type Harness = Kept & {
+  mount(props: Mount): void;
+  add(figure: Drawn): void;
+  theme(mode: 'light' | 'dark'): void;
+  refuseCopy?: boolean;
+};
 
 describe('figures in an answer', () => {
   let browser: Browser | null = null;
@@ -385,7 +398,7 @@ describe('figures in an answer', () => {
       route.request().url() === HOST
         ? route.fulfill({
             contentType: 'text/html',
-            body: `<!doctype html><html><head><style>${built.css}</style></head><body><div id="root"></div></body></html>`,
+            body: `<!doctype html><html><head><style>${built.css}</style></head><body style="--background-canvas: var(--background-default); background: var(--background-canvas)"><div id="root"></div></body></html>`,
           })
         : route.abort()
     );
@@ -428,6 +441,23 @@ describe('figures in an answer', () => {
           );
         }),
       { x, y }
+    );
+  /** Each pixel of a part of the screen, as one number. */
+  const colors = async (clip: { x: number; y: number; width: number; height: number }) =>
+    tab.evaluate(
+      async (png) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${png}`;
+        await image.decode();
+        const canvas = new OffscreenCanvas(image.width, image.height);
+        const paint = canvas.getContext('2d')!;
+        paint.drawImage(image, 0, 0);
+        const { data } = paint.getImageData(0, 0, image.width, image.height);
+        return Array.from({ length: data.length / 4 }, (_, i) =>
+          data.slice(4 * i, 4 * i + 3).reduce((all, one) => all * 256 + one, 0)
+        );
+      },
+      (await tab.screenshot({ clip })).toString('base64')
     );
   /** The open menu, without the letters at its end. */
   const items = () =>
@@ -523,62 +553,137 @@ describe('figures in an answer', () => {
     }
   }, 60_000);
 
-  it('cuts a tall report, draws nothing under the cut and opens all of it beside the chat', async (ctx) => {
+  it('cuts a tall report under a whole figure and opens the rest where it stands', async (ctx) => {
     if (!browser) return ctx.skip();
-    await open({ figures: [report(10)] });
+    await open({ figures: [{ ...report(10), after: 'Ten plates.' }], follow: true });
     await drawn('Plate report');
     await still();
     const box = block_('Plate report').locator('[data-inline-artifact]');
-    await expect(box.getAttribute('data-cut')).resolves.toBe('');
-    expect(Math.round((await box.boundingBox())!.height)).toBe(560);
+    await expect(box.getAttribute('data-cut')).resolves.toBeNull();
     const frame = (await (await box.locator('iframe').elementHandle())!.contentFrame())!;
-    const inside = await frame.evaluate(() => ({
-      tall: document.documentElement.scrollHeight,
-      panels: document.querySelectorAll('figure').length,
-      built: document.querySelectorAll('iframe[srcdoc]').length,
-    }));
-    expect(inside.panels).toBe(10);
-    expect(inside.tall).toBeGreaterThan(3000);
-    expect(inside.built, 'only what is above the cut is drawn').toBeLessThan(5);
-    const opens = box.getByRole('button', { name: 'Open in the side panel' });
-    await opens.click();
+    const inside = () =>
+      frame.evaluate(() => {
+        const figures = [...document.querySelectorAll('figure')];
+        return {
+          tall: document.documentElement.scrollHeight,
+          view: innerHeight,
+          panels: figures.length,
+          built: document.querySelectorAll('iframe[srcdoc]').length,
+          first: Math.ceil(figures[0].getBoundingClientRect().bottom),
+          kept: figures.filter((figure) => !figure.inert).length,
+        };
+      });
+    const cut = await inside();
+    expect(cut.panels).toBe(10);
+    expect(cut.tall).toBeGreaterThan(3000);
+    expect(cut.view, 'down to the foot of the first figure').toBe(cut.first);
+    expect(cut.kept, 'the keyboard reaches what is shown').toBe(1);
+    expect(cut.built, 'only what is above the cut is drawn').toBeLessThan(5);
+
+    // The reader is at the end of the chat, which follows what grows there.
+    await viewport().evaluate((list) => list.scrollTo(0, list.scrollHeight));
+    const more = box.getByRole('button', { name: 'Show 9 more figures' });
+    const place = (await box.boundingBox())!.y;
+    await more.click();
+    await more.waitFor({ state: 'detached' });
+    await still();
+    expect(Math.abs((await box.boundingBox())!.y - place)).toBeLessThanOrEqual(2);
+    expect(await kept('opened')).toEqual([]);
+    const whole = await inside();
+    expect(whole.view).toBeGreaterThan(3000);
+    expect(whole.kept).toBe(10);
+    await block_('Plate report')
+      .getByRole('toolbar')
+      .getByRole('button', { name: 'Open in the side panel' })
+      .press('Enter');
     expect(await kept('opened')).toEqual([
       { kind: 'html', key: 'fig:plates', title: 'Plate report' },
     ]);
+  }, 60_000);
+
+  it('cuts any other tall page where it falls and opens it beside the chat', async (ctx) => {
+    if (!browser) return ctx.skip();
+    await open({
+      figures: [{ title: 'Tall', kind: 'custom', id: 'tall', html: block(2600, 'x') }],
+    });
+    await drawn('Tall');
+    await still();
+    const box = block_('Tall').locator('[data-inline-artifact]');
+    await expect(box.getAttribute('data-cut')).resolves.toBe('');
+    expect(Math.round((await box.boundingBox())!.height)).toBe(560);
+    await box.getByRole('button', { name: 'Open in the side panel' }).click();
     // A press anywhere else on the cut page does the same: there is nothing to use in it.
     await box.click({ position: { x: 60, y: 60 } });
-    expect(await kept('opened')).toHaveLength(2);
+    const tall = { kind: 'html', key: 'fig:tall', title: 'Tall' };
+    expect(await kept('opened')).toEqual([tall, tall]);
   }, 60_000);
 
   it.each(['light', 'dark'])(
-    'leaves nothing of a cut report above its button, in %s',
+    'leaves nothing of a cut page above its button, in %s',
     async (mode) => {
       if (!browser) return;
-      // At this width the report's own "Data" falls into the fade, just above the button.
-      await open({ figures: [report(4)] }, { width: 360, height: 900, mode });
-      await drawn('Plate report');
+      const words = page(
+        `document.querySelector('main').innerHTML='<p>Words that reach into the fade.</p>'.repeat(60)`
+      );
+      await open(
+        { figures: [{ title: 'Tall', kind: 'custom', html: words }] },
+        { width: 360, height: 900, mode }
+      );
+      await drawn('Tall');
       await still();
-      const foot = block_('Plate report').locator('.br-inline-artifact__foot');
+      const foot = block_('Tall').locator('.br-inline-artifact__foot');
       await foot.scrollIntoViewIfNeeded();
       const button = (await foot.getByRole('button').boundingBox())!;
       const { x, width } = (await foot.boundingBox())!;
-      const strip = await tab.screenshot({
-        clip: { x, width, y: button.y - 24, height: 23 },
-      });
-      const colors = await tab.evaluate(async (png) => {
-        const image = new Image();
-        image.src = `data:image/png;base64,${png}`;
-        await image.decode();
-        const canvas = new OffscreenCanvas(image.width, image.height);
-        const paint = canvas.getContext('2d')!;
-        paint.drawImage(image, 0, 0);
-        const { data } = paint.getImageData(0, 0, image.width, image.height);
-        return new Set(new Uint32Array(data.buffer)).size;
-      }, strip.toString('base64'));
-      expect(colors, 'plain ground over the button').toBe(1);
+      const seen = await colors({ x, width, y: button.y - 24, height: 23 });
+      expect(new Set(seen).size, 'plain ground over the button').toBe(1);
     },
     60_000
   );
+
+  // Chromium paints an opaque canvas behind a frame whose scheme it read before the page turned.
+  it('stands on the ground of the chat, before and after the theme turns', async (ctx) => {
+    if (!browser) return ctx.skip();
+    for (const from of ['light', 'dark'] as const) {
+      await open(
+        { figures: [{ ...example('boxplot'), title: 'Yield' }, report(2)] },
+        { height: 1500, mode: from }
+      );
+      await drawn('Yield');
+      let shown: string = from;
+      for (const mode of [from, from === 'light' ? 'dark' : 'light', from] as const) {
+        const turned = await tab.evaluate((next) => {
+          const was = document.querySelector('iframe')!;
+          (window as unknown as Harness).theme(next);
+          return new Promise<boolean>((done) => setTimeout(() => done(!was.isConnected), 50));
+        }, mode);
+        expect(turned, 'each mode has a frame of its own').toBe(mode !== shown);
+        shown = mode;
+        await drawn('Yield');
+        await drawn('Plate report');
+        await still();
+        await tab.waitForTimeout(400);
+        const panel = block_('Plate report')
+          .locator('iframe')
+          .contentFrame()
+          .locator('iframe')
+          .first();
+        for (const one of [
+          block_('Yield').locator('iframe'),
+          block_('Plate report').locator('iframe'),
+          panel,
+        ]) {
+          const { x, y, width, height } = (await one.boundingBox())!;
+          // Its right edge, and the ground beside it: no plot reaches either.
+          const strip = { x: x + width - 3, y: y + 40, width: 12, height: height - 80 };
+          const seen = await colors(strip);
+          expect(new Set(seen).size, `one ground in ${mode}, opened in ${from}`).toBe(1);
+          expect(seen[0] < 0x808080, 'the page did turn').toBe(mode === 'dark');
+        }
+      }
+      await tab.context().close();
+    }
+  }, 120_000);
 
   it('shows its row while the pointer is over the figure, its page included', async (ctx) => {
     if (!browser) return ctx.skip();
@@ -682,43 +787,76 @@ describe('figures in an answer', () => {
     ]);
   }, 60_000);
 
-  it('folds an earlier version once it is out of view, and moves nothing that is read', async (ctx) => {
+  it('folds an earlier version as soon as there is a newer one, and goes to it at the end', async (ctx) => {
     if (!browser) return ctx.skip();
-    const first = example('boxplot', { after: 'A long story. '.repeat(900) });
-    await open({ figures: [first] });
+    const first = example('boxplot', { after: 'Here it is.' });
+    await open({ figures: [first], follow: true });
     await drawn(first.title);
     await still();
+    await viewport().evaluate((list) => list.scrollTo(0, list.scrollHeight));
     await tab.evaluate(
       (next) => (window as unknown as Harness).add(next),
-      example('boxplot', { title: 'Yield, revised' })
+      example('boxplot', { title: 'Yield, revised' }, { text: 'larger' })
     );
-    // In view it stays as it is, and only looks and copies.
-    await expect.poll(() => tab.getByText('An earlier version').count()).toBe(0);
-    const old = block_(first.title);
-    await expect.poll(() => old.locator('iframe').count()).toBe(1);
-    await old.hover();
+    const line = tab.locator('.br-figure-earlier');
+    await line.waitFor({ state: 'attached', timeout: 1000 });
+    expect(await block_(first.title).count(), 'one figure, not two').toBe(0);
+    await drawn('Yield, revised');
+    await still();
+    const seen = (await block_('Yield, revised').boundingBox())!;
+    expect(seen.y + seen.height, 'the new one is in view').toBeLessThanOrEqual(800);
+
+    await viewport().evaluate((list) => list.scrollTo(0, 0));
+    expect((await line.boundingBox())!.height).toBe(28);
+    await expect(line.innerText()).resolves.toMatch(/^An earlier version\s*Show$/);
+    await line.getByRole('button').click();
+    await drawn(first.title);
+    // It is only looked at and copied.
+    await block_(first.title).hover();
     await expect
       .poll(() =>
-        old
+        block_(first.title)
           .getByRole('toolbar')
           .getByRole('button')
           .evaluateAll((all) => all.map((each) => each.getAttribute('aria-label')))
       )
       .toEqual(['Copy picture']);
-
-    const marker = tab.getByText('The last answer ends here.');
-    await marker.scrollIntoViewIfNeeded();
-    await tab.getByText('An earlier version').waitFor({ state: 'attached' });
-    await drawn('Yield, revised');
-    await still();
-    await viewport().evaluate((list) => list.scrollTo(0, 0));
-    const line = tab.locator('.br-figure-earlier');
-    expect((await line.boundingBox())!.height).toBe(28);
-    await expect(line.innerText()).resolves.toMatch(/^An earlier version\s*Show$/);
-    await line.getByRole('button').click();
-    await drawn(first.title);
     await line.getByRole('button', { name: 'Hide the earlier version' }).click();
     await expect.poll(() => block_(first.title).count()).toBe(0);
+  }, 60_000);
+
+  it('folds an earlier version without moving what is read, and never under the keyboard', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const first = example('boxplot', { after: 'A long story. '.repeat(900) });
+    const next = example('boxplot', { title: 'Yield, revised' });
+    const add = () => tab.evaluate((more) => (window as unknown as Harness).add(more), next);
+    const line = () => tab.locator('.br-figure-earlier');
+    await open({ figures: [first] });
+    await drawn(first.title);
+    await still();
+    const placeOf = async () => (await tab.getByText('A long story.').first().boundingBox())!.y;
+    // The foot of the figure and the start of the story are on screen.
+    await viewport().evaluate((list) => list.scrollTo(0, 520));
+    await tab.waitForTimeout(300);
+    const read = await placeOf();
+    expect(read).toBeGreaterThan(0);
+    await add();
+    await line().waitFor({ state: 'attached', timeout: 1000 });
+    await still();
+    expect(await top()).toBeGreaterThan(0);
+    expect(Math.abs((await placeOf()) - read)).toBeLessThanOrEqual(1);
+    await tab.context().close();
+
+    await open({ figures: [first] });
+    await drawn(first.title);
+    await still();
+    await viewport().evaluate((list) => list.scrollTo(0, 0));
+    await block_(first.title).locator('iframe').focus();
+    await add();
+    await tab.waitForTimeout(500);
+    expect(await line().count()).toBe(0);
+    await tab.getByText('The last answer ends here.').scrollIntoViewIfNeeded();
+    await line().waitFor({ state: 'attached' });
   }, 60_000);
 
   it('takes a draft from a custom view after a press in it, and refuses everything else', async (ctx) => {

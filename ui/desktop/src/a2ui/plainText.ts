@@ -1,7 +1,8 @@
 /**
- * The one way an ask's words are cleaned (the same rules as `untrusted_text::plain_text` in
- * `biorouter-mcp`). Words that cannot be seen are removed, and a run of spaces of any kind becomes
- * one, so two answers that look the same are the same.
+ * The one way words from an agent or an extension are cleaned before they are drawn, compared or
+ * sent. `untrusted_text::plain_text` in `biorouter-mcp` is the same function, and both are held to
+ * `tests/fixtures/a2ui/plain-text.json` there. What cannot be seen is removed, and a run of spaces
+ * of any kind becomes one, so two answers that look the same are the same.
  */
 
 // Zero width, direction marks, tags, variation selectors and Hangul fillers, plus the interlinear

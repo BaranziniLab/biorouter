@@ -5,6 +5,7 @@
 import { createElement, type ComponentType } from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { figureCore } from '../../../../../crates/biorouter-mcp/src/autovisualiser/figure/figure-core.mjs';
 import type { Component, ScientificProps } from '../protocol';
 import { FigureHostContext, type FigureHandle } from '../viewInteraction';
 import { BarChart, Histogram, LineChart, ScatterPlot } from './Charts';
@@ -510,6 +511,108 @@ describe('histogram', () => {
     for (const points of [[], [{ x: 1, y: Infinity }], Array(10001).fill({ x: 0, y: 0 })])
       expect(chartData('Bar chart', { id: 'a', component: 'BarChart', points })).toEqual([]);
     for (const bins of [0, 1.5, 257]) expect(data([1], bins)).toEqual([]);
+  });
+});
+
+describe('what a control can move', () => {
+  const ink = figureCore(STYLE, () => 5).look('parchment', 'light', 'chat');
+  const fills = () =>
+    [...document.querySelectorAll('[data-m]')].map((mark) => mark.getAttribute('fill'));
+  const genes = ['ALB', 'TTR', 'EPO', 'GCK', 'INS'].map((label, i) => ({
+    label,
+    x: i,
+    y: [2, -9, 4, 1, -6][i],
+  }));
+  const ticks = () =>
+    [...plot().querySelectorAll('text[data-tick="y"]')].map((tick) => tick.textContent);
+
+  it('is how many bars stand: the largest either way, in the order and on the axis they had', () => {
+    const { rerender } = render(view('BarChart', { points: genes }));
+    const before = ticks();
+    expect(plot()).toHaveAttribute('aria-valuemax', '5');
+    rerender(view('BarChart', { points: genes, top: 3 }));
+    expect(plot()).toHaveAttribute('aria-valuemax', '3');
+    const read = ['Home', 'ArrowRight', 'ArrowRight'].map((key) => {
+      press(key);
+      return said();
+    });
+    expect(read).toEqual(['−9, TTR', '4, EPO', '−6, INS']);
+    rerender(view('BarChart', { points: genes, top: 2 }));
+    expect(ticks()).toEqual(before);
+    rerender(view('BarChart', { points: genes, top: 200 }));
+    expect(plot()).toHaveAttribute('aria-valuemax', '5');
+  });
+
+  it('is the bar that stands out, and a name that is not there changes nothing', () => {
+    const { rerender } = render(view('BarChart', { points: genes }));
+    const plain = fills();
+    expect(new Set(plain).size).toBe(1);
+    rerender(view('BarChart', { points: genes, highlight: 'EPO' }));
+    expect(fills()).toEqual(plain.map((fill, i) => (i === 2 ? fill : ink.otherArea)));
+    rerender(view('BarChart', { points: genes, highlight: 'Nobody' }));
+    expect(fills()).toEqual(plain);
+  });
+
+  it.each(['LineChart', 'ScatterPlot'] as const)(
+    'is the series that stands out in a %s',
+    (kind) => {
+      const colors = () =>
+        new Set(
+          [...document.querySelectorAll('.br-plot svg *, .br-figure svg *')].flatMap((node) =>
+            ['fill', 'stroke'].map((name) => node.getAttribute(name))
+          )
+        );
+      const { rerender } = render(view(kind, { points: sample }));
+      const [north, south] = ink.series;
+      expect([north, south, ink.other].map((color) => colors().has(color))).toEqual([
+        true,
+        true,
+        false,
+      ]);
+      rerender(view(kind, { points: sample, highlight: 'South' }));
+      // It keeps the color it had, so the eye does not lose it.
+      expect([north, south, ink.other].map((color) => colors().has(color))).toEqual([
+        false,
+        true,
+        true,
+      ]);
+      rerender(view(kind, { points: sample, highlight: 'East' }));
+      expect(colors().has(ink.other)).toBe(false);
+    }
+  );
+
+  it('is the threshold of a histogram: one dashed line that moves, over any number of bins', () => {
+    const values = Array.from({ length: 40 }, (_, i) => (i * 7) % 23);
+    const rules = () => [...plot().querySelectorAll('line[stroke-dasharray]')];
+    const { rerender } = render(view('Histogram', { values }));
+    expect(rules()).toHaveLength(0);
+    rerender(view('Histogram', { values, threshold: 5 }));
+    expect(rules()).toHaveLength(1);
+    const before = Number(rules()[0].getAttribute('x1'));
+    expect(rules()[0].getAttribute('x2')).toBe(String(before));
+    const axis = () =>
+      [...plot().querySelectorAll('text[data-tick="x"]')].map((tick) => tick.textContent);
+    const start = axis();
+    rerender(view('Histogram', { values, threshold: 9, bins: 30 }));
+    expect(Number(rules()[0].getAttribute('x1'))).toBeGreaterThan(before);
+    expect(axis()).toEqual(start);
+    rerender(view('Histogram', { values, threshold: 400 }));
+    expect(rules()).toHaveLength(0);
+  });
+
+  it('keeps a closer look and the series in focus, which other data does not', () => {
+    const more = { points: sample };
+    const { rerender } = render(view('ScatterPlot', more));
+    fireEvent.click(button('South')!);
+    press('+');
+    expect(button('Reset zoom')).toBeInTheDocument();
+    expect(button('South')).toHaveAttribute('aria-pressed', 'true');
+    rerender(view('ScatterPlot', { ...more, highlight: 'North' }));
+    expect(button('Reset zoom')).toBeInTheDocument();
+    expect(button('South')).toHaveAttribute('aria-pressed', 'true');
+    rerender(view('ScatterPlot', { points: sample.slice(1) }));
+    expect(button('Reset zoom')).toBeNull();
+    expect(button('South')).toHaveAttribute('aria-pressed', 'false');
   });
 });
 

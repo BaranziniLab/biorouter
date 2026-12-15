@@ -69,14 +69,33 @@ export function fieldWords(field: AskField, value: unknown): string {
   }
 }
 
+const isCorrected = (field: AskField) => field.type === 'table' && tableOf(field).edit.length > 0;
+
+const changeLines = (field: AskField, value: unknown) =>
+  changedCells(field, value).map(
+    ({ row, column, text }) => `${row}, ${column}: ${text || 'empty'}`
+  );
+
 function lines(field: AskField, value: unknown): string[] {
-  if (field.type === 'table' && tableOf(field).edit.length) {
-    const changes = changedCells(field, value);
-    if (!changes.length) return [field.label + ': no changes'];
-    return changes.map(({ row, column, text }) => `${row}, ${column}: ${text || 'empty'}`);
+  if (isCorrected(field)) {
+    const changes = changeLines(field, value);
+    return changes.length ? changes : [field.label + ': no changes'];
   }
   const words = fieldWords(field, value);
   return words ? [`${field.label}: ${words}`] : [];
+}
+
+/** The same words field by field, for a call that waits: it puts them together itself. */
+export function wordsByField(ask: Ask, answer: Answer): Record<string, string> {
+  return Object.fromEntries(
+    shownFields(ask, answer).flatMap((field) => {
+      const value = answer.values[field.name];
+      const words = isCorrected(field)
+        ? changeLines(field, value).join('\n') || 'no changes'
+        : fieldWords(field, value);
+      return words ? [[field.name, words]] : [];
+    })
+  );
 }
 
 export function answerWords(ask: Ask, answer: Answer): string {

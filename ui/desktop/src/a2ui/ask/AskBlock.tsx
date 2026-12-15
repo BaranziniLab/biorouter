@@ -49,6 +49,8 @@ export interface AskBlockProps {
   skip?(): Promise<void>;
   /** A closed ask that was passed over (`wasSkipped`). */
   skipped?: boolean;
+  /** Hears of each edit first. `false` refuses it, and the field keeps the value it had. */
+  changed?(name: string, value: unknown): boolean;
 }
 
 /** One block that asks: a question, up to three, or a form. One Send, whatever is in it. */
@@ -86,12 +88,8 @@ function Head({ ask, title, id }: { ask: Ask; title?: string; id?: string }) {
   );
 }
 
-/**
- * After the answer, or where nothing can be answered: the words stay, the controls go, and one quiet
- * line says what there was to choose. Nothing is marked as chosen, so nothing here can be wrong; the
- * answer is the person's own message below.
- */
-function ClosedAsk({ ask, skipped }: { ask: Ask; skipped?: boolean }) {
+/** What an ask says without its controls: each title, and what there was to choose or fill in. */
+function wordsOf(ask: Ask) {
   const line = (field: AskField) =>
     field.type === 'choice'
       ? choicesOf(field)
@@ -99,7 +97,7 @@ function ClosedAsk({ ask, skipped }: { ask: Ask; skipped?: boolean }) {
           .join(', ')
       : '';
   const questions = ask.kind === 'question' || (!ask.title && ask.fields.length === 1);
-  const parts = questions
+  return questions
     ? ask.fields.map((field) => ({ title: field.label, rest: line(field) }))
     : [
         {
@@ -108,9 +106,24 @@ function ClosedAsk({ ask, skipped }: { ask: Ask; skipped?: boolean }) {
           rest: ask.fields.flatMap(({ label, more }) => (more ? [] : [label])).join(', '),
         },
       ];
+}
+
+/** The same as lines of text: what copying a message takes of a question that is still open. */
+const copyOf = (ask: Ask) =>
+  wordsOf(ask)
+    .flatMap(({ title, rest }) => [title, rest])
+    .filter(Boolean)
+    .join('\n');
+
+/**
+ * After the answer, or where nothing can be answered: the words stay, the controls go, and one quiet
+ * line says what there was to choose. Nothing is marked as chosen, so nothing here can be wrong; the
+ * answer is the person's own message below.
+ */
+function ClosedAsk({ ask, skipped }: { ask: Ask; skipped?: boolean }) {
   return (
     <div className="br-ask" data-kind={ask.kind} data-state="closed">
-      {parts.map(({ title, rest }, at) => (
+      {wordsOf(ask).map(({ title, rest }, at) => (
         <div key={at} className="br-ask-head">
           {title && <p className="br-ask-title">{title}</p>}
           {(skipped || rest) && <p className="br-ask-note">{skipped ? COPY.skipped : rest}</p>}
@@ -149,7 +162,7 @@ function firstControl(field: Element | undefined): HTMLElement | undefined {
   );
 }
 
-function OpenBlock({ ask, state, host, send, draft, skip }: AskBlockProps) {
+function OpenBlock({ ask, state, host, send, draft, skip, changed }: AskBlockProps) {
   const base = useId();
   const root = useRef<HTMLDivElement>(null);
   const [answer, setAnswer] = useState<Answer>(() => startAnswer(ask));
@@ -305,8 +318,11 @@ function OpenBlock({ ask, state, host, send, draft, skip }: AskBlockProps) {
   const question = ask.kind === 'question';
   const single = ask.fields.length === 1;
   const title = ask.title ?? (single ? ask.fields[0].label : undefined);
-  // Words are drawn once: a lone field's label may be the title, and a table's columns name themselves.
-  const titled = single && (!ask.title || ask.fields[0].type === 'table');
+  // Words are drawn once: a lone field's label may be the title, a title may be the question that the
+  // one field answers, and a table's columns name themselves.
+  const { type } = ask.fields[0];
+  const asked = type !== 'boolean' && /\?\s*$/.test(ask.title ?? '');
+  const titled = single && (!ask.title || asked || type === 'table');
   const titleId = `${base}title`;
   const tables = fields.filter((field) => field.type === 'table' && !tableOf(field).edit.length);
   const picked = tables.length === 1 ? answer.values[tables[0].name] : undefined;
@@ -319,6 +335,7 @@ function OpenBlock({ ask, state, host, send, draft, skip }: AskBlockProps) {
         className="br-ask"
         data-kind="question"
         data-state={state}
+        data-copy={copyOf(ask)}
         role="group"
         aria-label={label}
       >
@@ -342,6 +359,7 @@ function OpenBlock({ ask, state, host, send, draft, skip }: AskBlockProps) {
       className="br-ask"
       data-kind={ask.kind}
       data-state={state}
+      data-copy={copyOf(ask)}
       data-wide={isWide(ask) ? '' : undefined}
       role="group"
       aria-labelledby={title ? titleId : undefined}
@@ -369,6 +387,7 @@ function OpenBlock({ ask, state, host, send, draft, skip }: AskBlockProps) {
             problem={show ? problem : undefined}
             value={answer.values[field.name]}
             change={(value) => {
+              if (changed?.(field.name, value) === false) return;
               setKeyFrom(null);
               setAnswer((was) => {
                 const values = { ...was.values };

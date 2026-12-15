@@ -16,7 +16,7 @@ Call the helpers on `BioRouterViz` before writing your own axes.
 
 On `BioRouterViz`:
 - `figure(host, {key, data, height, select, draw})`: plot area, redrawn at every width. `draw(svg, {width, height, size})` returns marks `[{x, y, r, value, name}]` (or `box: [x1, y1, x2, y2]`) for the reading. `key`: `[{name, color, mark: 'bar' or 'line'}]`. `data`: `{columns, rows}`. `select`: `'xy'` to drag a patch, `'x'` a stretch with a cursor.
-- `axes(svg, {width, height, size, x, y, zero})`: each axis is `{domain, title, values}` or `{names}`. Returns `{x, y, plot, band}`.
+- `axes(svg, {width, height, size, x, y, zero})`: each axis is `{domain, title, values}` or `{names}`. Returns `{x, y, plot, band}`: `x(v)` and `y(v)` give the pixel of a number, or on a names axis of a name or its index (the middle of its band); `band` is the width of one name.
 - `points(svg, marks)`, `bar(svg, x0, y0, x1, y1, color)`, `region(svg, pathD, color)`, `endLabels(svg, [{name, y, color}], {plot, size})`, `nameMarks(svg, picks, marks, {plot, size, rules, links})`, `rule(svg, x1, y1, x2, y2)`, `write(svg, text, attrs)`
 - `colors(names)`, `ramp(0 to 1)`, `diverge(-1 to 1)`, `inkOn(color)`, `body(color)`, `edgeOf(color)`, `lineOf(color)`, `domain(values, fromZero)`, `format(number)`, `measure(text, size)`, `box(values)`, `spread(items, gap, bottom)`, `table({columns, rows})`
 - `ask(text)`: from a click, puts an editable question in the person's message box. They decide whether to send it.
@@ -24,3 +24,5 @@ On `BioRouterViz`:
 This figure takes a look like any kind. Begin with `const look = V.useLook('custom')`, then `look.use('point', items)` for what you draw (item: `{name, group, v: {field: number}}`). Color groups with `look.colors(names)`. For each mark draw what `look.style(type, i, {color, size})` returns. `V.axes`, `V.points`, `V.nameMarks`, `V.rule` and `V.figure` follow the look by themselves.
 
 Example `data`: {"title":"Response rises with dose","html":"<div id=\"plot\"></div>","script":"const V=BioRouterViz,rows=[[1,0.2],[4,0.5],[8,0.9]];V.figure(plot,{draw(svg,s){const a=V.axes(svg,{...s,x:{domain:[0,10],title:'Dose (mg)'},y:{domain:[0,1],title:'Response (Fraction)'}});return V.points(svg,rows.map(([x,y])=>({x:a.x(x),y:a.y(y),color:V.style.series[0],value:y+'',name:x+' mg'})))}})"}
+
+Example of bars: {"title":"Response rises with dose","html":"<div id=\"plot\"></div>","script":"const V=BioRouterViz,names=['Vehicle','2 mg','10 mg'],values=[12,48,83],color=V.colors(['Dose'])[0];V.figure(plot,{draw(svg,s){const a=V.axes(svg,{...s,x:{names},y:{domain:V.domain(values,true),title:'Response (%)'}}),w=a.band*0.35;return names.map((name,i)=>{const x=a.x(name),y=a.y(values[i]);V.bar(svg,x-w,a.y(0),x+w,y,color);return{box:[x-w,y,x+w,a.y(0)],x,y,name,value:values[i]+'%'}})}})"}

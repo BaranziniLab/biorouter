@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { testAskPane } from '../test/askPane';
 import { A2UIAnswer, A2UIResource, figureSurface } from './Answer';
 import { MAX_BYTES } from './data';
 import { MAX_SURFACES } from './engine';
@@ -77,60 +78,59 @@ describe('A2UIAnswer', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
-  it('enables a closed JSONL block during streaming and preserves edits through stream end', () => {
-    const onPrompt = vi.fn();
-    const answer = (text: string, streaming = false, key = 'message1') => (
-      <A2UIAnswer
-        key={key}
-        text={text}
-        streaming={streaming}
-        onPrompt={onPrompt}
-        renderText={renderText}
-      />
-    );
+  it('takes what a person enters while the block and the reply stream, and sends nothing until both end', async () => {
+    const chat = testAskPane();
+    const answer = (text: string, streaming = false, key = 'message1') =>
+      chat.inChat(
+        <A2UIAnswer
+          key={key}
+          text={text}
+          streaming={streaming}
+          onPrompt={chat.parts.prompt}
+          renderText={renderText}
+        />,
+        streaming ? 'soon' : 'open'
+      );
     const prefix = '```a2ui\n' + field;
     const { rerender } = render(answer(prefix, true));
     expect(screen.queryByRole('textbox')).toBeNull();
     rerender(answer(prefix + '\r', true));
-    expect(screen.getByRole('textbox')).toHaveAttribute('readonly');
-    const closed = prefix + '\r\n\n```\n';
-    rerender(answer(closed.slice(0, -1), true));
-    expect(screen.queryByRole('button')).toBeNull();
-    rerender(answer(closed, true));
-    const input = screen.getByRole('textbox');
-    expect(input.hasAttribute('readonly')).toBe(false);
+    const input = screen.getByRole('textbox', { name: 'Series' });
     fireEvent.change(input, { target: { value: 'Orange' } });
-    expect(onPrompt).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: /Draft/ }));
-    expect(onPrompt).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    const closed = prefix + '\r\n\n```\n';
+    rerender(answer(closed, true));
     rerender(answer(closed + 'Notes', true));
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
     rerender(answer(closed + 'Notes'));
     expect(screen.getByDisplayValue('Orange')).toBe(input);
-    expect(onPrompt).toHaveBeenCalledTimes(1);
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Send' })));
+    expect(chat.sent()).toEqual(['Series: Orange']);
     rerender(answer(fence(field), false, 'message2'));
-    expect(screen.getByDisplayValue('Blue')).toBeTruthy();
+    expect(screen.getByDisplayValue('Blue')).toBeEnabled();
     rerender(<A2UIAnswer text={fence(field)} renderText={renderText} />);
-    expect(screen.getByRole('textbox').hasAttribute('readonly')).toBe(true);
+    expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
   });
 
   it('preserves a preview when another arrives and resets a recreated ID', () => {
-    const onPrompt = vi.fn();
-    const answer = (text: string) => (
-      <A2UIAnswer text={text} streaming onPrompt={onPrompt} renderText={renderText} />
-    );
+    const chat = testAskPane();
+    const answer = (text: string) =>
+      chat.inChat(
+        <A2UIAnswer text={text} streaming onPrompt={chat.parts.prompt} renderText={renderText} />,
+        'soon'
+      );
     const first = '```a2ui\n' + field + '\n';
     const second = first + textView.replace('"example"', '"another"') + '\n';
     const { rerender } = render(answer(first));
     const input = screen.getByRole('textbox');
-    expect(input).toHaveAttribute('readonly');
     rerender(answer(second));
     expect(screen.getByDisplayValue('Blue')).toBe(input);
     expect(screen.getByText('First view')).toBeTruthy();
     const remove = JSON.stringify({ version: VERSION, deleteSurface: { surfaceId: 'example' } });
     rerender(answer(second + remove + '\n' + field + '\n```'));
     expect(screen.getByDisplayValue('Blue')).not.toBe(input);
-    expect(onPrompt).not.toHaveBeenCalled();
+    expect(chat.parts.prompt).not.toHaveBeenCalled();
   });
 
   it('never activates a valid prefix followed by an invalid message', () => {
@@ -280,11 +280,18 @@ describe('A2UIResource', () => {
 });
 
 describe('A2UI Express', () => {
-  it('keeps validated Express controls active as trailing prose streams in', () => {
-    const onPrompt = vi.fn();
-    const answer = (text: string, streaming = true) => (
-      <A2UIAnswer text={text} streaming={streaming} onPrompt={onPrompt} renderText={renderText} />
-    );
+  it('keeps what was entered in an Express view as the words after it stream in', async () => {
+    const chat = testAskPane();
+    const answer = (text: string, streaming = true) =>
+      chat.inChat(
+        <A2UIAnswer
+          text={text}
+          streaming={streaming}
+          onPrompt={chat.parts.prompt}
+          renderText={renderText}
+        />,
+        streaming ? 'soon' : 'open'
+      );
     const open = 'Intro\n<a2ui>\nroot = Card(input)\n';
     const body = open + 'input = TextField("Series", "Blue")';
     const closed = body + '\n</a2ui>\nEnd';
@@ -292,29 +299,19 @@ describe('A2UI Express', () => {
     expect(screen.getByRole('status').textContent).toMatch(/Receiving/);
     rerender(answer(body));
     expect(screen.queryByRole('textbox')).toBeNull();
-    rerender(answer(body + '\n</a'));
-    expect(screen.getByRole('textbox')).toHaveAttribute('readonly');
-    expect(screen.queryByRole('button')).toBeNull();
     rerender(answer(body + '\n</a2ui>\n'));
-    const input = screen.getByRole('textbox');
-    expect(input.hasAttribute('readonly')).toBe(false);
+    const input = screen.getByRole('textbox', { name: 'Series' });
     fireEvent.change(input, { target: { value: 'Amber' } });
     rerender(answer(closed));
     expect(screen.getByDisplayValue('Amber')).toBe(input);
-    expect(onPrompt).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: /Draft/ }));
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
     rerender(answer(closed, false));
     expect(screen.getByText('Intro')).toBeTruthy();
     expect(screen.getByText('End')).toBeTruthy();
     expect(screen.getByDisplayValue('Amber')).toBe(input);
-    expect(onPrompt).toHaveBeenCalledTimes(1);
-    expect(onPrompt).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        version: VERSION,
-        action: expect.objectContaining({ surfaceId: 'answer', sourceComponentId: 'input' }),
-      })
-    );
+    expect(chat.parts.prompt).not.toHaveBeenCalled();
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Send' })));
+    expect(chat.sent()).toEqual(['Series: Amber']);
   });
 
   it('keeps erroneous Express local to its block and validates compiled output', () => {

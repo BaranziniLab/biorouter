@@ -538,6 +538,10 @@ async fn no_request_and_no_summary_carries_a_figures_source() {
         "look": {"colors": {"Value": "#123abc"}}});
     let drawn = chats.call(FIGURE, chart).await.unwrap();
     assert!(source(&drawn).to_string().contains("41731"));
+    let mut texts = drawn.content.iter().filter_map(|part| part.as_text());
+    let receipt = texts.find(|part| part.text.starts_with("Figure mine"));
+    let receipt = receipt.unwrap().text.clone();
+    assert!(receipt.contains("123abc"), "{receipt}");
     let messages = exchange(FIGURE, &drawn, None);
     for (format, sent) in [
         ("anthropic", json!(anthropic::format_messages(&messages))),
@@ -557,9 +561,15 @@ async fn no_request_and_no_summary_carries_a_figures_source() {
             sent.contains("Figure mine is in the answer"),
             "{format}: {sent}"
         );
-        for kept in ["41731", "123abc", ARTIFACT_META] {
+        for kept in ["41731", ARTIFACT_META] {
             assert!(!sent.contains(kept), "{format} sent {kept}");
         }
+        // The color is in the receipt's line on the look, and nowhere else.
+        assert_eq!(
+            sent.matches("123abc").count(),
+            receipt.matches("123abc").count(),
+            "{format}: {sent}"
+        );
     }
     let [_, answered] = &messages;
     assert_eq!(answered.role, Role::User);

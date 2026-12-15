@@ -1516,7 +1516,6 @@ function BaseChatContent({
     handleSubmit,
     retryTurn,
     submitSystemMessage,
-    submitElicitationResponse,
     answerWaitingQuestion,
     stopStreaming,
     abandonContinuation,
@@ -2555,7 +2554,8 @@ function BaseChatContent({
       (sessionId ? session?.id === sessionId : !!terminalKey && !session?.id)
   );
   // The questions of this pane: their answers may stand above the composer, and every answer is sent
-  // from here. None in a chat that can only be read, or whose model cannot ask.
+  // from here. None in a chat that can only be read, or whose model cannot ask: a question there is
+  // drawn closed, so nothing inside the transcript offers an answer the daemon would refuse.
   const askPane = useNewAskPane(!subagentTabReadOnly && !decisionChat, sessionId, {
     prompt: onA2UIPrompt,
     answerWaiting: answerWaitingQuestion,
@@ -2715,16 +2715,6 @@ function BaseChatContent({
             canStopTurn={!subagentTabReadOnly}
             onRenderingComplete={handleRenderingComplete}
             onMessageUpdate={heldMessageUpdate}
-            // Finding 5.1 (the PR author's own follow-up).
-            // `ElicitationRequest` resolves a waiting tool
-            // through the daemon's human-action endpoint,
-            // and it lives INSIDE the transcript, so removing
-            // the composer never reached it.
-            // `BioRouterMessage` renders the form only when it
-            // is handed a submit callback, so withholding the
-            // callback withholds the control rather than
-            // leaving a Submit that 403s.
-            submitElicitationResponse={subagentTabReadOnly ? undefined : submitElicitationResponse}
             onOpenArtifact={openArtifactFromTranscript}
             onRunInTerminal={transcriptRunInTerminal}
             workingDir={sessionWorkingDir}
@@ -2749,7 +2739,6 @@ function BaseChatContent({
       handleSendAgain,
       handleRenderingComplete,
       heldMessageUpdate,
-      submitElicitationResponse,
       openArtifactFromTranscript,
       transcriptRunInTerminal,
       sessionWorkingDir,

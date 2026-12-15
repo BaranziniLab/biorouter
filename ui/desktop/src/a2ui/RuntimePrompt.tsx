@@ -77,21 +77,6 @@ export function RuntimePrompt({ title, children }: { title: string; children: Re
   );
 }
 
-export type RuntimeField = { id: string; label: string } & (
-  | { component: 'TextField' | 'CheckBox' }
-  | { component: 'ChoicePicker'; options: Array<{ value: string; label: string }> }
-);
-
-/** Bind the public field descriptions only. Validation, defaults and entered values stay native. */
-export function useRuntimeFields(fields: RuntimeField[]) {
-  const prompt = useContext(RuntimeContext);
-  useLayoutEffect(() => {
-    if (!prompt) return;
-    const remove = fields.map((field) => prompt.mount(field));
-    return () => remove.forEach((dispose) => dispose());
-  }, [prompt, fields]);
-}
-
 export function useRuntimeButton(name: RuntimeAction, label: string) {
   const prompt = useContext(RuntimeContext);
   const { button, text } = useMemo(() => {

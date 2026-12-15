@@ -42,7 +42,8 @@ describe('A2UI 1.0 wire format and catalog', () => {
       ),
       'utf8'
     );
-    const surfaces = foldMessages(parseMessages(source));
+    const groups: unknown[] = JSON.parse(source);
+    const surfaces = groups.flatMap((group) => foldMessages(parseMessages(JSON.stringify(group))));
     const types = surfaces.flatMap((s) =>
       Array.from(resolveComponents(s).values(), (c) => c.component)
     );

@@ -6,6 +6,8 @@
 mod common;
 mod legacy_dashboard;
 pub(crate) mod look;
+mod spread;
+mod survival;
 
 pub use common::{html_from_result, inline_pinned_cdn_assets};
 
@@ -345,6 +347,21 @@ pub struct ChartDataset {
     /// Optional fill setting for area under the line
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<bool>,
+    /// Error bars, one number for each value: the length of one side, such as its SD.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<f64>")]
+    pub error: Option<Vec<Option<f64>>>,
+    /// Or where each error bar ends on the value axis: `low` and `high`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<f64>")]
+    pub low: Option<Vec<Option<f64>>>,
+    /// See `low`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<f64>")]
+    pub high: Option<Vec<Option<f64>>>,
+    /// The raw values behind each value, one list for each label, drawn as small points. `data` and `error` may then be left out: the mean and the spread `error_is` names are worked out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<Vec<Vec<f64>>>,
 }
 
 /// Chart data values - can be simple numbers or x/y points
@@ -370,13 +387,15 @@ fn adopt_alias(map: &mut serde_json::Map<String, Value>, aliases: &[&str], to: &
 /// Read a long-form row: `{"label": "a", "value": 1}` and its spellings.
 fn long_form_row(row: &Value) -> Option<(Value, Value)> {
     let row = row.as_object()?;
-    let label = ["label", "name", "category", "x"]
+    let label = ["label", "name", "category", "x", "group"]
         .iter()
         .find_map(|key| row.get(*key))?;
-    let value = ["value", "y", "count"]
+    let value = ["value", "y", "count", "mean"]
         .iter()
-        .find_map(|key| row.get(*key))?;
-    Some((label.clone(), value.clone()))
+        .find_map(|key| row.get(*key).cloned())
+        // Raw values stand for their mean.
+        .or_else(|| spread::has_raw(row).then_some(Value::Null))?;
+    Some((label.clone(), value))
 }
 
 /// Reshape one dataset, lifting anything that belongs to the chart out of it.
@@ -387,7 +406,11 @@ fn long_form_row(row: &Value) -> Option<(Value, Value)> {
 fn normalize_chart_dataset(entry: &mut Value, lifted_type: &mut Option<Value>) -> Option<Value> {
     let map = entry.as_object_mut()?;
     adopt_alias(map, &["name", "title", "series"], "label");
-    adopt_alias(map, &["values", "y", "points"], "data");
+    adopt_alias(map, &["values", "y", "mean", "means"], "data");
+    // One list for each label is the raw values behind the series, which `spread` reads.
+    if !map.get("points").is_some_and(spread::is_raw) {
+        adopt_alias(map, &["points"], "data");
+    }
     // A per-dataset `type` is Chart.js's per-series override, but a model that
     // wrote it INSTEAD of the chart's own `type` meant the chart's.
     if let Some(kind) = map.remove("type").or_else(|| map.remove("chart_type")) {
@@ -400,6 +423,7 @@ fn normalize_chart_dataset(entry: &mut Value, lifted_type: &mut Option<Value>) -
     if points.is_empty() || !points.iter().all(|p| long_form_row(p).is_some()) {
         return None;
     }
+    spread::carry(&points, map);
     // Numeric `x` really is a scatter; leave `ChartDataValues::Points` to it.
     if points
         .iter()
@@ -463,14 +487,15 @@ fn normalize_chart_data(value: Value) -> Value {
                     .and_then(Value::as_str)
                     .unwrap_or("Value")
                     .to_string();
+                let mut dataset = serde_json::Map::new();
+                spread::carry(rows, &mut dataset);
+                dataset.insert("label".to_string(), label.into());
+                dataset.insert("data".to_string(), Value::Array(values));
                 value.remove("data");
                 value
                     .entry("labels")
                     .or_insert_with(|| Value::Array(labels));
-                value.insert(
-                    "datasets".to_string(),
-                    json!([{ "label": label, "data": Value::Array(values) }]),
-                );
+                value.insert("datasets".to_string(), json!([dataset]));
             }
         }
     }
@@ -509,14 +534,19 @@ struct ChartDataRaw {
     x_axis_label: Option<String>,
     #[serde(default, rename = "yAxisLabel")]
     y_axis_label: Option<String>,
+    #[serde(default)]
+    error_is: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for ChartData {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         use serde::de::Error as DeError;
-        let raw: ChartDataRaw =
-            serde_json::from_value(normalize_chart_data(Value::deserialize(d)?))
-                .map_err(DeError::custom)?;
+        let mut chart = normalize_chart_data(Value::deserialize(d)?);
+        let worked_out = match &mut chart {
+            Value::Object(chart) => spread::settle(chart).map_err(DeError::custom)?,
+            _ => None,
+        };
+        let raw: ChartDataRaw = serde_json::from_value(chart).map_err(DeError::custom)?;
         Ok(ChartData {
             chart_type: raw.chart_type,
             datasets: raw.datasets,
@@ -525,6 +555,8 @@ impl<'de> Deserialize<'de> for ChartData {
             subtitle: raw.subtitle,
             x_axis_label: raw.x_axis_label,
             y_axis_label: raw.y_axis_label,
+            error_is: raw.error_is,
+            worked_out,
         })
     }
 }
@@ -554,6 +586,13 @@ pub struct ChartData {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "yAxisLabel")]
     pub y_axis_label: Option<String>,
+    /// What the error bars show: "SD", "SEM", "95% CI" or your own words. The figure then says it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_is: Option<String>,
+    /// Numbers worked out here from raw values, for the model that has not seen them.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub worked_out: Option<String>,
 }
 
 /// Parameters for show_chart tool
@@ -648,20 +687,20 @@ impl A2uiRouter {
             Put data in the answer itself, by the lightest route that fits:
             1. A table, simple chart, graph, form or choice: an A2UI Express block in your answer, or `present_surface` with raw `express` source. `describe_catalog` lists the components.
             2. One figure of a kind below: `render_figure`.
-            3. Two or more figures that tell one story: call `render_dashboard` once, with a caption for every figure and a summary. Never a series of `render_figure` calls.
+            3. Two or more figures that tell one story: call `render_dashboard` once, with a caption for every figure and a summary.
             4. A view no kind covers, such as linked charts or a model to explore: `render_figure` with kind `custom` and your own HTML, CSS and script.
             5. A page the person wants as a file: write an `.html` file with the file tools.
             6. Something with its own agent, saved data or several screens: an application, not a figure.
 
-            Figures, reports and custom views appear in the answer where you make them. Each result gives the figure an id. To change its data, call the same tool again with that `id` and the whole payload; a person's request about how a figure looks (colors, sizes, shapes, a highlight, text size) is a look: send the `id` and a `look`, never the data again. When the look line says something was not done as asked, tell the person. Do not draw a figure again to show or confirm it, and do not claim you looked at it unless you did.
+            Figures, reports and custom views appear in the answer where you make them. To change the data of one, call the same tool again with its `id` and the whole payload; a request about how it looks (color, size, a highlight, text) is a look: send the `id` and a `look`, never the data again. When the look line says something was not done as asked, tell the person. Do not draw a figure again to show or confirm it, and do not claim you looked at it unless you did.
 
             ## Style
-            The defaults are right for scientific work; override them only when asked. Title says what is shown. A number axis carries a title with its unit; an axis of names needs none. Start bars at zero. Few groups: label them directly. Use color only for meaning, never red with green. Keep unrelated units in separate figures. Prefer bars to pies. Put source, sample size or uncertainty in the subtitle, and never invent them.
+            The defaults are right for scientific work; override them only when asked. Title says what is shown. A number axis carries a title with its unit; an axis of names needs none. Start bars at zero. Few groups: label them directly. Use color only for meaning, never red with green. One unit per figure. Prefer bars to pies. Put source, sample size or uncertainty in the subtitle, and never invent them.
 
             ## Kinds
             Call `describe_figure` with a kind for its exact `data` and an example.
-            - Compare and distribute: chart (line, bar, scatter), histogram, boxplot, bubble, area, radar, donut, gauge
-            - Biomedical: volcano, manhattan, kaplan_meier, forest
+            - Compare and distribute: chart (line, bar, scatter; error bars: `error`, or `low` and `high`), histogram, boxplot, bubble, area, radar, donut, gauge
+            - Biomedical: volcano, manhattan, kaplan_meier (survival, number at risk), forest
             - Relations and matrices: network, sankey, chord, heatmap, treemap, sunburst, dendrogram, wordcloud, calendar_heatmap
             - Diagrams: flowchart, sequence, gantt, timeline, mindmap, er_diagram, state_diagram, class_diagram, mermaid (source)
             - Maps: map (points), choropleth (regions)
@@ -1036,6 +1075,7 @@ graph TD;
 
 Required: type ('line', 'scatter', or 'bar'), datasets array
 Optional: labels, title, subtitle, xAxisLabel, yAxisLabel
+Error bars, in each dataset: error (one number for each value), or low and high (where they end). Say what they show in error_is: "SD", "SEM", "95% CI". points: the raw values, one list for each label.
 Use an informative title, meaningful series names, and axis titles in Title Case with the unit in parentheses: "Concentration (mg/L)".
 The default is a minimal academic figure with readable text and restrained colors.
 Keep different units in separate figures; omit a subtitle if it adds no evidence or context.
@@ -1046,7 +1086,8 @@ Example:
   "title": "Monthly Sales",
   "labels": ["Jan", "Feb", "Mar"],
   "datasets": [{"label": "Product A", "data": [65, 59, 80]}]
-}"#
+}
+With error bars: {"type": "bar", "labels": ["Control", "Treated"], "error_is": "SD", "datasets": [{"label": "IL-6", "data": [4.2, 6.8], "error": [0.6, 0.9]}]}"#
     )]
     pub async fn show_chart(
         &self,
@@ -1056,12 +1097,22 @@ Example:
         if data.datasets.is_empty() {
             return Err(invalid("Chart requires at least one dataset."));
         }
+        let raw = data.datasets.iter().flat_map(|d| d.points.iter().flatten());
+        check_limit(raw.map(Vec::len).sum(), MAX_VALUES, "raw points")?;
+        let mut label = "Chart created.".to_owned();
+        if let Some(worked_out) = &data.worked_out {
+            label = format!("{label} {worked_out}");
+        }
+        let unsaid = data.error_is.is_none() && data.datasets.iter().any(|d| d.low.is_some());
+        if unsaid {
+            label.push_str(" The figure does not say what its error bars show: add error_is.");
+        }
         let data_json = js_value(data)?;
         let uri = format!("ui://{}/chart", data.chart_type.uri_slug());
         render(
             &uri,
             "chart",
-            "Chart created.",
+            &label,
             include_str!("templates/chart_template.html"),
             &[],
             &[("{{CHART_DATA}}", &data_json)],

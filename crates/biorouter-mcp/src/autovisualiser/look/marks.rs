@@ -7,8 +7,8 @@
 
 use super::js;
 use super::{
-    clamp, color, get, lower, ordered, quote, quoted, re, Change, Color, Ink, Look, Marks, Origin,
-    Palette, Preset, Rule, Set, Table, Test, ADAPTERS_JSON, STYLE, W,
+    clamp, color, counted, get, lower, ordered, quote, quoted, re, Change, Color, Ink, Look, Marks,
+    Origin, Palette, Preset, Rule, Set, Table, Test, ADAPTERS_JSON, STYLE, W,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value};
@@ -158,8 +158,8 @@ pub struct Spec {
     fields: Table<Field>,
     /// What these marks take, where the drawing honors less than the type could.
     can: Option<Vec<String>>,
-    /// The drawing writes these names in one style.
-    whole: bool,
+    /// They go with another mark (its error bar, its raw points), so only a rule that names them changes them.
+    pub aside: bool,
 }
 
 /// `each` is one way to the marks or a list of ways: the first that finds marks wins.
@@ -227,6 +227,35 @@ impl Adapter {
                 || (key == "gap" && self.main != "bar"))
     }
 
+    /// The mark type a type named in words is in this kind: a bar chart's points are its raw ones, and its
+    /// whiskers are error bars.
+    fn type_in(&self, mark: &'static str) -> &'static str {
+        let here = |mark: &str| get(&self.marks, mark).is_some();
+        let other = match mark {
+            "raw" => "point",
+            "point" => "raw",
+            "box" => "error",
+            _ => return mark,
+        };
+        if !here(mark) && here(other) {
+            other
+        } else {
+            mark
+        }
+    }
+
+    fn type_of(&self, word: &str) -> Option<&'static str> {
+        mark_type_of(word).map(|mark| self.type_in(mark))
+    }
+
+    /// Whether a selector names a whole mark type by its word.
+    fn names_type(&self, sel: &Marks, mark: &str) -> bool {
+        let mut words = sel.any.iter().flatten();
+        (sel.mark.iter().flatten()).any(|t| self.type_in(t) == mark)
+            || words.any(|s| self.type_of(s) == Some(mark))
+            || sel.or.iter().any(|part| self.names_type(part, mark))
+    }
+
     fn can(&self, mark: &str) -> Option<Vec<&str>> {
         match get(&self.marks, mark).and_then(|spec| spec.can.as_ref()) {
             Some(own) => Some(own.iter().map(String::as_str).collect()),
@@ -270,7 +299,7 @@ pub fn kinds() -> impl Iterator<Item = &'static str> {
 }
 
 /// What each mark type can take.
-const CAN: [(&str, &[&str]); 25] = [
+const CAN: [(&str, &[&str]); 28] = [
     (
         "point",
         &[
@@ -317,6 +346,14 @@ const CAN: [(&str, &[&str]); 25] = [
     ("step", &["color", "label", "hidden", "ring"]),
     ("event", &["color", "label", "hidden", "ring"]),
     ("censor", &["color", "size", "shape", "opacity", "hidden"]),
+    ("error", &["color", "width", "opacity", "hidden"]),
+    (
+        "raw",
+        &[
+            "color", "size", "shape", "hollow", "opacity", "edge", "hidden",
+        ],
+    ),
+    ("risk", &["color", "size", "hidden"]),
     ("arc", &["color", "width", "opacity"]),
     ("threshold", &["color", "hidden"]),
     ("column", &["color", "hidden", "label", "order"]),
@@ -328,6 +365,22 @@ const CAN_PARTS: [(&str, &[&str]); 2] = [
     ("key", &["size", "hidden"]),
     ("caption", &["size", "hidden"]),
 ];
+
+/// Strokes and text, which have no fill to carry an edge.
+const THIN: [&str; 10] = [
+    "line", "rule", "edge", "name", "title", "axis", "tick", "error", "raw", "risk",
+];
+
+/// How much of its color a filled mark is drawn with on this ground: a bar's body is a step nearer the ground.
+fn body_share(mark: &str, mode: &str) -> f64 {
+    let body = match mark {
+        "bar" => "area",
+        "box" | "area" | "slice" => "region",
+        _ => return 1.0,
+    };
+    let share = (mode == "dark").then(|| STYLE["marks"][body][mode].as_f64());
+    share.flatten().unwrap_or(1.0)
+}
 
 fn can(mark: &str) -> Option<&'static [&'static str]> {
     CAN.iter()
@@ -344,8 +397,8 @@ pub fn type_names() -> String {
 /// A word that means the same for a mark with no such property: "bigger lines" are thicker.
 fn same_as(mark: &str, key: &str) -> Option<&'static str> {
     match (mark, key) {
-        ("line" | "rule" | "edge" | "box", "size") => Some("width"),
-        ("title" | "axis" | "tick" | "name", "width") => Some("size"),
+        ("line" | "rule" | "edge" | "box" | "error", "size") => Some("width"),
+        ("title" | "axis" | "tick" | "name" | "risk", "width") => Some("size"),
         _ => None,
     }
 }
@@ -389,6 +442,12 @@ pub fn mark_type_of(word: &str) -> Option<&'static str> {
         "censor" | "censors" | "censor mark" | "censor marks" | "censor ticks" | "censored" => {
             "censor"
         }
+        "error" | "errors" | "error bar" | "error bars" | "errorbar" | "errorbars" => "error",
+        "raw" | "raw point" | "raw points" | "raw value" | "raw values" | "raw data"
+        | "data points" | "observation" | "observations" | "replicate" | "replicates"
+        | "individual points" | "individual values" => "raw",
+        "risk" | "at risk" | "risk table" | "at risk table" | "number at risk"
+        | "numbers at risk" => "risk",
         "arc" | "dial" | "gauge arc" => "arc",
         "title" | "heading" | "figure title" => "title",
         "axis" | "axes" | "axis title" | "axis titles" | "axis label" | "axis labels" => "axis",
@@ -772,6 +831,35 @@ fn holds(t: &Test, spec: &'static Spec, item: &Item) -> bool {
     }
 }
 
+/// The marks one of whose own texts is this, by their place. An exact match wins over one that differs only
+/// in case.
+fn said_by(items: &[Item], s: &str, of: fn(&Item) -> &Option<String>) -> Vec<usize> {
+    let matching = |same: &dyn Fn(&str) -> bool| -> Vec<usize> {
+        (0..items.len())
+            .filter(|i| of(&items[*i]).as_deref().is_some_and(same))
+            .collect()
+    };
+    let exact = if s.contains('*') {
+        Vec::new()
+    } else {
+        matching(&|text| text == s)
+    };
+    if exact.is_empty() {
+        matching(&|text| wild(s, text))
+    } else {
+        exact
+    }
+}
+
+/// The marks that hold this in any of their text fields.
+fn saying(items: &[Item], s: &str) -> Vec<usize> {
+    let says = |it: &Item| {
+        let mut texts = it.values.iter();
+        texts.any(|(_, v)| matches!(v, Cell::Text(text) if wild(s, text)))
+    };
+    (0..items.len()).filter(|i| says(&items[*i])).collect()
+}
+
 /// The marks of one type a selector picks, by their place.
 struct Hit {
     on: Vec<bool>,
@@ -823,17 +911,6 @@ fn field_words(spec: &Spec) -> String {
     words.join(", ")
 }
 
-/// Whether a selector names a whole mark type by its word.
-fn names_type(sel: &Marks, mark: &str) -> bool {
-    sel.mark.iter().flatten().any(|t| *t == mark)
-        || sel
-            .any
-            .iter()
-            .flatten()
-            .any(|s| mark_type_of(s) == Some(mark))
-        || sel.or.iter().any(|part| names_type(part, mark))
-}
-
 fn short_number(x: f64) -> String {
     if x != 0.0 && (x.abs() < 1e-3 || x.abs() >= 1e5) {
         js::exponential(x)
@@ -842,8 +919,71 @@ fn short_number(x: f64) -> String {
     }
 }
 
+/// The marks a rule is for, as they are named back to whoever asked: "TP53", "error bars", or
+/// "top 2 (10 mg, 20 mg)" where the figure's own marks are at hand.
+pub fn called(sel: &Marks, bind: Option<&mut Bind>) -> String {
+    let type_word = |mark: &str| match mark {
+        "box" => "boxes".to_string(),
+        "error" => "error bars".into(),
+        "raw" => "raw points".into(),
+        "risk" => "numbers at risk".into(),
+        "axis" => "axis titles".into(),
+        "tick" => "tick numbers".into(),
+        "title" | "key" | "caption" => mark.into(),
+        mark => format!("{mark}s"),
+    };
+    let main = bind.as_ref().map(|bind| bind.adapter.main.as_str());
+    if sel.main || sel.all {
+        let main = main.filter(|_| sel.main).map(type_word);
+        return main.unwrap_or_else(|| "all marks".into());
+    }
+    if !sel.or.is_empty() {
+        let parts: Vec<String> = sel.or.iter().map(|part| called(part, None)).collect();
+        return super::some_of(&parts, 3);
+    }
+    let names = sel.name.as_ref().or(sel.group.as_ref());
+    let mark = sel.mark.as_ref().map(|mark| {
+        let words: Vec<String> = mark.iter().map(|mark| type_word(mark)).collect();
+        words.join(" and ")
+    });
+    let picked = sel.by_value() && sel.not.is_none();
+    let words = match (names, &sel.not) {
+        _ if picked => {
+            let spec = bind
+                .as_ref()
+                .zip(main)
+                .and_then(|(bind, main)| bind.spec(main));
+            let words = describe(sel, spec, 0);
+            if words.starts_with("Top ") {
+                words.replacen("Top", "top", 1)
+            } else {
+                words.replacen(
+                    "Lowest",
+                    "lowest",
+                    usize::from(words.starts_with("Lowest ")),
+                )
+            }
+        }
+        (Some(names), _) if sel.any.is_none() => super::some_of(names, 3),
+        (None, Some(not)) if sel.any.is_none() => format!("all but {}", called(not, None)),
+        (None, None) if sel.any.is_none() => return mark.unwrap_or_else(|| "some marks".into()),
+        _ => super::some_of(sel.any.as_deref().unwrap_or_default(), 3),
+    };
+    let found = bind.filter(|_| picked).and_then(|bind| bind.picked(sel));
+    let found = found.map_or_else(String::new, |names| format!(" ({})", names.join(", ")));
+    match mark {
+        Some(mark) => format!("{mark} of {words}{found}"),
+        None => format!("{words}{found}"),
+    }
+}
+
 /// A selector in a person's words, for a message.
 fn describe(sel: &Marks, spec: Option<&'static Spec>, count: usize) -> String {
+    if let Some([one]) = sel.any.as_deref() {
+        if let Some(ends) = counted(one) {
+            return describe(&ends, spec, count);
+        }
+    }
     if let Some(names) = sel.any.as_ref().or(sel.name.as_ref()) {
         let mut out = names[..names.len().min(3)].join(", ");
         if names.len() > 3 {
@@ -998,6 +1138,125 @@ pub struct Bind<'a> {
     dressed: bool,
 }
 
+/// A rule's settings over the ones a mark already has.
+fn laid_over(set: &Set, on: Option<&Set>) -> Set {
+    let mut out = on.cloned().unwrap_or_default();
+    for (key, change) in set {
+        if change.is_reset() {
+            out.retain(|(k, _)| k != key);
+        } else {
+            super::put(&mut out, key, change.clone());
+        }
+    }
+    out
+}
+
+/// The groups a rule holds every mark of.
+fn whole_groups<'i>(items: &'i [Item], hit: &Hit) -> Vec<&'i str> {
+    let mut counts: HashMap<&str, (usize, usize)> = HashMap::new();
+    for (item, on) in items.iter().zip(&hit.on) {
+        if let Some(group) = item.group.as_deref() {
+            let count = counts.entry(group).or_default();
+            count.0 += 1;
+            count.1 += usize::from(*on);
+        }
+    }
+    counts
+        .into_iter()
+        .filter(|(_, (all, on))| all == on)
+        .map(|(group, _)| group)
+        .collect()
+}
+
+/// A rule's settings that a mark type has no use for, with the ones it has.
+fn cannot_take(what: &str, r: &Rule, adapter: &Adapter, t: &str) -> String {
+    let sets: Vec<&str> = r.set.iter().map(|(k, _)| *k).collect();
+    let marks = match &r.marks.mark {
+        Some(mark) => mark.join(" or "),
+        None => t.to_string(),
+    };
+    let take = match adapter.can(t) {
+        Some(mut can) => {
+            can.retain(|key| *key != "key");
+            format!("they take {}", can.join(", "))
+        }
+        None => {
+            let types: Vec<&str> = adapter.marks.iter().map(|(t, _)| t.as_str()).collect();
+            format!("marks here: {}", types.join(", "))
+        }
+    };
+    format!(
+        "{what}: {} does not apply to {marks} marks here ({take})",
+        sets.join(", ")
+    )
+}
+
+/// Why a test found no mark: it wants a word where the marks have numbers, names a field they do not
+/// have, or asks for a range they never reach.
+fn test_missed(
+    sel: &Marks,
+    wants: &[&Test],
+    (t, spec): (&str, &'static Spec),
+    items: &[Item],
+) -> Option<String> {
+    let texty: Vec<&Test> = wants
+        .iter()
+        .copied()
+        .filter(|c| {
+            c.text.is_some()
+                && field_of(spec, &c.field)
+                    .is_some_and(|f| items.iter().any(|it| it.number(f).is_some()))
+        })
+        .collect();
+    if let Some(first) = texty.first() {
+        let fields: Vec<&str> = texty.iter().map(|c| c.field.as_str()).collect();
+        let numbers = if texty.len() > 1 {
+            "are numbers"
+        } else {
+            "is a number"
+        };
+        return Some(format!(
+            "{} {numbers} here, so \"{} {} {}\" needs a number",
+            fields.join(" and "),
+            first.field,
+            first.op,
+            first.value()
+        ));
+    }
+    let bad = unknown_fields(sel, spec);
+    if !bad.is_empty() {
+        return Some(format!(
+            "{t} marks have no field {} (fields: {})",
+            quoted(&bad).join(" or "),
+            field_words(spec)
+        ));
+    }
+    // A range the data never reaches: say where it does run, so the next try lands.
+    let parts: Vec<String> = (sel.tests.iter().flatten())
+        .filter(|c| c.a.is_some())
+        .filter_map(|c| {
+            let field = field_of(spec, &c.field)?;
+            let values = items.iter().filter_map(|it| it.number(field));
+            let values: Vec<f64> = values.map(|x| if c.abs { x.abs() } else { x }).collect();
+            let low = values.iter().copied().reduce(f64::min)?;
+            let high = values.iter().copied().reduce(f64::max)?;
+            Some(format!(
+                "{} here runs from {} to {}",
+                c.field_written(&c.field),
+                short_number(low),
+                short_number(high)
+            ))
+        })
+        .collect();
+    (!parts.is_empty()).then(|| {
+        format!(
+            "no {t} matches {}; {}",
+            describe(sel, Some(spec), 0),
+            parts.join(", ")
+        )
+    })
+}
+
 impl<'a> Bind<'a> {
     pub fn new(look: &'a Look, kind: &str, payload: &'a Value, env: &'a Env) -> Self {
         let times = |of: fn(&Preset) -> Option<f64>| {
@@ -1026,6 +1285,10 @@ impl<'a> Bind<'a> {
             stood: Vec::new(),
             dressed: false,
         }
+    }
+
+    pub fn adapter(&self) -> &'static Adapter {
+        self.adapter
     }
 
     fn spec(&self, mark: &str) -> Option<&'static Spec> {
@@ -1120,11 +1383,25 @@ impl<'a> Bind<'a> {
             return hit;
         }
         if let Some(any) = &sel.any {
-            return self.pick_words(any, mark, items);
+            return self.pick_words(any, mark, spec, items);
         }
-        if sel.mark.as_ref().is_some_and(|m| !m.contains(&mark)) {
+        let adapter = self.adapter;
+        let is_type = |m: &Vec<&'static str>| m.iter().any(|m| adapter.type_in(m) == mark);
+        if sel.mark.as_ref().is_some_and(|m| !is_type(m)) {
             return Hit::none(items.len());
         }
+        // A `name` is a mark's own name first, then any of its words, then its group.
+        let named: Option<HashSet<usize>> = sel.name.as_ref().map(|names| {
+            let found = names.iter().flat_map(|name| {
+                let ways = [
+                    said_by(items, name, |it| &it.name),
+                    saying(items, name),
+                    said_by(items, name, |it| &it.group),
+                ];
+                ways.into_iter().find(|way| !way.is_empty())
+            });
+            found.flatten().collect()
+        });
         let matches = |names: &Option<Vec<String>>, text: &Option<String>| {
             names.as_ref().is_none_or(|names| {
                 text.as_ref()
@@ -1134,7 +1411,7 @@ impl<'a> Bind<'a> {
         let mut list: Vec<usize> = (0..items.len())
             .filter(|i| {
                 let it = &items[*i];
-                matches(&sel.name, &it.name)
+                named.as_ref().is_none_or(|named| named.contains(i))
                     && matches(&sel.group, &it.group)
                     && (sel.tests.is_empty()
                         || sel
@@ -1174,12 +1451,19 @@ impl<'a> Bind<'a> {
         hit
     }
 
-    /// Marks by plain words: a mark word, else a group, a name, or any text field.
-    fn pick_words(&mut self, any: &[String], mark: &str, items: &[Item]) -> Hit {
+    /// Marks by plain words: a mark word, else a group, a name, or any text field ("Healthy controls" on a bar
+    /// chart), and "top 2" where nothing is called that.
+    fn pick_words(
+        &mut self,
+        any: &[String],
+        mark: &str,
+        spec: &'static Spec,
+        items: &[Item],
+    ) -> Hit {
         let mut hit = Hit::none(items.len());
         for s in any {
             // A word that is both a mark word and a name in this figure is the name, and that is said once.
-            if let Some(word) = mark_type_of(s) {
+            if let Some(word) = self.adapter.type_of(s) {
                 if !self.is_name(s) {
                     if word == mark {
                         hit = Hit::every(items.len());
@@ -1190,41 +1474,44 @@ impl<'a> Bind<'a> {
                     self.clash.push(s.clone());
                 }
             }
-            // An exact match wins over one that differs only in case.
-            let by = |of: fn(&Item) -> &Option<String>| -> Vec<usize> {
-                let matching = |same: &dyn Fn(&str) -> bool| -> Vec<usize> {
-                    (0..items.len())
-                        .filter(|i| of(&items[*i]).as_deref().is_some_and(same))
-                        .collect()
-                };
-                let exact = if s.contains('*') {
-                    Vec::new()
-                } else {
-                    matching(&|text| text == s)
-                };
-                if exact.is_empty() {
-                    matching(&|text| wild(s, text))
-                } else {
-                    exact
+            let ways = [
+                said_by(items, s, |it| &it.group),
+                said_by(items, s, |it| &it.name),
+                saying(items, s),
+            ];
+            let found = ways.into_iter().find(|way| !way.is_empty());
+            if let (None, Some(ends)) = (&found, counted(s)) {
+                let more = self.pick(&ends, mark, spec, items);
+                for (on, also) in hit.on.iter_mut().zip(more.on) {
+                    *on |= also;
                 }
-            };
-            let mut found = by(|it| &it.group);
-            if found.is_empty() {
-                found = by(|it| &it.name);
             }
-            if found.is_empty() {
-                let says = |it: &Item| {
-                    it.values
-                        .iter()
-                        .any(|(_, v)| matches!(v, Cell::Text(text) if wild(s, text)))
-                };
-                found = (0..items.len()).filter(|i| says(&items[*i])).collect();
-            }
-            for i in found {
+            for i in found.into_iter().flatten() {
                 hit.on[i] = true;
             }
         }
         hit
+    }
+
+    /// The names of the main marks a selector picks, where there are few enough to say.
+    fn picked(&mut self, sel: &Marks) -> Option<Vec<String>> {
+        let main = self.adapter.main.as_str();
+        let spec = self.spec(main)?;
+        let items = self.items(main);
+        let hit = self.pick(sel, main, spec, &items);
+        if !(1..=4).contains(&hit.count()) {
+            return None;
+        }
+        let picked = items.iter().zip(&hit.on).filter(|(_, on)| **on);
+        picked.map(|(it, _)| self.own_name(it)).collect()
+    }
+
+    /// One group's marks go by their own label: "5 mg", not "5 mg, IL-6".
+    fn own_name(&self, it: &Item) -> Option<String> {
+        match it.cell("category") {
+            Some(Cell::Text(label)) if self.groups.len() == 1 => Some(label.clone()),
+            _ => it.name.clone(),
+        }
     }
 
     fn is_name(&mut self, word: &str) -> bool {
@@ -1254,35 +1541,58 @@ impl<'a> Bind<'a> {
         }
     }
 
+    /// The marks a rule picks of one type: None where it has nothing to do with the type, and Some(None)
+    /// for the whole type, which the page draws without naming each mark.
+    fn hit_of(
+        &mut self,
+        mark: &str,
+        r: &Rule,
+        typed: bool,
+    ) -> Option<Option<(Hit, Rc<Vec<Item>>)>> {
+        let spec = self.spec(mark);
+        let has_items = spec.is_some_and(|s| !s.each.is_empty() || s.of.is_some() || s.single)
+            || self.items.contains_key(mark);
+        let borrowed = spec.and_then(|s| s.of.as_deref());
+        if !has_items || (borrowed.is_some() && !typed) {
+            return typed.then_some(None);
+        }
+        let items = self.items(mark);
+        let fields = match borrowed {
+            Some(of) => self.spec(of),
+            None => spec,
+        };
+        static BARE: LazyLock<Spec> = LazyLock::new(Spec::default);
+        let hit = self.pick(&r.marks, mark, fields.unwrap_or(&BARE), &items);
+        Some(Some((hit, items)))
+    }
+
     fn ensure_rule(&mut self, mark: &str, n: usize, r: &Rule) {
         let spec = self.spec(mark);
         if (spec.is_none() && !PARTS.contains(&mark)) || self.adapter.idle(mark) {
             return;
         }
-        let has_items = spec.is_some_and(|s| !s.each.is_empty() || s.of.is_some() || s.single)
-            || self.items.contains_key(mark);
-        let typed = names_type(&r.marks, mark);
-        let borrowed = spec.and_then(|s| s.of.as_deref());
-        // None: the whole type, which the page draws without naming each mark.
-        let hit = if !has_items || (borrowed.is_some() && !typed) {
-            if !typed {
-                return;
+        let typed = self.adapter.names_type(&r.marks, mark);
+        if spec.is_some_and(|s| s.aside) && !typed {
+            return;
+        }
+        let Some(hit) = self.hit_of(mark, r, typed) else {
+            return;
+        };
+        // "only" is a rule for everything it does not name, and one that finds nothing grays nothing.
+        let mut kept = None;
+        let hit = match hit {
+            Some((hit, items)) if r.only && hit.count() > 0 => {
+                self.hits[n] += hit.count();
+                let rest = Hit {
+                    on: hit.on.iter().map(|on| !on).collect(),
+                };
+                kept = Some(hit);
+                Some((rest, items))
             }
-            None
-        } else {
-            let items = self.items(mark);
-            let fields = match borrowed {
-                Some(of) => self.spec(of),
-                None => spec,
-            };
-            static BARE: LazyLock<Spec> = LazyLock::new(Spec::default);
-            let hit = self.pick(&r.marks, mark, fields.unwrap_or(&BARE), &items);
-            Some((hit, items))
+            hit => hit,
         };
         let size = hit.as_ref().map_or(1, |(hit, _)| hit.count());
-        let every = hit.as_ref().is_none_or(|(_, items)| size == items.len());
-        // Names the drawing writes in one style cannot differ from each other.
-        if size == 0 || (!every && spec.is_some_and(|s| s.whole)) {
+        if size == 0 {
             return;
         }
         let mut set: Set = Vec::new();
@@ -1307,17 +1617,7 @@ impl<'a> Bind<'a> {
                 }
             }
         }
-        let laid = |on: Option<&Set>| -> Set {
-            let mut out = on.cloned().unwrap_or_default();
-            for (key, change) in &set {
-                if change.is_reset() {
-                    out.retain(|(k, _)| k != key);
-                } else {
-                    super::put(&mut out, key, change.clone());
-                }
-            }
-            out
-        };
+        let laid = |on: Option<&Set>| laid_over(&set, on);
         let props = self.props.entry(mark.to_string()).or_default();
         let Some((hit, items)) = hit else {
             props.every = Some(laid(props.every.as_ref()));
@@ -1331,27 +1631,18 @@ impl<'a> Bind<'a> {
             let next = laid(props.each.get(&i).or(props.every.as_ref()));
             props.each.insert(i, next);
         }
-        // Names borrow their marks, so a rule for them says nothing about the groups those marks are in.
+        // Names borrow their marks, so a rule for them says nothing about the groups those marks are in. The
+        // few names a rule singles out are printed first, so that the change is seen.
         if mark == "name" {
-            if every {
+            if size == items.len() {
                 props.every = Some(laid(props.every.as_ref()));
+            } else if size <= STYLE["marks"]["namesUpTo"].as_u64().unwrap_or(8) as usize {
+                props.lift.extend(hits.map(|(i, _)| i));
             }
             return;
         }
         // A rule over whole groups changes their key entry, and with it the color the group is known by.
-        let mut counts: HashMap<&str, (usize, usize)> = HashMap::new();
-        for (item, on) in items.iter().zip(&hit.on) {
-            if let Some(group) = item.group.as_deref() {
-                let count = counts.entry(group).or_default();
-                count.0 += 1;
-                count.1 += usize::from(*on);
-            }
-        }
-        let whole: Vec<&str> = counts
-            .into_iter()
-            .filter(|(_, (all, on))| all == on)
-            .map(|(group, _)| group)
-            .collect();
+        let whole = whole_groups(&items, &hit);
         let known_by = mark == self.adapter.main || ["line", "area"].contains(&mark);
         for group in whole.iter().filter(|_| known_by) {
             let next = laid(self.group_props.get(*group).map(|(set, _)| set));
@@ -1368,13 +1659,15 @@ impl<'a> Bind<'a> {
             && spec.is_some_and(|s| !s.each.is_empty())
             && items.len() > 1
         {
-            props.lift.extend(hits.map(|(i, _)| i));
+            let front = kept.as_ref().unwrap_or(&hit);
+            let front = front.on.iter().enumerate().filter(|(_, on)| **on);
+            props.lift.extend(front.map(|(i, _)| i));
         }
     }
 
     /// Why a rule changed nothing, or None where only the page can tell.
     fn not_applied(&mut self, r: &Rule) -> Option<String> {
-        let what = r.from.called().unwrap_or_else(|| "the look".into());
+        let what = r.called().unwrap_or_else(|| "the look".into());
         let adapter = self.adapter;
         if adapter.deferred {
             return None;
@@ -1385,6 +1678,14 @@ impl<'a> Bind<'a> {
             _ if r.marks.main => vec![&adapter.main],
             _ => types.clone(),
         };
+        let aims: Vec<&str> = (aims(&r.marks).into_iter())
+            .map(|t| adapter.type_in(t))
+            .collect();
+        // Parts a figure has only when its data was sent: error bars, raw points, the risk table.
+        let empty: Vec<&str> = ["error", "raw", "risk"]
+            .into_iter()
+            .filter(|t| aims.contains(t) && self.items(t).is_empty())
+            .collect();
         let unknown = |t: &&str| {
             self.deferred(t)
                 || self
@@ -1392,36 +1693,13 @@ impl<'a> Bind<'a> {
                     .and_then(|s| s.of.as_deref())
                     .is_some_and(|of| self.deferred(of))
         };
-        let aims = aims(&r.marks);
         let aimed = |test: &dyn Fn(&str) -> bool| !aims.is_empty() && aims.iter().all(|t| test(t));
-        if aimed(&|t| adapter.idle(t)) {
+        if aimed(&|t| adapter.idle(t) || empty.contains(&t)) {
             let why = super::W.idle.get(aims[0]).map_or("", String::as_str);
             return Some(format!("{what}: {why}"));
         }
-        if r.marks.mark.is_some() && aimed(&|t| self.spec(t).is_some_and(|s| s.whole)) {
-            return Some(format!(
-                "{what}: the names here take one style, so style them all ({{\"marks\": \"names\"}})"
-            ));
-        }
         let takes = |t: &str| r.set.iter().any(|(key, _)| adapter.takes(t, key).is_some());
-        let cannot = |t: &str| {
-            let sets: Vec<&str> = r.set.iter().map(|(k, _)| *k).collect();
-            let marks = match &r.marks.mark {
-                Some(mark) => mark.join(" or "),
-                None => t.to_string(),
-            };
-            let take = match adapter.can(t) {
-                Some(mut can) => {
-                    can.retain(|key| *key != "key");
-                    format!("they take {}", can.join(", "))
-                }
-                None => format!("marks here: {}", types.join(", ")),
-            };
-            Some(format!(
-                "{what}: {} does not apply to {marks} marks here ({take})",
-                sets.join(", ")
-            ))
-        };
+        let cannot = |t: &str| Some(cannot_take(&what, r, adapter, t));
         if aimed(&|t| self.spec(t).is_some()) && !aims.iter().any(|t| takes(t)) {
             return cannot(aims[0]);
         }
@@ -1439,18 +1717,17 @@ impl<'a> Bind<'a> {
                 note.unwrap_or("this figure styles only as a whole")
             ));
         }
-        if let Some(named) = r.marks.named() {
+        let words = r.marks.any.as_ref();
+        let words = words.filter(|any| any.iter().all(|s| counted(s).is_none()));
+        let named = words.or(r.marks.name.as_ref()).or(r.marks.group.as_ref());
+        if let Some(named) = named {
             if let Some(why) = self.not_named(named) {
                 return Some(format!("{what}: {why}"));
             }
         }
         // The mark type a test was meant for: the first that has every field it names.
-        let tests: Vec<&Test> = r.marks.tests.iter().flatten().collect();
-        let wants: Vec<&Test> = tests
-            .iter()
-            .copied()
-            .filter(|t| own_text(&t.field).is_none())
-            .collect();
+        let tests = r.marks.tests.iter().flatten();
+        let wants: Vec<&Test> = tests.filter(|t| own_text(&t.field).is_none()).collect();
         let meant = (!wants.is_empty())
             .then(|| {
                 self.walked().into_iter().find(|ty| {
@@ -1469,63 +1746,8 @@ impl<'a> Bind<'a> {
         let spec = self.spec(t);
         if let Some(spec) = spec {
             let items = self.items(t);
-            let texty: Vec<&Test> = wants
-                .iter()
-                .copied()
-                .filter(|c| {
-                    c.text.is_some()
-                        && field_of(spec, &c.field)
-                            .is_some_and(|f| items.iter().any(|it| it.number(f).is_some()))
-                })
-                .collect();
-            if let Some(first) = texty.first() {
-                let fields: Vec<&str> = texty.iter().map(|c| c.field.as_str()).collect();
-                let numbers = if texty.len() > 1 {
-                    "are numbers"
-                } else {
-                    "is a number"
-                };
-                return Some(format!(
-                    "{what}: {} {numbers} here, so \"{} {} {}\" needs a number",
-                    fields.join(" and "),
-                    first.field,
-                    first.op,
-                    first.value()
-                ));
-            }
-            let bad = unknown_fields(&r.marks, spec);
-            if !bad.is_empty() {
-                return Some(format!(
-                    "{what}: {t} marks have no field {} (fields: {})",
-                    quoted(&bad).join(" or "),
-                    field_words(spec)
-                ));
-            }
-            // A range the data never reaches: say where it does run, so the next try lands.
-            let parts: Vec<String> = tests
-                .iter()
-                .filter(|c| c.a.is_some())
-                .filter_map(|c| {
-                    let field = field_of(spec, &c.field)?;
-                    let values = items.iter().filter_map(|it| it.number(field));
-                    let values: Vec<f64> =
-                        values.map(|x| if c.abs { x.abs() } else { x }).collect();
-                    let low = values.iter().copied().reduce(f64::min)?;
-                    let high = values.iter().copied().reduce(f64::max)?;
-                    Some(format!(
-                        "{} here runs from {} to {}",
-                        c.field_written(&c.field),
-                        short_number(low),
-                        short_number(high)
-                    ))
-                })
-                .collect();
-            if !parts.is_empty() {
-                return Some(format!(
-                    "{what}: no {t} matches {}; {}",
-                    describe(&r.marks, Some(spec), 0),
-                    parts.join(", ")
-                ));
+            if let Some(why) = test_missed(&r.marks, &wants, (t, spec), &items) {
+                return Some(format!("{what}: {why}"));
             }
         }
         let here = |m: &&str| types.contains(m) || PARTS[..5].contains(m);
@@ -1549,8 +1771,10 @@ impl<'a> Bind<'a> {
         groups.iter().for_each(|g| add(g));
         for t in self.walked() {
             let items = self.items(t);
-            let names = items.iter().filter_map(|it| it.name.as_deref());
-            names.filter(|name| !name.is_empty()).for_each(&mut add);
+            let names = items.iter().filter_map(|it| self.own_name(it));
+            names
+                .filter(|name| !name.is_empty())
+                .for_each(|name| add(&name));
         }
         let found = named
             .iter()
@@ -1686,24 +1910,58 @@ impl<'a> Bind<'a> {
         self.tuned(hue, 0.0, W.hue_light.get(word).copied())
     }
 
-    /// A color as it is drawn in this mode. An exact color is kept except where it would vanish: under 3:1
-    /// for a `thin` mark (a line or text), under 1.6:1 for a filled one. Then it is moved, and that is said.
-    fn paint(&mut self, c: &Color, current: Option<&str>, thin: bool) -> Option<String> {
+    /// A color as it is drawn in this mode. An exact color is kept except where it would vanish: under 3:1, or
+    /// on the light ground under 1.6:1 for a filled mark, whose darker edge carries it there (on the dark ground
+    /// the edge is the darker side, so the fill stands alone). Then it is moved until it does read, at 3:1 and
+    /// in its own hue, and that is said. A bar is drawn a step nearer the ground than its color, so it is the
+    /// drawn color that is measured. `mark` is the mark's type, "line" for a line or text of any kind, and empty
+    /// for a fill of none.
+    fn paint(&mut self, c: &Color, current: Option<&str>, mark: &str) -> Option<String> {
+        self.paint_own(c, current, mark, false)
+    }
+
+    /// `picked` is a color chosen for this very mode.
+    fn paint_own(
+        &mut self,
+        c: &Color,
+        current: Option<&str>,
+        mark: &str,
+        picked: bool,
+    ) -> Option<String> {
         let mode = self.env.mode;
         let ground = self.env.named("ground").to_string();
-        let need = if thin { 3.0 } else { 1.6 };
+        let fill = if THIN.contains(&mark) { 3.0 } else { 1.6 };
         match &c.ink {
             Ink::Pair(light, dark) => {
                 let own = if mode == "light" { light } else { dark };
-                self.paint(own, current, thin)
+                self.paint_own(own, current, mark, light.said != dark.said)
             }
             Ink::Nothing => Some("none".into()),
             Ink::Reset => current.map(str::to_string),
             Ink::Exact(hex) => {
-                if color::contrast(hex, &ground) >= need {
+                let share = body_share(mark, mode);
+                let seen = |hex: &str| {
+                    let body = color::mix(&ground, hex, share);
+                    color::contrast(if share < 1.0 { &body } else { hex }, &ground)
+                };
+                let need = if mode == "dark" { 3.0 } else { fill };
+                if seen(hex) >= need {
                     return Some(hex.clone());
                 }
-                let moved = color::reach(hex, &ground, need);
+                if picked {
+                    // It is the person's: it stays, and what it is like there is said.
+                    super::once(
+                        &mut self.lifted,
+                        format!("{} is hard to see on the {mode} ground", c.said),
+                    );
+                    return Some(hex.clone());
+                }
+                let mut moved = color::reach(hex, &ground, 3.0);
+                let mut want = 3.1;
+                while seen(&moved) < 3.0 && want < 6.0 {
+                    moved = color::reach(hex, &ground, want);
+                    want += 0.1;
+                }
                 super::once(
                     &mut self.lifted,
                     format!(
@@ -1721,11 +1979,11 @@ impl<'a> Bind<'a> {
                     drawn = color::reach(&shaded, &ground, 3.0);
                 }
                 let quiet = role == "other" || role == "muted";
-                if quiet || color::contrast(&drawn, &ground) >= need {
+                if quiet || color::contrast(&drawn, &ground) >= fill {
                     return Some(drawn);
                 }
                 // "white" is the ground's own color: on the light ground it would vanish.
-                let moved = color::reach(&drawn, &ground, need);
+                let moved = color::reach(&drawn, &ground, 3.0);
                 super::once(
                     &mut self.lifted,
                     format!(
@@ -1871,59 +2129,71 @@ impl<'a> Bind<'a> {
             .collect()
     }
 
-    /// The color a rule gave the whole of a group, and whether its marks are lines.
-    fn group_color(&self, name: &str) -> Option<(Color, bool)> {
+    /// The color a rule gave the whole of a group, and the type of its marks.
+    fn group_color(&self, name: &str) -> Option<(Color, String)> {
         let (set, mark) = self.group_props.get(name)?;
         match get_change(set, "color")? {
-            Change::Color(own) => Some((own.clone(), mark == "line")),
+            Change::Color(own) => Some((own.clone(), mark.clone())),
             _ => None,
         }
     }
 
     fn group_paint(&mut self, name: &str, c: String) -> String {
-        let Some((own, thin)) = self.group_color(name) else {
+        let Some((own, mark)) = self.group_color(name) else {
             return c;
         };
-        self.paint(&own, Some(&c), thin).unwrap_or(c)
+        self.paint(&own, Some(&c), &mark).unwrap_or(c)
+    }
+
+    /// The groups a palette names in its colors, and a line for each name that is no group here.
+    fn painted_by_name(
+        &mut self,
+        map: &[(String, Color)],
+        names: &[String],
+        base: Vec<String>,
+        filled: &str,
+    ) -> Vec<String> {
+        let mut out = Vec::with_capacity(names.len());
+        for (name, base) in names.iter().zip(base) {
+            let own = map
+                .iter()
+                .find(|(g, _)| g == name)
+                .or_else(|| map.iter().find(|(g, _)| lower(g) == lower(name)));
+            out.push(match own {
+                Some((_, c)) => self.paint(c, Some(&base), filled).unwrap_or(base),
+                None => base,
+            });
+        }
+        let ends = [
+            "low", "high", "negative", "positive", "zero", "below", "above",
+        ];
+        for (g, _) in map {
+            let word = lower(g);
+            if !ends.contains(&word.as_str())
+                && !names.iter().any(|n| lower(n) == word)
+                && names.iter().any(|n| !n.is_empty())
+            {
+                let groups = quoted(&names[..names.len().min(6)]).join(", ");
+                super::once(
+                    &mut self.said,
+                    format!(
+                        "palette names {}, which is not a group here (groups: {groups})",
+                        quote(g)
+                    ),
+                );
+            }
+        }
+        out
     }
 
     fn painted(&mut self, palette: &Palette, names: &[String], base: Vec<String>) -> Vec<String> {
         let other = self.env.named("other").to_string();
         let ground = self.env.named("ground").to_string();
+        // A palette's color is kept on a line as on a fill.
+        let main = self.adapter.main.as_str();
+        let filled = if THIN.contains(&main) { "" } else { main };
         match palette {
-            Palette::Map(map) => {
-                let mut out = Vec::with_capacity(names.len());
-                for (name, base) in names.iter().zip(base) {
-                    let own = map
-                        .iter()
-                        .find(|(g, _)| g == name)
-                        .or_else(|| map.iter().find(|(g, _)| lower(g) == lower(name)));
-                    out.push(match own {
-                        Some((_, c)) => self.paint(c, Some(&base), false).unwrap_or(base),
-                        None => base,
-                    });
-                }
-                let ends = [
-                    "low", "high", "negative", "positive", "zero", "below", "above",
-                ];
-                for (g, _) in map {
-                    let word = lower(g);
-                    if !ends.contains(&word.as_str())
-                        && !names.iter().any(|n| lower(n) == word)
-                        && names.iter().any(|n| !n.is_empty())
-                    {
-                        let groups = quoted(&names[..names.len().min(6)]).join(", ");
-                        super::once(
-                            &mut self.said,
-                            format!(
-                                "palette names {}, which is not a group here (groups: {groups})",
-                                quote(g)
-                            ),
-                        );
-                    }
-                }
-                out
-            }
+            Palette::Map(map) => self.painted_by_name(map, names, base, filled),
             Palette::List(list) => {
                 let mut next = 0;
                 base.into_iter()
@@ -1933,7 +2203,7 @@ impl<'a> Bind<'a> {
                         }
                         next += 1;
                         let c = &list[(next - 1) % list.len()];
-                        self.paint(c, Some(&base), false).unwrap_or(base)
+                        self.paint(c, Some(&base), filled).unwrap_or(base)
                     })
                     .collect()
             }
@@ -1976,7 +2246,7 @@ impl<'a> Bind<'a> {
                                 said: format!("{name}'s {hex}"),
                                 ink: Ink::Exact(hex),
                             };
-                            self.paint(&c, Some(&base), false).unwrap_or(base)
+                            self.paint(&c, Some(&base), filled).unwrap_or(base)
                         } else if !def.colors.is_empty() {
                             color::reach(&pick(&def.colors), &ground, 3.0)
                         } else if def.ramp.len() > 1 {
@@ -2009,7 +2279,7 @@ impl<'a> Bind<'a> {
         let mut out = base.clone();
         let size = |map: &Map<String, Value>, key: &str| map.get(key).and_then(Value::as_f64);
         let is_point = mark == "point" || mark == "node";
-        let thin = ["line", "rule", "edge", "name", "title", "axis", "tick"].contains(&mark);
+        let thin = THIN.contains(&mark);
         let walked = self.spec(mark).is_some_and(|s| !s.each.is_empty());
         if let (true, true, Some(i)) = (self.shapes, walked, i) {
             let items = self.items(mark);
@@ -2034,11 +2304,10 @@ impl<'a> Bind<'a> {
         }
         let props = self.props.get(mark);
         let own = i.and_then(|i| props.and_then(|p| p.each.get(&i)));
-        let Some(set) = own.or(props.and_then(|p| p.every.as_ref())).cloned() else {
-            return out;
-        };
+        let set = own.or(props.and_then(|p| p.every.as_ref())).cloned();
+        let set = set.unwrap_or_default();
         let lift = i.is_some_and(|i| props.is_some_and(|p| p.lift.contains(&i)));
-        self.color_on(mark, &set, &mut out, thin);
+        self.color_on(mark, &set, &mut out);
         self.size_on(mark, &set, &mut out, size(base, "size"));
         if let Some(Change::Amount(width)) = get_change(&set, "width") {
             let px = width.on(size(&out, "width").unwrap_or(1.0), W.limits.line_width);
@@ -2069,7 +2338,7 @@ impl<'a> Bind<'a> {
             }
             Some(Change::Color(c)) => {
                 let ink = self.env.named("ink").to_string();
-                if let Some(ring) = self.paint(c, Some(&ink), true) {
+                if let Some(ring) = self.paint(c, Some(&ink), "line") {
                     out.insert("ring".into(), ring.into());
                 }
             }
@@ -2083,7 +2352,7 @@ impl<'a> Bind<'a> {
         out
     }
 
-    fn color_on(&mut self, mark: &str, set: &Set, out: &mut Map<String, Value>, thin: bool) {
+    fn color_on(&mut self, mark: &str, set: &Set, out: &mut Map<String, Value>) {
         let current = |out: &Map<String, Value>, key: &str| {
             out.get(key).and_then(Value::as_str).map(str::to_string)
         };
@@ -2101,14 +2370,13 @@ impl<'a> Bind<'a> {
                         ),
                     ),
                 }
-            } else if let Some(hex) = self.paint(c, current(out, "color").as_deref(), thin) {
+            } else if let Some(hex) = self.paint(c, current(out, "color").as_deref(), mark) {
                 out.insert("color".into(), hex.into());
             }
         }
-        let _ = mark;
         if let Some(Change::Color(c)) = get_change(set, "edge") {
             let now = current(out, "edge").unwrap_or_else(|| self.env.named("ink").to_string());
-            if let Some(hex) = self.paint(c, Some(&now), true) {
+            if let Some(hex) = self.paint(c, Some(&now), "line") {
                 out.insert("edge".into(), hex.into());
             }
         }
@@ -2126,7 +2394,7 @@ impl<'a> Bind<'a> {
         };
         let limits = &W.limits;
         let range = match mark {
-            "name" | "title" | "axis" | "tick" | "key" | "caption" | "word" => limits.text,
+            "name" | "title" | "axis" | "tick" | "key" | "caption" | "word" | "risk" => limits.text,
             "bar" => [0.05, 3.0],
             _ => limits.point_diameter,
         };
@@ -2134,7 +2402,7 @@ impl<'a> Bind<'a> {
             let mut px = asked.on(now, range);
             // A point made larger grows by a step the eye catches among many.
             if let (true, Some(natural), Some(mul)) = (
-                ["point", "node", "censor"].contains(&mark),
+                ["point", "node", "censor", "raw"].contains(&mark),
                 natural,
                 asked.mul.filter(|mul| *mul > 1.0),
             ) {
@@ -2213,7 +2481,7 @@ impl<'a> Bind<'a> {
             .rules
             .iter()
             .zip(&self.hits)
-            .filter(|(_, hits)| **hits > 0)
+            .filter(|(r, hits)| **hits > 0 && !r.only)
             .filter_map(|(r, _)| match get_change(&r.set, "color") {
                 Some(Change::Color(c)) if c.ink != Ink::Reset => Some(c),
                 _ => None,
@@ -2234,7 +2502,7 @@ impl<'a> Bind<'a> {
             group_colors.to_vec()
         };
         for c in ruled {
-            in_play.extend(self.paint(c, Some(&ink), false));
+            in_play.extend(self.paint(c, Some(&ink), "point"));
         }
         let sides = ["negative", "positive", "up", "down"].map(|role| self.env.named(role));
         let house: Vec<String> = self
@@ -2282,9 +2550,8 @@ fn tone_of(c: &Color) -> Option<&'static str> {
     }
 }
 
-/// The long reference `describe_figure` returns for a kind: its marks and fields, then the shared words.
-pub fn reference(kind: &str) -> String {
-    let adapter = adapter(kind);
+/// A kind's marks with their fields, then the parts of it that have none.
+fn marks_of(adapter: &Adapter) -> String {
     let field = |(name, d): &(String, Field)| match &d.label {
         Some(label) => format!("{name} = {label}"),
         None => name.clone(),
@@ -2292,7 +2559,7 @@ pub fn reference(kind: &str) -> String {
     let marks: Vec<String> = adapter
         .marks
         .iter()
-        .filter(|(_, spec)| !spec.each.is_empty())
+        .filter(|(_, spec)| !spec.each.is_empty() && !spec.aside)
         .map(|(mark, spec)| {
             let mut out = mark.clone();
             if *mark == adapter.main {
@@ -2320,7 +2587,7 @@ pub fn reference(kind: &str) -> String {
     let parts: Vec<&str> = adapter
         .marks
         .iter()
-        .filter(|(_, spec)| spec.each.is_empty())
+        .filter(|(_, spec)| spec.each.is_empty() || spec.aside)
         .map(|(mark, _)| mark.as_str())
         .collect();
     let also = if parts.is_empty() {
@@ -2328,6 +2595,13 @@ pub fn reference(kind: &str) -> String {
     } else {
         format!(". Also {}", parts.join(", "))
     };
+    marks + &also
+}
+
+/// The long reference `describe_figure` returns for a kind: its marks and fields, then the shared words.
+pub fn reference(kind: &str) -> String {
+    let adapter = adapter(kind);
+    let marks = marks_of(adapter);
     let without: Vec<&str> = ["height", "palette", "legend", "grid", "labels", "shapes"]
         .into_iter()
         .filter(|key| adapter.idle(key))
@@ -2348,7 +2622,7 @@ pub fn reference(kind: &str) -> String {
     let less = if less.is_empty() {
         String::new()
     } else {
-        format!(" Marks that take only some of these: {}.", less.join("; "))
+        format!(" Only some of these: {}.", less.join("; "))
     };
     let rules = W.limits.rules;
     let on_lines = if adapter.direct_key == Some(true) {
@@ -2373,28 +2647,28 @@ pub fn reference(kind: &str) -> String {
     };
     [
         format!("Look for {kind}. Send only what differs; the rest stays the default."),
-        format!("Marks: {marks}{also}, title, axis, tick, key, caption."),
-        "text, width, height: 12, \"8pt\", \"85mm\", \"x1.2\", \"120%\", \"+2\", \"larger\", \"a bit smaller\", \"twice\"; width also \"half\"; height also \"4:3\", \"square\".".into(),
+        format!("Marks: {marks}, title, axis, tick, key, caption."),
+        "text, width, height: 12, \"8pt\", \"85mm\", \"x1.2\" or \"120%\" of the default, \"+2\", \"larger\" or \"a bit smaller\" than now; width also \"half\"; height also \"4:3\", \"square\".".into(),
         format!(
             "palette: {}; or a list [\"navy\", \"gold\"]; or {{\"Treated\": \"#18A0FB\"}}. legend: {}{on_lines}. grid: true or false. labels: {} or a number. shapes: true (a shape per group, a dash per line). font: {} and more. preset: {}.{without}",
             super::names(&W.palettes),
             W.legend.join(", "),
             W.labels.join(", "),
-            W.fonts[..4].join(", "),
+            [0, 3].map(|k| W.fonts[k].as_str()).join(", "),
             super::names(&W.presets)
         ),
         axes.into(),
-        format!("rules, flat: [{{\"marks\": \"TP53\", \"size\": \"larger\", \"label\": true}}], applied in order, later wins, at most {rules}."),
+        format!("rules, flat: [{{\"marks\": \"TP53\", \"size\": \"larger\", \"label\": true}}], later wins, at most {rules}."),
+        "only: what keeps its color, the rest turn gray: \"TP53\", a list or {\"top\": 2}.".into(),
         format!("marks: a name, a group, a mark word (\"points\", \"lines\", \"names\", \"title\"), \"TP*\", a list, or {{\"where\": \"{test}\", \"top\": 10, \"bottom\": 3, \"group\": [...], \"not\": ...}}."),
         format!(
             "In a rule: color, size, shape ({}), hollow, opacity, width, dash ({}), label (true, false or text), ring, edge, hidden, order (front, back), key (this rule's name in the key, or false). \"default\" takes any setting or change back.{gap}{less}",
             W.shapes.join(", "),
             super::names(&W.dashes)
         ),
-        "Colors: a word (green, light blue, navy, \"slightly lighter\") takes the palette's own color and stays readable in light and dark; #18A0FB, a CSS name or \"UCSF navy\" is kept exactly; {\"light\": ..., \"dark\": ...} picks each; \"other\" is the quiet gray.".into(),
-        "Sizes are relative to the default unless given in px, pt or mm.".into(),
+        "Colors: a word (green, light blue, navy, \"slightly lighter\") takes the palette's own color; #18A0FB, a CSS name or \"UCSF navy\" is kept, and moved only where it would be hard to see; {\"light\": ..., \"dark\": ...} is always kept; \"other\" is the quiet gray.".into(),
         "Not look: a cut-off or overlapping figure is a fault, say so; dropped points, another kind or new groups change the data; a file or dpi is an export.".into(),
-        format!("When the request needs marks or layers this kind lacks, another geometry, or more than {rules} rules, use kind custom: describe_figure with source: true gives this drawing to start from, and the same look works there."),
+        format!("When the request needs marks or layers this kind lacks, another geometry, or more than {rules} rules, use kind custom: describe_figure with source: true gives this drawing to start from."),
     ]
     .join("\n")
 }

@@ -36,46 +36,83 @@
                 const points = g.points.map((p) => ({ t: p.time, s: 100 * p.survival, lo: p.lower == null ? null : 100 * p.lower, hi: p.upper == null ? null : 100 * p.upper, censor: p.censored ? n++ : null })).sort((p, q) => p.t - q.t);
                 return points[0].t > 0 ? [{ t: 0, s: 100, lo: points[0].lo == null ? null : 100, hi: points[0].hi == null ? null : 100, censor: null }, ...points] : points;
             });
-            const banded = arms.map((arm) => arm.every((p) => p.lo != null && p.hi != null)), least = extent(arms.flat().map((p) => p.t))[0], end = extent(arms.flat().map((p) => p.t))[1] || 1;
+            for (const [p] of arms) if (p.t === 0 && p.s === 100) { p.lo ??= 100; p.hi ??= 100; }
+            // The band runs as far as its interval is known.
+            const banded = arms.map((arm) => { const known = arm.filter((p) => p.lo != null && p.hi != null); return known.length > 1 && known.length >= arm.length - 1 && known; }), least = extent(arms.flat().map((p) => p.t))[0], end = extent(arms.flat().map((p) => p.t))[1] || 1;
             const at = (arm, t) => arm.findLast((p) => p.t <= t + 1e-9);
             const xTitle = DATA.xAxisLabel || 'Time', yTitle = `${(DATA.yAxisLabel || 'Survival').replace(/\s*\([^()]*\)\s*$|\s*%\s*$/g, '').replace(/\s*\b(probability|proportion|fraction)( of)?\b/gi, '').trim() || 'Survival'} (%)`;
             const xUnit = unitOf(xTitle), head = xTitle.replace(/\s*\([^()]*\)\s*$/, ''), percent = (v) => V.format(v, Math.abs(v - Math.round(v)) < 0.05 ? 1 : 0.1);
             // Read at the times the curves change; a long follow-up at sixty even steps.
             const every = [...new Set(arms.flat().map((p) => p.t))].sort((p, q) => p - q), times = every.length <= 60 ? every : Array.from({ length: 61 }, (_, k) => Number((least + ((end - least) * k) / 60).toPrecision(3))).filter((t) => t <= end);
-            const cut = (text, room, size) => { let t = text; while (t && V.measure(t + (t === text ? '' : '…'), size) > room) t = t.slice(0, -1); return t === text ? t : t.trimEnd() + '…'; };
             // The width and the text size the figure will have, read before it is drawn since its key depends on them.
             const about = { width: host.clientWidth || 720 };
             if (look.on) about.width = look.width(about.width);
             about.core = figureCore(__BR_VIZ_STYLE__, V.measure);
             about.size = about.core.textSize(about.width) * S.scale;
             if (look.on) about.size = look.text(about.size);
+            // The numbers at risk under the plot: a row for each arm, its columns under the numbers of the time axis, all at their size.
+            // The names stand beside their numbers while the plot keeps its room, else above them.
+            const RISK = DATA.at_risk, keys = many ? names.map((name, k) => ({ name, group: name, color: color[k], mark: 'line' })) : null;
+            const riskOf = (width, size, right = 0) => {
+                const tick = look.style('tick', null, { size, color: S.ink });
+                const rows = (RISK?.rows ?? []).map((row, k) => ({ k, st: look.style('risk', k, { size: tick.size, color: color[k] }), name: V.calledNow(names, k), text: row.values.map((v) => (v == null ? '' : V.format(v, 1))) })).filter(({ k, st }) => !st.hidden && !look.style('line', k, {}).hidden);
+                if (!rows.length) return null;
+                const big = Math.max(...rows.map((r) => r.st.size)), line = big * 1.4, wide = RISK.times.map((t, j) => Math.max(V.measure(V.format(t), tick.size), ...rows.map((r) => V.measure(r.text[j], r.st.size))));
+                const left = (many ? Math.max(...rows.map((r) => V.measure(r.name, r.st.size))) + big * 0.9 : 0) + wide[0] / 2, stacked = many && (left > width * 0.34 || left + right > width * 0.5);
+                return { rows, big, line, wide, stacked, left: stacked ? wide[0] / 2 : left, beside: left, tall: Math.ceil(size * 1.1 + line * (1 + rows.length * (stacked ? 2 : 1))) };
+            };
             // Up to five lines are named at their ends, while the names leave the plot its room; else a key names them.
-            const direct = many && sets.length <= M.endLabelsUpTo && Math.max(...names.map((n) => V.measure(n, about.size))) <= about.width * 0.34;
+            const longest = Math.max(...names.map((n) => V.measure(n, about.size))), direct = many && sets.length <= M.endLabelsUpTo && longest <= about.width * 0.34 && (!RISK || (riskOf(about.width, about.size)?.beside ?? 0) + longest + 16 <= about.width * 0.5);
             // A line that stops early is named where it stops, beside any other line; the rest at the right edge.
             const nameEnds = (svg, a, last, lines, dots, size) => {
                 const links = lines.flatMap((line) => line.slice(1).map(([x, y], j) => [{ x: line[j][0], y: line[j][1] }, { x, y }])), far = Math.max(...last.map((m) => m.x));
                 const early = last.filter((m) => m.x < far - 24 && m.x >= a.plot.left && m.x <= a.plot.right);
-                const near = new Set(V.nameMarks(svg, early, dots, { size, plot: a.plot, links }).map((n) => n.mark.s));
+                const near = new Set(V.nameMarks(svg, early, dots, { size, plot: a.plot, links, of: 's' }).map((n) => n.mark.s));
                 V.endLabels(svg, last.filter((m) => !near.has(m.s)), { plot: a.plot, size });
+            };
+            // As many of its times as stand clear of each other: each, every second, every third.
+            const columns = (risk, span) => {
+                const px = (t) => ((t - least) / (last - least)) * span;
+                for (let every = 1; ; every++) {
+                    const kept = RISK.times.map((_, j) => j).filter((j) => j % every === 0);
+                    if (kept.length < 2 || (kept.length <= __BR_VIZ_STYLE__.axis.valuesUpTo && kept.every((j, n) => !n || px(RISK.times[j]) - px(RISK.times[kept[n - 1]]) >= (risk.wide[j] + risk.wide[kept[n - 1]]) / 2 + risk.big * 0.8))) return kept;
+                }
+            };
+            const last = Math.max(end, ...(RISK?.times ?? []));
+            // What "Show data" lists for an arm: where its curve changes, and where it is counted.
+            const listed = (arm, k) => {
+                const counts = new Map(RISK?.times.map((t, j) => [t, RISK.rows[k]?.values[j]])), more = [...counts.keys()].filter((t) => !arm.some((p) => p.t === t)).map((t) => ({ ...(t <= arm.at(-1).t ? at(arm, t) : {}), t, censor: null }));
+                return [...arm, ...more].sort((p, q) => p.t - q.t).map((p) => [names[k], p.t, p.s == null ? null : Math.round(p.s * 100) / 100, ...(banded.some(Boolean) ? [p.lo ?? null, p.hi ?? null] : []), p.censor == null ? '' : 'Yes', ...(RISK ? [counts.get(p.t) ?? null] : [])]);
             };
             V.figure(host, {
                 cursor: true,
                 select: 'x',
                 direct,
-                key: many && names.map((name, k) => ({ name, group: name, color: color[k], mark: 'line' })),
-                data: { columns: ['Group', xTitle, yTitle, ...(banded.some(Boolean) ? ['Lower 95%', 'Upper 95%'] : []), 'Censored'], rows: arms.flatMap((arm, k) => arm.map((p) => [names[k], p.t, Math.round(p.s * 100) / 100, ...(banded.some(Boolean) ? [p.lo, p.hi] : []), p.censor == null ? '' : 'Yes'])) },
+                height: RISK && ((width, size) => about.core.height(width) + (riskOf(width, size, V.endNames(names, direct && V.ends(), width, size).right)?.tall ?? 0)),
+                key: keys,
+                data: { columns: ['Group', xTitle, yTitle, ...(banded.some(Boolean) ? ['Lower 95%', 'Upper 95%'] : []), 'Censored', ...(RISK ? ['At risk'] : [])], rows: arms.flatMap(listed) },
                 draw(svg, { width, height, size }) {
-                    const ends = direct && V.ends(), printed = names.map((name) => (ends ? cut(name, width * 0.4, size) : '')), right = ends ? 16 + Math.max(...printed.map((t) => V.measure(t, size))) : 0;
+                    const ends = direct && V.ends(), { printed, right: named } = V.endNames(names, ends, width, size), risk = RISK && riskOf(width, size, named), right = Math.max(named, risk ? risk.wide.at(-1) / 2 + 2 : 0), tall = height - (risk?.tall ?? 0);
+                    const under = risk && columns(risk, width - Math.max(risk.left, size * 4) - right), range = svg.view?.x, counted = under?.map((j) => RISK.times[j]).filter((t) => !range || (t >= range[0] && t <= range[1]));
                     // Months are counted in years and half years.
-                    const step = /month/i.test(xUnit || head) && least === 0 && end >= 12 && [6, 12, 24, 36, 60, 120].find((s) => end / s <= Math.min(7, (width - right - size * 4) / (size * 3.4)));
+                    const step = !risk && /month/i.test(xUnit || head) && least === 0 && end >= 12 && [6, 12, 24, 36, 60, 120].find((s) => end / s <= Math.min(7, (width - right - size * 4) / (size * 3.4)));
                     const a = V.axes(svg, {
-                        width, height, size, right,
-                        x: { domain: [least, end], values: step ? Array.from({ length: Math.floor(end / step) + 1 }, (_, k) => k * step) : undefined, title: xTitle },
+                        width, height: tall, size, right, left: risk?.left,
+                        x: { domain: [least, last], keep: !!risk, values: counted?.length > 1 ? counted : step ? Array.from({ length: Math.floor(end / step) + 1 }, (_, k) => k * step) : undefined, title: xTitle },
                         y: { domain: [0, 102], values: [0, 20, 40, 60, 80, 100], title: yTitle },
                     });
-                    const steps = (arm, side) => arm.flatMap((p, k) => [...(k ? [[a.x(p.t), a.y(arm[k - 1][side])]] : []), [a.x(p.t), a.y(p[side])]]), marks = [], last = [], lines = [];
+                    if (risk) {
+                        const top = tall + size * 1.1, x = (j) => a.x(RISK.times[j]), seen = under.filter((j) => x(j) >= a.plot.left - 1 && x(j) <= a.plot.right + 1);
+                        V.write(svg, 'Number at risk', { x: 0, y: top + risk.big * 0.8, 'font-size': risk.big });
+                        risk.rows.forEach(({ k, st, name, text }, n) => {
+                            const y = top + risk.line * (1 + n * (risk.stacked ? 2 : 1)) + risk.big * 0.8, own = { 'data-s': k, 'font-size': st.size }, asked = st.color !== color[k];
+                            if (many) V.write(svg, name, { x: 0, y, fill: asked ? st.color : V.wordOf(color[k]), ...own });
+                            for (const j of seen) V.write(svg, text[j], { x: x(j), y: y + (risk.stacked ? risk.line : 0), 'text-anchor': 'middle', ...(asked && { fill: st.color }), ...own });
+                        });
+                    }
+                    const steps = (arm, side) => arm.flatMap((p, k) => [...(k ? [[a.x(p.t), a.y(arm[k - 1][side])]] : []), [a.x(p.t), a.y(p[side])]]), marks = [], tips = [], lines = [];
                     const drawn = arms.map((arm, k) => ({ arm, k, st: look.style('line', k, { color: color[k], width: M.line }) })).filter(({ st }) => !st.hidden);
-                    for (const { arm, k, st } of drawn) if (banded[k]) V.el(svg, 'path', { 'data-s': k, 'clip-path': a.clip, d: path([...steps(arm, 'hi'), ...steps(arm, 'lo').reverse()]) + 'Z', fill: st.color, 'fill-opacity': M.band });
+                    for (const { arm, k, st } of drawn) if (banded[k]) V.el(svg, 'path', { 'data-s': k, 'clip-path': a.clip, d: path([...steps(banded[k], 'hi'), ...steps(banded[k], 'lo').reverse()]) + 'Z', fill: st.color, 'fill-opacity': M.band });
                     for (const { arm, k, st } of drawn) {
                         const line = V.lineOf(st.color);
                         V.el(svg, 'path', { 'data-s': k, 'clip-path': a.clip, d: path(steps(arm, 's')), fill: 'none', stroke: line, 'stroke-width': st.width, 'stroke-dasharray': st.dash, opacity: st.opacity, 'stroke-linejoin': 'miter' });
@@ -85,14 +122,14 @@
                         }
                         for (const t of times) {
                             const p = at(arm, t), x = a.x(t);
-                            if (p && t <= arm.at(-1).t && x >= a.plot.left - 1 && x <= a.plot.right + 1) marks.push({ x, y: a.y(p.s), r: 3, s: k, color: st.color, at: xUnit ? V.format(t) + xUnit : `${head} ${V.format(t)}`, value: `${percent(p.s)}%${banded[k] ? ` (${percent(p.lo)} to ${percent(p.hi)})` : ''}`, name: names[k] });
+                            if (p && t <= arm.at(-1).t && x >= a.plot.left - 1 && x <= a.plot.right + 1) marks.push({ x, y: a.y(p.s), r: 3, s: k, color: st.color, at: xUnit ? V.format(t) + xUnit : `${head} ${V.format(t)}`, value: `${percent(p.s)}%${banded[k] && p.lo != null && p.hi != null ? ` (${percent(p.lo)} to ${percent(p.hi)})` : ''}`, name: names[k] });
                         }
                         // In a closer look the curve is named where it leaves the plot.
                         const end = Math.min(a.plot.right, a.x(arm.at(-1).t)), seen = arm.filter((p) => a.x(p.t) <= end + 0.5).at(-1);
-                        if (seen && end >= a.plot.left) last.push({ name: printed[k], s: k, i: k, x: end, y: a.y(seen.s), r: 4, color: st.color });
+                        if (seen && end >= a.plot.left) tips.push({ name: printed[k], s: k, i: k, x: end, y: a.y(seen.s), r: 4, color: st.color });
                         lines.push(steps(arm, 's'));
                     }
-                    if (ends) nameEnds(svg, a, last, lines, [], size);
+                    if (ends) nameEnds(svg, a, tips, lines, [], size);
                     return marks;
                 },
             });

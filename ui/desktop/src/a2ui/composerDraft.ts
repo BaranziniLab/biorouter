@@ -1,6 +1,6 @@
 import { createRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
-import type { QuickLook } from '../components/artifacts/frameDocument';
+import { QUICK_LOOKS, type QuickLook } from '../components/artifacts/quickLooks';
 import { toastWarning } from '../toasts';
 import { VERSION, type Prompt, type RendererAction } from './protocol';
 
@@ -54,14 +54,24 @@ function figureAction(
 /** **Ask about it**: the composer is opened on the figure's name. The person writes the question. */
 export function askAboutFigure(
   onPrompt: Prompt,
-  { id, key, title, looks }: { id: string; key: string; title: string; looks: boolean }
+  { id, key, title, looks, table }: AskedFigure & { key: string }
 ) {
   const name = spokenTitle(title);
   return onPrompt(
     `${aboutFigure(name)} `,
-    figureAction(ASK_FIGURE, key, { figure: id, title: name, looks }),
+    figureAction(ASK_FIGURE, key, {
+      figure: id,
+      title: name,
+      looks: [...looks],
+      table: table === true,
+    }),
     'draft'
   );
+}
+
+/** **Use these values** under a figure: what its controls say, as the person's own message. */
+export function sendValues(onPrompt: Prompt, key: string, words: string) {
+  return onPrompt(literal(words), figureAction('values', key), 'submit');
 }
 
 /** What a custom view offers after a press in it. It is written in the composer and never sent. */
@@ -77,14 +87,14 @@ export function draftedByFigure(onPrompt: Prompt, key: string, title: string, te
 export interface AskedFigure {
   id: string;
   title: string;
-  /** It can be drawn with larger text, fewer labels or other colors. */
-  looks: boolean;
+  /** The quick looks that change something in it. */
+  looks: readonly QuickLook[];
+  /** It is a table, which can also be drawn. */
+  table?: boolean;
 }
 
 const askedFigures = new Map<string, AskedFigure>();
-const quickLooks = new Map<string, readonly QuickLook[]>();
 const listeners = new Set<() => void>();
-const NO_LOOKS: readonly QuickLook[] = [];
 const tell = () => listeners.forEach((listener) => listener());
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -98,43 +108,36 @@ export function useAskedFigure(sessionId: string | null | undefined): AskedFigur
   );
 }
 
-/** The quick looks a person chose for one figure. They last as long as the figure is on screen. */
-export function useQuickLooks(id: string): readonly QuickLook[] {
-  return useSyncExternalStore(
-    subscribe,
-    useCallback(() => quickLooks.get(id) ?? NO_LOOKS, [id])
-  );
-}
-
-export function toggleQuickLook(id: string, look: QuickLook) {
-  const known = quickLooks.get(id) ?? NO_LOOKS;
-  quickLooks.set(
-    id,
-    known.includes(look) ? known.filter((each) => each !== look) : [...known, look]
-  );
-  tell();
-}
-
 /** The figure left the screen: nothing is asked about it any more. */
 export function forgetFigure(id: string) {
-  const known = quickLooks.delete(id);
   const chats = [...askedFigures].filter(([, figure]) => figure.id === id);
   for (const [sessionId] of chats) askedFigures.delete(sessionId);
-  if (known || chats.length) tell();
+  if (chats.length) tell();
 }
 
-const EXPLAIN = 'Explain what this figure shows and how to read it.';
+const FIGURE_STARTS = { 'Explain it': 'Explain what this figure shows and how to read it.' };
+const TABLE_STARTS = {
+  'As a chart': 'Draw this table as the chart that shows it best.',
+  'Summarize it': 'Summarize this table in a few sentences.',
+  'Explain it': 'Explain what this table shows and how to read it.',
+};
 
 /**
- * The draft with the question written for the person, after the words that name the figure. Null
- * when the draft no longer names it, or asks this already.
+ * What is most often asked, by the name of its chip: the draft with that sentence written for the
+ * person, after the words that name the figure. Only those the draft does not ask already, and none
+ * when it no longer names the figure.
  */
-export function explainFigure(draft: string, { title }: AskedFigure): string | null {
+export function quickStarts(draft: string, { title, table }: AskedFigure): [string, string][] {
   const lead = aboutFigure(title);
   const at = draft.lastIndexOf(lead);
-  if (at < 0 || draft.includes(EXPLAIN, at)) return null;
-  const rest = draft.slice(at + lead.length);
-  return `${draft.slice(0, at)}${lead} ${EXPLAIN}${rest.trim() ? ` ${rest.trimStart()}` : ''}`;
+  if (at < 0) return [];
+  const rest = draft.slice(at + lead.length).trimStart();
+  return Object.entries(table ? TABLE_STARTS : FIGURE_STARTS)
+    .filter(([, words]) => !rest.includes(words))
+    .map(([name, words]) => [
+      name,
+      `${draft.slice(0, at)}${lead} ${words}${rest.trim() ? ` ${rest}` : ''}`,
+    ]);
 }
 
 /** Whether the draft is still about the figure, so its chips stand above the field. */
@@ -142,10 +145,11 @@ export const namesFigure = (draft: string, { title }: AskedFigure) =>
   draft.includes(aboutFigure(title));
 
 function rememberAsked(sessionId: string | null, { action }: RendererAction) {
-  const { figure, title, looks } = action.context;
+  const { figure, title, looks, table } = action.context;
   if (action.name !== ASK_FIGURE || !sessionId) return;
   if (typeof figure !== 'string' || typeof title !== 'string') return;
-  askedFigures.set(sessionId, { id: figure, title, looks: looks === true });
+  const offered = Array.isArray(looks) ? QUICK_LOOKS.filter((look) => looks.includes(look)) : [];
+  askedFigures.set(sessionId, { id: figure, title, looks: offered, table: table === true });
   tell();
 }
 
@@ -180,7 +184,7 @@ function describeValues(values: Record<string, unknown>, included?: Set<string>)
 }
 
 function selectionText(values: Record<string, unknown>) {
-  const { columns, rows, rowNumbers, parameters, excerpt } = values;
+  const { columns, rows, rowNumbers, excerpt } = values;
   if (Array.isArray(columns) && Array.isArray(rows))
     return [
       'Row | ' + columns.join(' | '),
@@ -191,7 +195,6 @@ function selectionText(values: Record<string, unknown>) {
         ),
     ].join('\n');
   if (Array.isArray(rowNumbers)) return 'Rows ' + rowNumbers.join(', ');
-  if (record(parameters)) return describeValues(parameters);
   if (typeof excerpt === 'string') return '“' + excerpt + '”';
   return describeValues(values);
 }

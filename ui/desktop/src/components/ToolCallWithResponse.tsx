@@ -737,6 +737,7 @@ function ToolCallWithResponseContent({
           <A2UIResource
             key={JSON.stringify([sessionId, toolRequest.id, surface.uri])}
             source={surface.source}
+            asks={surface.asks}
             onPrompt={prompt}
             viewKey={`${toolRequest.id}/0`}
             onOpenArtifact={onOpenArtifact}

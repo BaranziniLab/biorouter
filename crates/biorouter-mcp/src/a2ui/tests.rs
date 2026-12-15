@@ -35,15 +35,25 @@ fn visible_unicode_preserves_joiners_and_rejects_direction_controls() {
 
 #[test]
 fn shared_catalog_examples_render_locally_in_order() {
-    let all = parse_messages(include_str!(
+    let groups: Vec<Value> = serde_json::from_str(include_str!(
         "../../tests/fixtures/a2ui/all-components.json"
     ))
     .unwrap();
-    let summary = summarize(&all);
+    let read = |group: &Value| summarize(&parse_messages(&group.to_string()).unwrap());
+    let summary = read(&groups[0]);
     assert!(summary.starts_with("Sample overview\nAll values are synthetic."));
     assert!(summary.contains("Suggested reply · Compare the samples"));
     assert!(summary.contains("North, 12, Yes"));
     assert!(summary.contains("Day 1 (1, 3)"));
+    assert!(summary.contains("Fewest reads, 0 to 20 million, now 5 million"));
+    assert!(summary.contains("\n1. Leave it out (15 samples stay)\n2. Keep it\nOr write your own"));
+    assert_eq!(
+        read(&groups[1]),
+        "Where should I save the figures?\n\
+         Save to, a folder, now \\~/Downloads/counts\n\
+         As, now PDF\n1. PDF\n2. PNG\nChoose one or more.\n\
+         A folder that is not there yet is made."
+    );
     assert!(!summary.contains("createSurface"));
     assert_eq!(
         agent_capabilities()["1.0"]["supportedCatalogIds"],

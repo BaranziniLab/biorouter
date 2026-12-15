@@ -532,8 +532,9 @@ pub fn named_figure(tool: &str, args: &serde_json::Map<String, Value>) -> Option
 }
 
 /// The title and caption given with a figure's `data`, whatever the kind. A
-/// subtitle is printed as the start of the caption.
-fn figure_text(params: &Value) -> common::FigureText {
+/// subtitle is printed as the start of the caption, and what a chart's error bars
+/// show as its end, unless those words or the ones `around` it say it already.
+fn figure_text(tool: &str, params: &Value, around: &[Option<&str>]) -> common::FigureText {
     let parsed;
     let data = match params.get("data") {
         Some(Value::String(text)) => {
@@ -550,9 +551,13 @@ fn figure_text(params: &Value) -> common::FigureText {
             .map(str::trim)
             .filter(|text| !text.is_empty())
     };
+    let caption = joined(words("subtitle"), words("caption"));
+    let note = (tool == FigureKind::Chart.tool_name())
+        .then(|| spread::note(data, &[around, &[words("caption")]].concat()))
+        .flatten();
     common::FigureText {
         title: words("title").map(str::to_owned),
-        caption: joined(words("subtitle"), words("caption")),
+        caption: joined(caption.as_deref(), note.as_deref()),
     }
 }
 
@@ -706,8 +711,16 @@ impl A2uiRouter {
     /// that tool's validation, limits and template verbatim — a dashboard
     /// volcano plot is byte-for-byte the same figure as a standalone one, minus
     /// the duplicated libraries and runtime.
-    async fn build_panel(&self, tool: &str, args: Value, figure: common::Figure) -> BuiltPanel {
-        let text = figure_text(&args);
+    ///
+    /// `around` is the title and caption the report prints with it.
+    async fn build_panel(
+        &self,
+        tool: &str,
+        args: Value,
+        figure: common::Figure,
+        around: &[Option<&str>],
+    ) -> BuiltPanel {
+        let text = figure_text(tool, &args, around);
         let draw = self.draw_figure(tool, args, figure, FigureVocabulary::RenderFigure);
         let ((result, look), assets) = common::render_fragment(draw).await;
         match result.and_then(|result| common::html_from_result(&result)) {
@@ -764,7 +777,7 @@ impl A2uiRouter {
             .iter()
             .find(|kind| kind.tool_name() == name)
             .map_or("", |kind| kind.slug());
-        figure.text = figure_text(&params);
+        figure.text = figure_text(name, &params, &[]);
         // Deserialize into the tool's own parameter struct, then call it.
         macro_rules! dispatch {
             ($($tool:literal => ($method:ident, $params_ty:ty)),+ $(,)?) => {
@@ -943,7 +956,8 @@ A panel's `figure` is a render_figure call. `width` is full (default) or half. G
                             ..common::Figure::default()
                         };
                         let args = call.args.clone();
-                        let built = self.build_panel(&call.tool, args, figure).await;
+                        let around = [panel.title.as_deref(), panel.caption.as_deref()];
+                        let built = self.build_panel(&call.tool, args, figure, &around).await;
                         panel.figure = call.stored(if built.error.is_none() {
                             built.look.own.clone()
                         } else {
@@ -1468,6 +1482,16 @@ fn figure_summary(kind: FigureKind, data: &Value, caption: Option<&str>) -> Stri
             details.push(format!("{} {noun}", items.len()));
         }
     }
+    if kind == Chart {
+        details.extend(
+            spread::details(data)
+                .into_iter()
+                .filter(|text| is_plain_text(text)),
+        );
+    }
+    if kind == KaplanMeier {
+        details.extend(survival::details(data));
+    }
     let summary = details.join(" · ");
     // The page prints the caption; text-only readers have it here. Markup in it
     // is harmless on the page but would refuse the whole description.
@@ -1718,12 +1742,11 @@ pub struct RenderFigureParams {
     pub kind: Option<FigureKind>,
     /// The figure's payload. Its shape depends on `kind` — call
     /// `describe_figure` with that kind for the exact schema and a worked
-    /// example. For `kind: "chart"`: {"type": "bar", "labels": ["a", "b"],
-    /// "datasets": [{"label": "Value", "data": [1, 2]}]}.
+    /// example.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Value")]
     pub data: Option<Value>,
-    /// Only what differs from the default. Settings: text, width, height ("larger", "x1.2", "85mm"), palette, legend, grid, labels (a word or a count), shapes, font, preset, x, y. rules, later wins: [{"marks": "TP53", "size": "larger", "label": true}]; marks: a name, group, "points" or {"where": "p < 0.01", "top": 10}; also color, shape, width, opacity, dash, hidden. To restyle send only id and look. All words: describe_figure look: true.
+    /// An object of what differs from the default: {"text": "larger", "only": {"top": 2}} (the rest gray). Also width, height ("x1.2", "85mm"), palette, legend, grid, labels, shapes, font, preset, x, y. rules, later wins: [{"marks": "TP53", "size": "larger", "label": true}]; marks: a name, group, "points" or {"where": "p < 0.01", "top": 10}; also color, shape, width, opacity, dash, hidden. All words: describe_figure look: true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "serde_json::Map<String, Value>")]
     pub look: Option<Value>,
@@ -1802,8 +1825,14 @@ fn look_words(kind: Option<FigureKind>) -> String {
             let types = ["bar", "line", "scatter"].map(|kind| {
                 format!("{kind}: {}", marks(&look::reference(&format!("chart.{kind}"))))
             });
-            bar.replacen("chart.bar", "chart", 1)
-                .replacen(&marks(&bar), &types.join("\n"), 1)
+            // What all three have beside their own marks is said once, after the last.
+            let shared = types[2].find(" Also ").and_then(|at| types[2].get(at..)).unwrap_or_default();
+            let own = [&types[0], &types[1]].map(|line| line.strip_suffix(shared).unwrap_or(line));
+            bar.replacen("chart.bar", "chart", 1).replacen(
+                &marks(&bar),
+                &format!("{}\n{}\n{}", own[0], own[1], types[2]),
+                1,
+            )
         }
         Some(kind) => look::reference(kind.slug()),
         None => {
@@ -1941,7 +1970,7 @@ impl A2uiRouter {
         // and the `render_figure` unwrap inside it is never reached from this
         // door. It is reached from the two doors whose `tool` is model-written.
         let arguments = figure_arguments(data);
-        let text = figure_text(&arguments);
+        let text = figure_text(kind.tool_name(), &arguments, &[]);
         let summary = figure_summary(kind, &arguments["data"], text.caption.as_deref());
         let figure = common::Figure {
             look,
@@ -1959,6 +1988,15 @@ impl A2uiRouter {
         let source = figure_source(kind.slug(), arguments["data"].clone(), look.own);
         // `finish` puts the receipt after the page. A report writes its own.
         if let Some(receipt) = result.content.get_mut(1) {
+            // What the kind worked out from the data, such as means, after its own "Chart created."
+            let own = receipt
+                .as_text()
+                .map(|text| text.text.clone())
+                .unwrap_or_default();
+            let own = own
+                .split_once(". ")
+                .map(|(_, more)| format!(" {more}"))
+                .unwrap_or_default();
             let change = match source {
                 Some(_) => format!(
                     "To change how it looks, call render_figure with id \"{id}\" and a look only; to \
@@ -1968,7 +2006,7 @@ impl A2uiRouter {
             };
             let line = if said.is_empty() { said.clone() } else { format!("\n{said}") };
             *receipt = rmcp::model::Content::text(format!(
-                "Figure {id} is in the answer. {change} Do not draw it again to show or confirm it.{line}"
+                "Figure {id} is in the answer. {change} Do not draw it again to show or confirm it.{own}{line}"
             ))
             .with_audience(vec![rmcp::model::Role::Assistant]);
         }
@@ -2035,8 +2073,7 @@ impl A2uiRouter {
             "schema": with_figure_words((*described.input_schema).clone()),
             "guidance": described.description.as_deref().unwrap_or_default(),
         });
-        Ok(CallToolResult::success(vec![rmcp::model::Content::text(
-            serde_json::to_string_pretty(&payload).unwrap_or_default(),
-        )]))
+        // On one line: a model reads it as well, for two thirds of the tokens.
+        Ok(text(payload.to_string()))
     }
 }

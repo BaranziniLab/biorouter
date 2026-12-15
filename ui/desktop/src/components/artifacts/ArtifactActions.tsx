@@ -9,13 +9,8 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import {
-  explainFigure,
-  namesFigure,
-  toggleQuickLook,
-  useAskedFigure,
-  useQuickLooks,
-} from '../../a2ui/composerDraft';
+import { namesFigure, quickStarts, useAskedFigure } from '../../a2ui/composerDraft';
+import { toggleQuickLook, useQuickLooks } from '../../a2ui/figureLooks';
 import { toastError } from '../../toasts';
 import { Check, Copy, MessageSquarePlus, MoreHorizontal, PanelRight } from '../icons/app-icons';
 import { Button } from '../ui/button';
@@ -30,7 +25,7 @@ import { lastInputWasKey } from '../ui/inputTrail';
 import { useSurfaceTriggerHint } from '../ui/surfaceTriggerHint';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip';
 import type { PictureKind } from './figureFile';
-import type { QuickLook } from './frameDocument';
+import type { QuickLook } from './quickLooks';
 import type { FigureAction, FigureState } from './frameMessages';
 import './inline-artifact.css';
 
@@ -43,8 +38,8 @@ export interface FigureControls {
   data?: () => Promise<string | null>;
   save?: (kind: PictureKind) => Promise<boolean>;
   open?: () => void;
-  /** It can be drawn with larger text, fewer labels or other colors. */
-  looks?: boolean;
+  /** The quick looks that change something in it. */
+  looks?: readonly QuickLook[];
 }
 
 /** What the block around a page gives it, and where the page says what it can do. */
@@ -53,6 +48,8 @@ export interface FigureSlot {
   /** The figure in words, for a screen reader. */
   description?: string;
   quick: readonly QuickLook[];
+  /** The looks the chat keeps for it are being read, and it is drawn once they are known. */
+  waiting?: boolean;
 }
 export const FigureSlotContext = createContext<FigureSlot | null>(null);
 
@@ -396,8 +393,8 @@ const LOOKS: readonly [QuickLook, string][] = [
 ];
 
 /**
- * Above the composer's field while its draft is about a figure (artifacts.md 3.7): one question
- * written for the person, and the ways to draw the figure again in its place. Nothing is sent.
+ * Above the composer's field while its draft is about a figure (artifacts.md 3.7): what is most often
+ * asked, written for the person, and the ways to draw the figure again in its place. Nothing is sent.
  */
 export function FigureChips({
   sessionId,
@@ -411,28 +408,35 @@ export function FigureChips({
   const figure = useAskedFigure(sessionId);
   const chosen = useQuickLooks(figure?.id ?? '');
   if (!figure || !namesFigure(draft, figure)) return null;
-  const explained = explainFigure(draft, figure);
-  if (!figure.looks && explained === null) return null;
+  const starts = quickStarts(draft, figure);
+  // A choice that is on can always be taken off.
+  const looks = LOOKS.filter(([look]) => figure.looks.includes(look) || chosen.includes(look));
+  if (!looks.length && !starts.length) return null;
   return (
     <div className="br-figure-chips" role="group" aria-label={`About ${figure.title}`}>
-      {explained !== null && (
-        <Button type="button" variant="secondary" size="sm" onClick={() => onDraft(explained)}>
-          Explain it
+      {starts.map(([label, words]) => (
+        <Button
+          key={label}
+          type="button"
+          variant="secondary"
+          size="sm"
+          onClick={() => onDraft(words)}
+        >
+          {label}
         </Button>
-      )}
-      {figure.looks &&
-        LOOKS.map(([look, label]) => (
-          <Button
-            key={look}
-            type="button"
-            variant="secondary"
-            size="sm"
-            aria-pressed={chosen.includes(look)}
-            onClick={() => toggleQuickLook(figure.id, look)}
-          >
-            {label}
-          </Button>
-        ))}
+      ))}
+      {looks.map(([look, label]) => (
+        <Button
+          key={look}
+          type="button"
+          variant="secondary"
+          size="sm"
+          aria-pressed={chosen.includes(look)}
+          onClick={() => toggleQuickLook(figure.id, look)}
+        >
+          {label}
+        </Button>
+      ))}
     </div>
   );
 }

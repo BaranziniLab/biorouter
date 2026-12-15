@@ -2061,6 +2061,37 @@ mod tests {
         }
     }
 
+    /// How the model asks, word for word, and what it costs each turn: at most 1,200 characters.
+    #[test]
+    fn the_section_on_asking_is_short_and_shows_a_view_that_compiles() {
+        let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
+        let tools = &["present_surface", "describe_catalog"];
+        let prompt = manager
+            .builder()
+            .with_extension(capability_with_tools("a2ui", tools))
+            .build();
+        let (_, section) = prompt.split_once("### Interactive answers\n").unwrap();
+        let end = " Skip the block when a tool already shows the view.";
+        let (section, _) = section.split_once(end).unwrap();
+        let length = section.chars().count() + end.chars().count();
+        assert!(length <= 1_200, "{length} characters");
+        for said in [
+            "Ask only when the answer changes the work and you cannot find it or assume it safely.",
+            "`Form` asks up to three, each filled with the value you would use.",
+            "Put the question last, then stop. Use `present_surface` with `wait: true` only when",
+            "An answer is not an approval. Never ask for passwords, keys or tokens",
+            "`describe_catalog` gives the fields.",
+        ] {
+            assert!(section.contains(said), "{said}");
+        }
+        let (_, view) = section.split_once("<a2ui>\n").unwrap();
+        let (view, _) = view.split_once("\n</a2ui>").unwrap();
+        let view = biorouter_mcp::a2ui::compile_express(view).unwrap();
+        let asks = biorouter_mcp::a2ui::answer::plain(&view);
+        assert_eq!(asks.len(), 1);
+        assert!(asks[0].picks());
+    }
+
     #[test]
     fn test_code_execution_mode_keeps_authoritative_tool_state() {
         let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());

@@ -5,6 +5,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
+use biorouter::action_required_manager::ElicitationOutcome;
 use biorouter::agents::approval_relay::{self, ResolveOutcome};
 use biorouter::agents::ConfirmationOutcome;
 use biorouter::extension_install::{cancel_credentials, submit_any_credentials, SubmitOutcome};
@@ -446,9 +447,29 @@ pub const NO_KEY_REFUSAL: &str =
 pub struct ElicitationResponseRequest {
     session_id: String,
     id: String,
+    /// The answer, one value for each field.
     data: Option<Value>,
+    /// The person passed on the question, or wrote something else instead.
+    #[serde(default)]
+    declined: bool,
+    /// Nobody was there to answer.
     #[serde(default)]
     cancelled: bool,
+}
+
+impl ElicitationResponseRequest {
+    /// How the question ends, if the request says exactly one thing and an answer is of a size the
+    /// chat can keep.
+    fn outcome(self) -> Option<ElicitationOutcome> {
+        match (self.data, self.declined, self.cancelled) {
+            (Some(data), false, false) => (data.is_object()
+                && serde_json::to_vec(&data).is_ok_and(|bytes| bytes.len() <= 16 * 1024))
+            .then_some(ElicitationOutcome::Answered(data)),
+            (None, true, false) => Some(ElicitationOutcome::Skipped),
+            (None, false, true) => Some(ElicitationOutcome::Nobody),
+            _ => None,
+        }
+    }
 }
 
 #[utoipa::path(
@@ -479,26 +500,27 @@ pub async fn respond_to_elicitation(
     }
     let valid_id =
         |id: &str| !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control);
-    let valid_answer = match (&request.data, request.cancelled) {
-        (Some(data), false) => {
-            data.is_object() && serde_json::to_vec(data).is_ok_and(|bytes| bytes.len() <= 16 * 1024)
-        }
-        (None, true) => true,
-        _ => false,
-    };
-    if !valid_id(&request.session_id) || !valid_id(&request.id) || !valid_answer {
+    let (session_id, id) = (request.session_id.clone(), request.id.clone());
+    let outcome = request
+        .outcome()
+        .filter(|_| valid_id(&session_id) && valid_id(&id));
+    let Some(outcome) = outcome else {
         return Err((
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({
-                "status":"refused", "error":"Provide bounded session_id and id, and either an object data response of at most 16 KiB or cancelled:true"
+                "status":"refused", "error":"Provide bounded session_id and id, and exactly one of an object data response of at most 16 KiB, declined:true or cancelled:true"
             })),
         ));
-    }
+    };
+    let data = match &outcome {
+        ElicitationOutcome::Answered(data) => Some(data),
+        _ => None,
+    };
     // The answer is checked against the request's form as it is claimed, so one that does
     // not fit is refused with the request still waiting (a value outside a field's choices,
     // a field the form did not ask for, a wrong type, a missing required field).
     let claim = biorouter::action_required_manager::ActionRequiredManager::global()
-        .claim_ordinary_elicitation(&request.session_id, &request.id, request.data.as_ref())
+        .claim_ordinary_elicitation(&session_id, &id, data)
         .map_err(|refusal| match refusal {
             biorouter::action_required_manager::ElicitationClaimRefusal::Unknown => {
                 elicitation_unknown()
@@ -518,7 +540,7 @@ pub async fn respond_to_elicitation(
     }
     // The claimed decision owns its completion even if the HTTP client leaves.
     // Cancelling mid-persist could otherwise record an answer without delivery.
-    tokio::spawn(complete_elicitation(state, claim, request.id, request.data))
+    tokio::spawn(complete_elicitation(state, claim, id, outcome))
         .await
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({
             "status":"outcome_unknown", "error":"Elicitation response completion was interrupted; inspect session history before continuing"
@@ -538,7 +560,7 @@ async fn complete_elicitation(
     state: Arc<AppState>,
     claim: biorouter::action_required_manager::OrdinaryElicitationClaim,
     request_id: String,
-    data: Option<Value>,
+    outcome: ElicitationOutcome,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     use biorouter::agents::{AgentEvent, PersistedMessage};
     use biorouter::conversation::message::{Message, MessageContent};
@@ -547,14 +569,24 @@ async fn complete_elicitation(
         return Err(elicitation_unknown());
     }
     let session_id = claim.session_id().to_owned();
-    let mut message = match &data {
-        Some(data) => Message::user()
+    let stored = |data: Value| {
+        Message::user()
             .with_content(MessageContent::action_required_elicitation_response(
-                request_id,
-                data.clone(),
+                request_id.clone(),
+                data,
             ))
-            .agent_only(),
-        None => Message::user()
+            .agent_only()
+    };
+    // What the chat shows of it: the words the person chose, as if they had sent them. The row
+    // above holds the values, for the model and for the question's own card.
+    let mut words = String::new();
+    let mut message = match &outcome {
+        ElicitationOutcome::Answered(data) => {
+            words = claim.readable(data);
+            stored(data.clone())
+        }
+        ElicitationOutcome::Skipped => stored(Value::Null),
+        ElicitationOutcome::Nobody => Message::user()
             .with_text(format!("Cancelled input request {request_id}."))
             .user_only(),
     };
@@ -564,19 +596,41 @@ async fn complete_elicitation(
         }))))?;
     let message_id = message.id.clone().ok_or_else(|| (StatusCode::INTERNAL_SERVER_ERROR,
         Json(serde_json::json!({"status":"outcome_unknown","error":"The recorded answer has no authoritative message identity"}))))?;
-    let persisted = PersistedMessage {
-        id: message_id.clone(),
-        user_visible: message.is_user_visible(),
-    };
+    let mut rows = vec![message];
+    // If the question ended while its answer was being stored, the window sends these words as a
+    // message, so they are not shown here too.
+    if !words.is_empty() && !claim.is_closed() {
+        let mut shown = Message::user().with_text(words).user_only();
+        match state
+            .session_manager()
+            .add_message_adopting_uid(&session_id, &mut shown)
+            .await
+        {
+            Ok(_) => rows.push(shown),
+            // The answer itself is recorded, so the agent still gets it.
+            Err(error) => tracing::warn!("an answer's words were not stored: {error}"),
+        }
+    }
+    let persisted = rows
+        .iter()
+        .filter_map(|row| {
+            row.id.clone().map(|id| PersistedMessage {
+                id,
+                user_visible: row.is_user_visible(),
+            })
+        })
+        .collect();
+    for row in rows {
+        publish(
+            &session_id,
+            SessionBusEvent::Agent(AgentEvent::Message(row)),
+        );
+    }
     publish(
         &session_id,
-        SessionBusEvent::Agent(AgentEvent::Message(message)),
+        SessionBusEvent::Agent(AgentEvent::MessagesPersisted(persisted)),
     );
-    publish(
-        &session_id,
-        SessionBusEvent::Agent(AgentEvent::MessagesPersisted(vec![persisted])),
-    );
-    if claim.deliver(data) == biorouter::pending_user_action::ResolveOutcome::Delivered {
+    if claim.finish(outcome) == biorouter::pending_user_action::ResolveOutcome::Delivered {
         Ok(Json(
             serde_json::json!({"status":"delivered","message_id":message_id}),
         ))
@@ -1622,6 +1676,7 @@ mod tests {
                         session_id: session.clone(),
                         id: id.clone(),
                         data: Some(answer.clone()),
+                        declined: false,
                         cancelled: false,
                     },
                 )
@@ -1651,6 +1706,7 @@ mod tests {
                     session_id: session.clone(),
                     id,
                     data: Some(fitting.clone()),
+                    declined: false,
                     cancelled: false,
                 },
             )
@@ -1693,6 +1749,7 @@ mod tests {
                     session_id: "ordinary-other-session".into(),
                     id: id.clone(),
                     data: Some(serde_json::json!({"cohort":"wrong"})),
+                    declined: false,
                     cancelled: false,
                 },
             )
@@ -1717,6 +1774,7 @@ mod tests {
                     session_id: session.clone(),
                     id: id.clone(),
                     data: Some(serde_json::json!({"cohort":"synthetic"})),
+                    declined: false,
                     cancelled: false,
                 },
             )
@@ -1742,21 +1800,23 @@ mod tests {
             assert!(answer.is_agent_visible());
             let answer_json = serde_json::to_string(answer).unwrap();
             assert!(answer_json.contains("synthetic"));
-            let first = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv())
-                .await
-                .unwrap()
-                .unwrap();
-            let second = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv())
-                .await
-                .unwrap()
-                .unwrap();
+            // The chat shows the same answer in words, right after it.
+            let words = conversation.messages().last().unwrap();
+            assert_eq!(words.as_concat_text(), "cohort: synthetic");
+            assert!(words.is_user_visible() && !words.is_agent_visible());
+            let mut published = Vec::new();
+            for _ in 0..3 {
+                let event = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv());
+                published.push(event.await.unwrap().unwrap());
+            }
             assert!(matches!(
-                first,
-                SessionBusEvent::Agent(AgentEvent::Message(_))
-            ));
-            assert!(matches!(
-                second,
-                SessionBusEvent::Agent(AgentEvent::MessagesPersisted(_))
+                &published[..],
+                [
+                    SessionBusEvent::Agent(AgentEvent::Message(stored)),
+                    SessionBusEvent::Agent(AgentEvent::Message(shown)),
+                    SessionBusEvent::Agent(AgentEvent::MessagesPersisted(rows)),
+                ] if stored.id == answer.id && shown.id == words.id
+                    && rows.iter().map(|row| row.user_visible).eq([false, true])
             ));
 
             let before_replay = state
@@ -1772,6 +1832,7 @@ mod tests {
                     session_id: session.clone(),
                     id,
                     data: Some(serde_json::json!({"cohort":"replay"})),
+                    declined: false,
                     cancelled: false,
                 },
             )
@@ -1788,6 +1849,37 @@ mod tests {
                 before_replay
             );
 
+            // A skip leaves one row: the question answered with nothing.
+            let (skip_id, skip_waiter) = wait_for_ordinary_card(&session).await;
+            let skipped = respond(
+                Arc::clone(&state),
+                proven_headers(),
+                ElicitationResponseRequest {
+                    session_id: session.clone(),
+                    id: skip_id.clone(),
+                    data: None,
+                    declined: true,
+                    cancelled: false,
+                },
+            )
+            .await
+            .expect("a skip is recorded");
+            assert_eq!(skipped.0["status"], "delivered");
+            assert!(skip_waiter.await.unwrap().unwrap().is_none());
+            let stored = state.session_manager().get_session(&session, true).await;
+            let stored = stored.unwrap().conversation.unwrap_or_default();
+            assert_eq!(stored.messages().len(), before_replay + 1);
+            let row = stored.messages().last().unwrap();
+            assert!(!row.is_user_visible() && row.is_agent_visible());
+            assert!(matches!(
+                &row.content[..],
+                [MessageContent::ActionRequired(action)] if matches!(
+                    &action.data,
+                    ActionRequiredData::ElicitationResponse { id, user_data }
+                        if *id == skip_id && user_data.is_null()
+                )
+            ));
+
             let (cancel_id, cancel_waiter) = wait_for_ordinary_card(&session).await;
             let cancelled = respond(
                 state.clone(),
@@ -1796,6 +1888,7 @@ mod tests {
                     session_id: session.clone(),
                     id: cancel_id,
                     data: None,
+                    declined: false,
                     cancelled: true,
                 },
             )
@@ -1820,6 +1913,63 @@ mod tests {
                 .expect("cancellation receipt is persisted");
             assert!(cancelled_row.is_user_visible());
             assert!(!cancelled_row.is_agent_visible());
+        }
+
+        /// The question ends while its answer is being stored, so the window is told and sends the
+        /// words as a message. The chat must not hold them already.
+        #[tokio::test]
+        #[serial]
+        async fn an_answer_to_a_question_that_just_ended_is_not_shown_twice() {
+            if !crate::test_sandbox::in_a_process_of_its_own() {
+                return;
+            }
+            let root = tempfile::tempdir().unwrap();
+            let _env = crate::test_sandbox::relocate_path_root(root.path());
+            let state = AppState::new().await.unwrap();
+            let session = state
+                .session_manager()
+                .create_session(
+                    root.path().to_path_buf(),
+                    "Synthetic late answer".into(),
+                    biorouter::session::session_manager::SessionType::User,
+                )
+                .await
+                .unwrap()
+                .id;
+            let (id, waiter) = wait_for_ordinary_card(&session).await;
+            let answer = serde_json::json!({ "cohort": "late" });
+            let claim = ActionRequiredManager::global()
+                .claim_ordinary_elicitation(&session, &id, Some(&answer))
+                .unwrap();
+
+            // Nothing can be stored until the question has ended.
+            let store = biorouter::session::SessionManager::shared_store_root();
+            let store = sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(store.join("sessions/sessions.db"));
+            let mut holder = sqlx::ConnectOptions::connect(&store).await.unwrap();
+            sqlx::query("BEGIN IMMEDIATE")
+                .execute(&mut holder)
+                .await
+                .unwrap();
+            let answered = ElicitationOutcome::Answered(answer);
+            let mut storing = std::pin::pin!(complete_elicitation(
+                Arc::clone(&state),
+                claim,
+                id,
+                answered
+            ));
+            assert!(futures::poll!(&mut storing).is_pending());
+            waiter.abort();
+            assert!(waiter.await.unwrap_err().is_cancelled());
+            sqlx::query("ROLLBACK").execute(&mut holder).await.unwrap();
+
+            let (status, late) = storing.await.expect_err("the question had ended");
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(late.0["status"], "recorded_not_delivered");
+            let stored = state.session_manager().get_session(&session, true).await;
+            let stored = stored.unwrap().conversation.unwrap_or_default();
+            assert_eq!(stored.messages().len(), 1, "{:?}", stored.messages());
+            assert!(!stored.messages()[0].is_user_visible());
         }
 
         #[tokio::test]
@@ -1852,6 +2002,7 @@ mod tests {
                     session_id: session.clone(),
                     id: id.clone(),
                     data: None,
+                    declined: false,
                     cancelled: true,
                 },
             )
@@ -1874,6 +2025,7 @@ mod tests {
                     session_id: session,
                     id: secret_id.clone(),
                     data: None,
+                    declined: false,
                     cancelled: true,
                 },
             )
@@ -1914,6 +2066,7 @@ mod tests {
                     session_id: session,
                     id,
                     data: Some(serde_json::json!({"cohort":"must-not-deliver"})),
+                    declined: false,
                     cancelled: false,
                 },
             )
@@ -1954,6 +2107,7 @@ mod tests {
                     session_id: session.clone(),
                     id: id.into(),
                     data: Some(serde_json::json!({})),
+                    declined: false,
                     cancelled: false,
                 },
             )
@@ -1969,12 +2123,35 @@ mod tests {
                     session_id: session.clone(),
                     id: id.into(),
                     data: Some(serde_json::json!("scalar")),
+                    declined: false,
                     cancelled: false,
                 },
             )
             .await
             .expect_err("ordinary response data must be an object");
             assert_eq!(wrong_shape.0, StatusCode::BAD_REQUEST);
+
+            // One question has one ending.
+            for (data, declined, cancelled) in [
+                (None, false, false),
+                (None, true, true),
+                (Some(serde_json::json!({})), true, false),
+            ] {
+                let refused = respond(
+                    Arc::clone(&state),
+                    headers.clone(),
+                    ElicitationResponseRequest {
+                        session_id: session.clone(),
+                        id: id.into(),
+                        data,
+                        declined,
+                        cancelled,
+                    },
+                )
+                .await
+                .expect_err("a request that says two things, or none, is refused");
+                assert_eq!(refused.0, StatusCode::BAD_REQUEST);
+            }
 
             let oversized = respond(
                 state,
@@ -1983,6 +2160,7 @@ mod tests {
                     session_id: session,
                     id: id.into(),
                     data: Some(serde_json::json!({"answer":"x".repeat(16 * 1024 + 1)})),
+                    declined: false,
                     cancelled: false,
                 },
             )

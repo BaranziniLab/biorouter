@@ -6,11 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { foldMessages } from '../../../a2ui/engine';
 import { compileExpress } from '../../../a2ui/express';
 import type { Surface } from '../../../a2ui/protocol';
+import { getSession } from '../../../api';
+import { currentFontSize, FONT_SIZE_SCALE } from '../../../hooks/useFontSize';
 import { describeUnsupportedFormat } from '../../../utils/formatSupport';
 import { ArtifactChatProvider, createArtifactIndexStore } from '../ArtifactChatContext';
 import { EMPTY_ARTIFACT_INDEX } from '../artifactIndex';
 import type { ArtifactFilePreview, ArtifactSource } from '../artifactTypes';
 import { PREVIEW_COPY } from '../copy';
+import { withFrameHost } from '../frameDocument';
 import { resetFrameMessagesForTests } from '../frameMessages';
 import { rememberArtifact, resetRememberedArtifacts } from '../panel/artifactBodies';
 import { FIGURE_GONE } from '../panel/loadContent';
@@ -27,6 +30,10 @@ import {
   textFile,
 } from './viewerTestKit';
 
+vi.mock('../../../api', async (original) => ({
+  ...(await original<typeof import('../../../api')>()),
+  getSession: vi.fn(async () => ({ data: { extension_data: {} } })),
+}));
 const { copyArtifact } = vi.hoisted(() => ({ copyArtifact: vi.fn() }));
 vi.mock('../copyArtifact', async (original) => {
   const module = await original<typeof import('../copyArtifact')>();
@@ -302,11 +309,32 @@ describe('a figure', () => {
       PREVIEW_COPY.zoomIn,
     ]);
     shown.item(VIEWER_COPY.openInBrowser).run();
+    const look = {
+      mode: 'light',
+      family: 'parchment',
+      scale: FONT_SIZE_SCALE[currentFontSize()],
+    } as const;
     expect(electron.openArtifactInBrowser).toHaveBeenCalledWith({
-      html: figure.html,
+      html: withFrameHost(figure.html, { ...look, place: 'page' }),
       title: 'Untitled',
       theme: 'light',
     });
+  });
+
+  it('is drawn with the looks the chat keeps for it', async () => {
+    vi.mocked(getSession).mockResolvedValueOnce({
+      data: { extension_data: { 'figure_looks.v1': { 'fig-1': ['larger'] } } },
+    } as never);
+    const shown = showPlace(place, { state }, inChat(figure).around);
+    const picked = 'window.__BR_VIZ_HOST_LOOK__=["larger"];';
+    await waitFor(() =>
+      expect(shown.container.querySelector('iframe')!.getAttribute('srcdoc')).toContain(picked)
+    );
+    // The browser gets the figure that is on screen.
+    shown.item(VIEWER_COPY.openInBrowser).run();
+    expect(electron.openArtifactInBrowser).toHaveBeenLastCalledWith(
+      expect.objectContaining({ html: expect.stringContaining(picked) })
+    );
   });
 
   it('says its zoom only while it is zoomed, keeps it, and goes to one it is sent to', () => {

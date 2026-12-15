@@ -54,6 +54,7 @@ describe('a picture for print', () => {
       artifactKey: 'fig:a',
       html: '<!doctype html><p>plot</p>',
       family: 'parchment',
+      quick: ['larger'],
       kind: 'svg',
     });
     await vi.waitFor(() => expect(document.querySelector('iframe')).not.toBeNull());
@@ -63,6 +64,8 @@ describe('a picture for print', () => {
     expect(frame.tabIndex).toBe(-1);
     expect(frame.style.opacity).toBe('0');
     expect(frame.srcdoc).toContain('__BR_VIZ_HOST_THEME__');
+    // The picture has the looks the person picked under the figure.
+    expect(frame.srcdoc).toContain('window.__BR_VIZ_HOST_LOOK__=["larger"];');
     vi.spyOn(window, 'clearTimeout');
     await expect(
       Promise.race([

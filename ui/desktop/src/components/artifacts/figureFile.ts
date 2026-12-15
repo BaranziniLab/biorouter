@@ -3,14 +3,16 @@ import { stripHiddenCharacters } from '../../utils/untrustedText';
 import { withFigureInView } from './copyArtifact';
 import { buildFrameDocument, prepareFrameHtml } from './frameDocument';
 import { FIGURE_FILE_WAIT_MS, figureFile, registerFrame } from './frameMessages';
+import type { QuickLook } from './quickLooks';
 
 /**
  * Saving a figure as a file (artifacts.md 3.7, hover.md 4.7): ask, wait, check, name, write.
  *
  * A saved figure is the one for a paper, whatever the app looks like now. The same document is
- * drawn once more where nobody sees it: light, as wide as a page, at the plain text size, with no
- * zoom and no held series. The frame that draws it is trusted no more than any other
- * (`trustedFigureFile` reads what comes back), and it names neither the file nor the place.
+ * drawn once more where nobody sees it: light, as wide as a page, at the plain text size, with the
+ * looks the person picked under it, no zoom and no held series. The frame that draws it is trusted
+ * no more than any other (`trustedFigureFile` reads what comes back), and it names neither the file
+ * nor the place.
  */
 
 export type PictureKind = 'svg' | 'png';
@@ -61,17 +63,19 @@ export async function drawnForPaper({
   artifactKey,
   html,
   family,
+  quick,
   kind,
 }: {
   artifactKey: string;
   html: string;
   family: ThemeFamily;
+  quick?: readonly QuickLook[];
   kind: PictureKind;
 }): Promise<string | null> {
   const prepared = await prepareFrameHtml(artifactKey, html);
   const { srcDoc } = buildFrameDocument({
     html: prepared,
-    host: { mode: 'light', family, scale: 1, place: 'chat', hideTitle: true },
+    host: { mode: 'light', family, scale: 1, quick, place: 'chat', hideTitle: true },
   });
   const frame = document.createElement('iframe');
   frame.name = 'biorouter-artifact-preview';
@@ -150,6 +154,7 @@ export async function saveFigure({
   html,
   title,
   family,
+  quick,
   kind,
   draws,
   body,
@@ -158,6 +163,8 @@ export async function saveFigure({
   html: string;
   title: string;
   family: ThemeFamily;
+  /** The looks the person picked under it. */
+  quick?: readonly QuickLook[];
   kind: PictureKind;
   /** The figure said that it can draw this kind of file itself. */
   draws: boolean;
@@ -166,7 +173,7 @@ export async function saveFigure({
   try {
     let file: Blob | null = null;
     if (draws) {
-      const data = await drawnForPaper({ artifactKey, html, family, kind });
+      const data = await drawnForPaper({ artifactKey, html, family, quick, kind });
       if (data)
         file = kind === 'png' ? pngAt300Dpi(data) : new Blob([data], { type: 'image/svg+xml' });
     } else if (kind === 'png') {

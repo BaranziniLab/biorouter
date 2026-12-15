@@ -63,7 +63,7 @@
                     });
                     const drawn = V.points(svg, points, swarm.diameter);
                     // A point is named by its value, and only where a look names it; its group already stands on the axis.
-                    V.nameMarks(svg, [], drawn.map((p) => Object.assign(Object.create(p), { name: p.value }, whole[p.g] && { look: null })), { size, plot: a.plot, links: edges });
+                    V.nameMarks(svg, [], drawn.map((p) => Object.assign(Object.create(p), { name: p.value }, whole[p.g] && { look: null })), { size, plot: a.plot, links: edges, of: 'g' });
                     return [...marks, ...drawn].sort((p, q) => p.g - q.g);
                 },
             });

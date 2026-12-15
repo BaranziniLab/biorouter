@@ -10,7 +10,7 @@ import type { ArtifactSource } from './artifactTypes';
  * and words are copied as words.
  */
 
-const TEXT_VIEWS = new Set(['DataFrameViewer', 'CodePreview', 'ArtifactViewer', 'ParameterForm']);
+const TEXT_VIEWS = new Set(['DataFrameViewer', 'CodePreview', 'ArtifactViewer']);
 
 const canCopyPictures = () => typeof window.electron?.copyRegion === 'function';
 

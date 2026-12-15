@@ -1,0 +1,63 @@
+[
+  {
+    "name": "ordinary words",
+    "text": "Stage III, 12 of 40",
+    "plain": "Stage III, 12 of 40"
+  },
+  {
+    "name": "outer and repeated spaces",
+    "text": "  Leave \t  both out  ",
+    "plain": "Leave both out"
+  },
+  {
+    "name": "spaces of other widths",
+    "text": "7 in wide　now",
+    "plain": "7 in wide now"
+  },
+  {
+    "name": "the blank Braille cell",
+    "text": "⠀⠀Both⠀sites⠀",
+    "plain": "Both sites"
+  },
+  { "name": "nothing to see", "text": "​⁠﻿ ㅤ⠀", "plain": "" },
+  {
+    "name": "zero width inside a word",
+    "text": "pass​word",
+    "plain": "password"
+  },
+  { "name": "direction marks", "text": "‮gnp.‬file⁦⁩؜", "plain": "gnp.file" },
+  { "name": "tags and variation selectors", "text": "OK󠁁󠁂️", "plain": "OK" },
+  {
+    "name": "soft hyphen and Hangul fillers",
+    "text": "co­hortᅟᅠﾠ",
+    "plain": "cohort"
+  },
+  { "name": "annotation marks", "text": "￹A￺B￻", "plain": "AB" },
+  {
+    "name": "control characters",
+    "text": "a\u0000b\u001b[31mc\u007f\u009bd",
+    "plain": "ab[31mcd"
+  },
+  {
+    "name": "line breaks become a space",
+    "text": "one\r\ntwo three\u0085four",
+    "plain": "one two three four"
+  },
+  {
+    "name": "line breaks stay in long text",
+    "text": " one \r\n two three\u0085\rfour\n",
+    "long": true,
+    "plain": "one\ntwo\nthree\n\nfour"
+  },
+  {
+    "name": "other vertical space is a space",
+    "text": "a\u000bb\u000cc",
+    "long": true,
+    "plain": "a b c"
+  },
+  {
+    "name": "letters, marks and pictures stay",
+    "text": "Zürich, naïve, 東京, β−actin 🧬",
+    "plain": "Zürich, naïve, 東京, β−actin 🧬"
+  }
+]

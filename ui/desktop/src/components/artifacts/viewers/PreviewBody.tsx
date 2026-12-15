@@ -133,6 +133,7 @@ function PlaceBody({
             artifactKey={place.key}
             title={entry.title}
             state={state}
+            sessionId={sessionId}
             isResizing={isResizing}
             onPrompt={live ? onPrompt : undefined}
             onDirty={role === 'current' ? onDirty : undefined}

@@ -256,6 +256,82 @@ async fn the_child_is_answered_with_the_models_view_and_the_full_result_is_kept(
     }
 }
 
+/// Claude Code and Codex ask the person the same way any model does: the call waits, the question
+/// is in the chat with its view, and the words the person picked are the call's result.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial]
+async fn a_question_asked_over_the_bridge_is_answered_in_the_chat() {
+    use biorouter::action_required_manager::ActionRequiredManager;
+    use biorouter::conversation::message::{ActionRequiredData, MessageContent};
+    const BOUND: std::time::Duration = std::time::Duration::from_secs(30);
+
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let kind = biorouter::session::session_manager::SessionType::User;
+    let store = biorouter::session::SessionManager::instance();
+    let chat = store.create_session(dir.path().into(), "Synthetic question".into(), kind);
+    let chat = chat.await.expect("a chat");
+    let id = chat.id.clone();
+    let grant = real_grant_in("a2ui", dir.path(), BioRouterMode::Auto, chat).await;
+    let base = serve_real_bridge().await;
+    let lease = bridge::issue(grant).expect("the base URL is published");
+    assert!(lease.url().starts_with(&base));
+
+    let claude = json!({ "claudecode/toolUseId": "toolu_ask", "progressToken": 2 });
+    let codex = json!({ "callId": "exec-ask", "threadId": "t", "progressToken": 1 });
+    for meta in [claude, codex] {
+        let view = r#"root = Question("Which patients next?", ["Stage II", "Stage III"])"#;
+        let request = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {
+                "name": "a2ui__present_surface",
+                "arguments": { "express": view, "wait": true },
+                "_meta": meta,
+            }
+        });
+        let call = reqwest::Client::new()
+            .post(lease.url())
+            .json(&request)
+            .send();
+        let person = async {
+            let questions = ActionRequiredManager::global();
+            let asked = loop {
+                questions.request_arrived(&id).await;
+                if let Some(asked) = questions.drain_requests(&id).pop() {
+                    break asked;
+                }
+            };
+            let Some(MessageContent::ActionRequired(asked)) = asked.content.first() else {
+                panic!("expected a question, got {asked:?}");
+            };
+            let ActionRequiredData::Elicitation {
+                id: question,
+                requested_schema,
+                surface,
+                server,
+                ..
+            } = &asked.data
+            else {
+                panic!("expected a question, got {asked:?}");
+            };
+            assert_eq!(server.as_deref(), Some("a2ui"));
+            assert!(surface.is_some(), "the chat draws its view");
+            let fields = requested_schema["properties"].as_object();
+            let name = fields.and_then(|fields| fields.keys().next()).unwrap();
+            let words = json!({ name.as_str(): "Stage III" });
+            questions
+                .submit_response(&id, question.clone(), words)
+                .await
+                .expect("the question is still waiting");
+        };
+        let (answered, ()) = tokio::time::timeout(BOUND, async { tokio::join!(call, person) })
+            .await
+            .expect("the answer ends the call");
+        let body = answered.expect("the route answers").text().await.unwrap();
+        assert!(body.contains("The person answered"), "{body}");
+        assert!(body.contains("Stage III"), "{body}");
+    }
+}
+
 /// The whole lifecycle in one test, because the assertions are sequential: a grant
 /// is reachable, serves its own tool set, and stops existing when its lease drops.
 #[tokio::test]
@@ -609,6 +685,16 @@ async fn real_developer_grant_in(
     mode: BioRouterMode,
     session: Session,
 ) -> bridge::BridgeGrant {
+    real_grant_in("developer", working_dir, mode, session).await
+}
+
+/// The same grant over another built-in extension.
+async fn real_grant_in(
+    builtin: &str,
+    working_dir: &std::path::Path,
+    mode: BioRouterMode,
+    session: Session,
+) -> bridge::BridgeGrant {
     use biorouter::agents::ExtensionConfig;
     use biorouter::config::permission::PermissionManager;
     use biorouter::managed::ManagedPolicy;
@@ -627,15 +713,15 @@ async fn real_developer_grant_in(
     extensions.set_working_dir(working_dir.to_path_buf()).await;
     extensions
         .add_extension(ExtensionConfig::Builtin {
-            name: "developer".to_string(),
-            display_name: Some("Developer".to_string()),
-            description: "Biorouter's built-in file and shell tools.".to_string(),
+            name: builtin.to_string(),
+            display_name: None,
+            description: String::new(),
             timeout: Some(120),
             bundled: Some(true),
             available_tools: Vec::new(),
         })
         .await
-        .expect("the developer builtin loads in-process over a duplex pipe");
+        .expect("the builtin loads in-process over a duplex pipe");
 
     // The SAME source the agent reads. `Agent::prepare_tools` calls exactly this
     // and then appends the platform/frontend/subagent tools, which the grant
@@ -645,7 +731,7 @@ async fn real_developer_grant_in(
     let tools = extensions
         .get_prefixed_tools(None)
         .await
-        .expect("the developer extension serves its tool list");
+        .expect("the extension serves its tool list");
 
     // The inspectors the agent registers ahead of dispatch, minus the two that
     // need agent-owned state (hooks, repetition history). Auto mode's blanket

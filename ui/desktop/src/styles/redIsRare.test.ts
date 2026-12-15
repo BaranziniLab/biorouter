@@ -102,7 +102,6 @@ const INVALID_EDGE_FILES = new Set([
   'styles/main.css', // the token itself, its mirror and `.br-field[aria-invalid]`
   'components/ui/input.tsx',
   'components/ui/textarea.tsx',
-  'components/ui/JsonSchemaForm.tsx',
   'components/settings/app/ExternalBackendSection.tsx',
   'components/workflows/shared/WorkflowFormFields.tsx',
   'components/SecretRequestCard.tsx',

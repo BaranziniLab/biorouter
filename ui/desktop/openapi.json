@@ -15916,7 +15916,16 @@
               "message": {
                 "type": "string"
               },
-              "requested_schema": {}
+              "requested_schema": {},
+              "server": {
+                "type": "string",
+                "description": "The extension that asks, by the name Biorouter has it under.",
+                "nullable": true
+              },
+              "surface": {
+                "description": "The view Biorouter draws the question from, as a list of A2UI messages. Only the\nbuilt-in A2UI extension sends one; without it, the card is drawn from the schema.",
+                "nullable": true
+              }
             }
           },
           {
@@ -23520,10 +23529,16 @@
         ],
         "properties": {
           "cancelled": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Nobody was there to answer."
           },
           "data": {
+            "description": "The answer, one value for each field.",
             "nullable": true
+          },
+          "declined": {
+            "type": "boolean",
+            "description": "The person passed on the question, or wrote something else instead."
           },
           "id": {
             "type": "string"

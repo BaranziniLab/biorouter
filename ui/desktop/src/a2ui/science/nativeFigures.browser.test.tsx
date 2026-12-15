@@ -247,6 +247,10 @@ async function bundle() {
 
 const read = (path: string) =>
   readFileSync(resolve(MCP, 'src/autovisualiser', path), 'utf8').trim();
+/** The ground of the chat area, which is not the page's own (shell.css). */
+const CANVAS = readFileSync(resolve(SRC, 'components/Layout/shell.css'), 'utf8').match(
+  /> \[data-slot='sidebar-inset'\] \{[^}]*--background-canvas:\s*([^;]+);/
+)![1];
 const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 
 /** The HTML figure of the same data, as the server puts it together. */
@@ -339,7 +343,7 @@ async function stage(host: Host = {}) {
       contentType: 'text/html',
       body: `<!doctype html><html data-theme="${family}" class="${mode}" data-font-size="${SIZES[scale]}" style="--app-font-scale:${scale}">
         <head><meta charset="utf-8"><link rel="stylesheet" href="/fonts/Field.css"><link rel="stylesheet" href="/app.css">
-        <style>html,body{height:auto;overflow:visible;background:var(--background-canvas)}body{margin:0;padding:8px}</style></head>
+        <style>:root:root:root{--background-canvas:${CANVAS}}html,body{height:auto;overflow:visible;background:var(--background-canvas)}body{margin:0;padding:8px}</style></head>
         <body><script>for(const [k,v] of Object.entries(${json({
           theme: mode,
           use_system_theme: 'false',

@@ -1,10 +1,8 @@
 import {
   useCallback,
   useContext,
-  useId,
   useMemo,
   useState,
-  type ChangeEvent,
   type CSSProperties,
   type ReactNode,
 } from 'react';
@@ -30,7 +28,6 @@ import {
   type TableCell as Cell,
   type SortDirection,
 } from '../../utils/tableSort';
-import { safeKey } from '../data';
 import { FigurePlaceContext } from '../figurePlace';
 import type { Component, ScientificProps } from '../protocol';
 import { filterDetails, inspectOnPress, useItemMenu, useViewDetails } from '../viewInteraction';
@@ -39,16 +36,6 @@ import './DataTools.css';
 
 type Sort = { column: number; direction: SortDirection };
 type Frame = { columns: string[]; rows: Cell[][] };
-type Field = {
-  name: string;
-  label: string;
-  type: 'text' | 'number' | 'select' | 'boolean';
-  value?: string | number | boolean;
-  options?: string[];
-  min?: number;
-  max?: number;
-  required?: boolean;
-};
 type ActionProps = Pick<ScientificProps, 'ask' | 'readOnly'>;
 
 // A data update can replace a row under the same surface and component IDs.
@@ -510,225 +497,6 @@ function DataTable({
             </div>
           )}
         </div>
-      )}
-    </div>
-  );
-}
-
-function isField(field: unknown): field is Field {
-  if (!field || typeof field !== 'object') return false;
-  const { name, label, type, value, options, min, max, required } = field as Field;
-  if (
-    typeof name !== 'string' ||
-    !/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/.test(name) ||
-    !safeKey(name) ||
-    (type !== 'select' && options !== undefined) ||
-    (type !== 'number' && (min !== undefined || max !== undefined)) ||
-    typeof label !== 'string' ||
-    !label.trim() ||
-    (required !== undefined && typeof required !== 'boolean')
-  )
-    return false;
-  switch (type) {
-    case 'text':
-      return value === undefined || typeof value === 'string';
-    case 'boolean':
-      return value === undefined || typeof value === 'boolean';
-    case 'number':
-      return (
-        (value === undefined || Number.isFinite(value)) &&
-        (min === undefined || Number.isFinite(min)) &&
-        (max === undefined || Number.isFinite(max)) &&
-        (min === undefined || max === undefined || min <= max)
-      );
-    case 'select':
-      return (
-        Array.isArray(options) &&
-        options.length > 0 &&
-        options.length <= 256 &&
-        options.every((option) => typeof option === 'string' && option.trim()) &&
-        (value === undefined || (typeof value === 'string' && options.includes(value)))
-      );
-    default:
-      return false;
-  }
-}
-
-function fieldError(field: Field, raw: string): string | undefined {
-  const text = raw.trim();
-  if (!text) return field.required ? 'Enter a value.' : undefined;
-  if (field.type === 'select' && !field.options?.includes(raw)) return 'Choose a listed option.';
-  if (field.type === 'boolean' && raw !== 'true' && raw !== 'false') return 'Choose Yes or No.';
-  if (field.type === 'number') {
-    const number = Number(text);
-    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(text) || !Number.isFinite(number)) {
-      return 'Enter a finite number.';
-    }
-    if (Number.isInteger(number) && !Number.isSafeInteger(number)) return 'Enter a smaller number.';
-    if (number === 0 && /[1-9]/.test(text.split(/[eE]/)[0]))
-      return 'This number is too close to zero.';
-    if (field.min !== undefined && number < field.min) return `Enter at least ${field.min}.`;
-    if (field.max !== undefined && number > field.max) return `Enter at most ${field.max}.`;
-  }
-  return undefined;
-}
-
-export function ParameterForm({ component, ...actions }: ScientificProps) {
-  const { fields, submitLabel } = component;
-  const revision = useRevision([fields, submitLabel, actions.readOnly]);
-  if (
-    !Array.isArray(fields) ||
-    !fields.length ||
-    fields.length > 64 ||
-    !fields.every(isField) ||
-    new Set(fields.map((field) => field.name)).size !== fields.length
-  ) {
-    return <p>Could not display these parameters. Check the names, choices and ranges.</p>;
-  }
-  return (
-    <ParameterEditor
-      key={revision}
-      fields={fields}
-      request={typeof submitLabel === 'string' ? submitLabel : undefined}
-      {...actions}
-    />
-  );
-}
-
-function ParameterEditor({
-  fields,
-  request,
-  ask,
-  readOnly,
-}: ActionProps & { fields: Field[]; request?: string }) {
-  const id = useId();
-  const [values, setValues] = useState(() => fields.map(({ value }) => String(value ?? '')));
-  const [review, setReview] = useState(false);
-  const labels = fields.map(({ label }) => label.trim().toLowerCase());
-  const errors = fields.map((field, i) => fieldError(field, values[i]));
-  const parameters = Object.fromEntries(
-    fields.flatMap((field, i) => {
-      const raw = values[i];
-      if (!raw.trim()) return [];
-      const value =
-        field.type === 'number' ? Number(raw) : field.type === 'boolean' ? raw === 'true' : raw;
-      return [[field.name, value]];
-    })
-  );
-  const context = { parameters };
-  function draft() {
-    const first = errors.findIndex(Boolean);
-    setReview(true);
-    if (readOnly || first >= 0) {
-      if (first >= 0) document.getElementById(`${id}-${first}`)?.focus();
-      return;
-    }
-    if (fitsDraft(context)) ask('How would these parameters affect the result?', context);
-  }
-
-  return (
-    <div className="br-data-tools" role="group" aria-label="Parameters">
-      {request && (
-        <p>
-          <span className="br-data-tools__hint">Suggested request</span>
-          <bdi>{request}</bdi>
-        </p>
-      )}
-      {fields.map((field, i) => {
-        const key = `${id}-${i}`;
-        const error = review && errors[i];
-        const showName =
-          labels[i] !== field.name.toLowerCase() ||
-          labels.indexOf(labels[i]) !== labels.lastIndexOf(labels[i]);
-        const hasRange = field.min !== undefined || field.max !== undefined;
-        const options = field.type === 'boolean' ? ['true', 'false'] : field.options;
-        const props = {
-          id: key,
-          value: values[i],
-          disabled: readOnly,
-          autoComplete: 'off',
-          'aria-invalid': !!error,
-          'aria-required': !!field.required,
-          'aria-describedby':
-            [showName && key + '-name', hasRange && key + '-range', error && key + '-error']
-              .filter(Boolean)
-              .join(' ') || undefined,
-          onChange: (
-            e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
-          ) => {
-            const next = [...values];
-            next[i] = e.target.value;
-            setValues(next);
-          },
-        };
-        return (
-          <div className="br-data-tools__field" key={field.name}>
-            <div>
-              <label htmlFor={key}>
-                <bdi>{field.label}</bdi>
-                {field.required && ' *'}
-              </label>
-              {showName && <code id={key + '-name'}>{field.name}</code>}
-              {hasRange && (
-                <span className="br-data-tools__hint" id={key + '-range'}>
-                  {field.min !== undefined && field.max !== undefined
-                    ? `${field.min} to ${field.max}`
-                    : field.min !== undefined
-                      ? `Minimum ${field.min}`
-                      : `Maximum ${field.max}`}
-                </span>
-              )}
-            </div>
-            <div>
-              {options ? (
-                <select className="br-field" {...props}>
-                  <option value="">Choose…</option>
-                  {options.map((option, index) => (
-                    <option key={index} value={option}>
-                      {field.type === 'boolean' ? (option === 'true' ? 'Yes' : 'No') : option}
-                    </option>
-                  ))}
-                </select>
-              ) : field.type === 'number' ? (
-                <Input
-                  type="text"
-                  inputMode="decimal"
-                  maxLength={128}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') event.preventDefault();
-                  }}
-                  {...props}
-                />
-              ) : (
-                <textarea
-                  className="br-field"
-                  rows={1}
-                  maxLength={4096}
-                  spellCheck={false}
-                  {...props}
-                />
-              )}
-              {error && (
-                <span id={key + '-error'} role="alert">
-                  {error}
-                </span>
-              )}
-            </div>
-          </div>
-        );
-      })}
-      {!readOnly && (
-        <>
-          {review && !fitsDraft(context) && (
-            <p role="alert">Shorten the values to fit in a draft.</p>
-          )}
-          <div className="br-data-tools__bar">
-            {fields.some((field) => field.required) && <span>* Required</span>}
-            <Button type="button" size="sm" onClick={draft}>
-              Draft a question
-            </Button>
-          </div>
-        </>
       )}
     </div>
   );

@@ -86,6 +86,7 @@ struct Limits {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct Preset {
+    text: Option<f64>,
     marks: Option<f64>,
     lines: Option<f64>,
     palette: Option<String>,
@@ -235,6 +236,8 @@ struct Amount {
     frac: Option<f64>,
     aspect: Option<f64>,
     reset: bool,
+    /// Said with a word that compares ("larger"), so it goes on from the size the figure has.
+    step: bool,
 }
 
 impl Amount {
@@ -275,23 +278,26 @@ impl Amount {
         };
         clamp(value, range)
     }
-    /// A later amount after this one: "a bit larger" twice is larger still.
-    fn then(&self, next: &Self) -> Self {
-        if next.abs.is_some() || next.reset {
+    /// A later amount after this one. A size said outright stands alone, so the same look sent again changes
+    /// nothing; only a word that compares goes on from here. `base` is the default in px, where it is known.
+    fn then(&self, next: &Self, base: Option<f64>) -> Self {
+        let Some(by) = next.mul.filter(|_| next.step && !self.reset) else {
             return next.clone();
+        };
+        if let Some(abs) = self.abs {
+            return Self::abs(abs * by);
         }
-        if let Some(mul) = next.mul {
-            return match (self.abs, self.mul) {
-                (Some(abs), _) => Self::abs(abs * mul),
-                (_, Some(old)) => Self::mul(clamp(old * mul, W.limits.multiplier)),
-                _ => next.clone(),
-            };
+        let added = || Some((base? + self.add?) / base?);
+        match self.mul.or_else(added) {
+            Some(from) => Self::mul(clamp(from * by, W.limits.multiplier)),
+            None => next.clone(),
         }
-        let more = next.add.unwrap_or(0.0);
-        match (self.abs, self.add) {
-            (Some(abs), _) => Self::abs(abs + more),
-            (_, Some(old)) => Self::add(old + more),
-            _ => next.clone(),
+    }
+    /// A bare number no size in px could mean (a text of 1.4) is times the default.
+    fn or_times(self, under: f64) -> Self {
+        match self.abs {
+            Some(abs) if self.unit.is_none() && abs > 0.0 && abs <= under => Self::mul(abs),
+            _ => self,
         }
     }
     fn written(&self) -> Value {
@@ -341,7 +347,8 @@ fn is_default_word(v: &Value) -> bool {
         })
 }
 
-/// Amounts: a bare number is absolute; "x1.5", "150%", "twice", "larger" multiply the default; "+2" adds.
+/// Amounts: a bare number is absolute; "x1.5", "150%" and "twice" are times the default; "+2" adds to it.
+/// "larger" is times the default too, and steps on from a size the figure already has.
 fn amount(v: &Value, steps: &[(String, f64)], units: &[&str]) -> Option<Amount> {
     if let Some(n) = v.as_f64() {
         return Some(Amount::abs(n));
@@ -405,7 +412,10 @@ fn amount(v: &Value, steps: &[(String, f64)], units: &[&str]) -> Option<Amount> 
             best = Some(step);
         }
     }
-    best.map(|(_, by)| Amount::mul(*by))
+    best.map(|(word, by)| Amount {
+        step: word.ends_with("er"),
+        ..Amount::mul(*by)
+    })
 }
 
 /// What a color is made of. A plain word takes the palette's own tuned version in each mode; a CSS name,
@@ -440,6 +450,57 @@ impl Color {
             _ => Value::from(self.said.as_str()),
         }
     }
+}
+
+/// A color's words without the ones that say how light it is, and what those add up to. No words: only
+/// the lightness was said.
+fn without_shade(mut t: String) -> (Option<String>, f64) {
+    let mut shade = 0.0;
+    for (pattern, by) in [
+        (
+            re!(r"(?-u:\b)(slightly|a bit|a little|somewhat|a touch) (lighter|darker)(?-u:\b)"),
+            0.05,
+        ),
+        (
+            re!(r"(?-u:\b)(much|far|a lot) (lighter|darker)(?-u:\b)"),
+            0.2,
+        ),
+    ] {
+        if let Some(m) = pattern.captures(&t) {
+            shade += if &m[2] == "lighter" { by } else { -by };
+            t = pattern.replace(&t, " ").into_owned();
+        }
+    }
+    let spaced = t.replace('-', " ");
+    let words: Vec<&str> = spaced
+        .split(' ')
+        .filter(|w| !w.is_empty())
+        .map(|w| if w == "gray" { "grey" } else { w })
+        .collect();
+    shade += words
+        .iter()
+        .filter_map(|w| W.shade_words.get(*w))
+        .sum::<f64>();
+    let rest: Vec<&str> = words
+        .iter()
+        .copied()
+        .filter(|w| {
+            !W.shade_words.contains_key(*w)
+                && ![
+                    "slightly", "a", "bit", "little", "more", "shade", "of", "colour", "color",
+                    "tone", "ish",
+                ]
+                .contains(w)
+        })
+        .collect();
+    if rest.is_empty() && shade != 0.0 {
+        return (None, shade);
+    }
+    let word = match (rest.is_empty(), words.as_slice()) {
+        (true, [only]) => (*only).to_string(),
+        _ => rest.join(" "),
+    };
+    (Some(word), shade)
 }
 
 fn color(v: &Value) -> Option<Color> {
@@ -499,51 +560,9 @@ fn color(v: &Value) -> Option<Color> {
             said: "default".into(),
         });
     }
-    let mut shade = 0.0;
-    let mut t = s;
-    for (pattern, by) in [
-        (
-            re!(r"(?-u:\b)(slightly|a bit|a little|somewhat|a touch) (lighter|darker)(?-u:\b)"),
-            0.05,
-        ),
-        (
-            re!(r"(?-u:\b)(much|far|a lot) (lighter|darker)(?-u:\b)"),
-            0.2,
-        ),
-    ] {
-        if let Some(m) = pattern.captures(&t) {
-            shade += if &m[2] == "lighter" { by } else { -by };
-            t = pattern.replace(&t, " ").into_owned();
-        }
-    }
-    let spaced = t.replace('-', " ");
-    let words: Vec<&str> = spaced
-        .split(' ')
-        .filter(|w| !w.is_empty())
-        .map(|w| if w == "gray" { "grey" } else { w })
-        .collect();
-    shade += words
-        .iter()
-        .filter_map(|w| W.shade_words.get(*w))
-        .sum::<f64>();
-    let rest: Vec<&str> = words
-        .iter()
-        .copied()
-        .filter(|w| {
-            !W.shade_words.contains_key(*w)
-                && ![
-                    "slightly", "a", "bit", "little", "more", "shade", "of", "colour", "color",
-                    "tone", "ish",
-                ]
-                .contains(w)
-        })
-        .collect();
-    if rest.is_empty() && shade != 0.0 {
+    let (word, shade) = without_shade(s);
+    let Some(word) = word else {
         return made(Ink::Shade(shade));
-    }
-    let word = match (rest.is_empty(), words.as_slice()) {
-        (true, [only]) => (*only).to_string(),
-        _ => rest.join(" "),
     };
     if let Some(role) = W.roles.get(&word) {
         return made(Ink::Role(role.clone(), shade));
@@ -611,13 +630,20 @@ fn opacity(v: &Value) -> Option<Amount> {
         return Some(Amount::abs(1.0));
     }
     if re!(r"^(less transparent|more solid|more opaque|stronger)$").is_match(&s) {
-        return Some(Amount::mul(1.5));
+        return Some(Amount {
+            step: true,
+            ..Amount::mul(1.5)
+        });
     }
     if re!(r"^(slightly |a bit |a little )?(more )?(transparent|see through|translucent|faint|faded|lighter)$")
         .is_match(&s)
     {
         let gently = re!(r"slightly|a bit|a little").is_match(&s);
-        return Some(Amount::mul(if gently { 0.8 } else { 0.55 }));
+        let rest = s.replacen("see through", "", 1);
+        return Some(Amount {
+            step: rest.contains(' ') || rest.contains("lighter"),
+            ..Amount::mul(if gently { 0.8 } else { 0.55 })
+        });
     }
     let a = amount(&Value::from(s), &[], &SCREEN_UNITS)?;
     if a.mul.is_some() {
@@ -691,16 +717,10 @@ impl Marks {
             ..Self::default()
         }
     }
-    /// The names a selector gives, where it gives names.
-    fn named(&self) -> Option<&Vec<String>> {
-        self.any
-            .as_ref()
-            .or(self.name.as_ref())
-            .or(self.group.as_ref())
-    }
-    /// Marks picked by their values (where, top, bottom, or all but those), not by their names.
+    /// Marks picked by their values ("top 2", where, top, bottom, or all but those), not by their names.
     fn by_value(&self) -> bool {
-        !self.tests.is_empty()
+        (self.any.as_ref()).is_some_and(|any| any.iter().all(|s| counted(s).is_some()))
+            || !self.tests.is_empty()
             || self.top.is_some()
             || self.bottom.is_some()
             || self.or.iter().any(Self::by_value)
@@ -811,6 +831,39 @@ impl Change {
             _ => false,
         }
     }
+    /// The change as a person would say it, or None for one that says nothing.
+    fn in_words(&self, key: &str) -> Option<String> {
+        if self.is_reset() {
+            return None;
+        }
+        Some(match (key, self) {
+            ("color", Change::Color(c)) => color_words(c),
+            ("label", Change::Flag(on)) => if *on { "named" } else { "not named" }.into(),
+            ("label", Change::Text(text)) => format!("named {}", quote(text)),
+            ("hollow" | "hidden", Change::Flag(on)) => match (key, on) {
+                (_, true) => key.into(),
+                ("hidden", _) => "shown".into(),
+                _ => "filled".into(),
+            },
+            ("ring", Change::Flag(false)) => "without a ring".into(),
+            ("ring", Change::Flag(true)) => "ringed".into(),
+            ("shape", Change::Text(shape)) => format!("as {shape}"),
+            ("dash", Change::Text(dash)) => match W.dashes.iter().find(|(_, d)| d == dash) {
+                Some((name, _)) => name.clone(),
+                None => format!("dash {dash}"),
+            },
+            ("order", Change::Text(order)) => format!("in {order}"),
+            ("key", _) => return None,
+            (key, Change::Color(c)) => format!("{key} {}", color_words(c)),
+            ("opacity", Change::Amount(a)) => match a.abs {
+                Some(abs) => format!("opacity {}", js::number_text(abs)),
+                None => format!("opacity {}", sized(a)),
+            },
+            (key, Change::Amount(a)) => format!("{key} {}", sized(a)),
+            (key, Change::Text(text)) => format!("{key} {text}"),
+            (_, Change::Flag(_) | Change::Reset) => return None,
+        })
+    }
     fn written(&self, key: &str) -> Value {
         match self {
             _ if self.is_reset() => json!("default"),
@@ -865,8 +918,20 @@ impl Origin {
 #[derive(Clone, Debug, PartialEq)]
 struct Rule {
     from: Origin,
+    /// The marks are the ones that keep their color: what the rule does is for the rest.
+    only: bool,
     marks: Marks,
     set: Set,
+}
+
+impl Rule {
+    /// What the rule is called, or None for a setting written without one.
+    fn called(&self) -> Option<String> {
+        if self.only && !matches!(self.from, Origin::Earlier(_)) {
+            return Some("only".into());
+        }
+        self.from.called()
+    }
 }
 
 /// A look that was read: every value is a number, a closed word or a color this file made itself.
@@ -904,12 +969,49 @@ impl Look {
     fn presets(&self) -> impl Iterator<Item = &'static Preset> + '_ {
         self.preset.iter().filter_map(|p| get(&W.presets, p))
     }
+    /// How many times larger the presets draw the words.
+    fn text_times(&self) -> f64 {
+        self.presets().map(|p| p.text.unwrap_or(1.0)).product()
+    }
     fn for_print(&self) -> bool {
         self.width
             .as_ref()
             .and_then(|w| w.unit)
             .is_some_and(|u| ["mm", "cm", "in"].contains(&u))
             || self.preset.iter().any(|p| p == "print")
+    }
+    /// "larger" on a figure whose report set the size steps on from that size. The figure keeps the size it
+    /// came to, so drawing it again changes nothing.
+    fn take_steps(&mut self, drawn: &Look) {
+        for (own, drawn) in [
+            (&mut self.text, &drawn.text),
+            (&mut self.width, &drawn.width),
+            (&mut self.height, &drawn.height),
+        ] {
+            if own.as_ref().is_some_and(|size| size.step) {
+                own.clone_from(drawn);
+            }
+        }
+        for rule in self.rules.iter_mut().filter(|rule| !rule.only) {
+            let same = |other: &&Rule| !other.only && other.marks == rule.marks;
+            let Some(same) = drawn.rules.iter().find(same) else {
+                continue;
+            };
+            for (key, change) in &mut rule.set {
+                let drawn = same.set.iter().find(|(k, _)| k == key);
+                if let (Change::Amount(Amount { step: true, .. }), Some((_, drawn))) =
+                    (&change, drawn)
+                {
+                    *change = drawn.clone();
+                }
+            }
+        }
+    }
+    fn not_log(&mut self, key: &str) {
+        let axis = if key == "x" { &mut self.x } else { &mut self.y };
+        if let Some(axis) = axis {
+            axis.shift_remove("log");
+        }
     }
     fn clear(&mut self, key: &str) {
         match key {
@@ -927,6 +1029,7 @@ impl Look {
             "shapes" => self.shapes = None,
             "preset" => self.preset.clear(),
             "rules" => self.rules.clear(),
+            "only" => self.rules.retain(|rule| !rule.only),
             _ => {}
         }
     }
@@ -987,6 +1090,31 @@ fn plain_data(v: &Value) -> Option<Value> {
     copy(v, 0, &mut 0)
 }
 
+/// One look that works, given with whatever could not be read, so the next call lands.
+const EXAMPLE: &str =
+    r#"{"text": "larger", "only": {"top": 2}, "rules": [{"marks": "TP53", "color": "navy"}]}"#;
+
+/// Names of settings nobody has, with the ones to use.
+fn say_strange(strange: &[String], issues: &mut Issues) {
+    if !strange.is_empty() {
+        let are = if strange.len() > 1 {
+            "are not look settings"
+        } else {
+            "is not a look setting"
+        };
+        issues.say(format!(
+            "{} {are}; use text, only, palette or rules, such as {EXAMPLE}",
+            strange[..strange.len().min(4)].join(" and ")
+        ));
+    }
+}
+
+/// What does the job of a word that is not look at all, such as a file or a dpi.
+fn instead(given: &str) -> Option<&'static String> {
+    let (word, words) = (lower(given), &W.keys.not_look);
+    (words.get(&word)).or_else(|| words.get(word.strip_suffix('s').unwrap_or(&word)))
+}
+
 /// A look (an object, its JSON text, or a bare list of rules) in the form the rest of this file reads.
 fn normalize(raw: &Value, issues: &mut Issues) -> Option<Look> {
     let parsed;
@@ -1000,7 +1128,9 @@ fn normalize(raw: &Value, issues: &mut Issues) -> Option<Look> {
                 given = &parsed;
             }
             Err(_) => {
-                issues.say("look is not JSON, so the default look stays");
+                issues.say(format!(
+                    "look is not JSON, so the default look stays; it takes settings, such as {EXAMPLE}"
+                ));
                 return None;
             }
         },
@@ -1027,8 +1157,14 @@ fn normalize(raw: &Value, issues: &mut Issues) -> Option<Look> {
     let mut out = Look::default();
     let mut loose = Map::new();
     let mut reset: Vec<&'static str> = Vec::new();
+    let mut strange: Vec<String> = Vec::new();
+    let mut only = None;
     for (given, v) in &map {
-        let Some(key) = key_of(given, &W.keys.look, &W.keys.look_aliases) else {
+        let key = match key_of(given, &W.keys.look, &W.keys.look_aliases) {
+            Some("only") if lists_rules(v) => Some("rules"),
+            key => key,
+        };
+        let Some(key) = key else {
             let change = W
                 .keys
                 .mark_shortcuts
@@ -1039,21 +1175,12 @@ fn normalize(raw: &Value, issues: &mut Issues) -> Option<Look> {
                 loose.insert(given.clone(), v.clone());
                 continue;
             }
-            // A word that is not look at all gets its own answer: what does that job instead.
-            let word = lower(given);
-            let other = W
-                .keys
-                .not_look
-                .get(&word)
-                .or_else(|| W.keys.not_look.get(word.strip_suffix('s').unwrap_or(&word)));
-            issues.say(match other {
-                Some(other) => format!("{} is not a look setting: {other}", quote(given)),
-                None => format!(
-                    "{} is not a look setting (settings: {})",
-                    quote(given),
-                    W.keys.look.join(", ")
-                ),
-            });
+            match instead(given) {
+                Some(other) => {
+                    issues.say(format!("{} is not a look setting: {other}", quote(given)))
+                }
+                None => strange.push(quote(given)),
+            }
             continue;
         };
         // "auto" is a place and an amount of its own for these two; the other words take the setting back.
@@ -1063,8 +1190,13 @@ fn normalize(raw: &Value, issues: &mut Issues) -> Option<Look> {
             reset.push(key);
             continue;
         }
-        setting(&mut out, key, v, &mut reset, issues);
+        match key {
+            "only" if v == &Value::Bool(false) => reset.push(key),
+            "only" => only = only_rule(v, -2, issues),
+            _ => setting(&mut out, key, v, &mut reset, issues),
+        }
     }
+    say_strange(&strange, issues);
     if !out.reset_all {
         for key in reset {
             if !out.reset.contains(&key) {
@@ -1083,7 +1215,36 @@ fn normalize(raw: &Value, issues: &mut Issues) -> Option<Look> {
             out.rules.drain(..over);
         }
     }
+    // `only` is a rule too. It comes first, so the other rules of the same look win.
+    out.rules.splice(..0, only);
     (!out.is_empty()).then_some(out)
+}
+
+/// `"highlight": [{"marks": ..., "color": ...}]` is a list of rules; `"highlight": ["TP53"]` names what keeps
+/// its color.
+fn lists_rules(v: &Value) -> bool {
+    let change = |name: &String| key_of(name, &W.keys.marks, &W.keys.marks_aliases).is_none();
+    list_of(v).into_iter().any(|part| match part {
+        Value::Object(map) => map.keys().any(change),
+        Value::Array(items) => !items.is_empty(),
+        _ => false,
+    })
+}
+
+/// The marks that keep their color: everything else turns gray.
+fn only_rule(v: &Value, i: i32, issues: &mut Issues) -> Option<Rule> {
+    let from = issues.0.len();
+    let marks = selector(v, issues).filter(|marks| !marks.all)?;
+    let gray = Color {
+        ink: Ink::Role("other".into(), 0.0),
+        said: "other".into(),
+    };
+    (!issues.0[from..].iter().any(|issue| issue.unread)).then(|| Rule {
+        from: Origin::Now(i),
+        only: true,
+        marks,
+        set: vec![("color", Change::Color(gray))],
+    })
 }
 
 /// Over the size limit, later rules are kept and the earliest dropped until it fits; settings never are.
@@ -1138,26 +1299,29 @@ fn switch(v: &Value, on: &[&str], off: &[&str]) -> Option<bool> {
     }
 }
 
-/// One figure-wide setting.
-fn setting(
-    out: &mut Look,
-    key: &'static str,
-    v: &Value,
-    reset: &mut Vec<&'static str>,
-    issues: &mut Issues,
-) {
+/// The presets a list names, each None where there is none of that name.
+fn presets_of(v: &Value) -> Vec<Option<String>> {
+    list_of(v)
+        .into_iter()
+        .map(|p| {
+            let s = lower(&js::text(p));
+            if get(&W.presets, &s).is_some() {
+                Some(s)
+            } else {
+                W.preset_words.get(&s).cloned()
+            }
+        })
+        .collect()
+}
+
+/// One of the settings that say how large something is.
+fn size_setting(out: &mut Look, key: &str, v: &Value, issues: &mut Issues) {
     let word = v.as_str().map(lower);
     let word = word.as_deref();
     let expected = |what: String| format!("{key} {} is not {what}", shown(v));
-    // For a place or an amount of names: false is none, true and nothing are auto.
-    let choice = match v {
-        Value::Bool(false) => "none".to_string(),
-        Value::Bool(true) | Value::Null => "auto".to_string(),
-        other => lower(&js::text(other)),
-    };
     match key {
         "text" => match amount(v, &W.text_steps, &SCREEN_UNITS) {
-            Some(a) => out.text = Some(a),
+            Some(a) => out.text = Some(a.or_times(W.limits.multiplier[1])),
             None => issues.say(expected(
                 "a text size (a number of px, \"8pt\", \"larger\", \"x1.2\")".into(),
             )),
@@ -1187,7 +1351,9 @@ fn setting(
                     frac: Some(frac),
                     ..Amount::default()
                 }),
-                None => amount(v, &W.steps, &PAGE_UNITS),
+                None => {
+                    amount(v, &W.steps, &PAGE_UNITS).map(|a| a.or_times(W.limits.multiplier[1]))
+                }
             };
             match width {
                 Some(a) => out.width = Some(a),
@@ -1217,6 +1383,43 @@ fn setting(
                 )),
             }
         }
+        _ => {}
+    }
+}
+
+/// How many names: a word, or a number.
+fn labels_of(v: &Value, choice: &str) -> Option<Value> {
+    let count = |n: f64| js::number(js::round(clamp(n, [0.0, W.limits.labels_max])));
+    if let Some(n) = v.as_f64() {
+        Some(count(n))
+    } else if W.labels.iter().any(|l| l == choice) {
+        Some(json!(choice))
+    } else if let Some(word) = W.label_words.get(choice) {
+        Some(json!(word))
+    } else if !choice.is_empty() && choice.bytes().all(|b| b.is_ascii_digit()) {
+        Some(count(js::parse_number(choice)))
+    } else {
+        None
+    }
+}
+
+/// One figure-wide setting.
+fn setting(
+    out: &mut Look,
+    key: &'static str,
+    v: &Value,
+    reset: &mut Vec<&'static str>,
+    issues: &mut Issues,
+) {
+    let expected = |what: String| format!("{key} {} is not {what}", shown(v));
+    // For a place or an amount of names: false is none, true and nothing are auto.
+    let choice = match v {
+        Value::Bool(false) => "none".to_string(),
+        Value::Bool(true) | Value::Null => "auto".to_string(),
+        other => lower(&js::text(other)),
+    };
+    match key {
+        "text" | "gap" | "width" | "height" => size_setting(out, key, v, issues),
         "font" => {
             let given = lower(&js::text(v));
             match W.fonts.iter().find(|f| f.to_lowercase() == given) {
@@ -1244,43 +1447,19 @@ fn setting(
                 None => issues.say(expected("true or false".into())),
             }
         }
-        "labels" => {
-            let count = |n: f64| js::number(js::round(clamp(n, [0.0, W.limits.labels_max])));
-            let labels = if let Some(n) = v.as_f64() {
-                Some(count(n))
-            } else if W.labels.contains(&choice) {
-                Some(json!(choice))
-            } else if let Some(word) = W.label_words.get(&choice) {
-                Some(json!(word))
-            } else if !choice.is_empty() && choice.bytes().all(|b| b.is_ascii_digit()) {
-                Some(count(js::parse_number(&choice)))
-            } else {
-                None
-            };
-            match labels {
-                Some(labels) => out.labels = Some(labels),
-                None => issues.say(expected(format!(
-                    "a label amount ({}, or a number)",
-                    W.labels.join(", ")
-                ))),
-            }
-        }
+        "labels" => match labels_of(v, &choice) {
+            Some(labels) => out.labels = Some(labels),
+            None => issues.say(expected(format!(
+                "a label amount ({}, or a number)",
+                W.labels.join(", ")
+            ))),
+        },
         "shapes" => match switch(v, &["on", "yes", "true"], &["off", "no", "false", "none"]) {
             Some(shapes) => out.shapes = Some(shapes),
             None => issues.say(expected("true or false".into())),
         },
         "preset" => {
-            let presets: Vec<Option<String>> = list_of(v)
-                .into_iter()
-                .map(|p| {
-                    let s = lower(&js::text(p));
-                    if get(&W.presets, &s).is_some() {
-                        Some(s)
-                    } else {
-                        W.preset_words.get(&s).cloned()
-                    }
-                })
-                .collect();
+            let presets = presets_of(v);
             if presets.is_empty() || presets.iter().any(Option::is_none) {
                 issues.say(expected(format!("a preset ({})", names(&W.presets))));
             } else {
@@ -1332,11 +1511,19 @@ fn setting(
     }
 }
 
-/// A size past a floor or a ceiling is drawn at it, and said. Text for print (a width in mm, cm or in, or
-/// the print preset) may go down to the print floor, since 6 to 7 pt is what journals ask for.
+/// The text size words have in the answer, where a figure is first seen.
+static CHAT_TEXT: LazyLock<f64> = LazyLock::new(|| {
+    let size = &STYLE["places"]["chat"]["type"]["text"];
+    size.as_f64().unwrap_or(15.0)
+});
+
+/// A size past a floor or a ceiling is drawn at it, and said. A relative text size is judged at the size
+/// words have in the answer. Text for print (a width in mm, cm or in, or the print preset) may go down to
+/// the print floor, since 6 to 7 pt is what journals ask for.
 fn hold_sizes(out: &mut Look, issues: &mut Issues) {
     let limits = &W.limits;
     let print = out.for_print();
+    let own = *CHAT_TEXT * out.text_times();
     let text = if print {
         limits.print_text
     } else {
@@ -1348,12 +1535,18 @@ fn hold_sizes(out: &mut Look, issues: &mut Issues) {
         ("height", &mut out.height, limits.height),
     ] {
         let Some(size) = size.as_mut() else { continue };
-        let Some(abs) = size.abs else { continue };
-        let held = clamp(abs, range);
-        if held == abs {
+        let relative = key == "text" && size.abs.is_none();
+        let px = if relative {
+            size.mul.map(|x| own * x).or(size.add.map(|x| own + x))
+        } else {
+            size.abs
+        };
+        let Some(px) = px else { continue };
+        let held = clamp(px, range);
+        if held == px {
             continue;
         }
-        let low = abs < held;
+        let low = px < held;
         let (side, end) = if low {
             ("below", "floor")
         } else {
@@ -1368,11 +1561,18 @@ fn hold_sizes(out: &mut Look, issues: &mut Issues) {
         } else {
             String::new()
         };
+        let mut asked = format!("{} px", js::number_text(js::fixed(px, 1)));
+        if relative {
+            asked = format!("{} ({asked})", js::text(&size.written()));
+        }
         issues.say(format!(
-            "{key} {} px is {side} the {held_text} px {end}{print_too}, so {held_text} px is used",
-            js::number_text(js::fixed(abs, 1))
+            "{key} {asked} is {side} the {held_text} px {end}{print_too}, so {held_text} px is used"
         ));
-        size.abs = Some(held);
+        if relative {
+            *size = Amount::abs(held);
+        } else {
+            size.abs = Some(held);
+        }
     }
 }
 
@@ -1525,92 +1725,96 @@ fn split_tests(s: &str) -> Vec<&str> {
     parts
 }
 
+/// One test, added to the others, or a line about why it could not be read.
+fn test_of(s: &str, out: &mut Vec<Test>, issues: &mut Issues) {
+    let cleaned = s
+        .trim_matches(js::is_space)
+        .replace('≥', ">=")
+        .replace('≤', "<=")
+        .replace('−', "-");
+    let mut s = cleaned.as_str();
+    while let Some(inner) = s.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+        if !re!(r"^\(.*\)$").is_match(s) || re!(r"^\(.*\).*\(.*\)$").is_match(s) {
+            break;
+        }
+        s = inner.trim_matches(js::is_space);
+    }
+    if let Some(m) = re!(
+        r"(?i)^(abs\(\s*)?\|?\s*([a-z0-9 _\-.()]+?)\s*\|?\s*\)?\s+between\s+(-?[0-9.]+(?:e-?[0-9]+)?)\s+and\s+(-?[0-9.]+(?:e-?[0-9]+)?)$"
+    )
+    .captures(s)
+    {
+        out.push(Test {
+            field: m[2].trim_matches(js::is_space).to_string(),
+            abs: m.get(1).is_some() || s.starts_with('|'),
+            op: "in",
+            a: Some(js::parse_number(&m[3])),
+            b: Some(js::parse_number(&m[4])),
+            text: None,
+        });
+        return;
+    }
+    let Some(m) = re!(
+        r"(?i)^(abs\(\s*|\|\s*)?([a-z0-9 _\-.]+?(?:\(p\))?)\s*(\)|\|)?\s*(>=|<=|!=|==|=|>|<)\s*(.+)$"
+    )
+    .captures(s) else {
+        issues.unread(format!(
+            "where {} is not a test such as \"y > 2\", \"p < 1e-10\" or \"group = Control\"",
+            quote(s)
+        ));
+        return;
+    };
+    let rhs = m[5].trim_matches(js::is_space);
+    let rhs = rhs
+        .strip_prefix('(')
+        .and_then(|r| r.strip_suffix(')'))
+        .unwrap_or(rhs);
+    let n = js::parse_number(rhs);
+    let is_number = n.is_finite() && !rhs.is_empty();
+    let text = rhs.strip_prefix(['"', '\'']).unwrap_or(rhs);
+    let text = text.strip_suffix(['"', '\'']).unwrap_or(text);
+    out.push(Test {
+        field: m[2].trim_matches(js::is_space).to_string(),
+        abs: m.get(1).is_some(),
+        op: match &m[4] {
+            ">=" => ">=",
+            "<=" => "<=",
+            "!=" => "!=",
+            ">" => ">",
+            "<" => "<",
+            _ => "=",
+        },
+        a: is_number.then_some(n),
+        b: None,
+        text: (!is_number).then(|| plain(text, 80)),
+    });
+}
+
+/// Tests that must all hold: "|log2fc| > 1 and p < 0.05".
+fn tests_of(s: &str, issues: &mut Issues) -> Vec<Test> {
+    let mut out = Vec::new();
+    for part in split_tests(s) {
+        test_of(part, &mut out, issues);
+    }
+    out
+}
+
 /// Tests read the way people write them: "y > 2", "|log2fc| > 1 and p < 0.05", "p < 0.01 or y > 8",
 /// "group = Control". The answer is a list of alternatives, each a list of tests that must all hold, or
 /// None when a test could not be read.
 fn tests(v: &Value, issues: &mut Issues) -> Option<Vec<Vec<Test>>> {
-    fn one(s: &str, out: &mut Vec<Test>, issues: &mut Issues) {
-        let cleaned = s
-            .trim_matches(js::is_space)
-            .replace('≥', ">=")
-            .replace('≤', "<=")
-            .replace('−', "-");
-        let mut s = cleaned.as_str();
-        while let Some(inner) = s.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
-            if !re!(r"^\(.*\)$").is_match(s) || re!(r"^\(.*\).*\(.*\)$").is_match(s) {
-                break;
-            }
-            s = inner.trim_matches(js::is_space);
-        }
-        if let Some(m) = re!(
-            r"(?i)^(abs\(\s*)?\|?\s*([a-z0-9 _\-.()]+?)\s*\|?\s*\)?\s+between\s+(-?[0-9.]+(?:e-?[0-9]+)?)\s+and\s+(-?[0-9.]+(?:e-?[0-9]+)?)$"
-        )
-        .captures(s)
-        {
-            out.push(Test {
-                field: m[2].trim_matches(js::is_space).to_string(),
-                abs: m.get(1).is_some() || s.starts_with('|'),
-                op: "in",
-                a: Some(js::parse_number(&m[3])),
-                b: Some(js::parse_number(&m[4])),
-                text: None,
-            });
-            return;
-        }
-        let Some(m) = re!(
-            r"(?i)^(abs\(\s*|\|\s*)?([a-z0-9 _\-.]+?(?:\(p\))?)\s*(\)|\|)?\s*(>=|<=|!=|==|=|>|<)\s*(.+)$"
-        )
-        .captures(s) else {
-            issues.unread(format!(
-                "where {} is not a test such as \"y > 2\", \"p < 1e-10\" or \"group = Control\"",
-                quote(s)
-            ));
-            return;
-        };
-        let rhs = m[5].trim_matches(js::is_space);
-        let rhs = rhs
-            .strip_prefix('(')
-            .and_then(|r| r.strip_suffix(')'))
-            .unwrap_or(rhs);
-        let n = js::parse_number(rhs);
-        let is_number = n.is_finite() && !rhs.is_empty();
-        let text = rhs.strip_prefix(['"', '\'']).unwrap_or(rhs);
-        let text = text.strip_suffix(['"', '\'']).unwrap_or(text);
-        out.push(Test {
-            field: m[2].trim_matches(js::is_space).to_string(),
-            abs: m.get(1).is_some(),
-            op: match &m[4] {
-                ">=" => ">=",
-                "<=" => "<=",
-                "!=" => "!=",
-                ">" => ">",
-                "<" => "<",
-                _ => "=",
-            },
-            a: is_number.then_some(n),
-            b: None,
-            text: (!is_number).then(|| plain(text, 80)),
-        });
-    }
-    fn all(s: &str, issues: &mut Issues) -> Vec<Test> {
-        let mut out = Vec::new();
-        for part in split_tests(s) {
-            one(part, &mut out, issues);
-        }
-        out
-    }
     let from = issues.0.len();
     let mut alternatives = Vec::new();
     match v {
         Value::String(s) => {
             for part in re!(r"(?i)\s+(?:or|\|\|)\s+").split(s) {
-                alternatives.push(all(part, issues));
+                alternatives.push(tests_of(part, issues));
             }
         }
         Value::Array(items) => {
             let mut out = Vec::new();
             for s in items.iter().filter_map(Value::as_str) {
-                out.extend(all(s, issues));
+                out.extend(tests_of(s, issues));
             }
             alternatives.push(out);
         }
@@ -1624,7 +1828,7 @@ fn tests(v: &Value, issues: &mut Issues) -> Option<Vec<Vec<Test>>> {
                     } else {
                         format!("{field} = {t}")
                     };
-                    one(&written, &mut out, issues);
+                    test_of(&written, &mut out, issues);
                     continue;
                 }
                 for (op, n) in js::entries(t) {
@@ -1632,7 +1836,7 @@ fn tests(v: &Value, issues: &mut Issues) -> Option<Vec<Vec<Test>>> {
                     let known = tests.get(&op).or_else(|| tests.get(&lower(&op)));
                     let pair = n.as_array().filter(|pair| pair.len() == 2);
                     match (known.map(String::as_str), pair) {
-                        (Some("in"), Some(pair)) => one(
+                        (Some("in"), Some(pair)) => test_of(
                             &format!(
                                 "{field} between {} and {}",
                                 js::text(&pair[0]),
@@ -1646,12 +1850,12 @@ fn tests(v: &Value, issues: &mut Issues) -> Option<Vec<Vec<Test>>> {
                             for (op, end) in [("<", a.min(b)), (">", a.max(b))] {
                                 let test = format!("{field} {op} {}", js::number_text(end));
                                 let mut with: Vec<Test> = out.clone();
-                                with.extend(all(&test, issues));
+                                with.extend(tests_of(&test, issues));
                                 alternatives.push(with);
                             }
                         }
                         (Some(op), _) if op != "in" && op != "out" => {
-                            one(&format!("{field} {op} {}", js::text(n)), &mut out, issues);
+                            test_of(&format!("{field} {op} {}", js::text(n)), &mut out, issues);
                         }
                         _ => issues.unread(format!("where test {} is not known", quote(&op))),
                     }
@@ -1671,9 +1875,67 @@ fn tests(v: &Value, issues: &mut Issues) -> Option<Vec<Vec<Test>>> {
         } else {
             js::text(v)
         };
-        one(&given, &mut Vec::new(), issues);
+        test_of(&given, &mut Vec::new(), issues);
     }
     (issues.0.len() == from).then_some(alternatives)
+}
+
+/// Words for an end of the values.
+const ENDS: [(&str, bool); 12] = [
+    ("top", true),
+    ("tallest", true),
+    ("highest", true),
+    ("largest", true),
+    ("biggest", true),
+    ("longest", true),
+    ("greatest", true),
+    ("bottom", false),
+    ("shortest", false),
+    ("lowest", false),
+    ("smallest", false),
+    ("least", false),
+];
+
+/// "top 2", "the two tallest bars", "lowest 3": a count from one end of the values.
+fn counted(s: &str) -> Option<Marks> {
+    const COUNTS: [&str; 10] = [
+        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+    ];
+    let t = lower(s);
+    let words: Vec<&str> = t.strip_prefix("the ").unwrap_or(&t).split(' ').collect();
+    let end = |word: &str| ENDS.iter().find(|(end, _)| *end == word);
+    let number = |word: &str| {
+        let digits = !word.is_empty() && word.len() < 5 && word.bytes().all(|b| b.is_ascii_digit());
+        match COUNTS.iter().position(|count| *count == word) {
+            Some(at) => Some(at + 1),
+            None => word.parse().ok().filter(|_| digits),
+        }
+    };
+    let (end, count, rest) = match words.as_slice() {
+        [first, second, rest @ ..] if end(first).is_some() && number(second).is_some() => {
+            (end(first)?, number(second), rest)
+        }
+        [first, rest @ ..] if end(first).is_some() => (end(first)?, None, rest),
+        [first, second, rest @ ..] => (end(second)?, Some(number(first)?), rest),
+        _ => return None,
+    };
+    let mark = match rest {
+        [] => None,
+        [mark] => Some(*mark),
+        _ => return None,
+    };
+    let known = |mark: &str| {
+        let any = ["value", "values", "one", "ones", "group", "groups"];
+        any.contains(&mark) || marks::mark_type_of(mark).is_some()
+    };
+    let alone = count.is_none() && (mark.is_none() || ["top", "bottom"].contains(&end.0));
+    if alone || mark.is_some_and(|mark| !known(mark)) {
+        return None;
+    }
+    let count = Some(count.unwrap_or(1).min(1000)).filter(|count| *count > 0)?;
+    let mut out = Marks::default();
+    *(if end.1 { &mut out.top } else { &mut out.bottom }) = Some(count);
+    Some(out)
 }
 
 /// Which marks a rule names.
@@ -1729,7 +1991,7 @@ fn selector(v: &Value, issues: &mut Issues) -> Option<Marks> {
         };
         match key_of(given, &W.keys.marks, &W.keys.marks_aliases) {
             None => issues.say(format!(
-                "marks.{} is not a selector (mark, name, group, where, top, bottom, by, not)",
+                "marks.{} is not a selector (mark, name, group, where, top, bottom, by, not), such as {{\"top\": 2}} or {{\"name\": [\"TP53\"]}}",
                 quote(given)
             )),
             Some("mark") => {
@@ -1819,6 +2081,9 @@ fn rule(r: &Value, i: i32, issues: &mut Issues) -> Option<Rule> {
         ));
         return None;
     };
+    if let (true, 1, Some(v)) = (i >= 0, given.len(), given.get("only")) {
+        return only_rule(v, i, issues);
+    }
     let mark_word = |v: &Value| v.as_str().and_then(marks::mark_type_of);
     let marks_key = SELECTORS.into_iter().find(|k| {
         given
@@ -1855,7 +2120,7 @@ fn rule(r: &Value, i: i32, issues: &mut Issues) -> Option<Rule> {
         match key {
             Some(key) => change(&mut set, key, given, v, issues),
             None => issues.say(format!(
-                "{} is not something a rule can set ({})",
+                "{} is not something a rule can set ({}), such as {{\"marks\": \"TP53\", \"color\": \"navy\"}}",
                 quote(given),
                 W.keys.set.join(", ")
             )),
@@ -1888,6 +2153,7 @@ fn rule(r: &Value, i: i32, issues: &mut Issues) -> Option<Rule> {
     }
     Some(Rule {
         from: Origin::Now(i),
+        only: false,
         marks,
         set,
     })
@@ -1919,6 +2185,8 @@ fn change(set: &mut Set, key: &'static str, given: &str, v: &Value, issues: &mut
             _ => expected("true, false or a color".into()),
         },
         "size" | "width" => match amount(val, &W.steps, &SCREEN_UNITS) {
+            // No mark is as small as 1.99 px, and many a line is.
+            Some(a) if key == "size" => put(set, key, Change::Amount(a.or_times(1.99))),
             Some(a) => put(set, key, Change::Amount(a)),
             None => expected("a size (a number of px, \"larger\", \"2x\", \"+2\")".into()),
         },
@@ -2024,10 +2292,14 @@ fn canonical(look: &Look) -> Option<Value> {
             many => Some(json!(many)),
         },
     );
-    let rules: Vec<Value> = look
-        .rules
+    let first = look.rules.first().filter(|rule| rule.only);
+    put("only", first.and_then(|rule| rule.marks.written()));
+    let rules: Vec<Value> = look.rules[usize::from(first.is_some())..]
         .iter()
         .map(|rule| {
+            if rule.only {
+                return json!({ "only": rule.marks.written() });
+            }
             let mut out = Map::new();
             if let Some(marks) = rule.marks.written() {
                 out.insert("marks".into(), marks);
@@ -2042,7 +2314,8 @@ fn canonical(look: &Look) -> Option<Value> {
     (!out.is_empty()).then_some(Value::Object(out))
 }
 
-/// A later look onto an earlier one: settings replace, sizes compose, axes merge, rules append.
+/// A later look onto an earlier one: settings replace, a word that compares steps on (and the size is held
+/// again), axes merge, rules append.
 fn merge(earlier: Option<&Look>, later: Option<&Look>, issues: &mut Issues) -> Option<Look> {
     let Some(b) = later else {
         return earlier.cloned();
@@ -2060,17 +2333,23 @@ fn merge(earlier: Option<&Look>, later: Option<&Look>, issues: &mut Issues) -> O
     for key in &b.reset {
         out.clear(key);
     }
-    let compose = |old: &mut Option<Amount>, next: &Option<Amount>| {
+    // One "only" at a time: the new one stands where it was said, after the rules before it, and they keep
+    // what it does not gray.
+    if b.rules.iter().any(|rule| rule.only) {
+        out.clear("only");
+    }
+    let compose = |old: &mut Option<Amount>, next: &Option<Amount>, base: Option<f64>| {
         let Some(next) = next else { return };
         let whole = |a: &Amount| a.aspect.is_none() && a.frac.is_none();
         *old = Some(match old.as_ref() {
-            Some(old) if whole(old) && whole(next) => old.then(next),
+            Some(old) if whole(old) && whole(next) => old.then(next, base),
             _ => next.clone(),
         });
     };
-    compose(&mut out.text, &b.text);
-    compose(&mut out.width, &b.width);
-    compose(&mut out.height, &b.height);
+    let natural = *CHAT_TEXT * out.text_times();
+    compose(&mut out.text, &b.text, Some(natural));
+    compose(&mut out.width, &b.width, None);
+    compose(&mut out.height, &b.height, None);
     fn replace<T: Clone>(old: &mut Option<T>, next: &Option<T>) {
         if next.is_some() {
             old.clone_from(next);
@@ -2094,7 +2373,8 @@ fn merge(earlier: Option<&Look>, later: Option<&Look>, issues: &mut Issues) -> O
     // A rule for the same marks as a stored one joins it: its changes win, "default" takes a change away,
     // and a rule left with no change goes.
     for r in &b.rules {
-        let Some(same) = out.rules.iter().position(|x| x.marks == r.marks) else {
+        let same = |x: &Rule| !x.only && !r.only && x.marks == r.marks;
+        let Some(same) = out.rules.iter().position(same) else {
             out.rules.push(r.clone());
             continue;
         };
@@ -2102,9 +2382,16 @@ fn merge(earlier: Option<&Look>, later: Option<&Look>, issues: &mut Issues) -> O
         for (key, change) in &r.set {
             if change.is_reset() {
                 set.retain(|(k, _)| k != key);
-            } else {
-                put(&mut set, key, change.clone());
+                continue;
             }
+            let old = set.iter().find(|(k, _)| k == key).map(|(_, old)| old);
+            let next = match (old, change) {
+                (Some(Change::Amount(old)), Change::Amount(next)) => {
+                    Change::Amount(old.then(next, None))
+                }
+                _ => change.clone(),
+            };
+            put(&mut set, key, next);
         }
         if set.is_empty() {
             let marks = r.marks.written().unwrap_or_else(|| json!("the main marks"));
@@ -2125,6 +2412,7 @@ fn merge(earlier: Option<&Look>, later: Option<&Look>, issues: &mut Issues) -> O
         ));
         out.rules.drain(..over);
     }
+    hold_sizes(&mut out, issues);
     Some(out)
 }
 
@@ -2140,14 +2428,16 @@ pub struct Checked {
     pub own: Option<Value>,
     lines: Vec<String>,
     done: Vec<String>,
+    /// What its own look now is, in words. Empty where no look was sent and none was there.
+    now: String,
     /// What the report's look alone says about this figure.
     shared: Findings,
 }
 
 impl Checked {
-    /// One line, or empty when everything was done as asked.
+    /// What was not done as asked, and what is in force now: "Look: now text 1.4 times the default."
     pub fn say(&self) -> String {
-        say(&self.lines, &self.done)
+        say(&self.lines, &self.done, &self.now)
     }
 
     fn tell(&self, name: &str, lines: &mut Vec<String>, done: &mut Vec<String>) {
@@ -2165,6 +2455,8 @@ struct Findings {
     lines: Vec<String>,
     /// Done as asked, but worth saying.
     done: Vec<String>,
+    /// The look without what changes nothing here.
+    kept: Look,
 }
 
 impl Findings {
@@ -2260,10 +2552,7 @@ fn unread(look: &mut Look, payload: &Value) -> Vec<String> {
             });
         if !follows {
             let keys: Vec<&str> = rule.set.iter().map(|(key, _)| *key).collect();
-            once(
-                &mut left,
-                rule.from.called().unwrap_or_else(|| keys.join(", ")),
-            );
+            once(&mut left, rule.called().unwrap_or_else(|| keys.join(", ")));
         }
         follows
     });
@@ -2289,7 +2578,8 @@ fn unfit(look: &mut Look, kind: &str, payload: &Value) -> Vec<String> {
         } else if plain() {
             Some("plain")
         } else {
-            let groups = named(palette).is_some_and(|p| !p.colors.is_empty());
+            let groups = named(palette)
+                .is_some_and(|p| !p.colors.is_empty() || p.from.as_deref() == Some("quick"));
             (groups && adapter.color_by.as_deref() == Some("value")).then_some("values")
         }
     });
@@ -2330,6 +2620,45 @@ fn unfit(look: &mut Look, kind: &str, payload: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Axis settings this figure cannot take: each is said, and left out of what is kept.
+fn refuse_axes(look: &Look, b: &mut Bind, kept: &mut Look, lines: &mut Vec<String>) {
+    let adapter = b.adapter();
+    for key in ["x", "y"] {
+        let Some(axis) = look.axis(key) else { continue };
+        let Some(axes) = &adapter.axes else {
+            // A custom figure's axes are known only when its script draws them.
+            if !adapter.deferred {
+                lines.push(format!(
+                    "{key} does not apply: this figure has no {key} axis"
+                ));
+                kept.clear(key);
+            }
+            continue;
+        };
+        let log = axis.get("log") == Some(&Value::Bool(true));
+        if log && get(axes, key).is_none() {
+            let why = W.idle.get("log").map_or("", String::as_str);
+            lines.push(format!("{key} log scale: {why}"));
+            kept.not_log(key);
+            continue;
+        }
+        if let Some(field) = get(axes, key).filter(|f| log && !b.deferred(&f.mark)) {
+            let bad = b
+                .numbers(&field.mark, &field.field)
+                .into_iter()
+                .filter(|v| *v <= 0.0)
+                .count();
+            if bad > 0 {
+                let values = if bad > 1 { "values are" } else { "value is" };
+                lines.push(format!(
+                    "{key} log scale was not used: {bad} {values} 0 or below"
+                ));
+                kept.not_log(key);
+            }
+        }
+    }
+}
+
 /// The look against the kind's marks and the payload, with every mark painted once in each mode, so a
 /// color that had to move on either ground is said.
 fn findings(look: &Look, drawn: Drawn) -> Findings {
@@ -2339,9 +2668,9 @@ fn findings(look: &Look, drawn: Drawn) -> Findings {
         unprinted,
     } = drawn;
     let mut out = Findings::default();
-    let mut look = std::borrow::Cow::Borrowed(look);
+    let mut kept = look.clone();
     let mut untaken = if kind == "custom" {
-        match unread(look.to_mut(), payload).split_last() {
+        match unread(&mut kept, payload).split_last() {
             Some((last, rest)) => {
                 let and = if rest.is_empty() { "" } else { " and " };
                 vec![format!(
@@ -2352,9 +2681,9 @@ fn findings(look: &Look, drawn: Drawn) -> Findings {
             None => Vec::new(),
         }
     } else {
-        unfit(look.to_mut(), kind, payload)
+        unfit(&mut kept, kind, payload)
     };
-    let look = look.as_ref();
+    let look = &kept.clone();
     let adapter = marks::adapter(kind);
     let envs = Env::both();
     for (i, env) in envs.iter().enumerate() {
@@ -2388,44 +2717,14 @@ fn findings(look: &Look, drawn: Drawn) -> Findings {
         for rule in &look.rules {
             let aims = marks::aims(&rule.marks);
             if !aims.is_empty() && aims.iter().all(|aim| unprinted.contains(aim)) {
-                let what = rule.from.called().unwrap_or_else(|| "the look".into());
+                let what = rule.called().unwrap_or_else(|| "the look".into());
                 let words = aims.join(" or ");
                 let say = format!("{what}: this figure prints no {words} of its own");
                 out.rules.push((rule.from, say));
             }
         }
         out.lines.append(&mut untaken);
-        for key in ["x", "y"] {
-            let Some(axis) = look.axis(key) else { continue };
-            let Some(axes) = &adapter.axes else {
-                // A custom figure's axes are known only when its script draws them.
-                if !adapter.deferred {
-                    out.lines.push(format!(
-                        "{key} does not apply: this figure has no {key} axis"
-                    ));
-                }
-                continue;
-            };
-            let log = axis.get("log") == Some(&Value::Bool(true));
-            if log && get(axes, key).is_none() {
-                let why = W.idle.get("log").map_or("", String::as_str);
-                out.lines.push(format!("{key} log scale: {why}"));
-                continue;
-            }
-            if let Some(field) = get(axes, key).filter(|f| log && !b.deferred(&f.mark)) {
-                let bad = b
-                    .numbers(&field.mark, &field.field)
-                    .into_iter()
-                    .filter(|v| *v <= 0.0)
-                    .count();
-                if bad > 0 {
-                    let values = if bad > 1 { "values are" } else { "value is" };
-                    out.lines.push(format!(
-                        "{key} log scale was not used: {bad} {values} 0 or below"
-                    ));
-                }
-            }
-        }
+        refuse_axes(look, &mut b, &mut kept, &mut out.lines);
     }
     if look.legend.as_deref() == Some("marks") && adapter.direct_key != Some(true) {
         let stays = if adapter.direct_key == Some(false) {
@@ -2436,11 +2735,196 @@ fn findings(look: &Look, drawn: Drawn) -> Findings {
         out.lines.push(format!(
             "legend \"marks\" is not available for {kind}; the key stays {stays}"
         ));
+        kept.clear("legend");
     }
     for say in reader_notes(look, kind, payload, &envs[0]) {
         once(&mut out.done, say);
     }
+    kept.rules
+        .retain(|rule| !out.rules.iter().any(|(from, _)| *from == rule.from));
+    out.kept = kept;
     out
+}
+
+/// An amount in words: "1.4 times the default", "14 px", "85mm".
+fn sized(a: &Amount) -> String {
+    match (a.mul, a.written()) {
+        (Some(mul), _) => format!("{} times the default", js::number_text(js::fixed(mul, 3))),
+        (_, Value::String(text)) if a.abs.is_some() => text,
+        (_, Value::String(text)) => format!("{text} px"),
+        (_, n) => format!("{} px", js::text(&n)),
+    }
+}
+
+/// The first few, and how many more.
+fn some_of(items: &[String], most: usize) -> String {
+    let more = items.len().saturating_sub(most);
+    let first = items[..items.len() - more].join(", ");
+    if more > 0 {
+        format!("{first} and {more} more")
+    } else {
+        first
+    }
+}
+
+fn color_words(c: &Color) -> String {
+    match &c.ink {
+        Ink::Pair(light, dark) => format!("{} ({} in dark)", light.said, dark.said),
+        Ink::Role(role, _) if role == "other" => "gray".into(),
+        _ => c.said.clone(),
+    }
+}
+
+/// The look a figure now has, in words a person would use: what a later change starts from.
+fn state(look: &Look, drawn: Option<Drawn>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for (key, size) in [
+        ("text", &look.text),
+        ("width", &look.width),
+        ("height", &look.height),
+        ("gap", &look.gap),
+    ] {
+        let Some(size) = size else { continue };
+        parts.push(match (size.frac, size.aspect) {
+            (Some(frac), _) => format!("width {} of the column", js::number_text(frac)),
+            (_, Some(aspect)) => {
+                let aspect = js::number_text(js::fixed(aspect, 3));
+                format!("height {aspect} times the width")
+            }
+            _ => format!("{key} {}", sized(size)),
+        });
+    }
+    match &look.palette {
+        Some(Palette::Name(name)) => parts.push(format!("palette {name}")),
+        Some(Palette::List(list)) => {
+            let list: Vec<String> = list.iter().map(color_words).collect();
+            parts.push(format!("palette {}", some_of(&list, 4)));
+        }
+        Some(Palette::Map(map)) => {
+            let pairs = map.iter().map(|(g, c)| format!("{g} {}", color_words(c)));
+            parts.push(some_of(&pairs.collect::<Vec<_>>(), 4));
+        }
+        None => {}
+    }
+    parts.extend(look.legend.as_ref().map(|place| match place.as_str() {
+        "none" => "no key".into(),
+        place => format!("key {place}"),
+    }));
+    parts.extend(
+        look.grid
+            .map(|on| if on { "a grid" } else { "no grid" }.into()),
+    );
+    parts.extend(
+        look.labels
+            .as_ref()
+            .map(|v| format!("labels {}", js::text(v))),
+    );
+    parts.extend(look.font.as_ref().map(|font| format!("font {font}")));
+    for key in ["x", "y"] {
+        let Some(axis) = look.axis(key) else { continue };
+        let words: Vec<String> = axis
+            .iter()
+            .filter_map(|(part, v)| match (part.as_str(), v) {
+                ("title", Value::String(title)) => Some(quote(title)),
+                ("title", _) => Some("no title".into()),
+                ("min", v) => Some(format!("from {}", js::text(v))),
+                ("max", v) => Some(format!("to {}", js::text(v))),
+                ("ticks", v) => Some(format!("ticks {}", js::text(v))),
+                ("log", v) => Some(if js::truthy(v) { "log" } else { "linear" }.into()),
+                (part, v) if js::truthy(v) => Some(part.into()),
+                _ => None,
+            })
+            .collect();
+        if !words.is_empty() {
+            parts.push(format!("{key} axis {}", words.join(" ")));
+        }
+    }
+    parts.extend(look.shapes.map(|on| {
+        let on = if on { "a shape per group" } else { "no shapes" };
+        on.into()
+    }));
+    if !look.preset.is_empty() {
+        parts.push(format!("preset {}", look.preset.join(" and ")));
+    }
+    let mut bind = drawn.map(|drawn| Bind::new(look, drawn.kind, drawn.payload, &Env::both()[0]));
+    for rule in &look.rules {
+        let marks = marks::called(&rule.marks, bind.as_mut());
+        if rule.only {
+            parts.push(format!("only {marks} in color, the rest gray"));
+            continue;
+        }
+        let changes: Vec<String> = rule
+            .set
+            .iter()
+            .filter_map(|(key, change)| change.in_words(key))
+            .collect();
+        if !changes.is_empty() {
+            parts.push(format!("{marks} {}", changes.join(" and ")));
+        }
+    }
+    if parts.is_empty() {
+        return "the default".into();
+    }
+    let more = parts.len().saturating_sub(MAX_STATE);
+    if more > 0 {
+        parts.truncate(MAX_STATE);
+        parts.push(format!("{more} more"));
+    }
+    parts.join("; ")
+}
+
+/// How many settings and rules the state of a look names.
+const MAX_STATE: usize = 10;
+
+/// Settings that leave the figure as it was. They are said, so nobody is promised a difference they
+/// will not see.
+fn unchanged(look: &Look, kind: &str) -> Vec<&'static str> {
+    let adapter = marks::adapter(kind);
+    let mut already: Vec<&'static str> = Vec::new();
+    match look.legend.as_deref() {
+        Some("marks") if adapter.direct_key == Some(true) => {
+            already.push("legend \"marks\" is how this figure already names its series");
+        }
+        Some("top") if adapter.direct_key == Some(false) => {
+            already.push("the key is already at the top");
+        }
+        Some("auto") => already.push("legend \"auto\" is the default"),
+        _ => {}
+    }
+    if look.grid == Some(false) {
+        already.push("the default draws no grid");
+    }
+    if look.labels == Some(json!("auto")) {
+        already.push("labels \"auto\" is the default");
+    }
+    if look.shapes == Some(false) && !look.presets().any(|p| p.redundant == Some(true)) {
+        already.push("shapes are off by default");
+    }
+    if look.palette == Some(Palette::Name("default".into())) {
+        already.push("palette \"default\" is the default");
+    }
+    if look.width.as_ref().and_then(|w| w.frac) == Some(1.0) {
+        already.push("the figure already takes the full width");
+    }
+    already
+}
+
+/// A taller figure than the ceiling allows, at the chat's usual width.
+fn held_height(look: &Look) -> Option<String> {
+    let height = look
+        .height
+        .as_ref()
+        .filter(|h| !h.reset && h.aspect.is_none())?;
+    let size = |key: &str| STYLE["size"][key].as_f64().unwrap_or(0.0);
+    let natural = js::round(size("maxHeight").min(size("minHeight").max(720.0 * size("aspect"))));
+    let asked = height
+        .abs
+        .or(height.add.map(|add| natural + add))
+        .or(height.mul.map(|mul| natural * mul));
+    let most = W.limits.height[1];
+    asked
+        .filter(|asked| *asked > most)
+        .map(|_| format!("the height is held at {} px", js::number_text(most)))
 }
 
 /// Changes that are done as asked but may mislead or be hard to read. The page says its own half to the
@@ -2449,8 +2933,9 @@ fn reader_notes(look: &Look, kind: &str, payload: &Value, env: &Env) -> Vec<Stri
     let mut out = Vec::new();
     let adapter = marks::adapter(kind);
     let mut b = Bind::new(look, kind, payload, env);
-    let marks = adapter.marks.iter().filter(|(t, _)| t != "name");
-    let hidden: usize = marks.map(|(t, _)| b.hidden(t)).sum();
+    let marks = adapter.marks.iter();
+    let own = marks.filter(|(t, spec)| t != "name" && !spec.aside);
+    let hidden: usize = own.map(|(t, _)| b.hidden(t)).sum();
     if hidden > 0 {
         let marks = if hidden == 1 { "mark is" } else { "marks are" };
         out.push(format!("{hidden} hidden {marks} said in the figure's note"));
@@ -2499,7 +2984,8 @@ fn reader_notes(look: &Look, kind: &str, payload: &Value, env: &Env) -> Vec<Stri
         (amount.as_ref())
             .is_some_and(|a| a.mul.is_some_and(|m| m > 1.0) || a.add.is_some_and(|by| by > 0.0))
     };
-    let bigger = grows(&look.text);
+    let set = look.text.as_ref().and_then(|text| text.abs);
+    let bigger = grows(&look.text) || set.is_some_and(|px| px > *CHAT_TEXT);
     if narrower && bigger {
         out.push(
             "a narrower figure with larger text holds fewer names, so some labels may drop".into(),
@@ -2511,55 +2997,8 @@ fn reader_notes(look: &Look, kind: &str, payload: &Value, env: &Env) -> Vec<Stri
     if look.legend.as_deref() == Some("none") && groups.len() > 1 {
         out.push("the key is hidden; the text alternative still names the colors, so say them in your answer if the reader needs them".into());
     }
-    // A change that leaves the figure as it was is said, so nobody is promised a difference they will not see.
-    let mut already: Vec<&str> = Vec::new();
-    match look.legend.as_deref() {
-        Some("marks") if adapter.direct_key == Some(true) => {
-            already.push("legend \"marks\" is how this figure already names its series");
-        }
-        Some("top") if adapter.direct_key == Some(false) => {
-            already.push("the key is already at the top");
-        }
-        Some("auto") => already.push("legend \"auto\" is the default"),
-        _ => {}
-    }
-    if look.grid == Some(false) {
-        already.push("the default draws no grid");
-    }
-    if look.labels == Some(json!("auto")) {
-        already.push("labels \"auto\" is the default");
-    }
-    if look.shapes == Some(false) && !look.presets().any(|p| p.redundant == Some(true)) {
-        already.push("shapes are off by default");
-    }
-    if look.palette == Some(Palette::Name("default".into())) {
-        already.push("palette \"default\" is the default");
-    }
-    if width.frac == Some(1.0) {
-        already.push("the figure already takes the full width");
-    }
-    out.extend(already.iter().map(|same| format!("{same}{NO_CHANGE}")));
-    // A taller figure than the ceiling allows, at the chat's usual width.
-    if let Some(height) = look
-        .height
-        .as_ref()
-        .filter(|h| !h.reset && h.aspect.is_none())
-    {
-        let size = |key: &str| STYLE["size"][key].as_f64().unwrap_or(0.0);
-        let natural =
-            js::round(size("maxHeight").min(size("minHeight").max(720.0 * size("aspect"))));
-        let asked = height
-            .abs
-            .or(height.add.map(|add| natural + add))
-            .or(height.mul.map(|mul| natural * mul));
-        let most = W.limits.height[1];
-        if asked.is_some_and(|asked| asked > most) {
-            out.push(format!(
-                "the height is held at {} px",
-                js::number_text(most)
-            ));
-        }
-    }
+    out.extend((unchanged(look, kind).iter()).map(|same| format!("{same}{NO_CHANGE}")));
+    out.extend(held_height(look));
     let narrow = width.unit.is_some_and(|u| ["mm", "cm", "in"].contains(&u))
         || width.abs.is_some_and(|w| w < 560.0)
         || narrower;
@@ -2605,14 +3044,18 @@ fn joined(done: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The one line: what was not done as asked, then what was done but is worth saying.
-fn say(lines: &[String], done: &[String]) -> String {
+/// The one line: what was not done as asked, what was done but is worth saying, and what is in force now.
+fn say(lines: &[String], done: &[String], now: &str) -> String {
     let mut parts = Vec::new();
     if !lines.is_empty() {
         parts.push(format!("Not applied as asked: {}.", lines.join("; ")));
     }
     if !done.is_empty() {
         parts.push(format!("Done as asked, but {}.", joined(done).join("; ")));
+    }
+    if !now.is_empty() {
+        let word = if parts.is_empty() { "now" } else { "Now" };
+        parts.push(format!("{word} {now}."));
     }
     if parts.is_empty() {
         String::new()
@@ -2661,13 +3104,14 @@ pub fn check(
 /// The same for a figure that is drawn again, or is one of a report.
 pub fn check_panel(asked: &Asked, kind: &str, payload: &Value) -> Checked {
     let mut issues = Issues::default();
-    let own = Layers::read(asked.given, asked.stored, &mut issues);
+    let mut own = Layers::read(asked.given, asked.stored, &mut issues);
     let drawn = Drawn {
         kind,
         payload,
         unprinted: asked.unprinted,
     };
     let under = asked.report.map(|report| &report.layers);
+    let mentioned = asked.given.is_some() || asked.stored.is_some();
     let Some(look) = merge(
         under.and_then(|under| under.look.as_ref()),
         own.look.as_ref(),
@@ -2675,9 +3119,13 @@ pub fn check_panel(asked: &Asked, kind: &str, payload: &Value) -> Checked {
     ) else {
         return Checked {
             lines: issues.lines(),
+            now: if mentioned { "the default" } else { "" }.into(),
             ..Checked::default()
         };
     };
+    if let Some(own) = &mut own.look {
+        own.take_steps(&look);
+    }
     let found = findings(&look, drawn);
     let mut shared = under
         .and_then(|under| under.look.as_ref())
@@ -2706,9 +3154,17 @@ pub fn check_panel(asked: &Asked, kind: &str, payload: &Value) -> Checked {
             .retain(|rule| !found.rules.iter().any(|(from, _)| *from == rule.from));
         canonical(&look)
     };
+    let now = match (&own.look, under) {
+        _ if !mentioned => String::new(),
+        (None, _) => "the default".into(),
+        (Some(_), None) => state(&found.kept, Some(drawn)),
+        // What a report's look does is said once, for the report.
+        (Some(own), Some(_)) => state(&findings(own, drawn).kept, Some(drawn)),
+    };
     Checked {
         look: matched(&look),
         own: own.look.as_ref().and_then(matched),
+        now,
         lines,
         done: fresh.done,
         shared,
@@ -2758,6 +3214,8 @@ impl Layers {
 pub struct ReportLook {
     layers: Layers,
     lines: Vec<String>,
+    /// Whether a look was sent or was there, even one that came to nothing.
+    mentioned: bool,
 }
 
 /// What one line says of several looks, at most.
@@ -2768,14 +3226,18 @@ impl ReportLook {
         let mut issues = Issues::default();
         let mut layers = Layers::read(given, stored, &mut issues);
         let rules = layers.look.iter_mut().flat_map(|look| &mut look.rules);
-        for (i, rule) in rules.enumerate() {
+        let mut number = 0..;
+        for rule in rules {
             // A setting written without a rule has no number to be called by.
-            let unnumbered = matches!(rule.from, Origin::Now(i) if i < 0);
-            rule.from = Origin::Report(if unnumbered { -1 } else { i as i32 });
+            rule.from = Origin::Report(match rule.from {
+                Origin::Now(i) if i < 0 => i,
+                _ => number.next().unwrap_or(0),
+            });
         }
         Self {
             layers,
             lines: issues.lines(),
+            mentioned: given.is_some() || stored.is_some(),
         }
     }
 
@@ -2813,7 +3275,20 @@ impl ReportLook {
         for (number, figure) in figures {
             figure.tell(&format!("figure {number}: "), &mut lines, &mut done);
         }
-        (look.as_ref().and_then(canonical), say_many(lines, done))
+        let mut now = Vec::new();
+        if self.mentioned {
+            now.push(match &look {
+                Some(look) => state(look, None),
+                None => "the default".into(),
+            });
+        }
+        for (number, figure) in figures.iter().filter(|(_, figure)| !figure.now.is_empty()) {
+            now.push(format!("figure {number}: {}", figure.now));
+        }
+        (
+            look.as_ref().and_then(canonical),
+            say_many(lines, done, now),
+        )
     }
 
     /// Whether the figures have anything to take from it.
@@ -2822,28 +3297,29 @@ impl ReportLook {
     }
 }
 
-/// One line for several looks, each known by a name.
+/// One line for several looks, each known by a name, on what was not done as asked. They belong to a view that
+/// is sent whole, so what is in force is what was just written.
 pub fn say_each(looks: &[(String, Checked)]) -> String {
     if let [(_, only)] = looks {
-        return only.say();
+        return say(&only.lines, &only.done, "");
     }
     let (mut lines, mut done) = (Vec::new(), Vec::new());
     for (name, checked) in looks {
         checked.tell(&format!("{name}: "), &mut lines, &mut done);
     }
-    say_many(lines, done)
+    say_many(lines, done, Vec::new())
 }
 
 /// The one line, held to a length worth reading: the rest comes when the first ones are fixed.
-fn say_many(mut lines: Vec<String>, mut done: Vec<String>) -> String {
-    for list in [&mut lines, &mut done] {
+fn say_many(mut lines: Vec<String>, mut done: Vec<String>, mut now: Vec<String>) -> String {
+    for list in [&mut lines, &mut done, &mut now] {
         let more = list.len().saturating_sub(MAX_ITEMS);
         if more > 0 {
             list.truncate(MAX_ITEMS);
             list.push(format!("{more} more like these"));
         }
     }
-    say(&lines, &done)
+    say(&lines, &done, &now.join("; "))
 }
 
 impl Issues {

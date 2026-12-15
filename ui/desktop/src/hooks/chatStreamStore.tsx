@@ -4654,7 +4654,7 @@ class ChatStreamController {
     const response = await respondToElicitation({
       body:
         userData === null
-          ? { session_id: this.sessionId, id: elicitationId, cancelled: true }
+          ? { session_id: this.sessionId, id: elicitationId, declined: true }
           : { session_id: this.sessionId, id: elicitationId, data: userData },
       headers: await this.sessionHeaders(),
       throwOnError: true,

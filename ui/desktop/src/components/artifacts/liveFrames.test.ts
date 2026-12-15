@@ -5,6 +5,7 @@ import {
   MOUNT_AFTER_MS,
   rememberedHeight,
   rememberHeight,
+  reportCut,
   resetLiveFramesForTests,
   watchFrame,
 } from './liveFrames';
@@ -163,10 +164,23 @@ describe('the place of a figure', () => {
   it('is what the figure last took at this width', () => {
     expect(rememberedHeight('fig:a', 700)).toBeUndefined();
     rememberHeight('fig:a', 700, 431);
-    expect(rememberedHeight('fig:a', 735)).toBe(431);
+    expect(rememberedHeight('fig:a', 735)?.height).toBe(431);
     expect(rememberedHeight('fig:a', 760)).toBeUndefined();
     for (let n = 0; n < 500; n++) rememberHeight(`fig:n${n}`, 700, 300);
     expect(rememberedHeight('fig:a', 700)).toBeUndefined();
+  });
+
+  it('ends under a whole figure when a report is cut', () => {
+    const cuts = [
+      { at: 300, hidden: 2 },
+      { at: 540, hidden: 1 },
+      { at: 900, hidden: 0 },
+    ];
+    expect(reportCut(cuts, 940)).toEqual(cuts[1]);
+    // The first figure is shown whole however tall it is, and a few words under the last are too.
+    expect(reportCut(cuts.slice(2), 2000)).toEqual(cuts[2]);
+    expect(reportCut(cuts.slice(2), 1000)).toBeNull();
+    expect(reportCut([], 2000)).toBeNull();
   });
 
   it('is a guess from the style before that', () => {

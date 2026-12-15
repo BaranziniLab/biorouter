@@ -87,7 +87,7 @@
                             if (st.hidden) return;
                             const el = V.el(svg, 'rect', { x, y, width: Math.max(0.5, cell - gap), height: Math.max(0.5, rh - gap), fill: st.color, opacity: st.opacity, 'shape-rendering': gap ? null : 'crispEdges' });
                             const n = named(index, Number.isFinite(v) ? say(v) : '', inner, V.inkOn(st.color));
-                            if (n && (valued || typeof st.label === 'string') && st.label !== false) V.write(svg, typeof st.label === 'string' ? st.label : n.text, { x: x + (cell - gap) / 2, y: y + (rh - gap) / 2 + inner * 0.35, 'text-anchor': 'middle', 'font-size': n.size, fill: n.color });
+                            if (n && (valued || typeof st.label === 'string') && st.label !== false) V.write(svg, typeof st.label === 'string' ? st.label : n.text, { x: x + (cell - gap) / 2, y: y + (rh - gap) / 2 + inner * 0.35, 'text-anchor': 'middle', 'font-size': n.size, fill: V.onFill(n.color, st.color) });
                             if (st.ring) V.el(rings, 'rect', { x: x + 1.5, y: y + 1.5, width: Math.max(1, cell - 4), height: Math.max(1, rh - 4), fill: 'none', stroke: st.ring, 'stroke-width': 2.5 });
                             marks.push({ x: x + cell / 2, y, box: [x, y, x + cell - gap, y + rh - gap], el, value: Number.isFinite(v) ? say(v) + (per ? ' ' + per : '') : 'No value', name: `${row}, ${col}` });
                         });

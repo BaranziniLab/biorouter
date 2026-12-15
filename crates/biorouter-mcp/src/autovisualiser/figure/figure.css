@@ -1,7 +1,7 @@
 * { box-sizing: border-box }
-/* The page is not painted in the app: the conversation or the panel shows through. A page of its own and an application's frame keep a ground. */
+/* The page is not painted in the app: the conversation or the panel shows through. So does a report through the panels in it. A page of its own and an application's frame keep a ground. */
 html { background: var(--fig-ground); color: var(--fig-ink); font: 400 15px/1.45 var(--fig-font); -webkit-font-smoothing: antialiased }
-html.fig-hosted { background: transparent }
+html:is(.fig-hosted, .fig-panel) { background: transparent }
 body { margin: 0 }
 .fig-hosted body { position: relative; padding: 8px 8px 0; overflow: hidden }            /* the frame is 8px larger than the figure at the top and sides, so a focus edge is never cut */
 .fig-page body { padding: 24px }

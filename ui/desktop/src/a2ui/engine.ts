@@ -11,7 +11,13 @@ import {
   writeModel,
 } from './data';
 import { CATALOG_ID, VERSION, type Component, type Surface } from './protocol';
-import { identifier, validateChild, validateComponent, validateContent } from './validate';
+import {
+  identifier,
+  validateChild,
+  validateComponent,
+  validateContent,
+  validateQuestions,
+} from './validate';
 
 export { A2UIError };
 
@@ -176,6 +182,7 @@ export function foldMessages(messages: unknown[]): Surface[] {
     input.inspect(message, true);
     apply(surfaces, message);
   }
+  validateQuestions(surfaces.values());
   const expanded = new JsonBudget();
   for (const surface of surfaces.values()) resolveTree(surface, expanded);
   return Array.from(surfaces.values());

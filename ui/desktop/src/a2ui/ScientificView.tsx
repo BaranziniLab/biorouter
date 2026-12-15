@@ -23,15 +23,16 @@ import {
 } from '../components/artifacts/copyArtifact';
 import { canSavePictures, savePicture } from '../components/artifacts/figureFile';
 import { A2UIFrame } from './A2UIFrame';
-import { forgetFigure, useQuickLooks } from './composerDraft';
+import { forgetFigure, type AskedFigure } from './composerDraft';
+import { useFigureLooks, type KeptFigure } from './figureLooks';
 import { FigurePlaceContext } from './figurePlace';
 import type { Component, ScientificProps } from './protocol';
-import { LineChart, BarChart, ScatterPlot, Histogram } from './science/Charts';
-import { DataFrameViewer, ParameterForm, CodePreview, ArtifactViewer } from './science/DataTools';
+import { barsShown, LineChart, BarChart, ScatterPlot, Histogram } from './science/Charts';
+import { DataFrameViewer, CodePreview, ArtifactViewer } from './science/DataTools';
 import { FigureLookContext } from './science/figureStyle';
 import { Heatmap, NetworkGraph, PipelineGraph } from './science/GraphPlots';
 import { VolcanoPlot, ManhattanPlot, KaplanMeierPlot } from './science/StatPlots';
-import { useLook } from './science/useLook';
+import { offeredLooks, useLook } from './science/useLook';
 import type { Draft } from './SurfaceControls';
 import {
   FigureHostContext,
@@ -52,7 +53,6 @@ const views = new Map<string, [string, ComponentType<ScientificProps>]>([
   ['NetworkGraph', ['Network graph', NetworkGraph]],
   ['PipelineGraph', ['Pipeline', PipelineGraph]],
   ['DataFrameViewer', ['Data table', DataFrameViewer]],
-  ['ParameterForm', ['Parameters', ParameterForm]],
   ['CodePreview', ['Code preview', CodePreview]],
   ['ArtifactViewer', ['Artifact preview', ArtifactViewer]],
 ]);
@@ -66,6 +66,8 @@ export interface HostFigure {
   ownTitle: boolean;
   /** A version a newer one replaced: it can be looked at and copied, nothing else. */
   earlier: boolean;
+  /** Where the looks a person picks for it are kept. */
+  kept?: KeptFigure;
 }
 export const HostFigureContext = createContext<HostFigure | null>(null);
 
@@ -75,9 +77,11 @@ interface ScientificViewProps {
   draft?: Draft;
   review?: ReactNode;
   /** Opens the composer on this figure. A live chat only. */
-  onAsk?: (figure: { id: string; title: string; looks: boolean }) => void;
+  onAsk?: (figure: AskedFigure) => void;
   /** Opens a view the app draws in the side panel. A page opens itself. */
   onOpen?: () => void;
+  /** A row of controls moves it. */
+  moves?: boolean;
 }
 
 export function ScientificView(props: ScientificViewProps) {
@@ -109,15 +113,16 @@ export function ScientificView(props: ScientificViewProps) {
 }
 
 function Frame(props: ScientificViewProps & { title: string }) {
+  const { item, figure } = props;
   const id = useId();
-  const quick = useQuickLooks(id);
+  const host = useContext(HostFigureContext);
+  const { quick, waiting } = useFigureLooks(id, figure ? host?.kept : undefined, host?.earlier);
   useEffect(() => () => forgetFigure(id), [id]);
-  const { item } = props;
   if (!views.has(item.component) && item.component !== 'Figure')
     return <p className="br-a2ui-fallback">This view is unavailable.</p>;
   return (
     <FigureLookContext.Provider value={quick}>
-      <Block {...props} id={id} quick={quick} />
+      <Block {...props} id={id} quick={quick} waiting={waiting} />
     </FigureLookContext.Provider>
   );
 }
@@ -125,6 +130,7 @@ function Frame(props: ScientificViewProps & { title: string }) {
 function Block({
   id,
   quick,
+  waiting,
   item,
   title,
   figure,
@@ -132,7 +138,13 @@ function Block({
   review,
   onAsk,
   onOpen,
-}: ScientificViewProps & { title: string; id: string; quick: FigureSlot['quick'] }) {
+  moves,
+}: ScientificViewProps & {
+  title: string;
+  id: string;
+  quick: FigureSlot['quick'];
+  waiting: boolean;
+}) {
   const current = useViewState();
   const host = useContext(HostFigureContext);
   const place = useContext(FigurePlaceContext);
@@ -143,13 +155,18 @@ function Block({
   const View = views.get(item.component)?.[1];
   const summary = typeof item.summary === 'string' ? item.summary : undefined;
   const slot = useMemo<FigureSlot>(
-    () => ({ publish: setPage, description: summary === title ? undefined : summary, quick }),
-    [summary, title, quick]
+    () => ({
+      publish: setPage,
+      description: summary === title ? undefined : summary,
+      quick,
+      waiting,
+    }),
+    [summary, title, quick, waiting]
   );
   const context = () => ({ title, view: item.component, viewState: current() });
 
-  // A form is filled in, not looked at, and the side panel has a bar of its own.
-  const hasRow = place === 'chat' && item.component !== 'ParameterForm';
+  // The side panel has a bar of its own.
+  const hasRow = place === 'chat';
   const earlier = !!figure && host?.earlier === true;
   const controls: FigureControls | null = figure
     ? page
@@ -162,7 +179,7 @@ function Block({
         do: (what) => chart.do(what),
         data: () => Promise.resolve(chart.data()),
         save: () => (body.current ? savePicture(body.current, title) : Promise.resolve(false)),
-        looks: true,
+        looks: offeredLooks(item, style),
       };
   const copyKind = figure || View ? viewCopyKind(item.component) : 'text';
   const data = controls?.data;
@@ -181,7 +198,15 @@ function Block({
       copyKind={copyKind}
       copy={copy}
       {...(!earlier && {
-        onAsk: onAsk && (() => onAsk({ id, title, looks: controls?.looks === true })),
+        onAsk:
+          onAsk &&
+          (() =>
+            onAsk({
+              id,
+              title,
+              looks: controls?.looks ?? [],
+              table: item.component === 'DataFrameViewer',
+            })),
         onOpen: open,
         state: controls?.state,
         do: controls?.do,
@@ -205,7 +230,7 @@ function Block({
           fontSize: `calc(var(--title-size) * ${asked.size / titleSize})`,
         }
       }
-      caption={item.caption as string | undefined}
+      caption={[item.caption, barsShown(item)].filter(Boolean).join(' · ') || undefined}
       bodyRef={body}
       actions={actions}
     >
@@ -214,6 +239,7 @@ function Block({
           <View
             component={item}
             readOnly={!draft}
+            moves={moves}
             ask={(question, selection) =>
               draft?.(question, 'ask', { ...context(), selection: selection ?? {} })
             }

@@ -661,18 +661,6 @@ export const PREVIEW_COPY = {
   },
 } as const;
 
-export const ELICITATION_COPY = {
-  fallbackQuestion: 'Biorouter needs some information from you.',
-  /** The rest of a long request, past its first sentence. */
-  more: 'Details',
-  moreName: 'this request',
-  submit: 'Submit',
-  cancel: 'Cancel',
-  submitting: 'Submitting…',
-  sent: 'Information sent',
-  canceled: 'Information request canceled',
-} as const;
-
 export const SECRET_COPY = {
   fallbackPrompt: 'Biorouter needs some credentials.',
   reassurance: 'Saved on this machine. The model never sees it.',

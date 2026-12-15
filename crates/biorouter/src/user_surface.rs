@@ -17,6 +17,8 @@
 //! safe answer, since the cost of being wrong is a card that waits rather than
 //! a decision made without anyone.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use tokio::task_local;
 
 task_local! {
@@ -39,6 +41,28 @@ pub fn no_human_surface() -> bool {
     NO_HUMAN_SURFACE.try_with(|flag| *flag).unwrap_or(false)
 }
 
+/// Can a question raised here reach a person and bring the answer back?
+///
+/// Both halves are needed: someone to show it to, and a process that can tell a person from a
+/// program, because the route that takes the answer requires that proof. A `biorouter serve` daemon
+/// has no such key, so a question there would wait for its whole time and then fail.
+pub fn elicitation_possible() -> bool {
+    !no_human_surface() && crate::pending_user_action::user_proof_available()
+}
+
+static HOST_ENDS_QUESTIONS: AtomicBool = AtomicBool::new(false);
+
+/// For a host that ends every question itself and tells the person it did: an ACP connection and a
+/// headless terminal run. Extensions' questions are still raised there, so that those words are
+/// said; nothing waits for an answer.
+pub fn this_host_ends_questions() {
+    HOST_ENDS_QUESTIONS.store(true, Ordering::Relaxed);
+}
+
+pub(crate) fn host_ends_questions() -> bool {
+    HOST_ENDS_QUESTIONS.load(Ordering::Relaxed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -54,6 +78,7 @@ mod tests {
     async fn the_scope_covers_everything_awaited_inside_it() {
         without_human_surface(async {
             assert!(no_human_surface());
+            assert!(!elicitation_possible());
             // A nested await is still inside the scope — the point of using a
             // task-local rather than a parameter.
             tokio::task::yield_now().await;

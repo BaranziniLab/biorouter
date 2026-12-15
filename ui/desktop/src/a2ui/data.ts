@@ -168,8 +168,12 @@ export function writeModel(model: unknown, path: string, value: unknown): unknow
   return update(model, 0);
 }
 
+/** Values written out in full come back as they are, so a chart knows its points have not changed. */
 export function bind(value: unknown, model: unknown): unknown {
-  if (Array.isArray(value)) return value.map((item) => bind(item, model));
+  if (Array.isArray(value)) {
+    const items = value.map((item) => bind(item, model));
+    return items.some((item, i) => item !== value[i]) ? items : value;
+  }
   if (!record(value)) return value;
   if (owns(value, '@path')) {
     check(
@@ -178,5 +182,6 @@ export function bind(value: unknown, model: unknown): unknown {
     );
     return lookup(model, value['@path']);
   }
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, bind(item, model)]));
+  const parts = Object.entries(value).map(([key, item]) => [key, bind(item, model)] as const);
+  return parts.some(([key, item]) => item !== value[key]) ? Object.fromEntries(parts) : value;
 }

@@ -8,7 +8,7 @@ import { AskBlock, type AskBlockProps } from './AskBlock';
 import { cleanField } from './ask';
 import { createAskHost } from './askHost';
 import { ControlsRow } from './ControlsRow';
-import type { Ask } from './types';
+import type { Ask, AskField } from './types';
 
 const build = (kind: Ask['kind'], fields: Array<Record<string, unknown>>, rest = {}): Ask => ({
   key: 'ask',
@@ -197,6 +197,24 @@ describe('a form', () => {
     expect(width).toHaveValue('7');
     fireEvent.change(width, { target: { value: '7.5' } });
     expect(track).toHaveAttribute('aria-valuenow', '7.5');
+  });
+
+  it('says a lone field’s label only where the title does not ask for it already', () => {
+    const lone = (title: string, field: Partial<AskField> & Pick<AskField, 'type'>) => {
+      const { unmount } = draw(
+        build('form', [{ name: 'a', label: 'The field', ...field }], { title })
+      );
+      const shown = [...document.querySelectorAll('label, legend')].some(
+        (label) => label.textContent?.includes('The field') && !label.matches('.sr-only')
+      );
+      unmount();
+      return shown;
+    };
+    expect(lone('When was S11 collected?', { type: 'date' })).toBe(false);
+    expect(lone('Where should it go?', { type: 'file', folder: true })).toBe(false);
+    expect(lone('Before I run it', { type: 'number' })).toBe(true);
+    // A switch without its words would say nothing.
+    expect(lone('Before I run it?', { type: 'boolean' })).toBe(true);
   });
 
   it('opens More options once, and then sends what it shows', async () => {

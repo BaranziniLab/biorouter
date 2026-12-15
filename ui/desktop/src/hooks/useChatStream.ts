@@ -41,10 +41,6 @@ interface UseChatStreamReturn {
    */
   retryTurn: () => Promise<void>;
   submitSystemMessage: (message: Message) => Promise<void>;
-  submitElicitationResponse: (
-    elicitationId: string,
-    userData: Record<string, unknown> | null
-  ) => Promise<void>;
   /** Answers a question the agent waits for, or passes it with `null`. */
   answerWaitingQuestion: (
     questionId: string,
@@ -140,7 +136,6 @@ export function useChatStream({
     handleSubmit: controller.handleSubmit,
     retryTurn: controller.retryTurn,
     submitSystemMessage: controller.submitSystemMessage,
-    submitElicitationResponse: controller.submitElicitationResponse,
     answerWaitingQuestion: controller.answerWaitingQuestion,
     stopStreaming: controller.stopStreaming,
     abandonContinuation: controller.abandonContinuation,

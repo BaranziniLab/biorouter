@@ -51,7 +51,8 @@ vi.mock('../api', () => ({
 }));
 
 import ChatInput from './ChatInput';
-import { askAboutFigure, useAnswerDraft, useQuickLooks } from '../a2ui/composerDraft';
+import { askAboutFigure, useAnswerDraft } from '../a2ui/composerDraft';
+import { useQuickLooks } from '../a2ui/figureLooks';
 import { ChatState } from '../types/chatState';
 import { resetComposerDraftsForTests } from '../utils/composerDrafts';
 import { resetComposerQueuesForTests } from '../utils/composerQueues';
@@ -101,7 +102,7 @@ it('opens on the figure with its chips above the field, and sends nothing', asyn
   expect(group()).toBeNull();
 
   act(() => {
-    askAboutFigure(asked.prompt!, { id: 'fig-1', key: 'fig:x', title: 'Yield', looks: true });
+    askAboutFigure(asked.prompt!, { id: 'fig-1', key: 'fig:x', title: 'Yield', looks: ['larger'] });
   });
   await waitFor(() => expect(group()).not.toBeNull());
   expect(field.value).toBe('First this.\n\nAbout “Yield”: ');

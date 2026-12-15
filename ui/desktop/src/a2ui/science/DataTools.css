@@ -224,50 +224,6 @@ html[data-theme='alma-mater'] .br-data-tools__scroll td[data-number] {
   white-space: normal;
 }
 
-.br-data-tools__field {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  align-items: center;
-  gap: 6px 16px;
-}
-
-.br-data-tools__field label {
-  display: block;
-  font-weight: var(--text-label--font-weight);
-}
-
-.br-data-tools__field code,
-.br-data-tools__hint {
-  display: block;
-  color: var(--text-muted);
-  font-size: var(--text-supporting);
-  line-height: var(--text-supporting--line-height);
-}
-
-.br-data-tools__field :is(select, textarea) {
-  width: 100%;
-  min-width: 0;
-  min-height: var(--control-md);
-  padding: 5px 8px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-element);
-  font: inherit;
-  color: var(--text-default);
-  vertical-align: middle;
-  resize: vertical;
-}
-
-.br-data-tools__field [role='alert'] {
-  display: block;
-  color: var(--text-danger);
-  margin-top: 4px;
-}
-
-.br-data-tools__field option {
-  background: var(--background-default);
-  color: var(--text-default);
-}
-
 /* Code as the chat draws it: one fill, its language in the corner, long lines wrapped. */
 .br-data-tools__code {
   background-color: var(--background-fill);
@@ -329,14 +285,7 @@ html[data-theme='alma-mater'] .br-data-tools__scroll td[data-number] {
   }
 }
 
-@container br-data-tools (max-width: 380px) {
-  .br-data-tools__field {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
 @media (forced-colors: active) {
-  .br-data-tools :is(select, textarea),
   .br-data-tools__code,
   .br-data-tools__scroll tr[data-selected] {
     outline: 1px solid CanvasText;

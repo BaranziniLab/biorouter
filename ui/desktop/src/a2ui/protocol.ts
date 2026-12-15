@@ -30,4 +30,6 @@ export type ScientificProps = {
   component: Component;
   ask: (question: string, context?: Record<string, unknown>) => void;
   readOnly: boolean;
+  /** A row of controls under it moves what it shows. */
+  moves?: boolean;
 };

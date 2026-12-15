@@ -33,7 +33,7 @@ describe('reviewable answer drafts', () => {
     ).toBe('Here are my responses.\nN = 0\nFlag = false');
   });
 
-  it('identifies the view and selection once, including table, parameter and excerpt context', () => {
+  it('identifies the view and selection once, including table and excerpt context', () => {
     const context = { title: 'Growth', view: 'LineChart' };
     expect(draft('Can you explain “Growth”?', 'ask', context)).toBe('Can you explain “Growth”?');
     expect(draft('Explain this point', 'ask', { ...context, selection: { x: 0, y: 12 } })).toBe(
@@ -47,7 +47,6 @@ describe('reviewable answer drafts', () => {
     ).toBe('Can you explain the caption for “Growth”?\nRepeated daily.');
     const selected = (selection: unknown) =>
       draft('Explain the result', 'ask', { ...context, selection });
-    expect(selected({ parameters: { percent: 20 } })).toContain('percent = 20');
     expect(selected({ excerpt: 'a + b' })).toContain('a + b');
     expect(selected({ rowNumbers: [3, 9] })).toContain('Rows 3, 9');
     expect(

@@ -45,10 +45,10 @@
             // side may lie across one link, on a sliver of ground; in a large graph only the busiest nodes are named. The rest are read on hover.
             const called = (n) => n.label || n.id, side = nodes.map((n) => groups.indexOf(groupOf(n))), weight = nodes.map((n, i) => degree[i] + (valued ? (n.value ?? 0) / most : 0));
             const count = { none: 0, fewer: 12, more: 80, all: nodes.length }[look.labels] ?? (typeof look.labels === 'number' ? look.labels : small < 1 ? 8 : 40);
-            const naming = (at, segs, { width, height, size }) => {
-                const asked = (m) => m.st.label === true || typeof m.st.label === 'string', first = at.filter((m) => !m.st.hidden && m.st.label !== false).sort((p, q) => asked(q) - asked(p) || weight[q.i] - weight[p.i]), names = [];
+            const naming = (at, segs, told, { width, height }) => {
+                const asked = (m) => m.st.label === true || typeof m.st.label === 'string', first = at.filter((m) => !m.st.hidden && m.st.label !== false && !told[m.i].hidden).sort((p, q) => asked(q) - asked(p) || !!told[q.i].lift - !!told[p.i].lift || weight[q.i] - weight[p.i]), names = [];
                 for (const m of first.slice(0, Math.max(count, at.filter(asked).length))) {
-                    let best;
+                    let best; const { size } = told[m.i];
                     for (const room of [width < 480 ? 110 : 200, width < 480 ? 80 : 120]) {
                         const lines = V.wrap(typeof m.st.label === 'string' ? m.st.label : called(nodes[m.i]), room, size).lines, w = Math.max(...lines.map((t) => V.measure(t, size))), tall = lines.length * size * 1.2;
                         // Sixteen directions at two distances; below and to the right first.
@@ -69,12 +69,12 @@
 
             const kept = {};
             const draw = (svg, { width, height, size }) => {
-                const st = look.style('name', null, { size, color: S.ink }), own = nodes.map((_, i) => look.style('node', i, { color: color[side[i]], size: radius[i] * 2 })), edge = Math.max(...own.map((o) => o.size)) / 2 + 3;
+                const told = nodes.map((_, i) => look.style('name', i, { size, color: S.ink })), own = nodes.map((_, i) => look.style('node', i, { color: color[side[i]], size: radius[i] * 2 })), edge = Math.max(...own.map((o) => o.size)) / 2 + 3;
                 // The start that names the most nodes and crosses the fewest links is kept for this shape of plot, so every width
                 // shows the same graph; a small graph also steps in from the sides when that lets more of its names in.
                 const narrow = width < 480, pairs = ends.filter(([a, b]) => a !== b), lay = (unit, step) => {
                     const in0 = edge + step * width, at = unit.map(([x, y], i) => ({ i, st: own[i], r: own[i].size / 2, x: in0 + x * (width - 2 * in0), y: edge + y * (height - 2 * edge - size) })), segs = pairs.map(([a, b]) => [at[a], at[b]]);
-                    return { at, segs, names: st.hidden ? [] : naming(at, segs, { width, height, size: st.size }) };
+                    return { at, segs, names: naming(at, segs, told, { width, height }) };
                 };
                 const few = nodes.length <= 40 && pairs.length <= 80, side3 = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
                 const cross = ([a, b], [c, d]) => a !== c && a !== d && b !== c && b !== d && side3(a, b, c) * side3(a, b, d) < 0 && side3(c, d, a) * side3(c, d, b) < 0;
@@ -96,7 +96,7 @@
                     name: [n.group, valued && n.value != null && `value ${say(n.value)}`, `${degree[i]} link${degree[i] === 1 ? '' : 's'}`].filter(Boolean).join(', '),
                 })));
                 for (const { b, end, lines, m, across, bad } of names) {
-                    const halo = across || bad >= 100 ? { 'paint-order': 'stroke', stroke: S.ground, 'stroke-width': 5, 'stroke-linejoin': 'round' } : {};
+                    const st = told[m.i], halo = across || bad >= 100 ? { 'paint-order': 'stroke', stroke: S.ground, 'stroke-width': 5, 'stroke-linejoin': 'round' } : {};
                     lines.forEach((t, j) => V.write(svg, t, { 'data-s': series[side[m.i]], x: [b[0], (b[0] + b[2]) / 2, b[2]][end], y: b[1] + st.size * 0.92 + j * st.size * 1.2, fill: st.color, 'text-anchor': ['start', 'middle', 'end'][end], 'font-size': st.size, 'font-style': gene(nodes[m.i]) ? 'italic' : null, ...halo }));
                 }
                 return marks;

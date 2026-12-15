@@ -382,6 +382,10 @@ pub struct BridgeGrant {
     /// it runs, and a bridged call is a call.
     capability: CallCapability,
     native_client: Option<crate::native_client::NativeClient>,
+    /// The turn was started with nobody there to answer (a scheduled run). The child's calls come
+    /// back over HTTP on a task of their own, so the mark is carried here, or a question would be
+    /// held for its whole time with no one to see it.
+    nobody_to_ask: bool,
     /// The tool set as the model would have seen it — already tier-filtered and
     /// reach-filtered by `filter_tools`, so Gate E is inherited rather than
     /// reimplemented.
@@ -623,6 +627,7 @@ impl BridgeGrant {
             inspections,
             capability,
             native_client: crate::native_client::current(),
+            nobody_to_ask: crate::user_surface::no_human_surface(),
             tools,
             conversation,
             cancel,
@@ -699,14 +704,18 @@ impl BridgeGrant {
         // #110: publish the transport's budget for the duration of the call, so
         // a tool that waits can clamp to it instead of running past the child's
         // deadline and losing its partial answer to an abandoned request.
-        let outcome = crate::native_client::scope(
+        let run = crate::native_client::scope(
             self.native_client.clone(),
             BRIDGED_CALL_BUDGET.scope(
                 child_tool_call_budget(),
                 self.dispatch_one(request_id.clone(), call),
             ),
-        )
-        .await;
+        );
+        let outcome = if self.nobody_to_ask {
+            crate::user_surface::without_human_surface(run).await
+        } else {
+            run.await
+        };
         self.discard_staged_hook_context(&request_id);
         outcome
     }
@@ -2087,6 +2096,59 @@ mod tests {
             None
         );
         assert_eq!(child_call_id(None), None);
+    }
+
+    struct AsksWhetherAnyoneIsThere;
+
+    #[async_trait::async_trait]
+    impl BridgeToolDispatch for AsksWhetherAnyoneIsThere {
+        async fn dispatch(
+            &self,
+            _session_id: &str,
+            _call: CallToolRequestParams,
+            _capability: CallCapability,
+            _cancel: CancellationToken,
+        ) -> Result<CallToolResult, String> {
+            let said = if crate::user_surface::no_human_surface() {
+                "nobody"
+            } else {
+                "someone"
+            };
+            Ok(CallToolResult::success(vec![rmcp::model::Content::text(
+                said,
+            )]))
+        }
+    }
+
+    /// A scheduled run on a coding agent asks nobody: the child's call arrives on a task of its
+    /// own, where the run's mark is gone unless the grant brought it.
+    #[tokio::test]
+    async fn a_run_with_nobody_there_says_so_to_the_childs_calls() {
+        let grant = || async {
+            let mut grant = dummy_grant();
+            grant.dispatcher = Arc::new(AsksWhetherAnyoneIsThere);
+            grant.inspections = Arc::new(inspections_with(&grant.hooks, false));
+            grant
+        };
+        for (grant, expected) in [
+            (grant().await, "someone"),
+            (
+                crate::user_surface::without_human_surface(grant()).await,
+                "nobody",
+            ),
+        ] {
+            let call = CallToolRequestParams {
+                name: "developer__shell".into(),
+                arguments: Some(serde_json::Map::new()),
+                meta: None,
+                task: None,
+            };
+            let result = tokio::spawn(async move { grant.call(call).await })
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(result.content[0].as_text().unwrap().text, expected);
+        }
     }
 
     /// The bridge answers with the view and keeps the full result under the

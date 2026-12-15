@@ -2,7 +2,7 @@
 //!
 //! `fixtures/figures/<kind>.json` is `{ "data": …, "page"?: … }`: the payload a model sends,
 //! and what the page is handed when Rust compiles that payload into something else (Mermaid
-//! source, a normalised chart). The desktop's `figures.browser.test.ts` draws the same files.
+//! source, a normalised chart). A second example of a kind names it in `kind`. The desktop's `figures.browser.test.ts` draws the same files.
 //!
 //! To look at the documents: `FIGURE_FIXTURE_DIR=/tmp/figures cargo test -p biorouter-mcp \
 //!   --test figure_fixtures -- --ignored`
@@ -31,6 +31,11 @@ fn fixtures() -> Vec<(String, Value)> {
         .collect();
     all.sort_by(|a, b| a.0.cmp(&b.0));
     all
+}
+
+/// The kind an example is of: the one it names, else its file's name.
+fn kind_of<'a>(name: &'a str, fixture: &'a Value) -> &'a str {
+    fixture["kind"].as_str().unwrap_or(name)
 }
 
 fn html_of(result: &CallToolResult) -> String {
@@ -106,23 +111,30 @@ fn same(page: &Value, got: &Value) -> bool {
 }
 
 #[test]
-fn every_kind_has_one_example() {
+fn every_kind_has_an_example_of_its_own_name() {
     let mut kinds: Vec<&str> = FigureKind::ALL.iter().map(|kind| kind.slug()).collect();
     kinds.sort_unstable();
-    let examples = fixtures();
-    let names: Vec<&str> = examples.iter().map(|(kind, _)| kind.as_str()).collect();
+    let (second, first): (Vec<_>, Vec<_>) = fixtures()
+        .into_iter()
+        .partition(|(_, fixture)| fixture.get("kind").is_some());
+    let names: Vec<&str> = first.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, kinds);
+    for (name, fixture) in &second {
+        assert!(name.starts_with(kind_of(name, fixture)), "{name}");
+        assert!(kinds.contains(&kind_of(name, fixture)), "{name}");
+    }
 }
 
 #[tokio::test]
 async fn every_example_draws_with_the_payload_it_says() {
     let slot = regex::Regex::new(r"\{\{[A-Z_]+\}\}").unwrap();
-    for (kind, fixture) in fixtures() {
-        let html = html_of(&draw(&kind, &fixture["data"]).await);
-        assert!(!slot.is_match(&html), "{kind} left a slot unfilled");
-        let got = payload_of(&html, &before_payload(&kind));
+    for (name, fixture) in fixtures() {
+        let kind = kind_of(&name, &fixture);
+        let html = html_of(&draw(kind, &fixture["data"]).await);
+        assert!(!slot.is_match(&html), "{name} left a slot unfilled");
+        let got = payload_of(&html, &before_payload(kind));
         let page = fixture.get("page").unwrap_or(&fixture["data"]);
-        assert!(same(page, &got), "{kind}: {page}\n{got}");
+        assert!(same(page, &got), "{name}: {page}\n{got}");
     }
 }
 
@@ -131,8 +143,9 @@ async fn every_example_draws_with_the_payload_it_says() {
 #[tokio::test]
 async fn every_kind_takes_a_title_and_a_caption() {
     const CAPTION: &str =
-        "Say so. </script><script>bad()</script> {{CUSTOM_DATA}} {{TIMELINE_DATA}}";
-    for (kind, fixture) in fixtures() {
+        "Mean and SEM. </script><script>bad()</script> {{CUSTOM_DATA}} {{TIMELINE_DATA}}";
+    for (name, fixture) in fixtures() {
+        let kind = kind_of(&name, &fixture);
         let mut data = match &fixture["data"] {
             Value::String(code) => json!({ "code": code }),
             data => data.clone(),
@@ -140,14 +153,14 @@ async fn every_kind_takes_a_title_and_a_caption() {
         data["title"] = json!("What it shows");
         data["subtitle"] = json!("Pilot cohort");
         data["caption"] = json!(CAPTION);
-        let html = html_of(&draw(&kind, &data).await);
-        assert!(!html.contains("<script>bad()"), "{kind}");
+        let html = html_of(&draw(kind, &data).await);
+        assert!(!html.contains("<script>bad()"), "{name}");
         let words = payload_of(&html, "window.__BR_VIZ_TEXT__=");
-        assert_eq!(words["title"], "What it shows", "{kind}");
+        assert_eq!(words["title"], "What it shows", "{name}");
         assert_eq!(
             words["caption"],
             format!("Pilot cohort. {CAPTION}"),
-            "{kind}"
+            "{name}"
         );
     }
 }
@@ -171,11 +184,11 @@ async fn dump_every_figure() {
     let figure =
         |call: Value| router.render_figure(Parameters(serde_json::from_value(call).unwrap()));
     let mut panels = Vec::new();
-    for (kind, fixture) in fixtures() {
-        let data = &fixture["data"];
-        write(kind.clone(), &draw(&kind, data).await);
+    for (name, fixture) in fixtures() {
+        let (kind, data) = (kind_of(&name, &fixture), &fixture["data"]);
+        write(name.clone(), &draw(kind, data).await);
         let call = json!({ "kind": kind, "data": data, "look": look });
-        write(format!("{kind}.look"), &figure(call).await.unwrap());
+        write(format!("{name}.look"), &figure(call).await.unwrap());
         panels.push(json!({ "figure": { "kind": kind, "data": data } }));
 
         let asked = serde_json::from_value(json!({ "kind": kind, "source": true })).unwrap();
@@ -184,7 +197,7 @@ async fn dump_every_figure() {
         let mut call = serde_json::from_str::<Value>(told).unwrap()["source"].take();
         if call.is_object() {
             call["data"]["input"] = fixture.get("page").unwrap_or(data).clone();
-            write(format!("{kind}.source"), &figure(call).await.unwrap());
+            write(format!("{name}.source"), &figure(call).await.unwrap());
         }
     }
     // A report takes 24 figures at most.

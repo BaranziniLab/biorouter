@@ -108,10 +108,6 @@ interface ProgressiveMessageListProps {
     editType?: 'diverge' | 'edit'
   ) => unknown;
   onRenderingComplete?: () => void; // Callback when all messages are rendered
-  submitElicitationResponse?: (
-    elicitationId: string,
-    userData: Record<string, unknown> | null
-  ) => Promise<void>;
   onA2UIPrompt?: Prompt;
   quoteScope?: string;
   onOpenArtifact: (artifact: ArtifactSource) => void;
@@ -157,7 +153,6 @@ export default function ProgressiveMessageList({
   isStreamingMessage = false, // Whether messages are currently being streamed
   onMessageUpdate,
   onRenderingComplete,
-  submitElicitationResponse,
   onA2UIPrompt,
   quoteScope,
   onOpenArtifact,
@@ -517,7 +512,6 @@ export default function ProgressiveMessageList({
                   index === messages.length - 1 &&
                   message.role === 'assistant'
                 }
-                submitElicitationResponse={submitElicitationResponse}
                 onOpenArtifact={onOpenArtifact}
                 onRunInTerminal={onRunInTerminal}
                 workingDir={workingDir}
@@ -542,7 +536,6 @@ export default function ProgressiveMessageList({
     toolCallNotifications,
     isStreamingMessage,
     onMessageUpdate,
-    submitElicitationResponse,
     onA2UIPrompt,
     quoteScope,
     onOpenArtifact,

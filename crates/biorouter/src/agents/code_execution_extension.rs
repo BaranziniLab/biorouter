@@ -2783,6 +2783,8 @@ struct CollectedArtifacts {
     /// for how many seconds in all. Reported once in the script's result.
     held_checks: usize,
     held_seconds: u64,
+    /// What the look of each figure the script drew came to, by figure id.
+    figure_looks: Vec<(String, String)>,
 }
 
 impl CollectedArtifacts {
@@ -2895,6 +2897,31 @@ impl CollectedArtifacts {
                 self.held_checks, self.held_seconds
             )
         })
+    }
+
+    /// Keep what a figure's receipt says of its look; the last call for a figure counts.
+    fn push_figure_look(&mut self, receipt: Option<&Value>) {
+        let word = |key: &str| receipt?.get(key)?.as_str().map(str::to_owned);
+        let (Some(figure), Some(look)) = (word("id"), word("look")) else {
+            return;
+        };
+        self.figure_looks.retain(|(id, _)| *id != figure);
+        if self.figure_looks.len() < MAX_COLLECTED_ARTIFACTS {
+            self.figure_looks.push((figure, look));
+        }
+    }
+
+    /// The looks the script did not hand back itself. Without them a model that only
+    /// drew cannot tell whether its change took, and draws again.
+    fn figure_looks_note(&self, output: &str) -> Option<String> {
+        let output = output.replace("\\\"", "\"");
+        let lines: Vec<_> = self
+            .figure_looks
+            .iter()
+            .filter(|(_, look)| !output.contains(look.as_str()))
+            .map(|(figure, look)| format!("Figure {figure}. {look}"))
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     /// A finished sub-call: its record, and, when it succeeded, the file edit
@@ -3479,7 +3506,11 @@ impl CodeExecutionClient {
         match js_result {
             Ok(output) => {
                 let mut text = script_result_text(&output, collected.completed_call_count());
-                if let Some(note) = collected.held_checks_note() {
+                let notes = [
+                    collected.held_checks_note(),
+                    collected.figure_looks_note(&output.text),
+                ];
+                for note in notes.into_iter().flatten() {
                     text.push('\n');
                     text.push_str(&note);
                 }
@@ -3785,6 +3816,9 @@ impl CodeExecutionClient {
             let mut collected = collected_artifacts.lock().await;
             for path in app_paths_from_meta(result.meta.as_ref()) {
                 collected.push_app_path(path);
+            }
+            if names_figures(tool_name) && !is_error {
+                collected.push_figure_look(result.structured_content.as_ref());
             }
             for resource in resources {
                 let resource = if names_figures(tool_name) {
@@ -6071,6 +6105,40 @@ mod tests {
             assert_eq!(value.unwrap(), "Example");
             assert!(collected.lock().await.content.is_empty());
         }
+    }
+
+    /// A script that drew figures and handed back little or nothing still tells the model
+    /// what each look came to, once.
+    #[tokio::test]
+    async fn the_model_hears_what_a_look_came_to_from_a_script_too() {
+        let collected = Mutex::new(CollectedArtifacts::default());
+        let draw = |tool: &'static str, id: &str, look: &str| {
+            let mut result = CallToolResult::success(vec![]);
+            result.structured_content =
+                Some(serde_json::json!({"status": "success", "id": id, "look": look}));
+            let collected = &collected;
+            async move {
+                CodeExecutionClient::completed_sub_call_outcome(tool, &result, collected).await
+            }
+        };
+        let larger = "Look: now text 1.2 times the default.";
+        let refused = r#"Look: it takes settings, such as {"text": "larger"}. Now the default."#;
+        let _ = draw("a2ui__render_figure", "weight", "Look: an earlier one.").await;
+        let (handed, _, _) = draw("a2ui__render_figure", "weight", larger).await;
+        let _ = draw("a2ui__render_dashboard", "plates", refused).await;
+        let _ = draw("custom__render_figure", "other", "Look: not ours.").await;
+
+        let collected = collected.lock().await;
+        assert_eq!(
+            collected.figure_looks_note("undefined").unwrap(),
+            format!("Figure weight. {larger}\nFigure plates. {refused}")
+        );
+        assert_eq!(
+            collected.figure_looks_note(&handed.unwrap()).unwrap(),
+            format!("Figure plates. {refused}")
+        );
+        let both = serde_json::json!([larger, refused]).to_string();
+        assert_eq!(collected.figure_looks_note(&both), None);
     }
 
     #[tokio::test]

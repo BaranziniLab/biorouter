@@ -44,10 +44,45 @@ import {
 import { revealPlotPoint } from './PlotZoom';
 import './Charts.css';
 
-/** The component as it was when its content last changed: a streamed answer hands over a new object each time. */
-export function useSame<T>(value: T): T {
-  const text = useMemo(() => JSON.stringify(value), [value]);
-  return useMemo(() => JSON.parse(text) as T, [text]);
+/**
+ * The component as it was when its content last changed: a streamed answer hands over a new object each
+ * time. A property that is as it was stays the same value, so a threshold that moves moves no points.
+ */
+export function useSame(given: Component): Component {
+  const [last, setLast] = useState({ given, same: given });
+  if (last.given === given) return last.same;
+  const alike = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+  const names = Object.keys(given);
+  const kept = names.filter((name) => alike(last.same[name], given[name]));
+  const same =
+    kept.length === names.length && names.length === Object.keys(last.same).length
+      ? last.same
+      : { ...given, ...Object.fromEntries(kept.map((name) => [name, last.same[name]])) };
+  setLast({ given, same });
+  return same;
+}
+
+/** What a control beside a figure moves. Everything else makes it another figure. */
+const MOVED = new Set([
+  'foldChangeThreshold',
+  'pThreshold',
+  'threshold',
+  'bins',
+  'top',
+  'highlight',
+]);
+const isSameFigure = (a: Component, b: Component) =>
+  a === b ||
+  [...new Set([...Object.keys(a), ...Object.keys(b)])].every(
+    (name) => MOVED.has(name) || a[name] === b[name]
+  );
+
+/** The figure as it was first drawn: its axes stand still while a control moves what is on them. */
+export function useFirst(component: Component): Component {
+  const [first, setFirst] = useState(component);
+  if (isSameFigure(first, component)) return first;
+  setFirst(component);
+  return component;
 }
 
 /** `_{2}` as lowered text and `^{2}` as raised text. */
@@ -357,10 +392,19 @@ export function FigurePlot(props: PlotProps) {
   const [long, setLong] = useState(false);
   const [told, setTold] = useState('');
 
-  // Other data: nothing held, chosen or zoomed in the old view applies to it.
-  const [shownFor, setShownFor] = useState(component);
-  if (shownFor !== component) {
-    setShownFor(component);
+  // Other data: nothing held, chosen or zoomed in the old view applies to it. A control that moves
+  // the figure leaves the closer look and the table, and the series while they are the same ones.
+  const groups = props.keys?.map((entry) => entry.group ?? entry.name).join('\0');
+  const [shown, setShown] = useState({ component, groups });
+  if (shown.component !== component || shown.groups !== groups) {
+    setShown({ component, groups });
+    if (shown.groups !== groups) {
+      setKept(NONE);
+      setOver(null);
+      setTabStop(0);
+    }
+  }
+  if (!isSameFigure(shown.component, component)) {
     setView(null);
     setKept(NONE);
     setOver(null);
@@ -1035,7 +1079,7 @@ export function FigurePlot(props: PlotProps) {
     useCallback(
       () => ({
         ...(kept.size && names0
-          ? { 'Series in focus': [...kept].map((s) => names0[s]?.name) }
+          ? { 'Series in focus': [...kept].map((s) => names0[s]?.group ?? names0[s]?.name) }
           : {}),
         ...(view ? { 'Shown range': { x: view.x, ...(view.y && { y: view.y }) } } : {}),
         ...(held && mark ? { Selected: plainText(core.told(mark)) } : {}),
@@ -1502,14 +1546,20 @@ function useChart(kind: ChartKind, { component: given }: ScientificProps) {
         points.map((p) => p.y),
         true
       );
+    const names = series.map((s) => s.name);
+    const colors = look.colors(names);
+    const highlight = title(component.highlight);
+    const lit = names.includes(highlight);
     return {
       component,
       figure,
       look,
       points,
       series,
-      names: series.map((s) => s.name),
-      colors: look.colors(series.map((s) => s.name)),
+      names,
+      // A highlighted series keeps its color and the others step back.
+      colors: lit ? colors.map((c, s) => (names[s] === highlight ? c : figure.look.other)) : colors,
+      highlight,
       xTitle,
       yTitle,
       xText: (v: number) => withUnit(number(core, v), unitOf(xTitle)),
@@ -1567,8 +1617,8 @@ export function useWidth() {
 
 export function LineChart(props: ScientificProps) {
   const chart = useChart('Line chart', props);
-  const { figure, look, points, series, names, colors, xTitle, yTitle, xText, yText, problem } =
-    chart;
+  const { figure, look, points, series, names, colors, highlight } = chart;
+  const { xTitle, yTitle, xText, yText, problem } = chart;
   const [outer, ref] = useWidth();
   const direct = useEndNames(figure, names, outer);
   const many = names.length > 1;
@@ -1581,8 +1631,7 @@ export function LineChart(props: ScientificProps) {
       const { min, max } = extent(points.map((p) => p.y));
       const years = areYears(xs);
       const ends = direct && pen.namesAtEnds;
-      const printed = names.map((n) => (ends ? pen.cut(n, width * 0.4) : n));
-      const right = ends ? 16 + Math.max(...printed.map((n) => core.widthOf(n, size))) : 0;
+      const { printed, right } = pen.endNames(names, ends);
       // Few values are their own ticks, where each prints exactly and has room beside the next.
       const px = (width - right - size * 4) / (xs[xs.length - 1] - xs[0]);
       const wide = (v: number) => core.widthOf(core.format(v), size);
@@ -1622,7 +1671,7 @@ export function LineChart(props: ScientificProps) {
       const dots: PlotMark[] = [];
       const last: Parameters<Pen['nameEnds']>[0] = [];
       const paths: (readonly [number, number])[][] = [];
-      lines.forEach((line, s) => {
+      const drawLine = (line: (typeof lines)[number], s: number) => {
         const st = look.style('line', series[s].items[0].i, {
           color: colors[s],
           width: style.marks.line,
@@ -1677,13 +1726,31 @@ export function LineChart(props: ScientificProps) {
           y: Math.max(a.plot.top, Math.min(a.plot.bottom, y)),
           color: st.color,
         });
-      });
+      };
+      // The highlighted line lies over the others.
+      const top = names.indexOf(highlight);
+      lines.forEach((line, s) => s !== top && drawLine(line, s));
+      if (top >= 0) drawLine(lines[top], top);
       const drawn = dots.length ? pen.points(dots) : [];
       if (ends) pen.nameEnds(last, paths, drawn);
-      if (look.on) pen.nameMarks([], drawn, { plot: a.plot });
+      if (look.on) pen.nameMarks([], drawn, { plot: a.plot, of: 's' });
       return marks;
     },
-    [points, series, names, colors, xTitle, yTitle, xText, yText, look, direct, dash, many]
+    [
+      points,
+      series,
+      names,
+      colors,
+      highlight,
+      xTitle,
+      yTitle,
+      xText,
+      yText,
+      look,
+      direct,
+      dash,
+      many,
+    ]
   );
   const keys = useMemo(
     () => (many ? keyOf(names, colors, 'line', dash) : undefined),
@@ -1804,9 +1871,20 @@ export function ScatterPlot(props: ScientificProps) {
   );
 }
 
+/** How many of its bars a chart shows, when it shows the largest alone. */
+export function barsShown(component: Component): string | undefined {
+  const { points, top } = component;
+  if (component.component !== 'BarChart' || !Array.isArray(points) || typeof top !== 'number')
+    return undefined;
+  const all = new Set(points.map((p) => p?.x)).size;
+  return top < all ? `${top} of ${all}` : undefined;
+}
+
 export function BarChart(props: ScientificProps) {
   const chart = useChart('Bar chart', props);
-  const { look, points, series, names, colors, xTitle, yTitle, yText, problem } = chart;
+  const { figure, look, points, series, names, colors, highlight } = chart;
+  const { xTitle, yTitle, yText, problem } = chart;
+  const { top } = chart.component;
   const many = names.length > 1;
   const groups = useMemo(() => {
     const at = new Map<number, { s: number; p: Point & { i: number } }[]>();
@@ -1814,8 +1892,16 @@ export function BarChart(props: ScientificProps) {
       items.forEach((p) => at.set(p.x, [...(at.get(p.x) ?? []), { s, p }]))
     );
     const all = [...at].sort((a, b) => a[0] - b[0]);
+    const size = (bars: { p: Point }[]) => Math.max(...bars.map(({ p }) => Math.abs(p.y)));
+    const largest = new Set(
+      [...all]
+        .sort((a, b) => size(b[1]) - size(a[1]))
+        .slice(0, typeof top === 'number' ? top : undefined)
+        .map(([x]) => x)
+    );
+    const shown = all.filter(([x]) => largest.has(x));
     // A place is named by the label its bars share, else by its number.
-    const list = all.map(([x, bars]) => {
+    const list = shown.map(([x, bars]) => {
       const label = bars[0].p.label;
       const shared = label && bars.every(({ p }) => p.label === label) ? label : undefined;
       return { x, bars, name: shared };
@@ -1829,11 +1915,12 @@ export function BarChart(props: ScientificProps) {
       slots: most === 1 ? 1 : twice ? most : names.length,
       slot: (bar: { s: number }, k: number) => (most === 1 ? 0 : twice ? k : bar.s),
     };
-  }, [series, names]);
+  }, [series, names, top]);
   const draw = useCallback(
     (pen: Pen) => {
       const { core, width, size, style } = pen;
       const M = style.marks;
+      const lit = !!highlight && points.some((p) => p.label === highlight);
       const { list, named, slots, slot } = groups;
       const years = !named && areYears(list.map((g) => g.x));
       const text = list.map((g) => g.name ?? (years ? String(g.x) : number(core, g.x)));
@@ -1882,7 +1969,8 @@ export function BarChart(props: ScientificProps) {
       list.forEach((group, j) =>
         group.bars.forEach((bar, k) => {
           const { s, p } = bar;
-          const st = look.style('bar', p.i, { color: colors[s] });
+          const color = !lit || p.label === highlight ? colors[s] : figure.look.other;
+          const st = look.style('bar', p.i, { color });
           if (st.hidden) return;
           const start = middle(j) - all / 2 + slot(bar, k) * (w + M.barGap);
           const [from, until] = [to(0), to(p.y)].sort((q, r) => q - r);
@@ -1898,7 +1986,7 @@ export function BarChart(props: ScientificProps) {
             value: yText(p.y),
             name: many ? `${label}, ${names[s]}` : label,
           };
-          pen.bar(box, colors[s], mark);
+          pen.bar(box, color, mark);
           marks.push(mark);
           if (st.label)
             pen.write(typeof st.label === 'string' ? st.label : yText(p.y), {
@@ -1911,7 +1999,7 @@ export function BarChart(props: ScientificProps) {
       );
       return marks;
     },
-    [groups, points, names, colors, xTitle, yTitle, yText, many, look]
+    [groups, points, names, colors, highlight, xTitle, yTitle, yText, many, look, figure]
   );
   const keys = useMemo(
     () => (many ? keyOf(names, colors, 'bar') : undefined),
@@ -1929,6 +2017,13 @@ export function Histogram(props: ScientificProps) {
   const chart = useChart('Histogram', props);
   const { figure, look, points, colors, xTitle, yTitle, problem } = chart;
   const { core } = figure;
+  const { threshold } = chart.component;
+  const first = useFirst(chart.component);
+  // The stretch it was first drawn over, with the threshold in it, whatever the number of bins now.
+  const stretch = useMemo(() => {
+    const at = chartData('Histogram', first).flatMap(({ bin }) => [bin!.lower, bin!.upper]);
+    return extent(typeof first.threshold === 'number' ? [...at, first.threshold] : at);
+  }, [first]);
   const total = Array.isArray(chart.component.values) ? chart.component.values.length : 0;
   const unit = unitOf(xTitle);
   // Each bar stands for one value.
@@ -1970,7 +2065,7 @@ export function Histogram(props: ScientificProps) {
       const a = pen.axes(
         {
           x: {
-            domain: [lower - pad, upper + pad],
+            domain: [Math.min(lower, stretch.min) - pad, Math.max(upper, stretch.max) + pad],
             values: years ? [] : one ? [lower] : undefined,
             title: xTitle || 'Value',
           },
@@ -2015,9 +2110,11 @@ export function Histogram(props: ScientificProps) {
         if (p.y) pen.bar(box, colors[0], mark);
         marks.push(mark);
       });
+      const cut = typeof threshold === 'number' ? a.x(threshold) : NaN;
+      if (cut >= a.plot.left && cut <= a.plot.right) pen.rule(cut, a.plot.top, cut, a.plot.bottom);
       return marks;
     },
-    [points, colors, core, xTitle, yTitle, look, rangeText, years]
+    [points, colors, core, xTitle, yTitle, look, rangeText, years, stretch, threshold]
   );
   const sheet = useCallback(
     (): Sheet => ({

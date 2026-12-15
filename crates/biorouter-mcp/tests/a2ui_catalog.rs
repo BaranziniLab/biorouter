@@ -56,7 +56,10 @@ fn published_catalog_uses_closed_component_schemas_and_local_references() {
     }
     let definitions = CATALOG["components"].as_object().unwrap();
     assert!(!definitions.contains_key("Surface"));
-    assert_eq!(definitions.len(), 26);
+    assert_eq!(definitions.len(), 29);
+    for name in CATALOG["retired"].as_array().unwrap() {
+        assert!(definitions.contains_key(name.as_str().unwrap()), "{name}");
+    }
     for (name, schema) in definitions {
         draft202012::meta::validate(schema).unwrap();
         assert!(schema.get("anyOf").is_none() && schema.get("oneOf").is_none());
@@ -67,7 +70,11 @@ fn published_catalog_uses_closed_component_schemas_and_local_references() {
 
 #[test]
 fn every_component_has_a_valid_wire_example_and_rejects_unknown_or_missing_fields() {
-    let examples = parse_messages(EXAMPLES).expect("the examples must render together");
+    let groups: Vec<Value> = serde_json::from_str(EXAMPLES).unwrap();
+    let examples: Vec<Value> = groups
+        .iter()
+        .flat_map(|group| parse_messages(&group.to_string()).expect("a group renders together"))
+        .collect();
     let mut covered = BTreeSet::new();
     for message in &examples {
         for component in message["createSurface"]["components"].as_array().unwrap() {

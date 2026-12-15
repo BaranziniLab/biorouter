@@ -29,12 +29,32 @@ fn receipt(result: &CallToolResult) -> String {
     result.content[1].as_text().unwrap().text.clone()
 }
 
-/// The line of the receipt on what a look could not do.
+/// Every text a figure comes with, the description that stands for it included.
+fn all_text(result: &CallToolResult) -> String {
+    let texts = result
+        .content
+        .iter()
+        .filter_map(|content| content.as_text());
+    texts
+        .map(|text| text.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The line of the receipt on the look, which a structured client and a script get too.
+fn whole_look_line(result: &CallToolResult) -> Option<String> {
+    let receipt = receipt(result);
+    let line = receipt.lines().find(|line| line.starts_with("Look: "));
+    let structured = &result.structured_content.as_ref().unwrap()["look"];
+    assert_eq!(structured.as_str(), line, "both receipts say the same");
+    line.map(str::to_owned)
+}
+
+/// Its part on what a look could not do.
 fn look_line(result: &CallToolResult) -> Option<String> {
-    receipt(result)
-        .lines()
-        .find(|line| line.starts_with("Look: "))
-        .map(str::to_owned)
+    let line = whole_look_line(result)?;
+    let (said, _) = line.split_once(" Now ").unwrap_or((&line, ""));
+    (!said.starts_with("Look: now ")).then(|| said.to_owned())
 }
 
 /// What the chat keeps with a figure, as the caller hands it back.
@@ -414,6 +434,42 @@ async fn a_note_already_given_is_not_given_again() {
     assert_eq!(look_line(&again), None);
 }
 
+/// Whatever the look came to, the model reads what the figure now looks like, and nothing where no look was asked for.
+#[tokio::test]
+async fn the_receipt_always_says_what_is_in_force() {
+    let data = json!({"type": "bar", "labels": ["5 mg", "10 mg", "20 mg"], "datasets": [{"label": "IL-6", "data": [9, 21, 26]}]});
+    let drawn = |look: Value| figure(json!({"kind": "chart", "data": data, "look": look}));
+    let words = drawn(json!("bigger text, color only the two tallest bars")).await;
+    let said = whole_look_line(&words).unwrap();
+    assert!(
+        said.contains("it takes settings, such as {\"text\": \"larger\", \"only\": {\"top\": 2}"),
+        "{said}"
+    );
+    assert!(said.ends_with(" Now the default."), "{said}");
+    let guessed = drawn(json!({"text_scale": "large", "highlight": ["10 mg", "20 mg"]})).await;
+    assert_eq!(
+        whole_look_line(&guessed).unwrap(),
+        "Look: now text 1.2 times the default; only 10 mg, 20 mg in color, the rest gray."
+    );
+    let plain = figure(json!({"kind": "chart", "data": data})).await;
+    assert_eq!(whole_look_line(&plain), None);
+
+    let panel = json!({"figure": {"kind": "chart", "data": data}});
+    let both =
+        json!({"id": "two", "title": "Two", "look": {"text": "x1.2"}, "panels": [panel, panel]});
+    let first = report(both).await;
+    assert_eq!(
+        whole_look_line(&first).unwrap(),
+        "Look: now text 1.2 times the default."
+    );
+    let one =
+        json!({"id": "two", "panels": {"2": {"look": {"only": "top 2"}}}, "stored": kept(&first)});
+    assert_eq!(
+        whole_look_line(&report(one).await).unwrap(),
+        "Look: now text 1.2 times the default; figure 2: only top 2 (10 mg, 20 mg) in color, the rest gray."
+    );
+}
+
 /// A panel is named by its number and by nothing else that happens to hold a digit.
 #[tokio::test]
 async fn a_panel_is_named_by_its_number() {
@@ -517,4 +573,115 @@ async fn describe_figure_look_lists_every_mark_type() {
     }
     let any = result_text(&ask(None).await.unwrap());
     assert!(any.starts_with("A look, for any kind."), "{any}");
+}
+
+/// What a model reads before it can change one look, in tokens: the tool as it is offered, and the words on
+/// looks when it asks for them.
+#[test]
+fn little_is_read_before_a_look_is_changed() {
+    let tokens = tiktoken_rs::o200k_base().unwrap();
+    let count = |text: &str| tokens.encode_ordinary(text).len();
+    let router = A2uiRouter::new();
+    let tool = serde_json::to_string(&router.tool_router.map["render_figure"].attr).unwrap();
+    let offered = count(&router.instructions) + count(&tool);
+    assert!(offered <= 1217, "{offered}");
+    for (kind, most) in [
+        (None, 600),
+        (Some(FigureKind::Chart), 743),
+        (Some(FigureKind::KaplanMeier), 660),
+    ] {
+        let words = count(&look_words(kind));
+        assert!(words <= most, "{kind:?}: {words}");
+    }
+}
+
+/// A short bar chart whose error bars show what `data` says.
+fn with_spread(more: Value) -> Value {
+    let mut data = json!({"type": "bar", "labels": ["Control", "10 mg"],
+        "datasets": [{"label": "IL-6", "data": [12, 7], "sd": [2, 1.5]}]});
+    data.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    data
+}
+
+/// What error bars show is printed under the chart by itself, and once.
+#[tokio::test]
+async fn a_chart_says_what_its_error_bars_show() {
+    let caption = |result: &CallToolResult| {
+        let page = decode_html(result);
+        given(&page, "__BR_VIZ_TEXT__").unwrap()["caption"]
+            .as_str()
+            .map(str::to_owned)
+    };
+    let draw = |more: Value| figure(json!({"kind": "chart", "data": with_spread(more)}));
+    let plain = draw(json!({})).await;
+    assert_eq!(caption(&plain).as_deref(), Some("Error bars show SD."));
+    let longer = draw(json!({"caption": "Eight animals in each group"})).await;
+    assert_eq!(
+        caption(&longer).as_deref(),
+        Some("Eight animals in each group. Error bars show SD.")
+    );
+    let said = draw(json!({"caption": "Mean and standard deviation of eight animals."})).await;
+    assert_eq!(
+        caption(&said).as_deref(),
+        Some("Mean and standard deviation of eight animals.")
+    );
+    let own = draw(json!({"error_is": "the range over three plates"})).await;
+    assert_eq!(
+        caption(&own).as_deref(),
+        Some("Error bars show the range over three plates.")
+    );
+    // The words that stand for the figure in text carry it too.
+    assert!(
+        all_text(&plain).contains("error bars (SD)"),
+        "{}",
+        all_text(&plain)
+    );
+
+    // In a report the panel's own caption says it.
+    let panel = |caption: Value| json!({"title": "IL-6", "caption": caption, "figure": {"kind": "chart", "data": with_spread(json!({}))}});
+    let page = decode_html(
+        &report(
+            json!({"title": "Two", "panels": [panel(Value::Null), panel(json!("Mean and SD."))]}),
+        )
+        .await,
+    );
+    assert_eq!(page.matches("Error bars show SD.").count(), 1);
+}
+
+/// Numbers at risk and curves worked out here are said to the model, which has not seen them.
+#[tokio::test]
+async fn a_survival_figure_says_what_it_worked_out() {
+    let arm = |times: Value, events: Value| json!({"time": times, "event": events});
+    let data = json!({"groups": {
+        "Placebo": arm(json!([2, 4, 5, 9, 12]), json!([1, 1, 0, 1, 1])),
+        "Drug": arm(json!([6, 10, 14, 18, 20]), json!([1, 0, 1, 0, 0])),
+    }});
+    let drawn = figure(json!({"kind": "kaplan_meier", "data": data})).await;
+    let said = receipt(&drawn);
+    assert!(
+        said.contains(
+            "Worked out from times and events: Placebo 4 events in 5 subjects, median 9; Drug 2 events in 5 \
+             subjects, median not reached."
+        ),
+        "{said}"
+    );
+    assert!(
+        all_text(&drawn).contains("number at risk"),
+        "{}",
+        all_text(&drawn)
+    );
+    let page = decode_html(&drawn);
+    assert!(page.contains("\"at_risk\""));
+
+    // A look is put on it again from what the chat kept: the subjects, not the curves.
+    let look = json!({"id": "os", "look": {"marks": {"risk": {"text": "larger"}}}, "stored": kept(&drawn)});
+    let again = figure(look).await;
+    assert!(
+        receipt(&again).contains("Worked out from times and events"),
+        "{}",
+        receipt(&again)
+    );
+    assert_eq!(kept(&again)["data"], kept(&drawn)["data"]);
 }

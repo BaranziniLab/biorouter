@@ -1,6 +1,8 @@
 import catalog from '../../../../crates/biorouter-mcp/src/a2ui/catalog.json';
-import { check, owns, record, safeKey } from './data';
-import { CATALOG_ID, VERSION, type Component } from './protocol';
+import { cellText, labelFor } from './ask/ask';
+import { check, owns, pointer, record, safeKey } from './data';
+import { plainText } from './plainText';
+import { CATALOG_ID, VERSION, type Component, type Surface } from './protocol';
 
 // The local catalog uses a small, closed subset of JSON Schema. Interpret
 // only its static definitions. No code generation, model schemas or remote refs.
@@ -150,22 +152,201 @@ function unique(values: unknown[]) {
   );
 }
 
-// An extra check for plainly labeled secrets. Fields remain untrusted,
-// reviewed drafts regardless of what a label says.
-function checkInput(...labels: string[]) {
+// What no question asks for or suggests, from the catalog the server reads too. An extra check for
+// what is plainly a secret. A model that asks in other words is why a key shape in an answer is held
+// back as well.
+const { labelParts, labelWords, keys, paths } = catalog.neverAsked;
+const KEY = new RegExp(keys);
+const SECRET_PATH = new RegExp(paths, 'i');
+
+function checkInput(...labels: unknown[]) {
   for (const label of labels) {
-    const normalized = label.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (typeof label !== 'string') continue;
+    const words = plainText(label)
+      .toLowerCase()
+      .split(/[^a-z0-9]/);
+    const joined = words.join('');
     check(
-      !/password|passphrase|apikey|privatekey|accesstoken|refreshtoken|clientsecret|secretkey/.test(
-        normalized
-      ),
+      !labelParts.some((part) => joined.includes(part)) &&
+        !words.some((word) => labelWords.includes(word)),
       'A2UI forms cannot collect credentials.'
     );
   }
 }
 
+/** No text of a question, its answers and suggested values included, holds a provider's key. */
+function checkNoKey(value: unknown) {
+  if (typeof value === 'string')
+    check(!KEY.test(plainText(value)), 'A2UI forms cannot hold credentials.');
+  else if (Array.isArray(value)) value.forEach(checkNoKey);
+  else if (record(value)) Object.values(value).forEach(checkNoKey);
+}
+
+/** A label, a cell or a name as it is shown and compared. */
+const shown = (value: unknown) => plainText(cellText(value));
+const length = (text: string) => Array.from(text).length;
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+/** The options of a question or a field, and the one the author would pick. */
+function checkChoice(c: Record<string, unknown>) {
+  const options = list(c.options).map((option) => ({
+    label: shown(record(option) ? option.label : option),
+    value: (record(option) ? option.value : option) as string | number | undefined,
+  }));
+  const labels = options.map(({ label }) => label);
+  check(
+    labels.every(Boolean) && new Set(labels).size === labels.length,
+    'Each option of a question needs a label of its own.'
+  );
+  if (c.value === undefined) return;
+  check(
+    Array.isArray(c.value) === (c.many === true),
+    'A choice of several takes a list as its suggested value, and a choice of one does not.'
+  );
+  check(
+    (Array.isArray(c.value) ? c.value : [c.value]).every((value) => labelFor(options, value)),
+    'A suggested answer is not one of the options.'
+  );
+}
+
+function checkNumber(c: Record<string, unknown>) {
+  const { min = -Infinity, max = Infinity, step = 1 } = c as Record<string, number | undefined>;
+  check(min < max && step > 0, 'A number field has an invalid range or step.');
+  const parts = (Array.isArray(c.value) ? c.value : [c.value]).filter(
+    (part): part is number => typeof part === 'number'
+  );
+  check(
+    parts.every((part) => part >= min && part <= max) && !(parts[0] > parts[1]),
+    'A suggested number is outside its range.'
+  );
+}
+
+function checkTable(c: Record<string, unknown>) {
+  const columns = list(c.columns).map(shown);
+  const rows = list(c.rows).map((row) => list(row).map(shown));
+  check(
+    rows.every((row) => row.length === columns.length),
+    'A table needs one cell for each column in every row.'
+  );
+  const names = new Set(rows.map(([name]) => name));
+  check(
+    names.size === rows.length && rows.every(([name]) => name && length(name) <= 120),
+    'The first column of a table has to name each row.'
+  );
+  const edit = list(c.edit);
+  const picked = list(c.value);
+  check(!edit.length || !picked.length, 'A table is to pick from or to edit, not both.');
+  check(
+    picked.every((name) => names.has(shown(name))),
+    'A picked row is not in the table.'
+  );
+  checkInput(...edit);
+  const edited = edit.map(shown);
+  check(new Set(edited).size === edited.length, 'A table names a column to edit twice.');
+  for (const name of edited) {
+    const at = columns.indexOf(name);
+    check(
+      at > 0 && columns.lastIndexOf(name) === at,
+      'Only a named column after the first can be edited.'
+    );
+    check(
+      rows.every((row) => length(row[at]) <= 60),
+      'A cell to edit is too long.'
+    );
+  }
+}
+
+function checkFields(c: Component) {
+  const names = new Set<string>();
+  for (const field of list(c.fields).filter(record)) {
+    checkInput(field.name, field.label, field.help);
+    check(shown(field.label), 'A field needs a label.');
+    check(
+      !record(field.when) || names.has(field.when.name as string),
+      'A field can only wait for a field before it.'
+    );
+    identifier(field.name);
+    check(!names.has(field.name), 'Two fields have the same name.');
+    names.add(field.name);
+    check(
+      !(field.more === true && field.required === true),
+      'A field behind More options cannot be required.'
+    );
+    const kind = field.type as string;
+    check(
+      c.component !== 'Controls' ||
+        (['number', 'choice', 'boolean'].includes(kind) && field.many !== true),
+      'Controls take a number, a choice of one, or a yes or no.'
+    );
+    if (kind === 'choice') checkChoice(field);
+    else if (kind === 'number') checkNumber(field);
+    else if (kind === 'table') checkTable(field);
+    else if (kind === 'file' && typeof field.value === 'string') {
+      // From the root, the home folder or a drive, on one line.
+      check(
+        /^(?:~?\/|[A-Za-z]:[\\/])[^\r\n]*$/.test(field.value),
+        'A suggested path starts with / or ~/ and is on one line.'
+      );
+      check(
+        !SECRET_PATH.test(plainText(field.value)),
+        'A suggested file cannot be one that holds credentials.'
+      );
+    }
+  }
+}
+
+/** Every binding in a component, as its path. */
+export function bound(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(bound);
+  if (!record(value)) return [];
+  return typeof value['@path'] === 'string'
+    ? [value['@path']]
+    : Object.values(value).flatMap(bound);
+}
+
+/**
+ * What one block may ask, read before any value is filled in. An answer has one Send, so a block
+ * holds up to three questions or one form. A question is plain text, so it cannot change while a
+ * person reads it; only `Controls` follow the data, and only data the view shows.
+ */
+export function validateQuestions(surfaces: Iterable<Surface>) {
+  let questions = 0;
+  let forms = 0;
+  for (const { components } of surfaces) {
+    const read: string[][] = [];
+    const controls: Component[] = [];
+    for (const c of components.values()) {
+      if (c.component === 'Controls') {
+        controls.push(c);
+        continue;
+      }
+      const paths = bound(c);
+      read.push(...paths.map(pointer));
+      if (c.component === 'Question') questions += 1;
+      else if (c.component === 'Form') forms += 1;
+      else continue;
+      check(!paths.length, 'A question is plain text. Only Controls use a $/ path.');
+    }
+    for (const field of controls.flatMap((c) => list(c.fields)).filter(record)) {
+      const path = record(field.value) ? field.value['@path'] : undefined;
+      check(typeof path === 'string', 'A control needs a $/ path as its value.');
+      const keys = pointer(path);
+      check(
+        read.some((other) => other.every((key, i) => keys[i] === key)),
+        'Nothing in this view reads the path of a control.'
+      );
+    }
+  }
+  check(
+    questions <= 3 && forms <= 1 && !(questions && forms),
+    'An A2UI block asks up to three questions, or one form.'
+  );
+}
+
 /** Cross-field invariants apply to the final, resolved view. */
 export function validateContent(c: Component) {
+  if (c.component === 'Question' || c.component === 'Form' || c.component === 'Controls')
+    checkNoKey(c);
   switch (c.component) {
     case 'Button': {
       const { event } = c.action as { event: { name: string } };
@@ -173,7 +354,19 @@ export function validateContent(c: Component) {
       break;
     }
     case 'TextField':
-      checkInput(c.id, c.label as string);
+      checkInput(c.id, c.label);
+      break;
+    case 'Question':
+      checkInput(c.question, c.note);
+      check(shown(c.question), 'A question needs words.');
+      checkChoice(c);
+      break;
+    case 'Form':
+      checkInput(c.title, c.note);
+      checkFields(c);
+      break;
+    case 'Controls':
+      checkFields(c);
       break;
     case 'Decision':
     case 'ChoicePicker': {

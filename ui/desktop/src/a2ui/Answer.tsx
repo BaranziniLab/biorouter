@@ -1,6 +1,7 @@
-import { Fragment, memo, useMemo, type ReactNode } from 'react';
+import { Fragment, memo, useContext, useMemo, type ReactNode } from 'react';
 import type { ArtifactSource } from '../components/artifacts/artifactTypes';
 import { answerParts, type Syntax } from './answerText';
+import { AskStateContext } from './askPane';
 import { byteLength, MAX_BYTES, record } from './data';
 import { A2UIError, foldMessages, MAX_MESSAGES, MAX_SURFACES, parseMessages } from './engine';
 import { compileExpress } from './express';
@@ -119,24 +120,16 @@ function fallback(message: string) {
 
 const Views = memo(function Views({
   view,
-  awaitingClose,
   ...place
 }: {
   view: View;
-  awaitingClose?: boolean;
   onPrompt?: Prompt;
   viewKey?: string;
   onOpenArtifact?: (artifact: ArtifactSource) => void;
 }) {
   if (view.error) return fallback(view.error);
   return view.surfaces.map((surface) => (
-    <SurfaceView
-      key={surface.surfaceId}
-      surface={surface}
-      readOnly={!place.onPrompt}
-      awaitingClose={awaitingClose}
-      {...place}
-    />
+    <SurfaceView key={surface.surfaceId} surface={surface} {...place} />
   ));
 });
 
@@ -175,7 +168,6 @@ export function A2UIAnswer({
             <Views
               view={part.view}
               onPrompt={part.closed ? onPrompt : undefined}
-              awaitingClose={!part.closed && !!onPrompt}
               viewKey={viewKey === undefined ? undefined : `${viewKey}/${i}`}
               onOpenArtifact={onOpenArtifact}
             />
@@ -188,14 +180,21 @@ export function A2UIAnswer({
 
 interface ResourceProps {
   source: string;
+  /** Whether a question in it can be answered. Otherwise it is drawn as one that is over. */
+  asks?: boolean;
   onPrompt?: Prompt;
   viewKey?: string;
   onOpenArtifact?: (artifact: ArtifactSource) => void;
 }
 
-export function A2UIResource({ source, ...props }: ResourceProps) {
+export function A2UIResource({ source, asks = false, ...props }: ResourceProps) {
   const view = useMemo(() => decode(source, 'json'), [source]);
-  return <Views view={view} {...props} />;
+  const standing = useContext(AskStateContext);
+  return (
+    <AskStateContext.Provider value={asks ? standing : 'closed'}>
+      <Views view={view} {...props} />
+    </AskStateContext.Provider>
+  );
 }
 
 /** The words a figure tool gives its page, when they are one figure's and nothing else. */

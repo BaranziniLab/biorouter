@@ -683,6 +683,167 @@ fn agreed_credit<'a>(members: impl Iterator<Item = &'a Skill>) -> Option<SkillCr
     agreed
 }
 
+/// Bundles are derived from the discovery result rather than from a
+/// second directory walk, so a bundle can never contain a member the
+/// extension would not load (unparseable frontmatter, a shadowed name).
+fn bundles_of(skills: &HashMap<String, Skill>) -> BTreeMap<(PathBuf, String), BundleRecord> {
+    let mut bundles: BTreeMap<(PathBuf, String), BundleRecord> = BTreeMap::new();
+    for skill in skills.values() {
+        let Some(bundle_name) = skill.bundle_name.clone() else {
+            continue;
+        };
+        let links = skill.links_bundle_dir.is_some();
+        let directory = skill
+            .links_bundle_dir
+            .clone()
+            .unwrap_or_else(|| skill.source_root.join(&bundle_name));
+        let key = (skill.source_root.clone(), bundle_name);
+        let entry = bundles.entry(key).or_insert_with(|| {
+            // A links folder is the person's own: nothing in it is read
+            // but the evidence and the manifest.
+            let package = if links {
+                None
+            } else {
+                read_package_record(&directory)
+            };
+            let kind = if links {
+                BundleKind::Links
+            } else if package.is_some() {
+                BundleKind::Package
+            } else if is_plugin_folder(&directory) {
+                BundleKind::Plugin
+            } else {
+                BundleKind::Folder
+            };
+            let manifest = matches!(kind, BundleKind::Links | BundleKind::Plugin)
+                .then(|| skill_bundles::read_bundle_manifest(&directory))
+                .flatten();
+            BundleRecord {
+                package,
+                credits_file: if links {
+                    None
+                } else {
+                    credits_record_in(&directory)
+                },
+                directory,
+                source_root: skill.source_root.clone(),
+                members: Vec::new(),
+                kind,
+                manifest,
+                choice: skill.bundle_choice().unwrap_or_default(),
+                description: None,
+                summary: None,
+            }
+        });
+        entry.members.push(skill.metadata.name.clone());
+    }
+    for ((_, id), record) in bundles.iter_mut() {
+        record.members.sort();
+        record.members.dedup();
+        let lead = if record.members.contains(id) {
+            Some(id.clone())
+        } else {
+            record
+                .package
+                .as_ref()
+                .and_then(|package| package.entry_point.clone())
+                .filter(|entry| record.members.contains(entry))
+        };
+        if let Some(lead) = &lead {
+            record.members.retain(|member| member != lead);
+            record.members.insert(0, lead.clone());
+        }
+        record.description = record
+            .manifest
+            .as_ref()
+            .and_then(|manifest| manifest.description.clone())
+            .or_else(|| {
+                let lead = skills.get(lead.as_ref()?)?;
+                (!lead.metadata.description.trim().is_empty())
+                    .then(|| lead.metadata.description.clone())
+            });
+        // For the person only, and only when nothing else describes it.
+        if record.description.is_none() && record.kind != BundleKind::Links {
+            record.summary = skill_bundles::readme_sentence(&record.directory);
+        }
+    }
+    bundles
+}
+
+/// Every path whose change makes a snapshot stale, with when it last changed.
+fn watched_by(
+    roots: &[SkillRoot],
+    existing: &[PathBuf],
+    skills: &HashMap<String, Skill>,
+    bundles: &BTreeMap<(PathBuf, String), BundleRecord>,
+) -> Vec<(PathBuf, Option<SystemTime>)> {
+    let mut watched: Vec<PathBuf> = roots.iter().map(|root| root.path.clone()).collect();
+    watched.extend(bundles.values().map(|record| record.directory.clone()));
+    watched.extend(
+        bundles
+            .values()
+            .map(|record| record.directory.join(PACKAGE_RECORD_FILE)),
+    );
+    for root in existing {
+        if let Ok(entries) = std::fs::read_dir(root) {
+            watched.extend(entries.flatten().filter_map(|entry| {
+                let record = entry.path().join(PACKAGE_RECORD_FILE);
+                std::fs::symlink_metadata(&record).ok().map(|_| record)
+            }));
+        }
+    }
+    watched.extend(
+        skills
+            .values()
+            .filter_map(|skill| skill.directory.parent().map(Path::to_path_buf)),
+    );
+    // Each item's `PROVENANCE.md`, watched by its own path as the package
+    // records are. A record dropped by hand into a skill's own folder bumps
+    // that folder's mtime, which nothing above watches (only its parent), so
+    // the catalog went on offering no "Show provenance" until something
+    // else changed. A path that appears or disappears is a change at any
+    // mtime granularity.
+    watched.extend(
+        skills
+            .values()
+            .map(|skill| skill.directory.join(CREDITS_RECORD_FILE)),
+    );
+    watched.extend(
+        bundles
+            .values()
+            .map(|record| record.directory.join(CREDITS_RECORD_FILE)),
+    );
+    // A links folder and its evidence, present or not, for every link: adding
+    // or removing a manifest or a namesake regroups at once.
+    for skill in skills.values() {
+        if let Some(parent) = skill_bundles::link_parent(&skill.directory) {
+            watched.extend(skill_bundles::evidence_paths(&parent));
+        }
+    }
+    for record in bundles.values() {
+        match record.kind {
+            BundleKind::Links => watched.extend(skill_bundles::evidence_paths(&record.directory)),
+            BundleKind::Plugin => watched.extend(
+                skill_bundles::PLUGIN_MANIFESTS
+                    .iter()
+                    .map(|relative| record.directory.join(relative)),
+            ),
+            BundleKind::Package | BundleKind::Folder => {}
+        }
+    }
+    watched.sort();
+    watched.dedup();
+    watched
+        .into_iter()
+        .map(|path| {
+            let mtime = std::fs::metadata(&path)
+                .ok()
+                .and_then(|m| m.modified().ok());
+            (path, mtime)
+        })
+        .collect()
+}
+
 impl SkillCatalog {
     /// Scan the given roots. Public so a test can build a catalog over a
     /// temporary tree without touching the process-global one.
@@ -698,157 +859,8 @@ impl SkillCatalog {
 
         let root_sources = root_sources_of(&roots);
 
-        // Bundles are derived from the discovery result rather than from a
-        // second directory walk, so a bundle can never contain a member the
-        // extension would not load (unparseable frontmatter, a shadowed name).
-        let mut bundles: BTreeMap<(PathBuf, String), BundleRecord> = BTreeMap::new();
-        for skill in skills.values() {
-            let Some(bundle_name) = skill.bundle_name.clone() else {
-                continue;
-            };
-            let links = skill.links_bundle_dir.is_some();
-            let directory = skill
-                .links_bundle_dir
-                .clone()
-                .unwrap_or_else(|| skill.source_root.join(&bundle_name));
-            let key = (skill.source_root.clone(), bundle_name);
-            let entry = bundles.entry(key).or_insert_with(|| {
-                // A links folder is the person's own: nothing in it is read
-                // but the evidence and the manifest.
-                let package = if links {
-                    None
-                } else {
-                    read_package_record(&directory)
-                };
-                let kind = if links {
-                    BundleKind::Links
-                } else if package.is_some() {
-                    BundleKind::Package
-                } else if is_plugin_folder(&directory) {
-                    BundleKind::Plugin
-                } else {
-                    BundleKind::Folder
-                };
-                let manifest = matches!(kind, BundleKind::Links | BundleKind::Plugin)
-                    .then(|| skill_bundles::read_bundle_manifest(&directory))
-                    .flatten();
-                BundleRecord {
-                    package,
-                    credits_file: if links {
-                        None
-                    } else {
-                        credits_record_in(&directory)
-                    },
-                    directory,
-                    source_root: skill.source_root.clone(),
-                    members: Vec::new(),
-                    kind,
-                    manifest,
-                    choice: skill.bundle_choice().unwrap_or_default(),
-                    description: None,
-                    summary: None,
-                }
-            });
-            entry.members.push(skill.metadata.name.clone());
-        }
-        for ((_, id), record) in bundles.iter_mut() {
-            record.members.sort();
-            record.members.dedup();
-            let lead = if record.members.contains(id) {
-                Some(id.clone())
-            } else {
-                record
-                    .package
-                    .as_ref()
-                    .and_then(|package| package.entry_point.clone())
-                    .filter(|entry| record.members.contains(entry))
-            };
-            if let Some(lead) = &lead {
-                record.members.retain(|member| member != lead);
-                record.members.insert(0, lead.clone());
-            }
-            record.description = record
-                .manifest
-                .as_ref()
-                .and_then(|manifest| manifest.description.clone())
-                .or_else(|| {
-                    let lead = skills.get(lead.as_ref()?)?;
-                    (!lead.metadata.description.trim().is_empty())
-                        .then(|| lead.metadata.description.clone())
-                });
-            // For the person only, and only when nothing else describes it.
-            if record.description.is_none() && record.kind != BundleKind::Links {
-                record.summary = skill_bundles::readme_sentence(&record.directory);
-            }
-        }
-
-        let mut watched: Vec<PathBuf> = roots.iter().map(|root| root.path.clone()).collect();
-        watched.extend(bundles.values().map(|record| record.directory.clone()));
-        watched.extend(
-            bundles
-                .values()
-                .map(|record| record.directory.join(PACKAGE_RECORD_FILE)),
-        );
-        for root in &existing {
-            if let Ok(entries) = std::fs::read_dir(root) {
-                watched.extend(entries.flatten().filter_map(|entry| {
-                    let record = entry.path().join(PACKAGE_RECORD_FILE);
-                    std::fs::symlink_metadata(&record).ok().map(|_| record)
-                }));
-            }
-        }
-        watched.extend(
-            skills
-                .values()
-                .filter_map(|skill| skill.directory.parent().map(Path::to_path_buf)),
-        );
-        // Each item's `PROVENANCE.md`, watched by its own path as the package
-        // records are. A record dropped by hand into a skill's own folder bumps
-        // that folder's mtime, which nothing above watches (only its parent), so
-        // the catalog went on offering no "Show provenance" until something
-        // else changed. A path that appears or disappears is a change at any
-        // mtime granularity.
-        watched.extend(
-            skills
-                .values()
-                .map(|skill| skill.directory.join(CREDITS_RECORD_FILE)),
-        );
-        watched.extend(
-            bundles
-                .values()
-                .map(|record| record.directory.join(CREDITS_RECORD_FILE)),
-        );
-        // A links folder and its evidence, present or not, for every link: adding
-        // or removing a manifest or a namesake regroups at once.
-        for skill in skills.values() {
-            if let Some(parent) = skill_bundles::link_parent(&skill.directory) {
-                watched.extend(skill_bundles::evidence_paths(&parent));
-            }
-        }
-        for record in bundles.values() {
-            match record.kind {
-                BundleKind::Links => {
-                    watched.extend(skill_bundles::evidence_paths(&record.directory))
-                }
-                BundleKind::Plugin => watched.extend(
-                    skill_bundles::PLUGIN_MANIFESTS
-                        .iter()
-                        .map(|relative| record.directory.join(relative)),
-                ),
-                BundleKind::Package | BundleKind::Folder => {}
-            }
-        }
-        watched.sort();
-        watched.dedup();
-        let watched = watched
-            .into_iter()
-            .map(|path| {
-                let mtime = std::fs::metadata(&path)
-                    .ok()
-                    .and_then(|m| m.modified().ok());
-                (path, mtime)
-            })
-            .collect();
+        let bundles = bundles_of(&skills);
+        let watched = watched_by(&roots, &existing, &skills, &bundles);
 
         let credits_files = skills
             .iter()
@@ -923,146 +935,14 @@ impl SkillCatalog {
         let mut skills: Vec<CatalogSkill> = self
             .skills
             .values()
-            .map(|skill| {
-                let name = &skill.metadata.name;
-                let state = composition.state(name, skill.bundle_name.as_deref());
-                let credit = skill.metadata.credit.clone().unwrap_or_default();
-                // The skill's own record, else its bundle's: a bundle's
-                // components share the one PROVENANCE.md at the bundle root.
-                let credits_file = self.credits_files.get(name).cloned().or_else(|| {
-                    let bundle = skill.bundle_name.as_ref()?;
-                    self.bundles
-                        .get(&(skill.source_root.clone(), bundle.clone()))?
-                        .credits_file
-                        .clone()
-                });
-                let source = self.source_of(&skill.source_root);
-                let builtin = skills_extension::is_builtin_skill_name(name);
-                let removal = if builtin
-                    || source.kind == SkillSourceKind::Extension
-                    || skill.bundle_name.is_some()
-                {
-                    Removal::None
-                } else if is_link(&skill.directory) {
-                    Removal::Link
-                } else {
-                    Removal::Folder
-                };
-                CatalogSkill {
-                    name: name.clone(),
-                    description: skill.metadata.description.clone(),
-                    slug: slug_of(&skill.directory, &skill.source_root),
-                    directory: skill.directory.clone(),
-                    source_root: skill.source_root.clone(),
-                    source,
-                    bundle: skill.bundle_name.clone(),
-                    builtin,
-                    choice: skill.choice(),
-                    slash: skill_bundles::slash_for(name, skill.bundle_name.as_deref(), &taken),
-                    removal,
-                    state,
-                    superseded_by: skill.metadata.superseded_by.clone(),
-                    replacement: composition
-                        .redirects()
-                        .replacement_of(name)
-                        .map(|replacement| replacement.name.clone()),
-                    carried: composition.carried(name),
-                    kept_off_by: composition.kept_off_by(name),
-                    origin: credit.origin,
-                    credit: credit.credit,
-                    curated_by: credit.curated_by,
-                    credits_file,
-                    baam: self.baam.get(&skill.directory).cloned(),
-                }
-            })
+            .map(|skill| self.skill_row(skill, &composition, &taken))
             .collect();
         skills.sort_by(|a, b| a.name.cmp(&b.name));
 
         let bundles: Vec<CatalogBundle> = self
             .bundles
             .iter()
-            .map(|((_, name), record)| {
-                let state = composition.bundle_state(&record.choice);
-                let live: Vec<bool> = record
-                    .members
-                    .iter()
-                    .filter_map(|member| self.skills.get(member))
-                    .filter(|member| {
-                        member.source_root == record.source_root
-                            && member.bundle_name.as_deref() == Some(name.as_str())
-                            && !member.is_stub()
-                    })
-                    .map(|member| {
-                        composition
-                            .state(&member.metadata.name, Some(name))
-                            .effective
-                    })
-                    .collect();
-                let switch_state = match (live.iter().all(|on| *on), live.iter().any(|on| *on)) {
-                    (true, _) => SwitchState::On,
-                    (false, false) => SwitchState::Off,
-                    (false, true) => SwitchState::Some,
-                };
-                let source = self.source_of(&record.source_root);
-                let builtin = name == skills_extension::KNOWLEDGE_BUNDLE;
-                let removal = if builtin
-                    || source.kind == SkillSourceKind::Extension
-                    || record.kind == BundleKind::Links
-                    || (record.kind == BundleKind::Plugin
-                        && source.kind != SkillSourceKind::Biorouter)
-                {
-                    Removal::None
-                } else if is_link(&record.directory) {
-                    Removal::Link
-                } else {
-                    Removal::Folder
-                };
-                let credit = agreed_credit(
-                    record
-                        .members
-                        .iter()
-                        .filter_map(|member| self.skills.get(member))
-                        .filter(|member| {
-                            member.source_root == record.source_root
-                                && member.bundle_name.as_deref() == Some(name.as_str())
-                        }),
-                )
-                .unwrap_or_default();
-                CatalogBundle {
-                    name: name.clone(),
-                    display_name: record
-                        .package
-                        .as_ref()
-                        .map(|p| p.display_name.clone())
-                        .or_else(|| record.manifest.as_ref()?.display_name.clone())
-                        .unwrap_or_else(|| name.clone()),
-                    directory: record.directory.clone(),
-                    source_root: record.source_root.clone(),
-                    source,
-                    choice: record.choice.clone(),
-                    description: record.description.clone(),
-                    summary: record.summary.clone(),
-                    switch_state,
-                    removal,
-                    skills: record.members.clone(),
-                    package: record.package.clone(),
-                    // ⚠ `== KNOWLEDGE_BUNDLE`, not `is_shipped_entry_name`.
-                    // That predicate also answers yes for the nine shipped
-                    // SKILL names, and this is a bundle: a user package whose
-                    // directory happens to be called `knowledge-lint` would
-                    // read as built-in, lose its Delete control, and be refused
-                    // by `refuse_shipped` — the same false-positive class the
-                    // predicate's own test rules out one level down.
-                    builtin,
-                    state,
-                    kept_off_by: composition.kept_off_by(name),
-                    origin: credit.origin,
-                    credit: credit.credit,
-                    curated_by: credit.curated_by,
-                    credits_file: record.credits_file.clone(),
-                    baam: self.baam.get(&record.directory).cloned(),
-                }
-            })
+            .map(|((_, name), record)| self.bundle_row(name, record, &composition))
             .collect();
 
         CatalogView {
@@ -1070,6 +950,153 @@ impl SkillCatalog {
             roots: self.roots.clone(),
             skills,
             bundles,
+        }
+    }
+
+    /// One skill as a view lists it. `taken` says which `/` words already mean something else.
+    fn skill_row(
+        &self,
+        skill: &Skill,
+        composition: &Composition,
+        taken: &dyn Fn(&str) -> bool,
+    ) -> CatalogSkill {
+        let name = &skill.metadata.name;
+        let state = composition.state(name, skill.bundle_name.as_deref());
+        let credit = skill.metadata.credit.clone().unwrap_or_default();
+        // The skill's own record, else its bundle's: a bundle's
+        // components share the one PROVENANCE.md at the bundle root.
+        let credits_file = self.credits_files.get(name).cloned().or_else(|| {
+            let bundle = skill.bundle_name.as_ref()?;
+            self.bundles
+                .get(&(skill.source_root.clone(), bundle.clone()))?
+                .credits_file
+                .clone()
+        });
+        let source = self.source_of(&skill.source_root);
+        let builtin = skills_extension::is_builtin_skill_name(name);
+        let removal = if builtin
+            || source.kind == SkillSourceKind::Extension
+            || skill.bundle_name.is_some()
+        {
+            Removal::None
+        } else if is_link(&skill.directory) {
+            Removal::Link
+        } else {
+            Removal::Folder
+        };
+        CatalogSkill {
+            name: name.clone(),
+            description: skill.metadata.description.clone(),
+            slug: slug_of(&skill.directory, &skill.source_root),
+            directory: skill.directory.clone(),
+            source_root: skill.source_root.clone(),
+            source,
+            bundle: skill.bundle_name.clone(),
+            builtin,
+            choice: skill.choice(),
+            slash: skill_bundles::slash_for(name, skill.bundle_name.as_deref(), taken),
+            removal,
+            state,
+            superseded_by: skill.metadata.superseded_by.clone(),
+            replacement: composition
+                .redirects()
+                .replacement_of(name)
+                .map(|replacement| replacement.name.clone()),
+            carried: composition.carried(name),
+            kept_off_by: composition.kept_off_by(name),
+            origin: credit.origin,
+            credit: credit.credit,
+            curated_by: credit.curated_by,
+            credits_file,
+            baam: self.baam.get(&skill.directory).cloned(),
+        }
+    }
+
+    /// One bundle as a view lists it.
+    fn bundle_row(
+        &self,
+        name: &str,
+        record: &BundleRecord,
+        composition: &Composition,
+    ) -> CatalogBundle {
+        let state = composition.bundle_state(&record.choice);
+        let live: Vec<bool> = record
+            .members
+            .iter()
+            .filter_map(|member| self.skills.get(member))
+            .filter(|member| {
+                member.source_root == record.source_root
+                    && member.bundle_name.as_deref() == Some(name)
+                    && !member.is_stub()
+            })
+            .map(|member| {
+                composition
+                    .state(&member.metadata.name, Some(name))
+                    .effective
+            })
+            .collect();
+        let switch_state = match (live.iter().all(|on| *on), live.iter().any(|on| *on)) {
+            (true, _) => SwitchState::On,
+            (false, false) => SwitchState::Off,
+            (false, true) => SwitchState::Some,
+        };
+        let source = self.source_of(&record.source_root);
+        let builtin = name == skills_extension::KNOWLEDGE_BUNDLE;
+        let removal = if builtin
+            || source.kind == SkillSourceKind::Extension
+            || record.kind == BundleKind::Links
+            || (record.kind == BundleKind::Plugin && source.kind != SkillSourceKind::Biorouter)
+        {
+            Removal::None
+        } else if is_link(&record.directory) {
+            Removal::Link
+        } else {
+            Removal::Folder
+        };
+        let credit = agreed_credit(
+            record
+                .members
+                .iter()
+                .filter_map(|member| self.skills.get(member))
+                .filter(|member| {
+                    member.source_root == record.source_root
+                        && member.bundle_name.as_deref() == Some(name)
+                }),
+        )
+        .unwrap_or_default();
+        CatalogBundle {
+            name: name.to_string(),
+            display_name: record
+                .package
+                .as_ref()
+                .map(|p| p.display_name.clone())
+                .or_else(|| record.manifest.as_ref()?.display_name.clone())
+                .unwrap_or_else(|| name.to_string()),
+            directory: record.directory.clone(),
+            source_root: record.source_root.clone(),
+            source,
+            choice: record.choice.clone(),
+            description: record.description.clone(),
+            summary: record.summary.clone(),
+            switch_state,
+            removal,
+            skills: record.members.clone(),
+            package: record.package.clone(),
+            // ⚠ `== KNOWLEDGE_BUNDLE`, not `is_shipped_entry_name`.
+            // That predicate also answers yes for the nine shipped
+            // SKILL names, and this is a bundle: a user package whose
+            // directory happens to be called `knowledge-lint` would
+            // read as built-in, lose its Delete control, and be refused
+            // by `refuse_shipped` — the same false-positive class the
+            // predicate's own test rules out one level down.
+            builtin,
+            state,
+            kept_off_by: composition.kept_off_by(name),
+            origin: credit.origin,
+            credit: credit.credit,
+            curated_by: credit.curated_by,
+            credits_file: record.credits_file.clone(),
+            baam: self.baam.get(&record.directory).cloned(),
         }
     }
 

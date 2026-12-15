@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { testAskPane } from '../test/askPane';
 import { SurfaceView } from './SurfaceView';
 import styles from './a2ui.css?raw';
 import { foldMessages } from './engine';
@@ -54,31 +55,34 @@ function fields() {
   );
 }
 
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+
+afterEach(() => vi.restoreAllMocks());
+
 describe('assistant-authored surfaces', () => {
-  it('keeps bound edits local, previews the values, and drafts only through explicit activation', async () => {
+  it('keeps edits of an older form local, shows them, and drafts only through its button', async () => {
     const source = fields();
+    const { inChat, parts } = testAskPane();
     const onPrompt = vi.fn<Prompt>();
     const user = userEvent.setup();
-    render(<SurfaceView surface={source} onPrompt={onPrompt} />);
+    render(inChat(<SurfaceView surface={source} onPrompt={onPrompt} />));
     expect(screen.getByRole('separator')).toBeInTheDocument();
-    expect(screen.getByText(/Never enter passwords/)).toBeVisible();
     const input = screen.getByRole('textbox', { name: 'Label' });
-    expect(input).toHaveAttribute('autocomplete', 'off');
-    expect(input).toHaveAccessibleDescription(/Never enter passwords/);
+    expect(input).toHaveValue('Baseline');
     fireEvent.change(input, { target: { value: 'Follow-up' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     await user.click(screen.getByRole('checkbox', { name: 'Compare groups' }));
-    const picker = screen.getByRole('combobox', { name: 'Group' });
-    picker.focus();
-    await user.keyboard('{ArrowDown}{End}{Enter}');
+    await user.click(screen.getByRole('radio', { name: 'Second' }));
     expect(source.dataModel).toMatchObject({
       filters: { label: 'Baseline', compare: false, group: 'one' },
     });
-    expect(screen.getByText('Follow-up')).toBeVisible();
+    expect(screen.getByText('Follow-up', { selector: 'dd' })).toBeVisible();
     expect(screen.getByText('two')).toBeVisible();
     expect(onPrompt).not.toHaveBeenCalled();
-    screen.getByRole('button', { name: 'Draft reply for Explain this comparison.' }).focus();
+    expect(parts.prompt).not.toHaveBeenCalled();
+    button('Draft reply for Explain this comparison.').focus();
     await user.keyboard('{Enter}');
+    // No third argument: what an answer's own button writes is a draft.
     expect(onPrompt).toHaveBeenCalledExactlyOnceWith(
       'Explain this comparison.\nLabel = Follow-up\nCompare groups = true\nGroup = Second',
       {
@@ -95,10 +99,11 @@ describe('assistant-authored surfaces', () => {
     expect(new Date(onPrompt.mock.calls[0][1].action.timestamp).toISOString()).toBe(
       onPrompt.mock.calls[0][1].action.timestamp
     );
+    expect(parts.prompt).not.toHaveBeenCalled();
   });
 
-  it('drafts current visible field values when the button has no context bindings', async () => {
-    const onPrompt = vi.fn<Prompt>();
+  it('gathers older fields into one form with one Send, and their values as they are read', async () => {
+    const { inChat, sent } = testAskPane();
     const user = userEvent.setup();
     const form = surface(
       [
@@ -120,13 +125,12 @@ describe('assistant-authored surfaces', () => {
       ],
       { group: 'c', unrelated: 'Do not include' }
     );
-    render(<SurfaceView surface={form} onPrompt={onPrompt} />);
+    const onPrompt = vi.fn<Prompt>();
+    render(inChat(<SurfaceView surface={form} onPrompt={onPrompt} />));
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Follow-up' } });
-    screen.getByRole('combobox', { name: 'Group' }).focus();
-    await user.keyboard('{ArrowDown}{End}{Enter}');
+    await user.click(screen.getByRole('radio', { name: 'Treatment' }));
     await user.click(screen.getByRole('checkbox', { name: 'Compare groups' }));
-    expect(onPrompt).not.toHaveBeenCalled();
-    const draft = screen.getByRole('button', { name: 'Draft reply for Review my choices.' });
+    const draft = button('Draft reply for Review my choices.');
     expect(draft).toHaveAccessibleDescription(/includes all form fields/);
     await user.click(draft);
     expect(onPrompt).toHaveBeenCalledExactlyOnceWith(
@@ -139,34 +143,9 @@ describe('assistant-authored surfaces', () => {
         }),
       })
     );
-  });
-
-  it('says one thing under a form, and nothing under a choice or a view that is only read', () => {
-    const onPrompt = vi.fn<Prompt>();
-    const view = surface([
-      {
-        id: 'root',
-        component: 'Decision',
-        question: 'Which direction?',
-        choices: [
-          { label: 'North', value: 'n' },
-          { label: 'South', value: 's' },
-        ],
-      },
-    ]);
-    render(
-      <>
-        <style>{styles}</style>
-        <SurfaceView surface={view} onPrompt={onPrompt} />
-        <SurfaceView surface={view} onPrompt={onPrompt} />
-        <SurfaceView surface={fields()} onPrompt={onPrompt} />
-        <SurfaceView surface={view} readOnly />
-        <SurfaceView surface={view} onPrompt={onPrompt} />
-      </>
-    );
-    expect(screen.getAllByText(/Never enter passwords/)).toHaveLength(1);
-    expect(document.querySelectorAll('p.br-a2ui-guide')).toHaveLength(1);
-    expect(document.body).not.toHaveTextContent(/Read-only|Follow-ups open/);
+    expect(sent()).toEqual([]);
+    await user.click(button('Send'));
+    expect(sent()).toEqual(['Study: Follow-up\nGroup: Treatment\nCompare groups: No']);
   });
 
   it('gives its words, notes and boxes the look they ask for, and nothing without one', () => {
@@ -199,7 +178,8 @@ describe('assistant-authored surfaces', () => {
     expect(styles).toContain('font-size: var(--br-part-text, var(--text-prose))');
   });
 
-  it('offers a reply for a decision without lending model text runtime authority', () => {
+  it('answers a decision with its words, and lends model text no authority of the app', async () => {
+    const { inChat, parts, sent } = testAskPane();
     const onPrompt = vi.fn<Prompt>();
     const decision = surface([
       {
@@ -212,34 +192,34 @@ describe('assistant-authored surfaces', () => {
         ],
       },
     ]);
-    const { rerender } = render(<SurfaceView surface={decision} onPrompt={onPrompt} />);
-    const reply = screen.getByRole('button', { name: 'Draft reply' });
-    expect(reply).toBeDisabled();
-    expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull();
-    fireEvent.click(screen.getByRole('radio', { name: 'Allow once' }));
+    render(inChat(<SurfaceView surface={decision} onPrompt={onPrompt} />));
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow once' }));
+    expect(sent()).toEqual([]);
+    // A press in the first moments may have been meant for what stood there before.
+    vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 1000);
+    fireEvent.click(button('Allow once'));
+    await waitFor(() => expect(sent()).toEqual(['Allow once']));
+    const [, event] = parts.prompt.mock.calls[0];
+    expect(event.action).toMatchObject({ name: 'answer', context: {} });
+    expect(parts.answerWaiting).not.toHaveBeenCalled();
     expect(onPrompt).not.toHaveBeenCalled();
-    fireEvent.click(reply);
-    expect(onPrompt.mock.calls[0][1].action).toMatchObject({
-      name: 'choose',
-      context: { value: 'allow_once', question: 'Which wording?' },
-    });
-    rerender(<SurfaceView surface={{ ...decision }} onPrompt={onPrompt} />);
-    expect(screen.getByRole('button', { name: 'Draft reply' })).toBeDisabled();
   });
 
-  it('separates answers, including repeat surface IDs and read-only transitions', () => {
+  it('starts every answer afresh, and takes the controls away where nothing can be answered', () => {
+    const { inChat, parts } = testAskPane();
     const onPrompt = vi.fn<Prompt>();
-    const first = fields(),
-      second = fields();
-    const { rerender } = render(<SurfaceView surface={first} onPrompt={onPrompt} />);
+    const second = fields();
+    const { rerender } = render(inChat(<SurfaceView surface={fields()} onPrompt={onPrompt} />));
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Local edit' } });
-    rerender(<SurfaceView surface={second} onPrompt={onPrompt} />);
+    rerender(inChat(<SurfaceView surface={second} onPrompt={onPrompt} />));
     expect(screen.getByRole('textbox')).toHaveValue('Baseline');
-    rerender(<SurfaceView surface={second} onPrompt={onPrompt} readOnly />);
-    expect(screen.getByRole('textbox')).toHaveAttribute('readonly');
-    expect(screen.getByRole('checkbox')).toBeDisabled();
-    expect(screen.queryByRole('button', { name: /Draft/ })).toBeNull();
+    rerender(inChat(<SurfaceView surface={second} onPrompt={onPrompt} readOnly />, 'closed'));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getByText('Label, Compare groups, Group')).toBeVisible();
     expect(onPrompt).not.toHaveBeenCalled();
+    expect(parts.prompt).not.toHaveBeenCalled();
   });
 
   it('shows one view of a surface alone, with the room of the side panel', () => {
@@ -270,6 +250,23 @@ describe('assistant-authored surfaces', () => {
     expect(container.querySelectorAll('tbody tr')).toHaveLength(20);
   });
 
+  it('says that a table was asked about, which can also be drawn', () => {
+    const onPrompt = vi.fn<Prompt>();
+    const table = {
+      id: 'root',
+      component: 'DataFrameViewer',
+      title: 'Samples',
+      columns: ['Sample'],
+      rows: [['S1']],
+    };
+    render(<SurfaceView surface={surface([table])} onPrompt={onPrompt} />);
+    fireEvent.click(button('Ask about it'));
+    expect(onPrompt.mock.calls[0][1]?.action.context).toMatchObject({
+      title: 'Samples',
+      table: true,
+    });
+  });
+
   it('puts a page in the root figure only, and asks by opening the composer on its name', () => {
     const onPrompt = vi.fn<Prompt>();
     const chart = {
@@ -294,7 +291,7 @@ describe('assistant-authored surfaces', () => {
       expect.objectContaining({
         action: expect.objectContaining({
           name: 'askFigure',
-          context: expect.objectContaining({ title: 'Visits', looks: false }),
+          context: expect.objectContaining({ title: 'Visits', looks: [] }),
         }),
       }),
       'draft'
@@ -340,7 +337,7 @@ describe('assistant-authored surfaces', () => {
   });
 
   it('rolls back edits that would turn a label into a credential request', () => {
-    const onPrompt = vi.fn<Prompt>();
+    const { inChat, parts } = testAskPane();
     const form = surface(
       [
         { id: 'root', component: 'Column', children: ['first', 'second'] },
@@ -354,42 +351,41 @@ describe('assistant-authored surfaces', () => {
       ],
       { description: 'Notes' }
     );
-    render(<SurfaceView surface={form} onPrompt={onPrompt} />);
+    render(inChat(<SurfaceView surface={form} />));
     const description = screen.getByRole('textbox', { name: 'Description' });
     fireEvent.change(description, { target: { value: 'Password' } });
     expect(screen.getByRole('alert')).toHaveTextContent('previous value');
     expect(description).toHaveValue('Notes');
     expect(screen.queryByRole('textbox', { name: 'Password' })).toBeNull();
-    expect(onPrompt).not.toHaveBeenCalled();
+    expect(parts.prompt).not.toHaveBeenCalled();
   });
 
-  it('also bounds a button draft when the large field is absent from event context', () => {
+  it('bounds a button draft when the large field is absent from event context', () => {
     const onPrompt = vi.fn<Prompt>();
+    const { inChat } = testAskPane();
     const form = surface([
       { id: 'root', component: 'Column', children: ['notes', 'review'] },
       { id: 'notes', component: 'TextField', label: 'Notes' },
       { id: 'review', component: 'Button', child: 'ask', action: { event: { name: 'review' } } },
       { id: 'ask', component: 'Text', text: 'Review.' },
     ]);
-    render(<SurfaceView surface={form} onPrompt={onPrompt} />);
+    render(inChat(<SurfaceView surface={form} onPrompt={onPrompt} />));
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '長'.repeat(3000) } });
     fireEvent.click(screen.getByRole('button', { name: 'Draft reply for Review.' }));
     expect(onPrompt).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent('too large');
   });
 
-  it('rejects an oversized draft without silently removing context', () => {
-    const onPrompt = vi.fn<Prompt>();
-    render(
-      <SurfaceView
-        surface={surface([
-          { id: 'root', component: 'TextField', label: 'Notes', value: '長'.repeat(3000) },
-        ])}
-        onPrompt={onPrompt}
-      />
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Draft field values' }));
-    expect(onPrompt).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert')).toHaveTextContent('too large');
+  it('does not send an answer that is too long to be one message', () => {
+    const { inChat, sent } = testAskPane();
+    const long = surface([
+      { id: 'root', component: 'TextField', label: 'Notes', value: '長'.repeat(3000) },
+    ]);
+    render(inChat(<SurfaceView surface={long} />));
+    expect(button('Send')).toBeDisabled();
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter', metaKey: true });
+    expect(sent()).toEqual([]);
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Shorter' } });
+    expect(button('Send')).toBeEnabled();
   });
 });

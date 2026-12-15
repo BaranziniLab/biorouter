@@ -78,7 +78,6 @@
             }));
             const [least, top] = extent(layers.flat().flatMap((p) => (filled ? [p.lo, p.hi] : p.none ? [] : [p.hi]))), sums = filled && many && least >= 0 ? extent(above) : [];
             const full = [1, 100].find((t) => Math.abs(sums[0] - t) < t * 0.005 && Math.abs(sums[1] - t) < t * 0.005); // shares of a whole end at the whole
-            const cut = (text, room, size) => { let t = text; while (t && V.measure(t + (t === text ? '' : '…'), size) > room) t = t.slice(0, -1); return t === text ? t : t.trimEnd() + '…'; };
             // The names on one figure's regions keep one ink, black on a light page and white on a dark one, wherever it reads 4.5:1 on
             // the region; on the others they take the stronger of the two.
             const pageInk = V.inkOn(S.ground), { contrast } = figureCore(__BR_VIZ_STYLE__, V.measure), onRegion = (fill) => (contrast(pageInk, fill) >= 4.5 ? pageInk : V.inkOn(fill));
@@ -94,7 +93,7 @@
             const nameEnds = (svg, a, last, lines, dots, size) => {
                 const links = lines.flatMap((line) => line.slice(1).map(([x, y], j) => [{ x: line[j][0], y: line[j][1] }, { x, y }])), far = Math.max(...last.map((m) => m.x));
                 const early = last.filter((m) => m.x < far - 24 && m.x >= a.plot.left && m.x <= a.plot.right);
-                const near = new Set(V.nameMarks(svg, early, dots, { size, plot: a.plot, links }).map((n) => n.mark.s));
+                const near = new Set(V.nameMarks(svg, early, dots, { size, plot: a.plot, links, of: 's' }).map((n) => n.mark.s));
                 V.endLabels(svg, last.filter((m) => !near.has(m.s)), { plot: a.plot, size });
             };
             // A look that names a whole group names it where the figure does, not at each of its points.
@@ -130,7 +129,7 @@
                 data: { columns: [xTitle, ...(many ? names : [yTitle || names[0]])], rows: labels.map((label, j) => [label, ...sets.map((s) => s.data[j])]) },
                 draw(svg, { width, height, size }) {
                     const styled = (k, st) => (filled ? look.style('area', k, st) : look.style('line', k, look.style('area', k, st))), shown = names.map((_, k) => k).filter((k) => !styled(k, {}).hidden);
-                    const ends = named === 'right' && V.ends(), printed = names.map((n) => (ends ? cut(n, width * 0.4, size) : '')), right = ends ? 16 + Math.max(...printed.map((n) => V.measure(n, size))) : 0;
+                    const ends = named === 'right' && V.ends(), { printed, right } = V.endNames(names, ends, width, size);
                     const a = V.axes(svg, {
                         width, height, size, right, zero: true,
                         x: { domain: xs.length > 1 ? [xs[0], xs.at(-1)] : [xs[0] - 1, xs[0] + 1], values: run.numbers ? ownTicks(xs, (width - right - size * 4) / (xs.at(-1) - xs[0]), size) : [], title: xTitle },
@@ -159,9 +158,11 @@
                     if (ends && filled) V.endLabels(svg, last, { plot: p, size });
                     else if (ends) nameEnds(svg, a, last, lines, dots, size);
                     if (named === 'inside' && V.ends()) for (const { s, body } of last) {
-                        const best = holds(s, a.x, (v) => hold(a.y(v)), p.left, p.right, size);
-                        const st = look.style('name', s, { size, color: onRegion(body) });
-                        if (best && !st.hidden) V.write(svg, names[s], { 'data-s': s, x: best.x, y: best.y + size * 0.35, 'font-size': st.size, fill: st.color });
+                        // A name a look made larger takes the largest size its layer still holds.
+                        const st = look.style('name', s, { size, color: onRegion(body) }), place = (px) => holds(s, a.x, (v) => hold(a.y(v)), p.left, p.right, px);
+                        let px = st.size, best = place(px);
+                        while (px > size && !(best?.room >= px * 1.2)) best = place((px = Math.max(size, px - 1)));
+                        if (best && !st.hidden) V.write(svg, names[s], { 'data-s': s, x: best.x, y: best.y + px * 0.35, 'font-size': px, fill: st.color === onRegion(body) ? st.color : V.onFill(st.color, body) });
                     }
                     return marks;
                 },

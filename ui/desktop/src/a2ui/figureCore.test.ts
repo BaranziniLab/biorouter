@@ -43,6 +43,7 @@ interface Binding {
   colors(names: string[], roles?: string[]): string[];
   style(type: string, i: number | null, base: Style): Style;
   key(entries: KeyEntry[]): KeyEntry[];
+  singled(type: string): Set<number>;
 }
 type KeyEntry = { name: string; group?: string; color: string; mark?: string };
 interface Normalized {
@@ -52,11 +53,12 @@ interface Normalized {
 interface LookLayer {
   normalize(look: unknown): Normalized;
   canonical(look: Json): Json;
-  merge(stored: Json, next: Json): Json;
+  merge(stored: Json, next: Json, issues?: { say: string }[]): Json;
   uncover(look: Json, chosen: string[]): Json;
   bind(look: Json, kind: string, payload: unknown, env: Env): Binding;
   check(look: Json, kind: string, payload: unknown, env: Env[]): { canonical?: Json; say: string };
   lch(hex: string): [number, number, number];
+  offers(kind: string, payload: unknown): string[];
 }
 type LookCases = {
   payloads: Record<string, unknown>;
@@ -73,7 +75,7 @@ type LookCases = {
     key?: Json;
     styles: { type: string; i: number; base: Style; mode: Mode; out: Style }[];
   }[];
-  merges: { name: string; stored: Json; next: Json; merged: Json }[];
+  merges: { name: string; stored: Json; next: Json; merged: Json; say?: string[] }[];
 };
 type ThemeFile = { default: Record<Mode, { tokens: Record<string, string> }> };
 
@@ -394,7 +396,8 @@ describe('figure style', () => {
       const tokens = theme[mode].tokens;
       const F = S.families[family][mode] as Record<string, string>;
       for (const [mine, app] of [
-        ['ground', 'background-canvas'],
+        // The chat area's own canvas is the page's default ground (shell.css).
+        ['ground', 'background-default'],
         ['panel', 'background-default'],
         ['ink', 'text-default'],
         ['muted', 'text-muted'],
@@ -543,10 +546,49 @@ describe('look layer', () => {
     ).toBe(blue);
   });
 
+  it('calls the marks a rule turned gray, or left out, Others in the key', () => {
+    const named = (color: string) => {
+      const rules = [{ marks: { not: { top: 1 } }, color }];
+      const b = LL.bind(LL.normalize({ rules }).look, 'chart.bar', T.payloads.bar, env('light'));
+      const colors = b.colors(b.groups);
+      return b
+        .key(b.groups.map((name, i) => ({ name, group: name, color: colors[i], mark: 'bar' })))
+        .map((k) => k.name);
+    };
+    for (const color of ['grey', '#999999', 'green'])
+      expect(named(color)).toEqual(['Two years', 'Others']);
+  });
+
+  // Larger text, Fewer labels and Other colors are offered where each changes something.
+  it('offers the quick looks a kind of figure can follow', () => {
+    const all = ['larger', 'fewer', 'other'];
+    for (const kind of ['volcano', 'chart.line', 'chart.scatter', 'custom', 'a kind made later'])
+      expect(LL.offers(kind, {}), kind).toEqual(all);
+    expect(LL.offers('chart.bar', {})).toEqual(['larger', 'other']);
+    expect(LL.offers('map', {})).toEqual(['larger', 'fewer']);
+    expect(LL.offers('heatmap', {})).toEqual(['larger', 'fewer']);
+    expect(LL.offers('flowchart', {})).toEqual(['larger']);
+    expect(LL.offers('mermaid', { code: 'flowchart LR' })).toEqual(['larger']);
+    expect(LL.offers('mermaid', { code: 'pie' })).toEqual(['larger', 'other']);
+  });
+
+  // The place of a mark whose name a rule singled out, so that the drawing prints it first.
+  it('says which names a rule singled out', () => {
+    const { volcano } = T.payloads as Record<string, { points: { negLog10P: number }[] }>;
+    const p = volcano.points.map((m) => m.negLog10P);
+    const b = (rules: Json[]) =>
+      LL.bind(LL.normalize({ rules }).look, 'volcano', volcano, env('light'));
+    const first = b([{ marks: { mark: 'name', top: 1 }, color: 'navy' }]).singled('name');
+    expect([...first]).toEqual([p.indexOf(Math.max(...p))]);
+    expect(b([{ marks: 'names', color: 'navy' }]).singled('name').size).toBe(0);
+    expect(b([]).singled('name').size).toBe(0);
+  });
+
   it.each(T.merges.map((m) => [m.name, m] as const))('merges: %s', (_name, m) => {
-    expect(
-      LL.canonical(LL.merge(LL.normalize(m.stored).look, LL.normalize(m.next).look)) ?? null
-    ).toEqual(m.merged);
+    const issues: { say: string }[] = [];
+    const merged = LL.merge(LL.normalize(m.stored).look, LL.normalize(m.next).look, issues);
+    expect(LL.canonical(merged) ?? null).toEqual(m.merged);
+    if (m.say) expect(issues.map((issue) => issue.say)).toEqual(m.say);
   });
 
   it('gives a stored look back unchanged when it is read again', () => {

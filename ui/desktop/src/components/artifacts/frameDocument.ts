@@ -12,6 +12,7 @@ import { withPreviewActivityTracking } from '../../utils/previewActivity';
 import { supportsPreviewGesture } from '../../utils/previewInteraction';
 import { withPreviewSizeReporting, type PreviewScrollPosition } from '../../utils/previewSize';
 import { sandboxFontStyles } from './previewFonts';
+import { QUICK_LOOKS, type QuickLook } from './quickLooks';
 import { renderedHtmlId, renderedHtmlInstall } from './renderedHtmlReview';
 
 /**
@@ -47,8 +48,6 @@ import { renderedHtmlId, renderedHtmlInstall } from './renderedHtmlReview';
 
 export type FrameMode = 'light' | 'dark';
 export type FramePlace = 'chat' | 'panel' | 'page';
-export type QuickLook = 'larger' | 'fewer' | 'other';
-export const QUICK_LOOKS: readonly QuickLook[] = ['larger', 'fewer', 'other'];
 
 /** The three values every place reads the same way, so a chat and its panel never differ. */
 export interface FrameLook {
@@ -316,12 +315,14 @@ export async function openInBrowser({
   html,
   title,
   look,
+  quick,
 }: {
   html: string;
   title?: string;
   look: FrameLook;
+  quick?: readonly QuickLook[];
 }): Promise<{ ok: boolean }> {
-  const page = withFrameHost(html, { ...look, place: 'page' });
+  const page = withFrameHost(html, { ...look, quick, place: 'page' });
   return window.electron.openArtifactInBrowser({ html: page, title, theme: look.mode });
 }
 

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { Message } from '../api';
+import { getSession, type Message } from '../api';
 import BioRouterMessage from '../components/BioRouterMessage';
 import ProgressiveMessageList from '../components/ProgressiveMessageList';
 import ToolCallWithResponse from '../components/ToolCallWithResponse';
@@ -12,6 +12,11 @@ import { getToolResponsePairs } from '../types/message';
 import { assistantAnswer } from './assistantMessage';
 import { CATALOG_ID, MIME, type Component, type Prompt } from './protocol';
 import { selectToolSurface } from './toolResource';
+
+vi.mock('../api', async (original) => ({
+  ...(await original<typeof import('../api')>()),
+  getSession: vi.fn(async () => ({ data: { extension_data: {} } })),
+}));
 
 const id = '8c00e805-3589-4e4e-9060-a4294fc2ea55';
 const compare = [
@@ -469,6 +474,21 @@ describe('built-in tool views', () => {
     expect(opened(name)).toBe('fig:fig-7k2m9q');
     // Another extension cannot take the place of a figure by writing its name.
     expect(opened('lab__plot')).toBe('call:call');
+  });
+
+  it('draws a figure with the looks its chat keeps for it, once they are known', async () => {
+    vi.mocked(getSession).mockResolvedValueOnce({
+      data: { extension_data: { 'figure_looks.v1': { 'fig-kept': ['larger', 'other'] } } },
+    } as never);
+    const page = {
+      ...chart,
+      resource: { ...chart.resource, _meta: { 'biorouter/artifact': { id: 'fig-kept' } } },
+    };
+    const { container } = render(response({ name, content: [page] }));
+    await waitFor(() => expect(frames(container)).toHaveLength(1));
+    expect(frames(container)[0].getAttribute('srcdoc')).toContain(
+      'window.__BR_VIZ_HOST_LOOK__=["larger","other"];'
+    );
   });
 
   it('draws a figure of an old chat, and of an extension with a line that says whose it is', async () => {

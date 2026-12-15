@@ -2,13 +2,15 @@ import { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { askAboutFigure, useAnswerDraft, useQuickLooks } from '../../a2ui/composerDraft';
+import { askAboutFigure, useAnswerDraft } from '../../a2ui/composerDraft';
+import { resetFigureLooksForTests, useQuickLooks } from '../../a2ui/figureLooks';
 import { MENU_KEYS } from '../../shortcuts/menuKeys';
 import { toastError } from '../../toasts';
 import { AppTooltipProvider } from '../ui/Tooltip';
 import { ArtifactActions, FigureChips, type ArtifactActionsProps } from './ArtifactActions';
+import { QUICK_LOOKS } from './quickLooks';
 
-vi.mock('../../toasts', () => ({ toastError: vi.fn() }));
+vi.mock('../../toasts', () => ({ toastError: vi.fn(), toastWarning: vi.fn() }));
 
 const ALL = { can: ['table', 'copy', 'svg', 'png'], shows: 'plot', zoomed: false } as const;
 const state = (more: object = {}) => ({ ...ALL, can: [...ALL.can], ...more }) as never;
@@ -185,7 +187,8 @@ describe('the actions of a figure', () => {
 
 describe('the chips above the composer', () => {
   const FIGURE = { id: 'figure-1', key: 'fig:dose', title: 'Dose by arm' };
-  function Composer({ looks = true, session = 'chat' }) {
+  beforeEach(resetFigureLooksForTests);
+  function Composer({ looks = QUICK_LOOKS, session = 'chat', table = false }) {
     const [draft, setDraft] = useState('');
     const { editor, prompt } = useAnswerDraft('chat', undefined, true);
     editor.current = {
@@ -196,7 +199,7 @@ describe('the chips above the composer', () => {
     };
     return (
       <>
-        <button onClick={() => askAboutFigure(prompt!, { ...FIGURE, looks })}>Ask</button>
+        <button onClick={() => askAboutFigure(prompt!, { ...FIGURE, looks, table })}>Ask</button>
         <FigureChips sessionId={session} draft={draft} onDraft={setDraft} />
         <textarea aria-label="Message" value={draft} onChange={(e) => setDraft(e.target.value)} />
         <output>{useQuickLooks(FIGURE.id).join(' ')}</output>
@@ -236,12 +239,30 @@ describe('the chips above the composer', () => {
     expect(screen.queryByRole('group')).toBeNull();
   });
 
+  it('offer what is most often asked of a table, each in a sentence of its own', async () => {
+    const user = userEvent.setup();
+    render(<Composer looks={[]} table />);
+    await user.click(screen.getByRole('button', { name: 'Ask' }));
+    expect(chips()).toEqual(['As a chart', 'Summarize it', 'Explain it']);
+    await user.click(screen.getByRole('button', { name: 'As a chart' }));
+    const field = screen.getByRole('textbox', { name: 'Message' });
+    expect(field).toHaveValue(
+      'About “Dose by arm”: Draw this table as the chart that shows it best.'
+    );
+    expect(chips()).toEqual(['Summarize it', 'Explain it']);
+  });
+
   it('offer no other look of a page that has none, and nothing in another chat', async () => {
     const user = userEvent.setup();
-    const { unmount } = render(<Composer looks={false} />);
+    const { unmount } = render(<Composer looks={[]} />);
     await user.click(screen.getByRole('button', { name: 'Ask' }));
     expect(chips()).toEqual(['Explain it']);
     unmount();
+    // A choice that changes nothing in this figure is not offered.
+    const some = render(<Composer looks={['larger', 'other']} />);
+    await user.click(screen.getByRole('button', { name: 'Ask' }));
+    expect(chips()).toEqual(['Explain it', 'Larger text', 'Other colors']);
+    some.unmount();
     render(<Composer session="other" />);
     await user.click(screen.getByRole('button', { name: 'Ask' }));
     expect(screen.queryByRole('group')).toBeNull();

@@ -3,7 +3,7 @@
  * The HTML figures, drawn and measured in Chromium.
  *
  * Every template that contains `{{FIGURE}}` is drawn from the example a Rust test renders too
- * (`crates/biorouter-mcp/tests/fixtures/figures/<kind>.json`), at three widths, two text sizes and
+ * (`crates/biorouter-mcp/tests/fixtures/figures`), at three widths, two text sizes and
  * both modes. A template rewritten later is picked up here by itself. Then the look layer: a figure
  * with no look is the default to the pixel, and a look changes what it says it changes. The rest
  * checks the shared page script: words from Rust, keyboard, zoom, the messages it sends and its one
@@ -13,7 +13,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type Frame, type Page } from 'playwright';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 const MCP = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../crates/biorouter-mcp');
 const read = (path: string) =>
@@ -77,21 +77,25 @@ const DIAGRAMS = [
   'state_diagram',
 ];
 
-type Example = { kind: string; template: string; data: unknown; page: unknown };
+type Example = { name: string; kind: string; template: string; data: unknown; page: unknown };
 
 /** The examples whose template already draws with the shared script. */
 const EXAMPLES: Example[] = readdirSync(resolve(MCP, 'tests/fixtures/figures'))
   .map((file) => file.replace(/\.json$/, ''))
-  .map((kind) => {
-    const { data, page } = JSON.parse(
-      readFileSync(resolve(MCP, `tests/fixtures/figures/${kind}.json`), 'utf8')
-    );
-    const name = DIAGRAMS.includes(kind)
+  .map((name) => {
+    // A second example of a kind names it.
+    const {
+      kind = name,
+      data,
+      page,
+    } = JSON.parse(readFileSync(resolve(MCP, `tests/fixtures/figures/${name}.json`), 'utf8'));
+    const file = DIAGRAMS.includes(kind)
       ? 'mermaid'
       : kind === 'calendar_heatmap'
         ? 'calendar'
         : kind;
-    return { kind, data, page: page ?? data, template: read(`templates/${name}_template.html`) };
+    const template = read(`templates/${file}_template.html`);
+    return { name, kind, data, page: page ?? data, template };
   })
   .filter(({ template }) => template.includes('{{FIGURE}}'));
 
@@ -394,7 +398,7 @@ describe.skipIf(!browser)('HTML figures', () => {
     );
   });
 
-  describe.each(EXAMPLES)('$kind', (example) => {
+  describe.each(EXAMPLES)('$name', (example) => {
     it.each([
       ['light', 1],
       ['light', 1.15],
@@ -548,7 +552,7 @@ describe.skipIf(!browser)('a figure with no look', () => {
   };
   const cases = [
     ...EXAMPLES.map((example) => ({
-      name: example.kind,
+      name: example.name,
       draw: (look: unknown, runtime: string, host: Host) =>
         documentOf(example, host, look, runtime),
     })),
@@ -625,6 +629,7 @@ describe.skipIf(!browser)('a figure with a look', () => {
     [page, show] = await stage();
     errors = errorsOf(page);
   }, 120_000);
+  afterEach(() => page.setViewportSize({ width: 760, height: 560 }));
   afterAll(async () => {
     await page?.close();
   }, 120_000);
@@ -692,14 +697,10 @@ describe.skipIf(!browser)('a figure with a look', () => {
     const chord = EXAMPLES.find(({ kind }) => kind === 'chord')!;
     errors.length = 0;
     await page.setViewportSize({ width: 360, height: 900 });
-    try {
-      for (const look of [{ text: 'x1.5' }, { aspect: 1 }]) {
-        await show(documentOf(chord, { place: 'chat' }, look));
-        await settle(page);
-        expect(await faults(page), JSON.stringify(look)).toEqual([]);
-      }
-    } finally {
-      await page.setViewportSize({ width: 760, height: 560 });
+    for (const look of [{ text: 'x1.5' }, { aspect: 1 }]) {
+      await show(documentOf(chord, { place: 'chat' }, look));
+      await settle(page);
+      expect(await faults(page), JSON.stringify(look)).toEqual([]);
     }
     expect(errors).toEqual([]);
   });
@@ -763,6 +764,132 @@ describe.skipIf(!browser)('a figure with a look', () => {
     expect(errors).toEqual([]);
   });
 
+  // Every kind that prints names asks for the style of each one by itself.
+  it.each([
+    ['area', 'Cardiology'],
+    ['bubble', 'K-204'],
+    ['chord', 'Astrocytes'],
+    ['dendrogram', 'Luminal'],
+    ['heatmap', 'IL6 · P2', '−0.1'],
+    ['kaplan_meier', 'Anti-PD-1 (n=208)'],
+    ['manhattan', 'HLA-DRB1'],
+    ['map', 'Boston'],
+    ['network', 'PTEN'],
+    ['sankey', 'Eligible'],
+    ['sunburst', 'Metabolism'],
+    ['treemap', 'Atrial fibrillation'],
+    ['volcano', 'PTEN'],
+  ])(
+    'restyles one name of a %s and no other, with room for it',
+    async (kind, name, printed = name) => {
+      const example = EXAMPLES.find((one) => one.kind === kind)!;
+      const drawn = () =>
+        page.evaluate(() =>
+          [...document.querySelectorAll('.fig-plot svg text')]
+            .map((text) => {
+              const { fontSize, fill } = getComputedStyle(text);
+              return { said: text.textContent!, size: parseFloat(fontSize), fill };
+            })
+            .filter(({ said }) => said.trim())
+        );
+      for (const width of [360, 760]) {
+        await page.setViewportSize({ width, height: 560 });
+        errors.length = 0;
+        await show(documentOf(example, { place: 'chat' }));
+        await settle(page);
+        const before = await drawn();
+        const rule = { marks: { mark: 'name', where: { name } }, color: 'red', size: 'larger' };
+        await show(documentOf(example, { place: 'chat' }, { rules: [rule] }));
+        await settle(page);
+        const inks = new Set(before.map(({ fill }) => fill));
+        const changed = (await drawn()).filter(({ fill }) => !inks.has(fill));
+        // A narrow page may leave a name out, or draw it in lines of its own.
+        if (width === 760 || changed.length) {
+          expect(changed.length, `${width}px`).toBeGreaterThan(0);
+          for (const { said } of changed) expect(printed).toContain(said.replace(/…$/, ''));
+        }
+        const found = (await drawingFaults(page)).filter((one) => !one.includes('meets'));
+        expect(found, `${width}px`).toEqual([]);
+        expect(errors).toEqual([]);
+      }
+    }
+  );
+
+  it.each(['light', 'dark'] as const)(
+    'keeps a colored name readable on its region, %s',
+    async (mode) => {
+      const rules = (name: string, color = 'red') => ({
+        rules: [{ marks: { mark: 'name', where: { name } }, color, size: 'larger' }],
+      });
+      for (const [kind, name, color] of [
+        ['treemap', 'Obesity'],
+        ['treemap', 'Atrial fibrillation'],
+        ['sunburst', 'Metabolism'],
+        // Exactly the color of its region, where it could not be seen at all.
+        ['treemap', 'Obesity', mode === 'dark' ? '#A0674B' : '#DDA98B'],
+      ]) {
+        await show(documentOf(exampleOf(kind), { place: 'chat', mode }, rules(name, color)));
+        await settle(page);
+        const [ink, under] = await page.evaluate((word) => {
+          const text = [...document.querySelectorAll('.fig-plot > svg text')].find((node) =>
+            word.startsWith(node.textContent!)
+          )!;
+          const { left, right, top, bottom } = text.getBoundingClientRect();
+          const region = document
+            .elementsFromPoint((left + right) / 2, (top + bottom) / 2)
+            .find((node) => node.tagName === 'path' && node.getAttribute('fill') !== 'none')!;
+          return [text.getAttribute('fill')!, region.getAttribute('fill')!];
+        }, name);
+        expect(contrast(ink, under), `${ink} on ${under}`).toBeGreaterThanOrEqual(3);
+        expect(ink).not.toMatch(/^#(000000|FFFFFF)$/i);
+      }
+    }
+  );
+
+  const openExample = async (kind: string, look?: unknown) => {
+    errors.length = 0;
+    await show(documentOf(exampleOf(kind), { place: 'chat' }, look));
+    await settle(page);
+  };
+
+  it('is as tall as its larger text needs', async () => {
+    const tall = () =>
+      page.evaluate(() => document.querySelector('.fig-plot svg')!.getBoundingClientRect().height);
+    await page.setViewportSize({ width: 360, height: 560 });
+    await openExample('chord');
+    const plain = await tall();
+    await openExample('chord', { text: 'x1.5' });
+    expect(await tall()).toBeGreaterThan(plain + 40);
+  });
+
+  it('cuts a name of a flow diagram to one line with one ellipsis, and keeps names apart', async () => {
+    const names = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('.fig-plot > svg text')].map((text) => {
+          const { left, right, top } = text.getBoundingClientRect();
+          const size = parseFloat(getComputedStyle(text).fontSize);
+          return { said: text.textContent!, left, right, top, size };
+        })
+      );
+    for (const width of [360, 760]) {
+      await page.setViewportSize({ width, height: 900 });
+      await openExample('sankey', { text: 'x1.5' });
+      const printed = await names();
+      // One line for each of its nine names, even where none of them fits whole.
+      expect(printed, `${width}px`).toHaveLength(9);
+      expect(printed.every(({ said }) => /^[^…]+…?$/.test(said))).toBe(true);
+      if (width === 360) expect(printed.some(({ said }) => said.endsWith('…'))).toBe(true);
+      printed.forEach((a, i) =>
+        printed.slice(i + 1).forEach((b) => {
+          if (Math.abs(a.top - b.top) > a.size * 0.6) return;
+          const gap = Math.max(a.left, b.left) - Math.min(a.right, b.right);
+          expect(gap, `${a.said} and ${b.said} at ${width}px`).toBeGreaterThan(a.size * 0.6);
+        })
+      );
+      expect(errors).toEqual([]);
+    }
+  });
+
   it('keeps the numbers of a heatmap when its text is larger', async () => {
     const heatmap = EXAMPLES.find(({ kind }) => kind === 'heatmap')!;
     const names = (stem: string) => Array.from({ length: 12 }, (_, i) => `${stem}${i + 1}`);
@@ -810,6 +937,174 @@ describe.skipIf(!browser)('a figure with a look', () => {
   });
 });
 
+type Message = {
+  type?: string;
+  v?: number;
+  text?: string;
+  payload?: { height?: number };
+  id?: string;
+  data?: string;
+};
+/** Open a document in the frame every figure lives in, and collect what it posts. */
+const inFrame = async (page: Page, show: Show, source: string) => {
+  await show(`<!doctype html><meta charset="utf-8"><body>
+    <iframe name="figure" sandbox="allow-scripts" style="width:700px;height:500px;border:0"></iframe>
+    <script>window.got = []; addEventListener('message', (event) => got.push(event.data));
+    document.querySelector('iframe').srcdoc = ${json(source)};</script></body>`);
+  const frame = page.frame('figure')!;
+  await frame.waitForFunction(() => 'BioRouterViz' in window && document.readyState !== 'loading');
+  await settle(frame);
+  await page.waitForTimeout(60);
+  const messages = () => page.evaluate(() => (window as unknown as { got: Message[] }).got);
+  return { frame, messages };
+};
+
+describe.skipIf(!browser)('the spread of a value and the number at risk', () => {
+  let page: Page;
+  let show: Show;
+  let errors: string[];
+  beforeAll(async () => {
+    [page, show] = await stage();
+    errors = errorsOf(page);
+  }, 120_000);
+  afterAll(async () => {
+    await page?.close();
+  }, 120_000);
+  const open = async (name: string, look?: unknown, caption?: string) => {
+    errors.length = 0;
+    const example = exampleOf(name);
+    const said = caption ? { ...example, data: { ...(example.data as object), caption } } : example;
+    await show(documentOf(said, { place: 'chat' }, look));
+    await settle(page);
+    expect(errors).toEqual([]);
+    expect(await faults(page)).toEqual([]);
+  };
+  const read = () => page.evaluate(() => document.querySelector('.fig-read')!.textContent);
+  /** What a paper's figure and a spreadsheet are given. */
+  const given = async (name: string, kind: 'svg' | 'copy') => {
+    const { messages } = await inFrame(
+      page,
+      show,
+      documentOf(exampleOf(name), { place: 'chat' }) +
+        `<script>onload = () => setTimeout(() => dispatchEvent(new MessageEvent('message', { source: parent, data: { type: 'biorouter-figure-do', v: 1, do: '${kind}', id: 'it' } })), 50)</script>`
+    );
+    const find = async () => (await messages()).find(({ id }) => id === 'it')?.data ?? '';
+    await expect.poll(find).not.toBe('');
+    return find();
+  };
+
+  it('reads a bar out clear of its own error bar and points', async () => {
+    await open('chart_error_bars');
+    await page.focus('.fig-plot > svg');
+    for (let bar = 0; bar < 6; bar++) {
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(60);
+      const covered = await page.evaluate(() => {
+        const own = document.querySelector('[data-read]')!.getBoundingClientRect();
+        const label = document.querySelector('.fig-read')!.getBoundingClientRect();
+        return [...document.querySelectorAll('[data-error], .fig-plot > svg circle')]
+          .map((node) => node.getBoundingClientRect())
+          .filter((b) => b.left + b.width / 2 > own.left && b.left + b.width / 2 < own.right)
+          .filter(
+            (b) =>
+              b.left < label.right &&
+              b.right > label.left &&
+              b.top < label.bottom - 1 &&
+              b.bottom > label.top + 1
+          ).length;
+      });
+      expect(covered, `bar ${bar + 1}`).toBe(0);
+    }
+  });
+
+  it('draws an error bar on every value in ink, with caps under half as wide as the bar', async () => {
+    await open('chart_error_bars');
+    const drawn = await page.evaluate(() => {
+      const width = (node: Element) => node.getBoundingClientRect().width;
+      const bars = [...document.querySelectorAll('.fig-plot rect')].map(width);
+      const errors = [...document.querySelectorAll('[data-error]')];
+      return {
+        bars: bars.length,
+        points: document.querySelectorAll('.fig-plot > svg circle').length,
+        caps: errors.map((node) => width(node) / Math.max(...bars)),
+        ink: [...new Set(errors.map((node) => node.getAttribute('stroke')))],
+        axis: document.querySelector('g[aria-hidden] line')!.getAttribute('stroke'),
+      };
+    });
+    expect([drawn.bars, drawn.caps.length, drawn.points]).toEqual([6, 6, 30]);
+    expect(drawn.ink).toEqual([drawn.axis]);
+    for (const cap of drawn.caps) {
+      expect(cap).toBeGreaterThan(0.25);
+      expect(cap).toBeLessThan(0.5);
+    }
+    await page.focus('.fig-plot > svg');
+    await page.keyboard.press('ArrowRight');
+    expect(await read()).toMatch(/14\.2 ± 0\.9/);
+    const table = await given('chart_error_bars', 'copy');
+    expect(table.split('\n')[0]).toContain('Wild type, SEM');
+    expect(table).toContain('11.6, 13.1, 14.4, 15.2, 16.7');
+    expect((await given('chart_error_bars', 'svg')).match(/data-error/g)).toHaveLength(6);
+  });
+
+  it('follows a look, and its caption says nothing of what the look took out', async () => {
+    const caption = 'Two weeks of treatment. Error bars show SEM.';
+    const said = () => page.locator('.fig-caption').first().textContent();
+    const strokes = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('.fig-plot > svg circle')].map((node) =>
+          ['fill', 'stroke'].map((name) => node.getAttribute(name)).join()
+        )
+      );
+    await open('chart_error_bars', undefined, caption);
+    const plain = await strokes();
+    expect(await said()).toBe(caption);
+    await open('chart_error_bars', { rules: [{ marks: 'error bars', hidden: true }] }, caption);
+    expect(await page.locator('[data-error]').count()).toBe(0);
+    expect(await said()).toBe('Two weeks of treatment.');
+    // A color goes to the outline of an open point, and "filled" closes it.
+    await open('chart_error_bars', { rules: [{ marks: 'raw points', color: 'red' }] });
+    const red = await strokes();
+    expect(red[0].split(',')[0]).toBe(plain[0].split(',')[0]);
+    expect(red[0]).not.toBe(plain[0]);
+    await open('chart_error_bars', {
+      rules: [{ marks: 'raw points', color: 'red', hollow: false }],
+    });
+    expect((await strokes())[0].split(',')[0]).not.toBe(plain[0].split(',')[0]);
+  });
+
+  it('puts each number at risk under its tick, and keeps it in the copy and the picture', async () => {
+    await open('kaplan_meier_at_risk');
+    // The last text that says it: 12 is a tick and then the last number of the first arm.
+    const places = await page.evaluate(
+      (rows) => {
+        const texts = [...document.querySelectorAll('.fig-plot > svg text')].reverse();
+        return rows.map((row) =>
+          row.split(' ').map((value) => {
+            const box = texts.find((node) => node.textContent === value)!.getBoundingClientRect();
+            return box.left + box.width / 2;
+          })
+        );
+      },
+      ['24 36 48', '212 130 81 44 12', '208 161 118 74 20']
+    );
+    const [ticks, ...arms] = places;
+    for (const arm of arms)
+      ticks.forEach((tick, k) => expect(Math.abs(arm[k + 2] - tick)).toBeLessThan(1));
+    expect(await given('kaplan_meier_at_risk', 'copy')).toContain('212');
+    const picture = await given('kaplan_meier_at_risk', 'svg');
+    for (const word of ['Number at risk', '212', 'Anti-PD-1 (n=208)'])
+      expect(picture).toContain(word);
+    // A narrow page keeps fewer columns, never smaller words.
+    await open('kaplan_meier_at_risk');
+    await page.setViewportSize({ width: 360, height: 560 });
+    await settle(page);
+    expect(await faults(page)).toEqual([]);
+    await page.setViewportSize({ width: 760, height: 560 });
+    await open('kaplan_meier_at_risk', { rules: [{ marks: 'number at risk', hidden: true }] });
+    expect(await page.locator('text=Number at risk').count()).toBe(0);
+  });
+});
+
 describe.skipIf(!browser)('the script every figure shares', () => {
   const PLOT = `const { figure, axes, points, style } = BioRouterViz;
     figure(document.querySelector('main'), { zoom: true, draw(svg, { width, height, size }) {
@@ -827,22 +1122,7 @@ describe.skipIf(!browser)('the script every figure shares', () => {
     await page?.close();
   }, 120_000);
 
-  type Message = { type?: string; v?: number; text?: string; payload?: { height?: number } };
-  /** Open a document in the frame every figure lives in, and collect what it posts. */
-  const open = async (source: string) => {
-    await show(`<!doctype html><meta charset="utf-8"><body>
-      <iframe name="figure" sandbox="allow-scripts" style="width:700px;height:500px;border:0"></iframe>
-      <script>window.got = []; addEventListener('message', (event) => got.push(event.data));
-      document.querySelector('iframe').srcdoc = ${json(source)};</script></body>`);
-    const frame = page.frame('figure')!;
-    await frame.waitForFunction(
-      () => 'BioRouterViz' in window && document.readyState !== 'loading'
-    );
-    await settle(frame);
-    await page.waitForTimeout(60);
-    const messages = () => page.evaluate(() => (window as unknown as { got: Message[] }).got);
-    return { frame, messages };
-  };
+  const open = (source: string) => inFrame(page, show, source);
 
   it('prints the words from Rust and sizes its text by the app', async () => {
     const { frame, messages } = await open(
@@ -857,6 +1137,19 @@ describe.skipIf(!browser)('the script every figure shares', () => {
     ).toEqual(['From Rust', 'Said once', '20.7']);
     const heights = (await messages()).filter(({ type }) => type === 'ui-size-change');
     expect(heights[heights.length - 1]?.payload?.height).toBeGreaterThan(300);
+  });
+
+  it('says which quick looks would change it', async () => {
+    for (const [kind, looks] of [
+      ['volcano', ['larger', 'fewer', 'other']],
+      ['chart', ['larger', 'other']],
+      ['heatmap', ['larger', 'fewer']],
+      ['flowchart', ['larger']],
+    ] as const) {
+      const { messages } = await open(documentOf(exampleOf(kind), { place: 'chat' }));
+      const states = (await messages()).filter(({ type }) => type === 'biorouter-figure-state');
+      expect(states[states.length - 1], kind).toMatchObject({ v: 1, looks });
+    }
   });
 
   it('moves between marks and zooms from the keyboard, with the ring on its mark', async () => {
@@ -1006,7 +1299,7 @@ const contrast = (one: string, other: string) => {
   const [dim, bright] = [light(one), light(other)].sort((a, b) => a - b);
   return (bright + 0.05) / (dim + 0.05);
 };
-const exampleOf = (kind: string) => EXAMPLES.find((example) => example.kind === kind)!;
+const exampleOf = (name: string) => EXAMPLES.find((example) => example.name === name)!;
 const PLACES = (['light', 'dark'] as const).flatMap((mode) =>
   (['parchment', 'alma-mater'] as const).flatMap((family) =>
     (['chat', 'panel'] as const).map((place) => ({ mode, family, place }))
@@ -1425,14 +1718,87 @@ describe.skipIf(!browser)('a custom view', () => {
     await page?.close();
   }, 120_000);
 
-  it("draws the guide's own example", async () => {
-    const example = /^Example `data`: (.*)$/m.exec(read('figure/custom-guide.md'))![1];
-    const data = JSON.parse(example);
-    await open(data, data);
-    expect(await faults(page)).toEqual([]);
-    expect(await page.locator('circle').count()).toBe(3);
-    expect(await page.locator('h1').allTextContents()).toEqual([data.title]);
+  it("draws the guide's own examples", async () => {
+    const examples = [
+      ...read('figure/custom-guide.md').matchAll(/^Example (?:`data`|of bars): (.*)$/gm),
+    ].map(([, data]) => JSON.parse(data));
+    expect(examples).toHaveLength(2);
+    for (const [data, marks] of [
+      [examples[0], '.fig-plot circle'],
+      [examples[1], '.fig-plot rect'],
+    ]) {
+      await open(data, data);
+      await page.waitForTimeout(1600);
+      expect(await faults(page)).toEqual([]);
+      expect(await page.locator(marks).count()).toBe(3);
+      expect(await page.locator('h1').allTextContents()).toEqual([data.title]);
+    }
   });
+
+  it('places a mark on a names axis by its name or its index', async () => {
+    const script = `const V = BioRouterViz, names = ['Vehicle', '2 mg', '10 mg'];
+      V.figure(plot, { draw(svg, s) {
+        const a = V.axes(svg, { ...s, x: { names }, y: { domain: [0, 1], title: 'Response' } });
+        window.at = [names.map((n) => a.x(n)), names.map((_, i) => a.x(i)), a.x(' vehicle'), a.x('5 mg')];
+        const side = V.axes(svg, { ...s, x: { domain: [0, 1] }, y: { names } });
+        window.down = [names.map((n) => side.y(n)), names.map((_, i) => side.y(i))];
+        return V.points(svg, names.map((name) => ({ x: a.x(name), y: a.y(0.5), color: V.style.series[0], value: '1', name })));
+      } });`;
+    await open({ html: '<div id="plot"></div>', script });
+    const { at, down } = await page.evaluate(() => {
+      const seen = window as unknown as {
+        at: [number[], number[], number, number];
+        down: number[][];
+      };
+      return { at: [...seen.at.slice(0, 3), Number.isNaN(seen.at[3])], down: seen.down };
+    });
+    expect(at[0]).toEqual(at[1]);
+    expect(at[2]).toBe((at[0] as number[])[0]);
+    expect(at[3]).toBe(true);
+    expect(down[0]).toEqual(down[1]);
+  });
+
+  // What a drawing gets wrong in silence, said once, so a live chat can have it repaired.
+  it('says when marks have no place, stand outside or are missing', async () => {
+    const drawing = (body: string) => ({
+      html: '<div id="plot"></div>',
+      script: `const V = BioRouterViz, names = ['Vehicle', '2 mg', '10 mg'], values = [12, 48, 83];
+        V.figure(plot, { draw(svg, s) {
+          const a = V.axes(svg, { ...s, x: { names }, y: { domain: [0, 100], title: 'Response (%)' } }), w = a.band * 0.35;
+          ${body}
+          return [];
+        } });`,
+    });
+    const told = async (body: string) => {
+      await open(drawing(body));
+      await page.evaluate(() => {
+        const list: unknown[] = ((window as unknown as { told: unknown[] }).told = []);
+        (window as unknown as { BioRouterViz: { flaw: unknown } }).BioRouterViz.flaw = (
+          ...words: unknown[]
+        ) => list.push(words);
+      });
+      await page.waitForTimeout(1600);
+      return page.evaluate(() => ({
+        flaws: (window as unknown as { told: unknown[][] }).told,
+        note: document.querySelector('.fig-note')?.textContent ?? '',
+      }));
+    };
+    const bars = (x: string) =>
+      `names.forEach((n, i) => V.bar(svg, ${x} - w, a.y(0), ${x} + w, a.y(values[i]), V.style.series[0]));`;
+    expect(await told(bars('a.x(i)'))).toEqual({ flaws: [], note: '' });
+    const nowhere = await told(bars("a.x('Arm ' + i)"));
+    expect(nowhere.flaws).toEqual([]);
+    expect(nowhere.note).toMatch(/The axes hold no mark\.3 of 3 marks have no place.*names axis/);
+    const one = await told(bars("a.x(i ? n : 'None')"));
+    expect(one.note).toBe('');
+    expect(one.flaws).toHaveLength(1);
+    expect(one.flaws[0][0]).toBe('1 of 3 marks have no place: a coordinate is not a number.');
+    const away = await told(
+      `${bars('a.x(i)')} V.points(svg, [{ x: 5000, y: 20, color: V.style.series[0] }]);`
+    );
+    expect(away.flaws.map(([words]) => words)).toEqual(['1 of 4 marks are outside the drawing.']);
+    expect((await told('')).note).toMatch(/^The axes hold no mark\./);
+  }, 60_000);
 
   it("follows a look through the guide's own words", async () => {
     // The guide's look paragraph, as a model would write it.

@@ -474,6 +474,8 @@ impl BioRouterAcpAgent {
         // to true, so it is set here, before any extension or roster is built.
         // Only an ACP process builds this agent (`biorouter acp`, and the tests).
         biorouter::pending_user_action::set_user_proof_available(false);
+        // `cancel_unsupported_question` ends an extension's question and says so in the chat.
+        biorouter::user_surface::this_host_ends_questions();
         let session_manager = Arc::new(SessionManager::new(config.data_dir));
         // The decision log follows this agent's store, as the CLI's session
         // builder and the daemon install it. Without it a decision made in an
@@ -958,22 +960,30 @@ fn build_tool_call_content(
         return (Vec::new(), None);
     };
     let mut surfaces = crate::a2ui::ToolSurfaces::default();
+    let mut questions = if surface_tool {
+        crate::a2ui::questions_in_prose(result)
+    } else {
+        HashMap::new()
+    };
     let content = result
         .content
         .iter()
-        .filter(|item| {
+        .enumerate()
+        .filter(|(_, item)| {
             !surface_tool
                 || item
                     .audience()
                     .is_none_or(|roles| roles.contains(&Role::User))
         })
-        .filter_map(|content| match &content.raw {
-            RawContent::Text(val) => Some(ToolCallContent::Content(Content::new(
-                ContentBlock::Text(TextContent::new(
-                    biorouter::guardrails::tool_output_display::unframe_tool_output(&val.text)
-                        .into_owned(),
-                )),
-            ))),
+        .filter_map(|(at, content)| match &content.raw {
+            RawContent::Text(val) => {
+                Some(ToolCallContent::Content(Content::new(ContentBlock::Text(
+                    TextContent::new(questions.remove(&at).unwrap_or_else(|| {
+                        biorouter::guardrails::tool_output_display::unframe_tool_output(&val.text)
+                            .into_owned()
+                    })),
+                ))))
+            }
             RawContent::Image(val) => Some(ToolCallContent::Content(Content::new(
                 ContentBlock::Image(ImageContent::new(val.data.clone(), val.mime_type.clone())),
             ))),

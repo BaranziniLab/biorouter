@@ -17,7 +17,6 @@ import {
   prepareFrameHtml,
   preparedFrameHtml,
   useFrameLook,
-  type QuickLook,
 } from './frameDocument';
 import {
   figureDo,
@@ -28,7 +27,9 @@ import {
   type FigureFileKind,
   type FigureState,
   type FrameHandlers,
+  type ReportCut,
 } from './frameMessages';
+import type { QuickLook } from './quickLooks';
 import { markRenderedHtmlLoaded, registerRenderedHtmlFrame } from './renderedHtmlReview';
 
 export interface ArtifactFrameHandle {
@@ -68,6 +69,8 @@ export interface ArtifactFrameProps {
   /** Passed for a current figure in a live chat; anywhere else drafts are dropped. */
   onDraft?: (text: string) => void;
   onFigureState?: (state: FigureState) => void;
+  /** Chat only: where a report may be cut. */
+  onCuts?: (cuts: ReportCut[]) => void;
   /** Panel only: where the document starts, restored by the frame's own script. */
   initialScroll?: PreviewScrollPosition;
   /** Panel only. */
@@ -92,7 +95,9 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
  * forms. Its document comes from `buildFrameDocument`, its messages go through
  * `frameMessages.ts`, and a figure's or report's frame has its document's
  * `color-scheme`, so a transparent one shows the ground behind it rather than an
- * opaque canvas.
+ * opaque canvas. Chromium reads the scheme of an element once for its document: a
+ * frame turned from light to dark paints an opaque canvas, so each mode has a
+ * frame of its own.
  *
  * A change of theme, family or Text size builds a new document; the caller's box
  * keeps its height until the new one reports.
@@ -114,6 +119,7 @@ export function ArtifactFrame({
   onDirty,
   onDraft,
   onFigureState,
+  onCuts,
   initialScroll,
   onScroll,
   frameRef,
@@ -208,6 +214,7 @@ export function ArtifactFrame({
     onDirty,
     onDraft: place === 'chat' ? onDraft : undefined,
     onFigureState,
+    onCuts,
     onScroll:
       place === 'panel'
         ? (at) => {
@@ -243,6 +250,9 @@ export function ArtifactFrame({
       },
       get onFigureState() {
         return handlers.current.onFigureState;
+      },
+      get onCuts() {
+        return handlers.current.onCuts;
       },
       get onScroll() {
         return handlers.current.onScroll;
@@ -323,7 +333,7 @@ export function ArtifactFrame({
   return (
     <iframe
       name="biorouter-artifact-preview"
-      key={built.frameKey}
+      key={`${built.frameKey ?? 'frame'}:${built.mode}`}
       ref={setFrame}
       aria-label={title}
       aria-description={description}

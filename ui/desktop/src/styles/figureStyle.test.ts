@@ -29,6 +29,16 @@ const FAMILIES = [...new Set(Object.keys(SCOPES).map((key) => key.split(':')[0])
 const MODES = ['light', 'dark'] as const;
 const LOOKS = FAMILIES.flatMap((family) => MODES.map((mode) => [family, mode] as const));
 type Family = keyof typeof STYLE.families;
+type Scope = (typeof SCOPES)[string];
+// The chat area gives itself another canvas than the page has (shell.css), and that is the ground a figure is drawn on.
+const OWN = css('../components/Layout/shell.css').match(
+  /> \[data-slot='sidebar-inset'\] \{([^}]*)\}/
+)![1];
+const CANVAS = OWN.match(/--background-canvas:\s*([^;]+);/)![1];
+const inConversation = (scope: Scope): Scope => ({
+  ...scope,
+  decls: { ...scope.decls, '--background-canvas': CANVAS },
+});
 
 describe('the figure style file', () => {
   it('knows every theme family the stylesheet has, and no other', () => {
@@ -40,7 +50,7 @@ describe('the figure style file', () => {
     const mine = STYLE.families[family as Family][mode];
     const token = (name: string) => resolveHex(name, scope);
     // What the conversation, and the side panel, are painted with.
-    expect(mine.ground).toBe(token('--background-canvas'));
+    expect(mine.ground).toBe(resolveHex('--background-canvas', inConversation(scope)));
     expect(mine.panel).toBe(token('--background-default'));
     expect(mine.ink).toBe(token('--text-default'));
     expect(mine.muted).toBe(token('--text-muted'));

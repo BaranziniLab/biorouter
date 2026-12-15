@@ -173,6 +173,47 @@ describe('the one listener', () => {
     });
     say(frame, { type: 'biorouter-figure-state', v: 2, can: ['table'], shows: 'table' });
     expect(heard.onFigureState).toHaveBeenCalledTimes(1);
+    say(frame, {
+      type: 'biorouter-figure-state',
+      v: 1,
+      can: [],
+      looks: ['other', 'run', 'larger'],
+    });
+    expect(heard.onFigureState).toHaveBeenLastCalledWith(
+      expect.objectContaining({ looks: ['larger', 'other'] })
+    );
+  });
+
+  it('takes the places a report may be cut, and nothing that is not one', () => {
+    const frame = addFrame();
+    const heard = handlers({ onCuts: vi.fn() });
+    registerFrame(frame, heard);
+    const cuts = (list: unknown, v = 1) =>
+      say(frame, { type: 'biorouter-report-cuts', v, cuts: list });
+    cuts([
+      [412, 2],
+      [900, 0],
+    ]);
+    expect(heard.onCuts).toHaveBeenCalledExactlyOnceWith([
+      { at: 412, hidden: 2 },
+      { at: 900, hidden: 0 },
+    ]);
+    for (const bad of [
+      'all',
+      [[0, 1]],
+      [[412, -1]],
+      [[412, 1.5]],
+      [['412', 1]],
+      [
+        [900, 1],
+        [412, 0],
+      ],
+      [[30_000, 0]],
+      Array.from({ length: 201 }, (_, i) => [i + 1, 0]),
+    ])
+      cuts(bad);
+    cuts([[412, 2]], 2);
+    expect(heard.onCuts).toHaveBeenCalledTimes(1);
   });
 
   it('gives the panel the scroll position at most every 100ms, the last one included', () => {

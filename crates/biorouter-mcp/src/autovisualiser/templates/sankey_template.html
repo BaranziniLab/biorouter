@@ -38,43 +38,55 @@
             const groups = named ? [...new Set(DATA.nodes.map((n) => n.category || 'Other'))] : split ? sources : ['All'], colors = V.colors(groups);
             const side = DATA.nodes.map((n) => groups.indexOf(named ? n.category || 'Other' : split ? n.name : 'All')), color = side.map((s) => (s < 0 ? S.other : colors[s]));
 
-            // A name in at most three lines, each inside `room`.
-            const wrap = (text, room, size) => V.wrap(text, room, size).lines.slice(0, 3).map((t) => { let q = t; while (q.length > 1 && V.measure(q === t ? t : q + '…', size) > room) q = q.slice(0, -1); return q === t ? t : q + '…'; });
+            // A name in at most three lines, each inside `room`. One that does not fit so is one line that ends in an ellipsis.
+            const wrap = (text, room, size) => {
+                const { lines } = V.wrap(text, room, size);
+                if (lines.length <= 3 && lines.every((t) => V.measure(t, size) <= room)) return lines;
+                let t = text; while (t.length > 1 && V.measure(t + '…', size) > room) t = t.slice(0, -1);
+                return [t.trimEnd() + '…'];
+            };
             // Where everything stands at one width and text size. The drawings below are tried in turn until every name is clear of the bars,
             // the flows and the other names, and every bar of flows that are not its own (a name under its bar costs a little, so that all
             // stand over theirs where they can); when none is clear, the one that comes nearest is drawn.
             const solve = (width, text, given) => {
-                const st = look.style('name', null, { size: text, color: S.ink }), { size } = st, lead = size * 1.2, wide = (lines) => Math.max(0, ...lines.map((t) => V.measure(t, size)));
-                const names = own.map((o, i) => (o.hidden || o.label === false || look.labels === 'none' || st.hidden ? '' : typeof o.label === 'string' ? o.label : DATA.nodes[i].name));
+                const told = own.map((_, i) => look.style('name', i, { size: text, color: S.ink })), size = Math.max(...told.map((t) => t.size)), px = (n) => told[n.index].size, lead = (n) => px(n) * 1.2, wide = (n, lines) => Math.max(0, ...lines.map((t) => V.measure(t, px(n))));
+                const names = own.map((o, i) => (o.hidden || o.label === false || look.labels === 'none' || told[i].hidden ? '' : typeof o.label === 'string' ? o.label : DATA.nodes[i].name));
                 const outer = (n) => !n.layer || n.layer === deep, rows = (held) => columns.map((c, k) => c.length + (held ? passing[k] : 0));
 
                 // Left to right. The names of the two end columns stand beside their bars, outside the flows, where that leaves the flows `least`
                 // px from column to column. Every other name stands over its bar, beside it or under it. With `level`, the flows stay level
                 // beside a column for a part of the width of its names, and bend between.
                 const across = ({ least, held, level }) => {
-                    const longest = Math.max(...first.nodes.filter(outer).map((n) => wide(names[n.index].split(' ')))), end = Math.min(260, Math.max(width * (deep > 1 ? 0.24 : 0.3), Math.min(width * 0.36, longest + 1))), span = (k) => Math.max(0, ...columns[k].map((n) => wide(wrap(names[n.index], end, size)))) + 8, left = span(0), right = span(deep), beside = (width - left - right) / deep >= least;
+                    const longest = Math.max(...first.nodes.filter(outer).map((n) => wide(n, names[n.index].split(' ')))), end = Math.min(260, Math.max(width * (deep > 1 ? 0.24 : 0.3), Math.min(width * 0.36, longest + 1))), span = (k) => Math.max(0, ...columns[k].map((n) => wide(n, wrap(names[n.index], end, px(n))))) + 8, left = span(0), right = span(deep), beside = (width - left - right) / deep >= least;
                     if (least < 130 && !beside) return null;
-                    const space = (beside ? width - left - right : width) / deep, out = (n) => beside && outer(n), lines = first.nodes.map((n) => wrap(names[n.index], out(n) ? end : space - 16, size)), tall = (n) => lines[n.index].length * lead;
+                    const space = (beside ? width - left - right : width) / deep, out = (n) => beside && outer(n), lines = first.nodes.map((n) => wrap(names[n.index], out(n) ? end : space - 16, px(n))), tall = (n) => lines[n.index].length * lead(n);
                     const over = first.nodes.filter((n) => !out(n) && columns[n.layer].every((q) => q.y0 >= n.y0)), top = Math.max(0, ...over.map(tall)) + 6, pad = Math.max(...first.nodes.map((n) => tall(n) + (out(n) ? 2 : 8))), most = Math.max(...rows(held));
                     const height = given ?? Math.round(Math.max(width < 480 ? 340 : 360, Math.min(1600, top + most * (pad + 16)))), { nodes, links } = lay([[beside ? left : 0, top], [width - (beside ? right : 0), height - 4]], pad, held);
-                    const reach = columns.map((c) => level * Math.max(0, ...c.map((n) => (out(n) ? 0 : wide(lines[n.index]) / (outer(n) ? 1 : 2) + 6))));
+                    const reach = columns.map((c) => level * Math.max(0, ...c.map((n) => (out(n) ? 0 : wide(n, lines[n.index]) / (outer(n) ? 1 : 2) + 6))));
                     const parts = links.map((l) => { const [x0, x1] = [l.source.x1, l.target.x0], [a, b] = [reach[l.source.layer], reach[l.target.layer]], by = Math.min(1, (0.6 * (x1 - x0)) / (a + b || 1)); return { ...l, x0, x1: l.target.pass ? l.target.x1 : x1, from: x0 + a * by, to: x1 - b * by }; });
                     // How much of a box's width a flow runs through. Each step counts from the one before it, so that a thin steep flow is not missed between two.
                     const crossed = (b) => { const xs = [...d3.range(b[0], b[2], 4), b[2]]; return xs.filter((x, i) => parts.some((f) => { if (x < f.x0 || x > f.x1) return false; const y = [middle(f, Math.max(f.x0, xs[i - 1] ?? x)), middle(f, x)], h = f.width / 2; return Math.max(...y) + h > b[1] && Math.min(...y) - h < b[3]; })).length / xs.length; };
-                    // Names choose in turn and then once more, so that one gives way to a neighbor that has nowhere else to stand.
-                    const real = nodes.filter((n) => !n.pass), spot = new Map(), order = [...real.filter(out), ...real.filter((n) => !out(n))].filter((n) => wide(lines[n.index]));
-                    for (const n of [...order, ...order]) {
-                        const w = wide(lines[n.index]), h = tall(n), mid = (n.x0 + n.x1) / 2, up = n.y0 - 6 - h + size * 0.2, under = n.y1 + 5, half = (n.y0 + n.y1 - h) / 2, [toRight, toLeft] = [[n.x1 + 8, half, 'start'], [n.x0 - 8, half, 'end']];
-                        const taken = [...real.map((m) => [m.x0, m.y0, m.x1, Math.max(m.y1, m.y0 + 2)]), ...order.filter((q) => q !== n && spot.has(q)).map((q) => spot.get(q).b)], places = out(n) ? [n.layer ? toRight : toLeft] : [!n.sourceLinks.length && toRight, !n.targetLinks.length && toLeft, [mid, up, 'middle'], [n.x0, up, 'start'], [n.x1, up, 'end'], [mid, under, 'middle', 0.01], [n.x0, under, 'start', 0.01], [n.x1, under, 'end', 0.01]].filter(Boolean);
-                        spot.set(n, places.map(([x, y, anchor, less = 0]) => {
-                            const a = anchor === 'start' ? x : anchor === 'end' ? x - w : x - w / 2, b = [a, y, a + w, y + h];
-                            if (a < -1 || b[2] > width + 1 || y < -size * 0.2 || b[3] > height + 1) return { x, y, anchor, b, cost: 100 };
-                            return { x, y, anchor, b, cost: less + (out(n) ? 0 : crossed([a - 2, y + size * 0.15, a + w + 2, y + h])) + 10 * taken.filter((q) => q[0] < b[2] + 6 && q[2] > a - 6 && q[1] < b[3] && q[3] > y).length };
-                        }).reduce((a, b) => (b.cost < a.cost ? b : a)));
-                    }
+                    // Two names on a line stand well apart, or they read as one. Names choose in turn and then once more, so that one gives way to a
+                    // neighbor that has nowhere else to stand; where that still leaves two too close, they choose from the other end.
+                    const real = nodes.filter((n) => !n.pass), order = [...real.filter(out), ...real.filter((n) => !out(n))].filter((n) => wide(n, lines[n.index]));
+                    const stand = (turn) => {
+                        const spot = new Map();
+                        for (const n of [...turn, ...turn]) {
+                            const w = wide(n, lines[n.index]), h = tall(n), mid = (n.x0 + n.x1) / 2, up = n.y0 - 6 - h + px(n) * 0.2, under = n.y1 + 5, half = (n.y0 + n.y1 - h) / 2, [toRight, toLeft] = [[n.x1 + 8, half, 'start'], [n.x0 - 8, half, 'end']];
+                            const taken = [...real.map((m) => [m.x0, m.y0, m.x1, Math.max(m.y1, m.y0 + 2), 6]), ...order.filter((q) => q !== n && spot.has(q)).map((q) => [...spot.get(q).b, Math.max(6, 0.75 * Math.max(px(n), px(q)))])], places = out(n) ? [n.layer ? toRight : toLeft] : [!n.sourceLinks.length && toRight, !n.targetLinks.length && toLeft, [mid, up, 'middle'], [n.x0, up, 'start'], [n.x1, up, 'end'], [mid, under, 'middle', 0.01], [n.x0, under, 'start', 0.01], [n.x1, under, 'end', 0.01]].filter(Boolean);
+                            spot.set(n, places.map(([x, y, anchor, less = 0]) => {
+                                const a = anchor === 'start' ? x : anchor === 'end' ? x - w : x - w / 2, b = [a, y, a + w, y + h];
+                                if (a < -1 || b[2] > width + 1 || y < -px(n) * 0.2 || b[3] > height + 1) return { x, y, anchor, b, cost: 100 };
+                                return { x, y, anchor, b, cost: less + (out(n) ? 0 : crossed([a - 2, y + px(n) * 0.15, a + w + 2, y + h])) + d3.sum(taken, (q) => (q[1] < b[3] && q[3] > y && q[0] < b[2] + q[4] && q[2] > a - q[4] ? (q[0] < b[2] + 6 && q[2] > a - 6 ? 10 : 3) : 0)) };
+                            }).reduce((a, b) => (b.cost < a.cost ? b : a)));
+                        }
+                        return spot;
+                    }, costOf = (spot) => d3.sum([...spot.values()], (q) => q.cost);
+                    let spot = stand(order);
+                    if (costOf(spot) > 0.1) { const back = stand([...order].reverse()); if (costOf(back) < costOf(spot)) spot = back; }
                     // A flow that runs behind a bar it does not belong to reads as if it stopped there.
                     const behind = d3.sum(real, (n) => parts.filter((f) => f.x0 < n.x0 && f.x1 > n.x1 && Math.abs(middle(f, (n.x0 + n.x1) / 2) - (n.y0 + n.y1) / 2) < (f.width + n.y1 - n.y0) / 2).length);
-                    return { st, size, lines, height, nodes: real, parts, spots: [...spot].map(([n, q]) => ({ n, x: q.x, y: q.y + size * 0.95, anchor: q.anchor })), cost: d3.sum([...spot.values()], (q) => q.cost) + behind + lines.flat().filter((t) => t.endsWith('…')).length };
+                    return { told, lines, height, nodes: real, parts, spots: [...spot].map(([n, q]) => ({ n, x: q.x, y: q.y + px(n) * 0.95, anchor: q.anchor })), cost: costOf(spot) + behind + lines.flat().filter((t) => t.endsWith('…')).length };
                 };
 
                 // From the top down, for many columns in a narrow place: every name stands over its bar, where the flows into it end. The
@@ -83,16 +95,16 @@
                     const gap = size, lines = [];
                     for (const [k, c] of columns.entries()) {
                         let room = width + 8, sum;
-                        do { room -= 8; c.forEach((n) => { lines[n.index] = wrap(names[n.index], room, size); }); sum = d3.sum(c, (n) => wide(lines[n.index])) + gap * (rows(held)[k] - 1) + 4 * (held ? passing[k] : 0); } while (sum > width && room > 32);
+                        do { room -= 8; c.forEach((n) => { lines[n.index] = wrap(names[n.index], room, px(n)); }); sum = d3.sum(c, (n) => wide(n, lines[n.index])) + gap * (rows(held)[k] - 1) + 4 * (held ? passing[k] : 0); } while (sum > width && room > 32);
                         if (sum > width) return null;
                     }
                     if (lines.flat().some((t) => t.endsWith('…'))) return null;
-                    const strip = columns.map((c) => { const most = Math.max(...c.map((n) => (names[n.index] ? lines[n.index].length : 0))); return most && most * lead + 6; }), most = Math.max(...rows(held));
+                    const strip = columns.map((c) => { const most = Math.max(...c.map((n) => (names[n.index] ? lines[n.index].length * lead(n) : 0))); return most && most + 6; }), most = Math.max(...rows(held));
                     const height = given ?? Math.ceil(d3.sum(strip) + 56 * deep + 20);
                     for (let pad = Math.min(40, (width * 0.4) / most); pad * (most - 1) < width * 0.94; pad *= 1.15) {
                         const { nodes, links, settle } = lay([[strip[0], 0], [height - 4, width]], pad, held);
                         if (!d3.groups(nodes, (n) => n.layer).every(([, row]) => {
-                            const put = row.sort((a, b) => a.y0 - b.y0).map((n) => { const c = (n.y0 + n.y1) / 2, half = Math.max((n.y1 - n.y0) / 2, n.pass ? 0 : wide(lines[n.index]) / 2); return { n, half, c, at: c }; });
+                            const put = row.sort((a, b) => a.y0 - b.y0).map((n) => { const c = (n.y0 + n.y1) / 2, half = Math.max((n.y1 - n.y0) / 2, n.pass ? 0 : wide(n, lines[n.index]) / 2); return { n, half, c, at: c }; });
                             put.forEach((q, i) => { q.at = Math.max(q.at, q.half + (i ? put[i - 1].at + put[i - 1].half + gap : 0)); });
                             for (let i = put.length - 1; i >= 0; i--) put[i].at = Math.min(put[i].at, (i === put.length - 1 ? width : put[i + 1].at - put[i + 1].half - gap) - put[i].half);
                             for (const { n, c, at } of put) { n.y0 += at - c; n.y1 += at - c; }
@@ -100,7 +112,7 @@
                         })) continue;
                         settle();
                         const parts = links.map((l) => { const to = l.target.x0 - strip[l.target.layer]; return { ...l, x0: l.source.x1, x1: l.target.pass ? l.target.x1 : to, from: l.source.x1, to }; }), real = nodes.filter((n) => !n.pass);
-                        return { st, size, lines, height, down: true, nodes: real, parts, spots: real.filter((n) => names[n.index]).map((n) => ({ n, x: (n.y0 + n.y1) / 2, y: n.x0 - 6 - (lines[n.index].length - 1) * lead, anchor: 'middle' })), cost: 0 };
+                        return { told, lines, height, down: true, nodes: real, parts, spots: real.filter((n) => names[n.index]).map((n) => ({ n, x: (n.y0 + n.y1) / 2, y: n.x0 - 6 - (lines[n.index].length - 1) * lead(n), anchor: 'middle' })), cost: 0 };
                     }
                     return null;
                 };
@@ -144,7 +156,7 @@
                         if (el) bars.push({ box: box(n), el, s: side[n.index], value: say(n.value), name: n.name });
                     }
                     // Where a name still has to cross a flow it stands on an edge of the ground.
-                    for (const { n, x, y, anchor } of p.spots) p.lines[n.index].forEach((t, i) => V.write(svg, t, { x, y: y + i * p.size * 1.2, 'text-anchor': anchor, 'font-size': p.size, fill: p.st.color, 'data-s': side[n.index] < 0 ? null : side[n.index], stroke: S.ground, 'stroke-width': 4, 'stroke-linejoin': 'round', 'paint-order': 'stroke' }));
+                    for (const { n, x, y, anchor } of p.spots) p.lines[n.index].forEach((t, i) => V.write(svg, t, { x, y: y + i * p.told[n.index].size * 1.2, 'text-anchor': anchor, 'font-size': p.told[n.index].size, fill: p.told[n.index].color, 'data-s': side[n.index] < 0 ? null : side[n.index], stroke: S.ground, 'stroke-width': 4, 'stroke-linejoin': 'round', 'paint-order': 'stroke' }));
                     return [...bars, ...flows];
                 },
             });

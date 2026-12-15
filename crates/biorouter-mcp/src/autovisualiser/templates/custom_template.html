@@ -80,8 +80,34 @@
             view.append(markup.content);
             if (parts.script) add(document.body, 'script', parts.script);
 
+            // What a drawing's marks are: every shape but the axes' own. A mark with no number for a place is not drawn by
+            // the browser and says nothing, so it is looked for here, once, and the model hears of it.
+            const marksOf = (svg) => [...svg.querySelectorAll('circle, ellipse, rect, path, line, polyline, polygon, text, image, use')]
+                .filter((node) => !node.closest('defs, clipPath, mask, marker, pattern, symbol') && !svg.axes?.drawn?.contains(node));
+            const PLACES = ['x', 'y', 'x1', 'x2', 'y1', 'y2', 'cx', 'cy', 'r', 'width', 'height', 'd', 'points', 'transform'];
+            const placeless = (node) => PLACES.some((name) => /NaN|undefined|Infinity/.test(node.getAttribute(name) ?? ''));
+            const meets = (a, b, by = 0) => a.right >= b.left - by && a.left <= b.right + by && a.bottom >= b.top - by && a.top <= b.bottom + by;
+            // Drawn where the page shows it: not hidden, not empty, and not cut by the script itself.
+            const drawn = (node) => node.getClientRects().length && node.getAttribute('d') !== '' && !node.closest('[clip-path]');
+            const check = () => {
+                for (const svg of view.querySelectorAll('svg')) {
+                    const frame = svg.getBoundingClientRect(), all = marksOf(svg), a = svg.axes;
+                    if (!frame.width || svg.view) continue;
+                    const lost = all.filter(placeless), away = a?.cut ? [] : all.filter((node) => !lost.includes(node) && drawn(node) && !meets(node.getBoundingClientRect(), frame));
+                    const said = [lost.length && `${lost.length} of ${all.length} marks have no place: a coordinate is not a number`, away.length && `${away.length} of ${all.length} marks are outside the drawing`].filter(Boolean).join(', and ');
+                    const plot = a && { left: frame.left + a.plot.left, right: frame.left + a.plot.right, top: frame.top + a.plot.top, bottom: frame.top + a.plot.bottom };
+                    const bare = a && !a.cut && !view.querySelector('canvas') && !all.some((node) => node.localName !== 'text' && !lost.includes(node) && meets(node.getBoundingClientRect(), plot, 1));
+                    const how = a ? 'a.x and a.y take a number, or a name or its index on a names axis. Draw inside a.plot.' : 'Every place must be a number inside the svg.';
+                    if (bare) return V.fail('The axes hold no mark.', `${said ? said + '. ' : ''}${how}`);
+                    if (said) return V.flaw(`${said}.`, how);
+                }
+            };
             // A window with no width is hidden, not empty.
-            setTimeout(() => { if (innerWidth && view.offsetHeight < 8) V.fail('Nothing was drawn.'); }, 1500);
+            setTimeout(() => {
+                if (!innerWidth) return;
+                if (view.offsetHeight < 8) V.fail('Nothing was drawn.');
+                else check();
+            }, 1500);
         });
     </script>
 </body>

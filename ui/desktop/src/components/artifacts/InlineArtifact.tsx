@@ -23,16 +23,18 @@ import { artifactKey } from './artifactIdentity';
 import type { ArtifactSource, HtmlArtifact } from './artifactTypes';
 import { canSavePictures, saveFigure } from './figureFile';
 import { frameRuntime } from './frameDocument';
-import type { ArtifactRenderError, FigureState } from './frameMessages';
+import type { ArtifactRenderError, FigureState, ReportCut } from './frameMessages';
 import {
   CUT_HEIGHT,
   expectedHeight,
   rememberedHeight,
   rememberHeight,
+  reportCut,
   TALLEST_WHOLE,
   watchFrame,
 } from './liveFrames';
 import { PreviewSkeleton } from './panel/panelControls';
+import { QUICK_LOOKS } from './quickLooks';
 import './preview-panel.css';
 import './inline-artifact.css';
 
@@ -53,6 +55,8 @@ export interface InlineArtifactProps {
 
 /** A figure's document keeps this much free at its rim. */
 const RIM = 8;
+/** The line under a cut report: its button and the space over it. */
+const FOOT = 40;
 
 /** The versions that already said they could not be drawn. Each says it once. */
 const reported = new Set<string>();
@@ -81,6 +85,8 @@ export function InlineArtifact({
   const [visible, setVisible] = useState(false);
   const [painted, setPainted] = useState(false);
   const [measured, setMeasured] = useState<number>();
+  const [cuts, setCuts] = useState<readonly ReportCut[]>();
+  const [whole, setWhole] = useState(false);
   const [state, setState] = useState<FigureState>();
 
   const key = artifactKey(source);
@@ -88,15 +94,20 @@ export function InlineArtifact({
   const runtime = useMemo(() => frameRuntime(source.html), [source.html]);
   const report = isReport(source);
   const rim = runtime === 'figure' ? RIM : 0;
+  const known = rememberedHeight(version, width) ?? rememberedHeight(key, width);
   const intrinsic =
     measured ??
-    rememberedHeight(version, width) ??
-    rememberedHeight(key, width) ??
+    known?.height ??
     expectedHeight({ kind: source.figure, report }, width, figureStyle.size);
-  const cut = intrinsic > TALLEST_WHOLE;
+  const tall = intrinsic > TALLEST_WHOLE && !whole;
+  // A report says where its figures end, and is cut there. Any other page is cut where it falls.
+  const places = report ? (cuts ?? known?.cuts) : undefined;
+  const under = tall && places?.length ? reportCut(places, intrinsic) : null;
+  const blind = tall && !places?.length;
+  const cut = blind || !!under;
 
-  const quick = slot?.quick ?? [];
-  const changed = state?.shows === 'table' || state?.zoomed === true || quick.length > 0;
+  const quick = slot?.quick;
+  const changed = state?.shows === 'table' || state?.zoomed === true;
   const now = useRef({ changed, onVisible });
   now.current = { changed, onVisible };
   const selected = useRef(false);
@@ -155,19 +166,36 @@ export function InlineArtifact({
               html: source.html,
               title: source.title,
               family,
+              quick,
               kind,
               draws: state?.can.includes(kind) === true,
               body: box.current,
             })
           : Promise.resolve(false),
       open: () => open.current(),
-      looks: runtime === 'figure',
+      looks: runtime === 'figure' ? (state?.looks ?? QUICK_LOOKS) : [],
     });
-  }, [publish, state, cut, savable, key, source.html, source.title, family, runtime]);
+  }, [publish, state, cut, savable, key, source.html, source.title, family, quick, runtime]);
   useEffect(() => () => publish?.(null), [publish]);
 
+  // The rest of a report opens under what is read. A list at its end follows what grows there, and
+  // stays where it is once it was scrolled: two pixels, as one is taken for the list's own move.
+  useLayoutEffect(() => {
+    const list = box.current?.closest<HTMLElement>('[data-radix-scroll-area-viewport]');
+    if (whole && list) list.scrollTop += list.scrollTop > 2 ? -2 : 2;
+  }, [whole]);
+  const openRest = () => {
+    setWhole(true);
+    frame.current?.frame?.focus({ preventScroll: true });
+  };
+  const remember = (height: number, at = places) => {
+    if (!box.current) return;
+    rememberHeight(version, box.current.clientWidth, height, at);
+    rememberHeight(key, box.current.clientWidth, height, at);
+  };
+
   const onRenderError = chat?.onRenderError;
-  const page = live && (
+  const page = live && !slot?.waiting && (
     <ArtifactFrame
       ref={frame}
       artifactKey={key}
@@ -180,10 +208,16 @@ export function InlineArtifact({
       onHeight={(px) => {
         const height = Math.ceil(px);
         setMeasured(height);
-        if (!box.current) return;
-        rememberHeight(version, box.current.clientWidth, height);
-        rememberHeight(key, box.current.clientWidth, height);
+        remember(height);
       }}
+      onCuts={
+        report
+          ? (next) => {
+              setCuts(next);
+              if (measured) remember(measured, next);
+            }
+          : undefined
+      }
       onFigureState={setState}
       onError={
         earlier || !onRenderError
@@ -201,16 +235,17 @@ export function InlineArtifact({
       }
     />
   );
+  const shown = under ? under.at : blind ? CUT_HEIGHT : intrinsic;
   return (
     <div
       ref={box}
       className="br-inline-artifact"
       data-inline-artifact={key}
       data-rim={rim ? '' : undefined}
-      data-cut={cut ? '' : undefined}
+      data-cut={blind ? '' : undefined}
       data-empty={live ? undefined : ''}
-      style={{ height: cut ? CUT_HEIGHT : intrinsic - rim }}
-      onClick={cut ? () => onOpenArtifact(source) : undefined}
+      style={{ height: blind ? shown : shown - rim + (under ? FOOT : 0) }}
+      onClick={blind ? () => onOpenArtifact(source) : undefined}
     >
       {visible && !painted && (
         <div className="br-inline-artifact__wait">
@@ -224,16 +259,25 @@ export function InlineArtifact({
           sessionId={sessionId}
           readOnly={earlier || !onPrompt || !sessionId}
           selected={selected}
-          height={cut ? CUT_HEIGHT : intrinsic}
-          inert={cut}
+          height={shown}
+          inert={blind}
         >
           {page}
         </SelectableFrame>
       )}
-      {cut && (
+      {blind && (
         <div className="br-inline-artifact__foot">
           <Button type="button" variant="secondary" size="sm">
             Open in the side panel
+          </Button>
+        </div>
+      )}
+      {under && (
+        <div className="br-inline-artifact__more">
+          <Button type="button" variant="secondary" size="sm" onClick={openRest}>
+            {under.hidden
+              ? `Show ${under.hidden} more ${under.hidden === 1 ? 'figure' : 'figures'}`
+              : 'Show the rest'}
           </Button>
         </div>
       )}

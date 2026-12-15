@@ -1083,6 +1083,8 @@ mod tests {
                 "type": "object",
                 "properties": { "password": { "type": "string", "default": CANARY } }
             }),
+            surface: None,
+            server: None,
         });
         assert_eq!(question, "[question] Which dataset?");
 

@@ -138,6 +138,15 @@ export type ActionRequiredData = {
     id: string;
     message: string;
     requested_schema: unknown;
+    /**
+     * The extension that asks, by the name Biorouter has it under.
+     */
+    server?: string | null;
+    /**
+     * The view Biorouter draws the question from, as a list of A2UI messages. Only the
+     * built-in A2UI extension sends one; without it, the card is drawn from the schema.
+     */
+    surface?: unknown;
 } | {
     actionType: 'elicitationResponse';
     id: string;
@@ -4069,8 +4078,18 @@ export type EffectiveChatLimit = {
 };
 
 export type ElicitationResponseRequest = {
+    /**
+     * Nobody was there to answer.
+     */
     cancelled?: boolean;
+    /**
+     * The answer, one value for each field.
+     */
     data?: unknown;
+    /**
+     * The person passed on the question, or wrote something else instead.
+     */
+    declined?: boolean;
     id: string;
     session_id: string;
 };

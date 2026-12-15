@@ -90,6 +90,7 @@ const ENTRY = `
   import { createRoot } from 'react-dom/client';
   import DelimitedTable from './components/artifacts/DelimitedTable';
   import MarkdownContent from './components/MarkdownContent';
+  import { AskPaneContext, AskStateContext, createAskPane } from './a2ui/askPane';
   import { FigurePlaceContext } from './a2ui/figurePlace';
   import { CATALOG_ID } from './a2ui/protocol';
   import { SurfaceView } from './a2ui/SurfaceView';
@@ -97,6 +98,7 @@ const ENTRY = `
   import { applyFontSize, loadFontSize } from './hooks/useFontSize';
   const root = createRoot(document.getElementById('root'));
   let turn = 0;
+  const pane = createAskPane(() => ({}));
   applyFontSize(loadFontSize());
   window.show = (parts, place) => {
     const components = new Map(parts.map((part) => [part.id ?? 'root', { id: 'root', ...part }]));
@@ -104,8 +106,12 @@ const ENTRY = `
       <ThemeProvider key={++turn}>
         <MarkdownContent content="The words of the answer stand around it." />
         <FigurePlaceContext.Provider value={place}>
-          <SurfaceView onPrompt={() => true}
-            surface={{ surfaceId: 's', catalogId: CATALOG_ID, dataModel: {}, components }} />
+          <AskPaneContext.Provider value={pane}>
+            <AskStateContext.Provider value="open">
+              <SurfaceView onPrompt={() => true}
+                surface={{ surfaceId: 's', catalogId: CATALOG_ID, dataModel: {}, components }} />
+            </AskStateContext.Provider>
+          </AskPaneContext.Provider>
         </FigurePlaceContext.Provider>
       </ThemeProvider>
     );
@@ -255,7 +261,8 @@ const faults = (page: Page) =>
       const name = part.tagName.toLowerCase() + ' ' + part.textContent!.slice(0, 20);
       const scrolls = part.closest('.br-data-tools__scroll');
       if (!scrolls && box.right > column.right + 0.5) found.push(name + ' leaves the column');
-      if (part.tagName === 'BUTTON' && box.width && box.height < 27.5)
+      // The app's own segments fill their track, which is the 28px control.
+      if (part.matches('button:not(.br-segmented-item)') && box.width && box.height < 27.5)
         found.push(name + ' is ' + box.height + ' high');
     }
     return found;
@@ -367,7 +374,7 @@ describe.skipIf(!browser)('a view in an answer', () => {
     const grounds = await page.evaluate(() => {
       const of = (selector: string) =>
         getComputedStyle(document.querySelector(selector)!).backgroundColor;
-      return { card: of('.br-a2ui-card'), field: of('.br-a2ui-card input') };
+      return { card: of('.br-a2ui-card'), field: of('.br-a2ui-card textarea') };
     });
     expect(grounds.field).not.toBe(grounds.card);
   });

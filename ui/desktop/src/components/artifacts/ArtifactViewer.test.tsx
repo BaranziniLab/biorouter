@@ -9,6 +9,7 @@ import { AppTooltipLayer } from '../ui/AppTooltipLayer';
 import MarkdownContent from '../MarkdownContent';
 import type { ArtifactSource } from './artifactTypes';
 import { PREVIEW_COPY } from './copy';
+import { withFrameHost } from './frameDocument';
 import { artifactSourceFromResource, titleFromResourceUri } from './artifactUtils';
 import { panelStore } from './panel/panelStore';
 import { activeTabOf, currentEntry } from './panel/panelHistory';
@@ -710,6 +711,7 @@ describe('ArtifactViewer', { timeout: 20_000 }, () => {
     installElectronMock();
     const user = userEvent.setup();
     const onClose = vi.fn();
+    const html = '<!doctype html><html><body><button>Inside frame</button></body></html>';
 
     render(
       <ThemeProvider>
@@ -717,7 +719,7 @@ describe('ArtifactViewer', { timeout: 20_000 }, () => {
           artifact={{
             kind: 'html',
             title: 'interactive.html',
-            html: '<!doctype html><html><body><button>Inside frame</button></body></html>',
+            html,
           }}
           onClose={onClose}
         />
@@ -733,9 +735,14 @@ describe('ArtifactViewer', { timeout: 20_000 }, () => {
     await user.click(
       await screen.findByRole('menuitem', { name: PREVIEW_COPY.openInBrowserShort })
     );
-    // The person's own browser, not a new window.
+    // The person's own browser, not a new window, with the page as it looks here.
     expect(window.electron.openArtifactInBrowser).toHaveBeenCalledWith({
-      html: '<!doctype html><html><body><button>Inside frame</button></body></html>',
+      html: withFrameHost(html, {
+        mode: 'light',
+        family: 'parchment',
+        scale: 1.07,
+        place: 'page',
+      }),
       title: 'interactive.html',
       theme: 'light',
     });

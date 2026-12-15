@@ -145,6 +145,8 @@ export const COMPOSER_COPY = {
   toasts: {
     /** An answer that came after the wait had ended. Its words are in the composer. */
     agentWentOn: { title: 'The agent went on', message: 'Send this as a message.' },
+    /** An answer to a question the agent waits for did not reach it. The question is still there. */
+    answerNotSent: { title: 'Biorouter did not get the answer', message: 'Try again.' },
     queued: {
       title: 'Message still queued',
       busy: 'Biorouter could not send it while the chat was busy. It is still in the queue, ready to send.',

@@ -55,6 +55,8 @@ export function selectToolSurface(name: string, resources: EmbeddedResource[]) {
   return {
     uri: resource.uri,
     source: resource.text,
+    /** A view that shows what was made asks nothing. Only one made to be read may. */
+    asks: match[1] === 'present_surface',
     figure: cards.length === 1 ? cards[0] : undefined,
   };
 }

@@ -7,6 +7,7 @@ import type {
   FigureStyle,
   Look,
 } from '../../../../../crates/biorouter-mcp/src/autovisualiser/figure/figure-core.mjs';
+import type { QuickLook } from '../../components/artifacts/quickLooks';
 import type { Component } from '../protocol';
 import {
   FigureLookContext,
@@ -70,6 +71,8 @@ export interface BoundLook {
   gap(share: number): number;
   axis(which: 'x' | 'y'): AxisChange | null;
   range(which: 'x' | 'y'): [number, number] | null;
+  /** The marks of a type that a rule singled out by place, among the names the few to print first. */
+  singled?(type: string): Set<number>;
   /** Marks only the drawing knows, such as the bins of a histogram. */
   use?(type: string, items: { name?: string; group?: string; v: Record<string, unknown> }[]): void;
   legend: string;
@@ -94,6 +97,7 @@ interface LookLayer {
     env: Record<string, unknown>
   ): { figure?: string }[];
   colorName(hex: string): string;
+  offers(kind: string, data: unknown): QuickLook[];
 }
 
 const layers = new WeakMap<FigureStyle, LookLayer>();
@@ -155,6 +159,10 @@ function asked(look: unknown, host: HostLook): Asked | null {
 
 /** A color in words, for the text alternative of a chart whose key is not drawn. */
 export const colorName = (hex: string, figure: Figure) => layerOf(figure.style).colorName(hex);
+
+/** The quick looks that change something in a chart. */
+export const offeredLooks = (component: Component, figure: Figure) =>
+  layerOf(figure.style).offers(component.component, component);
 
 /** Everything a chart draws with: the figure style in force and the look asked of this component. */
 export function useLook(component: Component): { figure: Figure; look: BoundLook } {

@@ -1,4 +1,5 @@
 import { PREVIEW_SCROLL_MESSAGE_TYPE, PREVIEW_SIZE_MESSAGE_TYPE } from '../../utils/previewSize';
+import { QUICK_LOOKS, type QuickLook } from './quickLooks';
 
 /**
  * The one listener for what artifact frames say (artifacts.md 1).
@@ -30,6 +31,13 @@ export interface FigureState {
   can: FigureAbility[];
   shows: 'plot' | 'table';
   zoomed: boolean;
+  /** The quick looks that change something in it, when the figure says. */
+  looks?: QuickLook[];
+}
+/** A height of a report no figure stands across, and how many figures come below it. */
+export interface ReportCut {
+  at: number;
+  hidden: number;
 }
 export type FigureAction = 'table' | 'plot' | 'reset';
 export type FigureFileKind = 'copy' | 'svg' | 'png';
@@ -46,6 +54,7 @@ export interface FrameHandlers {
   /** Present only for a current figure in a live chat. */
   onDraft?: (text: string) => void;
   onFigureState?: (state: FigureState) => void;
+  onCuts?: (cuts: ReportCut[]) => void;
   onScroll?: (at: { top: number; left: number }) => void;
 }
 
@@ -175,7 +184,27 @@ function figureState(data: Record<string, unknown>): FigureState | null {
   const can = Array.isArray(data.can)
     ? ABILITIES.filter((word) => (data.can as unknown[]).includes(word))
     : [];
-  return { can, shows: data.shows === 'table' ? 'table' : 'plot', zoomed: data.zoomed === true };
+  const { looks } = data;
+  return {
+    can,
+    shows: data.shows === 'table' ? 'table' : 'plot',
+    zoomed: data.zoomed === true,
+    ...(Array.isArray(looks) && { looks: QUICK_LOOKS.filter((look) => looks.includes(look)) }),
+  };
+}
+
+const MAX_CUTS = 200;
+
+function reportCuts(data: Record<string, unknown>): ReportCut[] | null {
+  if (data.v !== 1 || !Array.isArray(data.cuts) || data.cuts.length > MAX_CUTS) return null;
+  const cuts: ReportCut[] = [];
+  for (const [at, hidden] of data.cuts.filter(Array.isArray)) {
+    const last = cuts[cuts.length - 1];
+    if (!Number.isFinite(at) || at < 1 || at > MAX_HEIGHT || (last && at <= last.at)) return null;
+    if (!Number.isInteger(hidden) || hidden < 0 || hidden > MAX_CUTS) return null;
+    cuts.push({ at, hidden });
+  }
+  return cuts;
 }
 
 function renderError(data: Record<string, unknown>, title: string): ArtifactRenderError | null {
@@ -261,6 +290,11 @@ function dispatch(event: MessageEvent) {
     case 'biorouter-figure-state': {
       const state = figureState(data);
       if (state) handlers.onFigureState?.(state);
+      return;
+    }
+    case 'biorouter-report-cuts': {
+      const cuts = handlers.onCuts && reportCuts(data);
+      if (cuts) handlers.onCuts?.(cuts);
       return;
     }
     case 'biorouter-figure-file': {

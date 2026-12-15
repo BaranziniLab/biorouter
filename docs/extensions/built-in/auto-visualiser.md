@@ -44,17 +44,11 @@ root = BarChart(title="Available desks by floor", caption="South has three more 
 
 ### Offer a choice
 
-Which floor should we explore? Choose North or South, or reply with the floor name. The example starts on South. The button reads the current selection when pressed.
+Ask one thing with two to twelve answers. Biorouter draws the buttons, **Something else** and **Send**, and the answer is the person’s next message.
 
 ```text
 <a2ui>
-$/floor = "South"
-root = Column([picker, draft])
-picker = ChoicePicker(label="Floor to explore", value=$/floor, options=[
-  {label: "North", value: "North"},
-  {label: "South", value: "South"}
-])
-draft = Button(child=Text("What share of the available desks is on this floor?"), action=Event("explore", {floor: $/floor}))
+root = Question("Which floor should we explore?", ["North", "South"])
 </a2ui>
 ```
 
@@ -89,8 +83,8 @@ Biorouter implements a bounded subset of A2UI 1.0 with the embedded [science cat
 | Purpose | Components |
 | --- | --- |
 | Organize a short answer | `Text`, `Column`, `Row`, `Card`, `Divider`, `Notice` |
-| Collect a choice or prepare a follow-up | `ChoicePicker`, `CheckBox`, `TextField`, `ParameterForm`, `Button` |
-| Read results and inspect content | `Decision`, `DataFrameViewer`, `CodePreview`, `ArtifactViewer`, `Figure` |
+| Ask the person, or let them move a chart | `Question`, `Form`, `Controls` |
+| Read results and inspect content | `DataFrameViewer`, `CodePreview`, `ArtifactViewer`, `Figure` |
 | Compare values or distributions | `BarChart`, `LineChart`, `ScatterPlot`, `Histogram`, `Heatmap` |
 | Explore relationships and statistical results | `NetworkGraph`, `PipelineGraph`, `VolcanoPlot`, `ManhattanPlot`, `KaplanMeierPlot` |
 

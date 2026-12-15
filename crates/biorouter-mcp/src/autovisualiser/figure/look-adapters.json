@@ -66,7 +66,6 @@
    },
    "name": {
     "of": "point",
-    "whole": true,
     "can": [
      "color",
      "size",
@@ -82,7 +81,16 @@
   "axes": {
    "y": {
     "mark": "bar",
-    "field": "value"
+    "field": "value",
+    "also": {
+     "error": [
+      "low",
+      "high"
+     ],
+     "raw": [
+      "value"
+     ]
+    }
    }
   },
   "directKey": false,
@@ -135,6 +143,83 @@
      "key"
     ]
    },
+   "error": {
+    "aside": true,
+    "each": [
+     "datasets",
+     "high"
+    ],
+    "name": {
+     "of": [
+      "/labels/#1",
+      "../label"
+     ],
+     "join": ", "
+    },
+    "group": "../label",
+    "fields": {
+     "low": {
+      "at": "../low/#"
+     },
+     "high": {
+      "at": "."
+     },
+     "category": {
+      "at": "/labels/#1",
+      "words": [
+       "x",
+       "label"
+      ]
+     }
+    },
+    "can": [
+     "color",
+     "width",
+     "opacity",
+     "hidden"
+    ]
+   },
+   "raw": {
+    "aside": true,
+    "each": [
+     "datasets",
+     "points",
+     "[]"
+    ],
+    "name": {
+     "of": [
+      "/labels/#1",
+      "../../label"
+     ],
+     "join": ", "
+    },
+    "group": "../../label",
+    "rank": "value",
+    "fields": {
+     "value": {
+      "at": ".",
+      "words": [
+       "y"
+      ]
+     },
+     "category": {
+      "at": "/labels/#1",
+      "words": [
+       "x",
+       "label"
+      ]
+     }
+    },
+    "can": [
+     "color",
+     "size",
+     "shape",
+     "hollow",
+     "opacity",
+     "edge",
+     "hidden"
+    ]
+   },
    "name": {
     "of": "bar"
    }
@@ -154,7 +239,16 @@
    },
    "y": {
     "mark": "point",
-    "field": "y"
+    "field": "y",
+    "also": {
+     "error": [
+      "low",
+      "high"
+     ],
+     "raw": [
+      "value"
+     ]
+    }
    }
   },
   "directKey": true,
@@ -218,6 +312,83 @@
      "shape",
      "hollow",
      "ring"
+    ]
+   },
+   "error": {
+    "aside": true,
+    "each": [
+     "datasets",
+     "high"
+    ],
+    "name": {
+     "of": [
+      "../label",
+      "/labels/#1"
+     ],
+     "join": ", "
+    },
+    "group": "../label",
+    "fields": {
+     "low": {
+      "at": "../low/#"
+     },
+     "high": {
+      "at": "."
+     },
+     "category": {
+      "at": "/labels/#1",
+      "words": [
+       "x",
+       "label"
+      ]
+     }
+    },
+    "can": [
+     "color",
+     "width",
+     "opacity",
+     "hidden"
+    ]
+   },
+   "raw": {
+    "aside": true,
+    "each": [
+     "datasets",
+     "points",
+     "[]"
+    ],
+    "name": {
+     "of": [
+      "/labels/#1",
+      "../../label"
+     ],
+     "join": ", "
+    },
+    "group": "../../label",
+    "rank": "value",
+    "fields": {
+     "value": {
+      "at": ".",
+      "words": [
+       "y"
+      ]
+     },
+     "category": {
+      "at": "/labels/#1",
+      "words": [
+       "x",
+       "label"
+      ]
+     }
+    },
+    "can": [
+     "color",
+     "size",
+     "shape",
+     "hollow",
+     "opacity",
+     "edge",
+     "hidden"
     ]
    },
    "name": {
@@ -335,7 +506,16 @@
    },
    "y": {
     "mark": "point",
-    "field": "y"
+    "field": "y",
+    "also": {
+     "error": [
+      "low",
+      "high"
+     ],
+     "raw": [
+      "value"
+     ]
+    }
    }
   },
   "marks": {
@@ -362,9 +542,85 @@
      }
     }
    },
+   "error": {
+    "aside": true,
+    "each": [
+     "datasets",
+     "high"
+    ],
+    "name": {
+     "of": [
+      "../label",
+      "/labels/#1"
+     ],
+     "join": ", "
+    },
+    "group": "../label",
+    "fields": {
+     "low": {
+      "at": "../low/#"
+     },
+     "high": {
+      "at": "."
+     },
+     "category": {
+      "at": "/labels/#1",
+      "words": [
+       "x",
+       "label"
+      ]
+     }
+    },
+    "can": [
+     "color",
+     "width",
+     "opacity",
+     "hidden"
+    ]
+   },
+   "raw": {
+    "aside": true,
+    "each": [
+     "datasets",
+     "points",
+     "[]"
+    ],
+    "name": {
+     "of": [
+      "/labels/#1",
+      "../../label"
+     ],
+     "join": ", "
+    },
+    "group": "../../label",
+    "rank": "value",
+    "fields": {
+     "value": {
+      "at": ".",
+      "words": [
+       "y"
+      ]
+     },
+     "category": {
+      "at": "/labels/#1",
+      "words": [
+       "x",
+       "label"
+      ]
+     }
+    },
+    "can": [
+     "color",
+     "size",
+     "shape",
+     "hollow",
+     "opacity",
+     "edge",
+     "hidden"
+    ]
+   },
    "name": {
     "of": "point",
-    "whole": true,
     "can": [
      "color",
      "size",
@@ -475,7 +731,6 @@
    },
    "name": {
     "of": "point",
-    "whole": true,
     "can": [
      "color",
      "size",
@@ -601,7 +856,6 @@
    },
    "name": {
     "of": "point",
-    "whole": true,
     "can": [
      "color",
      "size",
@@ -674,6 +928,20 @@
      "hidden"
     ]
    },
+   "risk": {
+    "aside": true,
+    "each": [
+     ".at_risk",
+     "rows"
+    ],
+    "name": "label",
+    "group": "label",
+    "fields": {},
+    "can": [
+     "size",
+     "hidden"
+    ]
+   },
    "name": {
     "of": "line"
    }
@@ -733,7 +1001,6 @@
    },
    "name": {
     "of": "box",
-    "whole": true,
     "can": [
      "color",
      "size",
@@ -1195,7 +1462,6 @@
    },
    "name": {
     "of": "node",
-    "whole": true,
     "can": [
      "color",
      "size",
@@ -1252,7 +1518,6 @@
    },
    "name": {
     "of": "node",
-    "whole": true,
     "can": [
      "color",
      "size",
@@ -1309,7 +1574,6 @@
    },
    "name": {
     "of": "slice",
-    "whole": true,
     "can": [
      "color",
      "size",
@@ -1353,7 +1617,6 @@
    },
    "name": {
     "of": "point",
-    "whole": true,
     "can": [
      "color",
      "size",
@@ -1389,8 +1652,7 @@
     "of": "region",
     "can": [
      "hidden"
-    ],
-    "whole": true
+    ]
    }
   },
   "idle": [
@@ -1780,7 +2042,7 @@
     }
    },
    "name": {
-    "of": "point"
+    "of": "line"
    }
   }
  },

@@ -1,3 +1,4 @@
+use super::answer::{self, Place};
 use super::{children, Surface};
 use regex::Regex;
 use serde_json::Value;
@@ -245,6 +246,16 @@ impl Summary {
                     self.append(" · selected ", &plain(&selected["label"]))?;
                 }
                 self.choices(options)?;
+            }
+            Some("Question") => {
+                let ask = answer::question(c, Place::Alone);
+                self.line(&inert(&ask.map(|ask| ask.text).unwrap_or_default()))?;
+            }
+            Some("Form" | "Controls") => {
+                for field in answer::fields(c) {
+                    self.line(&inert(&field.text))?;
+                }
+                self.line(&plain(&c["note"]))?;
             }
             _ => self.line(&describe(c, surface))?,
         }

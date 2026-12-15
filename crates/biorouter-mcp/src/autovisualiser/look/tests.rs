@@ -27,7 +27,7 @@ fn same(a: &Value, b: &Value) -> bool {
 fn read(raw: &Value, kind: &str, payload: &Value) -> (Value, String) {
     let mut issues = Issues::default();
     let Some(look) = normalize(raw, &mut issues) else {
-        return (Value::Null, say(&issues.lines(), &[]));
+        return (Value::Null, say(&issues.lines(), &[], ""));
     };
     let drawn = Drawn {
         kind,
@@ -41,7 +41,7 @@ fn read(raw: &Value, kind: &str, payload: &Value) -> (Value, String) {
     }
     (
         canonical(&look).unwrap_or(Value::Null),
-        say(&lines, &found.done),
+        say(&lines, &found.done, ""),
     )
 }
 
@@ -95,22 +95,26 @@ fn every_shared_case_reads_as_the_page_reads_it() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// A stored look with a later one laid over it, both as JSON.
-fn merge_looks(stored: Option<&Value>, later: Option<&Value>) -> Option<Value> {
+/// A stored look with a later one laid over it, both as JSON, and what was said of it.
+fn merge_looks(stored: Option<&Value>, later: Option<&Value>) -> (Value, Vec<String>) {
     let read = |v: Option<&Value>| v.and_then(|v| normalize(v, &mut Issues::default()));
-    let merged = merge(
-        read(stored).as_ref(),
-        read(later).as_ref(),
-        &mut Issues::default(),
-    );
-    merged.as_ref().and_then(canonical)
+    let mut issues = Issues::default();
+    let merged = merge(read(stored).as_ref(), read(later).as_ref(), &mut issues);
+    let merged = merged.as_ref().and_then(canonical).unwrap_or(Value::Null);
+    (
+        merged,
+        issues.0.into_iter().map(|issue| issue.say).collect(),
+    )
 }
 
 #[test]
 fn every_shared_merge_gives_what_the_page_gives() {
     for m in CASES["merges"].as_array().unwrap() {
-        let merged = merge_looks(m.get("stored"), m.get("next")).unwrap_or(Value::Null);
+        let (merged, said) = merge_looks(m.get("stored"), m.get("next"));
         assert!(same(&merged, &m["merged"]), "{}: {merged}", m["name"]);
+        if let Some(say) = m.get("say") {
+            assert_eq!(json!(said), *say, "{}", m["name"]);
+        }
     }
 }
 
@@ -151,7 +155,10 @@ fn a_rule_that_matched_nothing_is_said_once_and_not_stored() {
         "volcano",
         payload,
     );
-    assert_eq!(next.say(), "");
+    assert_eq!(
+        next.say(),
+        "Look: now text 1.2 times the default; key right."
+    );
     assert_eq!(next.look, Some(json!({"text": "x1.2", "legend": "right"})));
 }
 
@@ -241,6 +248,91 @@ fn a_reports_look_is_said_once_and_a_figures_own_look_wins() {
         "{said}"
     );
     assert!(!said.contains("TP53\" here"), "{said}");
+}
+
+/// The receipt says the look there is, not the step that was taken, so the next change starts from it.
+#[test]
+fn the_receipt_says_the_look_as_it_is_now() {
+    let bars = json!({"type": "bar", "labels": ["1 mg", "5 mg", "10 mg", "20 mg"],
+        "datasets": [{"label": "IL-6", "data": [4, 9, 21, 26]}]});
+    let say = |given: Value, stored: Option<&Value>| {
+        let read = check(Some(&given), stored, "chart.bar", &bars);
+        (read.say(), read.own)
+    };
+    let (said, stored) = say(
+        json!({"text": "140%", "only": "the two tallest bars"}),
+        None,
+    );
+    assert_eq!(
+        said,
+        "Look: now text 1.4 times the default; only top 2 (10 mg, 20 mg) in color, the rest gray."
+    );
+    // The same size said again changes nothing, and a word that compares goes on from it.
+    let (again, _) = say(json!({"text": 1.4}), stored.as_ref());
+    assert_eq!(again, said);
+    let (more, _) = say(json!({"text": "larger"}), stored.as_ref());
+    assert!(more.contains("text 1.68 times the default"), "{more}");
+    for (given, now) in [
+        (json!({}), "the default"),
+        (json!({"reset": true}), "the default"),
+        (
+            json!({"palette": {"IL-6": "navy"}, "legend": "none", "y": {"title": "pg/mL", "max": 30}}),
+            "IL-6 navy; no key; y axis \"pg/mL\" to 30",
+        ),
+        (
+            json!({"width": "85mm", "height": "4:3", "preset": "print", "rules": [
+                {"marks": "20 mg", "color": "#C0603B", "label": true}, {"marks": "bars", "opacity": 0.5},
+                {"marks": {"where": "value < 5"}, "hidden": true}
+            ]}),
+            "width 85mm; height 0.75 times the width; preset print; 20 mg #C0603B and named; \
+             bars opacity 0.5; value < 5 (1 mg) hidden",
+        ),
+        // What changes nothing here is not called a part of the look.
+        (
+            json!({"rules": [{"marks": "Nobody", "color": "red"}], "x": "log"}),
+            "the default",
+        ),
+    ] {
+        let (said, _) = say(given.clone(), None);
+        assert!(
+            said.ends_with(&format!("ow {now}.")),
+            "{given}\n  {said}\n  {now}"
+        );
+    }
+    let quiet = check(None, None, "chart.bar", &bars);
+    assert_eq!(quiet.say(), "", "no look was asked for and none is there");
+}
+
+/// "larger" on one figure of a report goes on from the report's size, and the figure keeps what it came to.
+#[test]
+fn a_step_on_one_figure_of_a_report_starts_from_the_reports_size() {
+    let volcano = &CASES["payloads"]["volcano"];
+    let report = ReportLook::read(
+        Some(
+            &json!({"text": "x1.4", "only": "TP53", "rules": [{"marks": "points", "size": "x1.5"}]}),
+        ),
+        None,
+    );
+    let own = json!({"text": "larger", "rules": [{"marks": "points", "size": "larger"}]});
+    let asked = |given, stored| Asked {
+        given,
+        stored,
+        report: Some(&report),
+        ..Asked::default()
+    };
+    let first = check_panel(&asked(Some(&own), None), "volcano", volcano);
+    let kept = json!({"text": "x1.68", "rules": [{"marks": "points", "size": "x2.25"}]});
+    assert_eq!(first.own, Some(kept.clone()));
+    let again = check_panel(&asked(None, Some(&kept)), "volcano", volcano);
+    assert_eq!(again.look, first.look);
+    let (_, said) = report.close(&[(1, first)]);
+    assert!(
+        said.contains(
+            "ow text 1.4 times the default; only TP53 in color, the rest gray; points size 1.5 times \
+             the default; figure 1: text 1.68 times the default; points size 2.25 times the default."
+        ),
+        "{said}"
+    );
 }
 
 #[test]
@@ -356,8 +448,7 @@ fn random_looks_read_as_the_page_reads_them() {
         let kind = case["kind"].as_str().unwrap();
         let payload = &cases["payloads"][kind];
         let (canonical, say) = read(&case["look"], kind, payload);
-        let reference = case.get("reference").is_none_or(|r| *r == reference(kind));
-        if !same(&canonical, &case["canonical"]) || say != case["say"] || !reference {
+        if !same(&canonical, &case["canonical"]) || say != case["say"] {
             wrong += 1;
             if wrong <= 12 {
                 println!(
@@ -369,8 +460,9 @@ fn random_looks_read_as_the_page_reads_them() {
     }
     let merges = cases["merges"].as_array().unwrap();
     for m in merges {
-        let merged = merge_looks(Some(&m["stored"]), Some(&m["next"])).unwrap_or(Value::Null);
-        if !same(&merged, &m["merged"]) {
+        let (merged, said) = merge_looks(Some(&m["stored"]), Some(&m["next"]));
+        let told = m.get("say").is_none_or(|say| *say == json!(said));
+        if !same(&merged, &m["merged"]) || !told {
             wrong += 1;
             if wrong <= 12 {
                 println!("merge {m}\n  rust {merged}");

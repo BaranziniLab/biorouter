@@ -39,9 +39,9 @@ export const lookLayer = (words, S, A = {}) => {
   const lum = (h) => rgbOf(h).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
   const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
   // Lighter on a dark ground, darker on a light one, until the colour reads at `want`:1. Hue and chroma stay.
-  const reach = (hex, ground, want = 3) => {
+  const reach = (hex, ground, want = 3, light = lum(ground) < 0.18) => {
     if (contrast(hex, ground) >= want) return hex;
-    const [L, C, H] = lch(hex), up = lum(ground) < 0.18 ? 1 : -1;
+    const [L, C, H] = lch(hex), up = light ? 1 : -1;
     // White (L = 1) on white and black (L = 0) on black start just inside the range, so they move too.
     for (let l = clamp(L, [0.02, 0.99]); l >= 0.02 && l <= 0.99; l += up * 0.01) { const h = fromLch(l, C, H); if (contrast(h, ground) >= want) return h; }
     return up > 0 ? '#FFFFFF' : '#000000';
@@ -50,7 +50,8 @@ export const lookLayer = (words, S, A = {}) => {
   const hueGap = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
 
   // ---- Words to values. Each parser answers a canonical value, or `null` and says why in `issues`.
-  // Amounts: a bare number is absolute in the stated unit; "x1.5", "150%", "twice", "larger" multiply the default; "+2" adds.
+  // Amounts: a bare number is absolute in the stated unit; "x1.5", "150%" and "twice" are times the default; "+2" adds to it.
+  // "larger" and "a bit smaller" are times the default too, and step on from a size the figure already has (`step`).
   const unitPx = { px: 1, pt: 96 / 72, mm: 96 / 25.4, cm: 96 / 2.54, in: 96, '': 1 };
   const amount = (v, steps = W.steps, units = ['px', 'pt']) => {
     if (typeof v === 'number' && Number.isFinite(v)) return { abs: v };
@@ -65,13 +66,18 @@ export const lookLayer = (words, S, A = {}) => {
     const words = { twice: 2, double: 2, doubled: 2, triple: 3, half: 0.5, halved: 0.5, quarter: 0.25 };
     for (const [w, k] of Object.entries(words)) if (new RegExp(`(^| )${w}( |$)`).test(s)) return { mul: k };
     const key = Object.keys(steps).filter((k) => s === k || s.endsWith(' ' + k) || s.startsWith(k + ' ') || s.includes(' ' + k + ' ')).sort((a, b) => b.length - a.length)[0];
-    return key ? { mul: steps[key] } : null;
+    return key ? { mul: steps[key], ...(/er$/.test(key) && { step: true }) } : null;
   };
+  // A bare number no size in px could mean (a text of 1.4) is times the default.
+  const times = (a, under) => (a && a.abs > 0 && !a.unit && a.abs <= under ? { mul: a.abs } : a);
   const applyAmount = (a, base, range) => (a == null || base == null || a.reset ? base : clamp(a.abs ?? (a.add != null ? base + a.add : base * clamp(a.mul, LIM.multiplier)), range));
-  const composeAmount = (old, next) => {
-    if (!old || next.abs != null || next.reset) return next;
-    if (next.mul != null) return old.abs != null ? { abs: old.abs * next.mul } : old.mul != null ? { mul: clamp(old.mul * next.mul, LIM.multiplier) } : next;
-    return old.abs != null ? { abs: old.abs + next.add } : old.add != null ? { add: old.add + next.add } : next;
+  // A later amount after an earlier one. A size said outright stands alone, so the same look sent again changes nothing; only
+  // a word that compares ("larger") goes on from the size there is. `base` is the default in px, where it is known.
+  const composeAmount = (old, next, base) => {
+    if (!old || !next.step || old.reset) return next;
+    if (old.abs != null) return { abs: old.abs * next.mul };
+    const from = old.mul ?? (base ? (base + old.add) / base : null);
+    return from == null ? next : { mul: clamp(from * next.mul, LIM.multiplier) };
   };
   const amountText = (a) => (a.reset ? 'default' : a.abs != null ? (a.unit && a.unit !== 'px' ? Number((a.abs / unitPx[a.unit]).toFixed(2)) + a.unit : Number(a.abs.toFixed(2))) : a.mul != null ? 'x' + Number(a.mul.toFixed(3)) : (a.add >= 0 ? '+' : '') + Number(a.add.toFixed(2)));
 
@@ -125,8 +131,8 @@ export const lookLayer = (words, S, A = {}) => {
     if (typeof v === 'number') return { abs: clamp(v > 1 ? v / 100 : v, LIM.opacity) };
     const s = lower(v);
     if (/^(opaque|solid|full|not transparent|no transparency)$/.test(s)) return { abs: 1 };
-    if (/^(less transparent|more solid|more opaque|stronger)$/.test(s)) return { mul: 1.5 };
-    if (/^(slightly |a bit |a little )?(more )?(transparent|see through|translucent|faint|faded|lighter)$/.test(s)) return { mul: /slightly|a bit|a little/.test(s) ? 0.8 : 0.55 };
+    if (/^(less transparent|more solid|more opaque|stronger)$/.test(s)) return { mul: 1.5, step: true };
+    if (/^(slightly |a bit |a little )?(more )?(transparent|see through|translucent|faint|faded|lighter)$/.test(s)) return { mul: /slightly|a bit|a little/.test(s) ? 0.8 : 0.55, ...(/ |lighter/.test(s.replace('see through', '')) && { step: true }) };
     const a = amount(s.replace(/%$/, '') + (s.endsWith('%') ? '%' : ''), {});
     return a?.mul != null ? a : a?.abs != null ? { abs: clamp(a.abs > 1 ? a.abs / 100 : a.abs, LIM.opacity) } : null;
   };
@@ -135,7 +141,7 @@ export const lookLayer = (words, S, A = {}) => {
   const keyOf = (k, known, aliases) => { const s = String(k); if (known.includes(s)) return s; const t = Object.keys(aliases).find((a) => a.toLowerCase() === s.toLowerCase()); return t ? aliases[t] : known.find((n) => n.toLowerCase() === s.toLowerCase()) ?? null; };
   const markTypeOf = (s) => {
     const t = lower(s);
-    const table = { point: ['point', 'points', 'dot', 'dots', 'circle', 'circles', 'marker', 'markers', 'symbols', 'genes', 'samples'], line: ['line', 'lines', 'curve', 'curves', 'trace', 'traces'], bar: ['bar', 'bars', 'column', 'columns'], area: ['area', 'areas', 'band', 'bands', 'fill'], box: ['box', 'boxes', 'boxplot', 'boxplots', 'whisker', 'whiskers'], name: ['name', 'names', 'label', 'labels', 'annotation', 'annotations', 'gene names', 'point labels'], rule: ['rule', 'rules', 'threshold', 'thresholds', 'threshold lines', 'cutoff', 'cutoffs', 'reference line', 'reference lines', 'dashed lines'], cell: ['cell', 'cells', 'tile', 'tiles', 'square', 'squares'], node: ['node', 'nodes'], edge: ['edge', 'edges', 'link', 'links', 'connections'], slice: ['slice', 'slices', 'wedge', 'wedges', 'segment', 'segments', 'sector', 'sectors'], region: ['region', 'regions', 'country', 'countries', 'state', 'states', 'counties'], word: ['word', 'words'], task: ['task', 'tasks'], step: ['step', 'steps', 'period', 'periods'], event: ['event', 'events'], censor: ['censor', 'censors', 'censor mark', 'censor marks', 'censor ticks', 'censored'], arc: ['arc', 'dial', 'gauge arc'], title: ['title', 'heading', 'figure title'], axis: ['axis', 'axes', 'axis title', 'axis titles', 'axis label', 'axis labels'], tick: ['tick', 'ticks', 'tick label', 'tick labels', 'numbers', 'axis numbers'], key: ['key', 'legend', 'keys'], caption: ['caption', 'note', 'notes', 'footnote'] };
+    const table = { point: ['point', 'points', 'dot', 'dots', 'circle', 'circles', 'marker', 'markers', 'symbols', 'genes', 'samples'], line: ['line', 'lines', 'curve', 'curves', 'trace', 'traces'], bar: ['bar', 'bars', 'column', 'columns'], area: ['area', 'areas', 'band', 'bands', 'fill'], box: ['box', 'boxes', 'boxplot', 'boxplots', 'whisker', 'whiskers'], name: ['name', 'names', 'label', 'labels', 'annotation', 'annotations', 'gene names', 'point labels'], rule: ['rule', 'rules', 'threshold', 'thresholds', 'threshold lines', 'cutoff', 'cutoffs', 'reference line', 'reference lines', 'dashed lines'], cell: ['cell', 'cells', 'tile', 'tiles', 'square', 'squares'], node: ['node', 'nodes'], edge: ['edge', 'edges', 'link', 'links', 'connections'], slice: ['slice', 'slices', 'wedge', 'wedges', 'segment', 'segments', 'sector', 'sectors'], region: ['region', 'regions', 'country', 'countries', 'state', 'states', 'counties'], word: ['word', 'words'], task: ['task', 'tasks'], step: ['step', 'steps', 'period', 'periods'], event: ['event', 'events'], censor: ['censor', 'censors', 'censor mark', 'censor marks', 'censor ticks', 'censored'], error: ['error', 'errors', 'error bar', 'error bars', 'errorbar', 'errorbars'], raw: ['raw', 'raw point', 'raw points', 'raw value', 'raw values', 'raw data', 'data points', 'observation', 'observations', 'replicate', 'replicates', 'individual points', 'individual values'], risk: ['risk', 'at risk', 'risk table', 'at risk table', 'number at risk', 'numbers at risk'], arc: ['arc', 'dial', 'gauge arc'], title: ['title', 'heading', 'figure title'], axis: ['axis', 'axes', 'axis title', 'axis titles', 'axis label', 'axis labels'], tick: ['tick', 'ticks', 'tick label', 'tick labels', 'numbers', 'axis numbers'], key: ['key', 'legend', 'keys'], caption: ['caption', 'note', 'notes', 'footnote'] };
     return Object.keys(table).find((k) => table[k].includes(t)) ?? null;
   };
   const CAN = {
@@ -158,13 +164,20 @@ export const lookLayer = (words, S, A = {}) => {
     step: ['color', 'label', 'hidden', 'ring'],
     event: ['color', 'label', 'hidden', 'ring'],
     censor: ['color', 'size', 'shape', 'opacity', 'hidden'],
+    error: ['color', 'width', 'opacity', 'hidden'],
+    raw: ['color', 'size', 'shape', 'hollow', 'opacity', 'edge', 'hidden'],
+    risk: ['color', 'size', 'hidden'],
     arc: ['color', 'width', 'opacity'],
     threshold: ['color', 'hidden'],
     column: ['color', 'hidden', 'label', 'order'],
     title: ['color', 'size', 'hidden', 'label'], axis: ['color', 'size', 'hidden'], tick: ['color', 'size', 'hidden'], key: ['size', 'hidden'], caption: ['size', 'hidden'],
   };
+  // Strokes and text, which have no fill to carry an edge, and the filled marks drawn a step nearer the ground than their color.
+  const THIN = ['line', 'rule', 'edge', 'name', 'title', 'axis', 'tick', 'error', 'raw', 'risk'], BODY = { bar: 'area', box: 'region', area: 'region', slice: 'region' };
+  // The mark type a word names in this kind: a bar chart's points are its raw ones, and its whiskers are error bars.
+  const typeIn = (types, s) => { const t = markTypeOf(s), other = { raw: 'point', point: 'raw', box: 'error' }[t]; return other && !types[t] && types[other] ? other : t; };
   // A word that means the same thing for a mark that has no such property: "bigger lines" are thicker.
-  const SAME = { line: { size: 'width' }, rule: { size: 'width' }, edge: { size: 'width' }, box: { size: 'width' }, title: { width: 'size' }, axis: { width: 'size' }, tick: { width: 'size' }, name: { width: 'size' } };
+  const SAME = { error: { size: 'width' }, line: { size: 'width' }, rule: { size: 'width' }, edge: { size: 'width' }, box: { size: 'width' }, title: { width: 'size' }, axis: { width: 'size' }, tick: { width: 'size' }, name: { width: 'size' }, risk: { width: 'size' } };
 
   // ---- normalize: a raw look (object, JSON text, or a bare list of rules) to its canonical form plus issues.
   // A look the model or a stored record sends may be anything: a cycle, a getter that throws, nesting past any use.
@@ -182,10 +195,12 @@ export const lookLayer = (words, S, A = {}) => {
     return copy(o, 0);
   };
   const isDefaultWord = (v) => v === null || (typeof v === 'string' && /^(default|normal|original|reset|auto)$/.test(lower(v)));
+  // One look that works, given with whatever could not be read, so the next call lands.
+  const EXAMPLE = '{"text": "larger", "only": {"top": 2}, "rules": [{"marks": "TP53", "color": "navy"}]}';
   const normalize = (raw, issues = []) => {
     let o = raw;
     if (o == null || o === '') return { look: null, issues };
-    if (typeof o === 'string') { try { o = JSON.parse(o); } catch { issues.push({ at: 'look', say: 'look is not JSON, so the default look stays' }); return { look: null, issues }; } }
+    if (typeof o === 'string') { try { o = JSON.parse(o); } catch { issues.push({ at: 'look', say: `look is not JSON, so the default look stays; it takes settings, such as ${EXAMPLE}` }); return { look: null, issues }; } }
     try { o = plainData(o); } catch { issues.push({ at: 'look', say: 'look is not usable (nested too deeply or not plain data), so the default look stays' }); return { look: null, issues }; }
     if (Array.isArray(o)) o = { rules: o };
     if (!o || typeof o !== 'object') { issues.push({ at: 'look', say: 'look must be an object' }); return { look: null, issues }; }
@@ -198,23 +213,28 @@ export const lookLayer = (words, S, A = {}) => {
       o = { ...o, rules: rs };
       issues.push({ at: 'rules', say: `look was over ${LIM.bytes / 1024} KiB, so the first ${cut} rule${cut > 1 ? 's were' : ' was'} dropped` });
     }
-    const out = {}, loose = {}, reset = [];
+    const out = {}, loose = {}, reset = [], strange = [];
+    let only = null;
     for (const [k0, v] of Object.entries(o)) {
-      const k = keyOf(k0, W.keys.look, W.keys.lookAliases);
+      let k = keyOf(k0, W.keys.look, W.keys.lookAliases);
+      // "highlight": [{"marks": ..., "color": ...}] is a list of rules; "highlight": ["TP53"] names what keeps its color.
+      if (k === 'only' && listOf(v).some((r) => r && typeof r === 'object' && Object.keys(r).some((n) => !keyOf(n, W.keys.marks, W.keys.marksAliases)))) k = 'rules';
       if (!k) {
         const s = W.keys.markShortcuts[k0] ?? keyOf(k0, W.keys.set, W.keys.setAliases);
         if (s) { loose[k0] = v; continue; }
         // A word that is not look at all gets its own answer: what does that job instead.
         const not = W.keys.notLook?.[lower(k0)] ?? W.keys.notLook?.[lower(k0).replace(/s$/, '')];
-        issues.push({ at: k0, say: not ? `${quote(k0)} is not a look setting: ${not}` : `${quote(k0)} is not a look setting (settings: ${W.keys.look.join(', ')})` });
+        if (not) issues.push({ at: k0, say: `${quote(k0)} is not a look setting: ${not}` });
+        else strange.push(k0);
         continue;
       }
       // "auto" is a place and an amount of its own for these two, so there it is kept; the other words take the setting back.
       if (k !== 'rules' && k !== 'reset' && isDefaultWord(v) && !((k === 'legend' || k === 'labels') && (v === null || lower(v) === 'auto'))) { reset.push(k); continue; }
       const bad = (what) => issues.push({ at: k, say: `${k} ${quote(typeof v === 'object' ? JSON.stringify(v) : v)} is not ${what}` });
-      if (k === 'text') { const a = amount(v, W.textSteps); a ? (out.text = a) : bad('a text size (a number of px, "8pt", "larger", "x1.2")'); }
+      if (k === 'text') { const a = times(amount(v, W.textSteps), LIM.multiplier[1]); a ? (out.text = a) : bad('a text size (a number of px, "8pt", "larger", "x1.2")'); }
+      else if (k === 'only') { if (v === false) reset.push(k); else only = onlyRule(v, issues); }
       else if (k === 'gap') { const a = typeof v === 'string' && /^(none|no|0|touching)$/.test(lower(v)) ? { abs: 0 } : amount(v, W.steps); a ? (out.gap = a) : bad('a gap between bars ("larger", "x2", "smaller", "none")'); }
-      else if (k === 'width') { const a = typeof v === 'string' && /^(full|column|half|third|two thirds)$/.test(lower(v)) ? { frac: { full: 1, column: 1, half: 0.5, third: 0.34, 'two thirds': 0.67 }[lower(v)] } : amount(v, W.steps, ['px', 'mm', 'cm', 'in']); a ? (out.width = a) : bad('a width (px, "85mm", "half", "wider")'); }
+      else if (k === 'width') { const a = typeof v === 'string' && /^(full|column|half|third|two thirds)$/.test(lower(v)) ? { frac: { full: 1, column: 1, half: 0.5, third: 0.34, 'two thirds': 0.67 }[lower(v)] } : times(amount(v, W.steps, ['px', 'mm', 'cm', 'in']), LIM.multiplier[1]); a ? (out.width = a) : bad('a width (px, "85mm", "half", "wider")'); }
       else if (k === 'height') {
         const s = typeof v === 'string' ? lower(v) : '', r = s.match(/^(\d+(?:\.\d+)?)\s*[:/x]\s*(\d+(?:\.\d+)?)$/);
         const a = r ? { aspect: Number(r[2]) / Number(r[1]) } : s === 'square' ? { aspect: 1 } : /^(wide|landscape)$/.test(s) ? { aspect: 0.5 } : /^(tall|portrait)$/.test(s) ? { aspect: 1.25 } : typeof v === 'number' && v <= LIM.aspect[1] ? { aspect: v } : amount(v, W.steps, ['px', 'mm', 'cm', 'in']);
@@ -231,15 +251,18 @@ export const lookLayer = (words, S, A = {}) => {
       else if (k === 'rules') { const list = listOf(v); const rs = list.slice(-LIM.rules).map((r, i) => rule(r, i + Math.max(0, list.length - LIM.rules), issues)).filter(Boolean); if (list.length > LIM.rules) issues.push({ at: 'rules', say: `only the last ${LIM.rules} rules are used` }); if (rs.length) out.rules = rs; }
       else if (k === 'reset') { if (v === true) out.reset = true; else reset.push(...listOf(v).map((x) => keyOf(x, W.keys.look, W.keys.lookAliases)).filter(Boolean)); }
     }
+    if (strange.length) issues.push({ at: strange[0], say: `${strange.slice(0, 4).map(quote).join(' and ')} ${strange.length > 1 ? 'are not look settings' : 'is not a look setting'}; use text, only, palette or rules, such as ${EXAMPLE}` });
     if (reset.length && out.reset !== true) out.reset = [...new Set(reset)];
-    // A size past a floor or a ceiling is drawn at it, and said. Text for print (a width in mm, cm or in, or the print
-    // preset) may go down to the print floor, since 6 to 7 pt is what journals ask for.
-    const forPrint = ['mm', 'cm', 'in'].includes(out.width?.unit) || (out.preset || []).includes('print');
-    const held = (k, a, range, unit = 'px') => { if (a?.abs == null) return; const v = clamp(a.abs, range); if (v !== a.abs) { issues.push({ at: k, say: `${k} ${Number(a.abs.toFixed(1))} ${unit} is ${a.abs < v ? 'below the' : 'above the'} ${v} ${unit} ${a.abs < v ? 'floor' : 'ceiling'}${k === 'text' && !forPrint && a.abs < v ? ` (${LIM.printText[0]} px when the width is in mm or the preset is print)` : ''}, so ${v} ${unit} is used` }); a.abs = v; } };
-    held('text', out.text, forPrint ? LIM.printText : LIM.text); held('width', out.width, LIM.width); held('height', out.height, LIM.height);
+    hold(out, issues);
     // {"color": "green"} with no rule is a rule for the kind's main marks.
     if (Object.keys(loose).length) { const r = rule({ marks: 'main', ...loose }, -1, issues); if (r) out.rules = [r, ...(out.rules || [])].slice(-LIM.rules); }
+    // `only` is drawn as a rule: everything it does not name turns gray. It comes first, so the other rules of the same look win.
+    if (only) out.rules = [only, ...(out.rules || [])];
     return { look: Object.keys(out).length ? out : null, issues };
+  };
+  const onlyRule = (v, issues, i = -2) => {
+    const from = issues.length, marks = selector(v, issues, 'only');
+    return !marks || marks.all || issues.slice(from).some((x) => x.unread) ? null : { at: i, only: true, marks, set: { color: { role: 'other', shade: 0, said: 'other' } } };
   };
   const AXIS = bare({ title: 'title', label: 'title', name: 'title', min: 'min', from: 'min', start: 'min', max: 'max', to: 'max', end: 'max', log: 'log', scale: 'log', zero: 'zero', reverse: 'reverse', reversed: 'reverse', ticks: 'ticks' });
   const axis = (k, v, issues) => {
@@ -296,6 +319,17 @@ export const lookLayer = (words, S, A = {}) => {
     if (!alts.length && issues.length === from) one(typeof v === 'object' ? JSON.stringify(v) : v, []);
     return issues.length > from ? null : alts;
   };
+  // "top 2", "the two tallest bars", "lowest 3": a count from one end of the values.
+  const COUNTS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+  const ENDS = { top: 'top', tallest: 'top', highest: 'top', largest: 'top', biggest: 'top', longest: 'top', greatest: 'top', bottom: 'bottom', shortest: 'bottom', lowest: 'bottom', smallest: 'bottom', least: 'bottom' };
+  const counted = (s) => {
+    const t = lower(s).replace(/^the /, ''), n = `(\\d{1,4}|${COUNTS.join('|')})`, end = `(${Object.keys(ENDS).join('|')})`;
+    const m = t.match(new RegExp(`^${end}(?: ${n})?(?: ([a-z]+))?$`)), q = m ? null : t.match(new RegExp(`^${n} ${end}(?: ([a-z]+))?$`));
+    const [word, count, mark] = m ? [m[1], m[2], m[3]] : q ? [q[2], q[1], q[3]] : [];
+    if (!word || (mark && !markTypeOf(mark) && !/^(values?|ones?|groups?)$/.test(mark)) || (!count && (!mark || word === 'top' || word === 'bottom'))) return null;
+    const many = !count ? 1 : COUNTS.includes(count) ? COUNTS.indexOf(count) + 1 : Number(count);
+    return many > 0 ? { [ENDS[word]]: Math.min(many, 1000) } : null;
+  };
   const selector = (v, issues, at) => {
     if (v == null || v === true || ['all', '*', 'everything', 'all marks'].includes(lower(v ?? ''))) return { all: true };
     if (typeof v === 'string' || typeof v === 'number') return { any: [plain(v, 80)] };
@@ -308,7 +342,7 @@ export const lookLayer = (words, S, A = {}) => {
     const out = {}, from = issues.length;
     for (const [k0, x] of Object.entries(v)) {
       const k = keyOf(k0, W.keys.marks, W.keys.marksAliases);
-      if (!k) { issues.push({ at, say: `marks.${quote(k0)} is not a selector (mark, name, group, where, top, bottom, by, not)` }); continue; }
+      if (!k) { issues.push({ at, say: `marks.${quote(k0)} is not a selector (mark, name, group, where, top, bottom, by, not), such as {"top": 2} or {"name": ["TP53"]}` }); continue; }
       if (k === 'mark') { const ts = listOf(x).map(markTypeOf); ts.every(Boolean) ? (out.mark = ts) : issues.push({ at, unread: true, say: `mark ${quote(x)} is not a mark type (${Object.keys(CAN).join(', ')})` }); }
       else if (k === 'name' || k === 'group') out[k] = listOf(x).slice(0, LIM.namesPerSelector).map((n) => plain(n, 80));
       else if (k === 'where') { const w = where(x, issues, at); if (w) out.where = w; }
@@ -322,6 +356,7 @@ export const lookLayer = (words, S, A = {}) => {
   };
   const rule = (r, i, issues) => {
     if (!r || typeof r !== 'object' || Array.isArray(r)) { issues.push({ at: `rules[${i}]`, say: `rule ${i + 1} must be an object such as {"marks": "TP53", "size": "larger"}` }); return null; }
+    if (i >= 0 && 'only' in r && Object.keys(r).length === 1) return onlyRule(r.only, issues, i);
     const at = i < 0 ? 'look' : `rules[${i}]`, out = { at: i }, set = {};
     // The changes may sit beside "marks" or inside one object under it ({"marks": "TP53", "changes": {"size": "larger"}}):
     // both are read the same, so a model that nests them is not refused.
@@ -337,14 +372,14 @@ export const lookLayer = (words, S, A = {}) => {
       const sk = keyOf(k0, W.keys.marks, W.keys.marksAliases);
       if (sk && sk !== 'not' && !selKey) { bits[sk] = v; continue; }
       let k = W.keys.markShortcuts[k0] ?? keyOf(k0, W.keys.set, W.keys.setAliases);
-      if (!k) { issues.push({ at, say: `${quote(k0)} is not something a rule can set (${W.keys.set.join(', ')})` }); continue; }
+      if (!k) { issues.push({ at, say: `${quote(k0)} is not something a rule can set (${W.keys.set.join(', ')}), such as {"marks": "TP53", "color": "navy"}` }); continue; }
       let val = v;
       if (k0 === 'visible') val = !v;
       if (k0 === 'filled') val = !v;
       const bad = (what) => issues.push({ at, say: `${k} ${quote(typeof v === 'object' ? JSON.stringify(v) : v)} is not ${what}` });
       if (k === 'color' || k === 'edge') { const c = color(val); c ? (set[k] = c) : bad(k === 'color' ? 'a color (green, light blue, #1b9e77, a CSS name, {light, dark} or "default")' : 'a color or "none"'); }
       else if (k === 'ring') { if (typeof val === 'boolean') set.ring = val; else { const c = color(val); c ? (set.ring = c) : bad('true, false or a color'); } }
-      else if (k === 'size' || k === 'width') { const a = amount(val); a ? (set[k] = a) : bad('a size (a number of px, "larger", "2x", "+2")'); }
+      else if (k === 'size' || k === 'width') { const a = k === 'size' ? times(amount(val), 1.99) : amount(val); a ? (set[k] = a) : bad('a size (a number of px, "larger", "2x", "+2")'); }
       else if (k === 'shape') { const s = isDefaultWord(val) ? { shape: { reset: true } } : shape(val); s ? Object.assign(set, s) : bad(`a shape (${W.shapes.join(', ')})`); }
       else if (k === 'hollow' || k === 'hidden') set[k] = isDefaultWord(val) ? { reset: true } : val === true || /^(true|yes|on|hollow|open|hide|hidden)$/.test(lower(val));
       else if (isDefaultWord(val)) set[k] = { reset: true };
@@ -373,19 +408,41 @@ export const lookLayer = (words, S, A = {}) => {
     for (const [k, v] of Object.entries(look)) {
       if (k === 'text' || k === 'width' || k === 'height' || k === 'gap') out[k] = v.frac != null ? { 1: 'full', 0.5: 'half', 0.34: 'third', 0.67: 'two thirds' }[v.frac] : v.aspect != null ? Number(v.aspect.toFixed(3)) : amountText(v);
       else if (k === 'palette') out.palette = v.name ?? (v.list ? v.list.map(colorText) : Object.fromEntries(Object.entries(v.map).map(([g, c]) => [g, colorText(c)])));
-      else if (k === 'rules') out.rules = v.map((r) => { const o = {}; const m = selText(r.marks); if (m !== undefined) o.marks = m; for (const [sk, sv] of Object.entries(r.set)) o[sk] = sv?.reset ? 'default' : sk === 'color' || sk === 'edge' || (sk === 'ring' && typeof sv === 'object') ? colorText(sv) : sk === 'size' || sk === 'width' || sk === 'opacity' ? (sv.abs ?? amountText(sv)) : sv; return o; });
+      else if (k === 'rules') { const rules = v.map((r) => { if (r.only) return { only: selText(r.marks) }; const o = {}; const m = selText(r.marks); if (m !== undefined) o.marks = m; for (const [sk, sv] of Object.entries(r.set)) o[sk] = sv?.reset ? 'default' : sk === 'color' || sk === 'edge' || (sk === 'ring' && typeof sv === 'object') ? colorText(sv) : sk === 'size' || sk === 'width' || sk === 'opacity' ? (sv.abs ?? amountText(sv)) : sv; return o; }); if (v[0].only) out.only = rules.shift().only; if (rules.length) out.rules = rules; }
       else if (k === 'preset') out.preset = v.length === 1 ? v[0] : v;
       else if (k !== 'reset') out[k] = v;
     }
     return Object.keys(out).length ? out : null;
   };
 
-  // ---- merge: a later look onto an earlier one. Settings replace, sizes compose, axes merge, rules append (later wins).
+  // A size past a floor or a ceiling is drawn at it, and said. A relative text size is judged at the size words have in the
+  // answer, where a figure is first seen. Text for print (a width in mm, cm or in, or the print preset) may go down to the
+  // print floor, since 6 to 7 pt is what journals ask for.
+  const forPrint = (look) => ['mm', 'cm', 'in'].includes(look?.width?.unit) || (look?.preset || []).includes('print');
+  const textTimes = (look) => (look?.preset || []).reduce((k, p) => k * (W.presets[p].text ?? 1), 1);
+  const CHAT_TEXT = S.places?.chat?.type?.text ?? 15;
+  const hold = (look, issues) => {
+    const print = forPrint(look);
+    for (const [k, range] of [['text', print ? LIM.printText : LIM.text], ['width', LIM.width], ['height', LIM.height]]) {
+      const a = look[k], relative = k === 'text' && a?.abs == null, own = CHAT_TEXT * textTimes(look);
+      const px = !a ? null : !relative ? a.abs : a.mul != null ? own * a.mul : a.add != null ? own + a.add : null;
+      if (px == null) continue;
+      const v = clamp(px, range), low = px < v, size = `${Number(px.toFixed(1))} px`;
+      if (v === px) continue;
+      issues.push({ at: k, say: `${k} ${relative ? `${amountText(a)} (${size})` : size} is ${low ? 'below' : 'above'} the ${v} px ${low ? 'floor' : 'ceiling'}${k === 'text' && !print && low ? ` (${LIM.printText[0]} px when the width is in mm or the preset is print)` : ''}, so ${v} px is used` });
+      look[k] = relative ? { abs: v } : { ...a, abs: v };
+    }
+    return look;
+  };
+
+  // ---- merge: a later look onto an earlier one. Settings replace, a word that compares steps on, axes merge, rules append (later wins).
   const merge = (a, b, issues = []) => {
     if (!b) return a ?? null;
     if (!a || b.reset === true) { const { reset, ...rest } = b; return Object.keys(rest).length ? rest : null; }
     const out = { ...a };
     if (Array.isArray(b.reset)) for (const k of b.reset) delete out[k];
+    // One "only" at a time: the new one stands where it was said, after the rules before it, and they keep what it does not gray.
+    if ((b.reset || []).includes?.('only') || b.rules?.some((r) => r.only)) { out.rules = (out.rules || []).filter((r) => !r.only); if (!out.rules.length) delete out.rules; }
     for (const [k, v] of Object.entries(b)) {
       if (k === 'reset') continue;
       if (k === 'rules') {
@@ -393,10 +450,10 @@ export const lookLayer = (words, S, A = {}) => {
         // rule left with no change goes. Other rules append; later wins.
         const all = [...(out.rules || [])];
         for (const r of v) {
-          const same = all.findIndex((x) => JSON.stringify(x.marks) === JSON.stringify(r.marks));
+          const same = r.only ? -1 : all.findIndex((x) => !x.only && JSON.stringify(x.marks) === JSON.stringify(r.marks));
           if (same < 0) { all.push(r); continue; }
           const prev = all.splice(same, 1)[0], set = { ...prev.set };
-          for (const [sk, sv] of Object.entries(r.set)) { if (sv?.reset) delete set[sk]; else set[sk] = sv; }
+          for (const [sk, sv] of Object.entries(r.set)) { if (sv?.reset) delete set[sk]; else set[sk] = sv?.step ? composeAmount(set[sk], sv) : sv; }
           if (Object.keys(set).length) all.push({ ...r, set });
           else issues.push({ at: 'rules', say: `the rule for ${JSON.stringify(selText(r.marks) ?? 'the main marks')} now changes nothing, so it was removed` });
         }
@@ -405,10 +462,10 @@ export const lookLayer = (words, S, A = {}) => {
         if (!out.rules.length) delete out.rules;
       }
       else if (k === 'x' || k === 'y') out[k] = { ...(out[k] || {}), ...v };
-      else if ((k === 'text' || k === 'width' || k === 'height') && out[k] && v.aspect == null && v.frac == null && out[k].aspect == null && out[k].frac == null) out[k] = composeAmount(out[k], v);
+      else if ((k === 'text' || k === 'width' || k === 'height') && out[k] && v.aspect == null && v.frac == null && out[k].aspect == null && out[k].frac == null) out[k] = composeAmount(out[k], v, k === 'text' ? CHAT_TEXT * textTimes(out) : undefined);
       else out[k] = v;
     }
-    return out;
+    return hold(out, issues);
   };
 
   // ---- Marks from a payload, through the kind's adapter. The same walk runs in Rust for the tool result.
@@ -486,13 +543,18 @@ export const lookLayer = (words, S, A = {}) => {
   // Which items of one mark type a selector picks. Answers {hit: Set, why} where `why` says what matched nothing.
   const pick = (sel, type, spec, items, info) => {
     const all = () => new Set(items.map((it) => it.i));
+    // An exact match wins over one that differs only in case.
+    const by = (s, get) => { const exact = items.filter((it) => get(it) != null && !String(s).includes('*') && String(get(it)) === String(s)); return exact.length ? exact : items.filter((it) => get(it) != null && wild(s, get(it))); };
+    // A word is a group first, then a mark's name, then any text field ("Healthy controls" on a bar chart). A `name` is a name first.
+    const bySaid = (s) => items.filter((it) => Object.values(it.v).some((x) => typeof x === 'string' && wild(s, x)));
+    const first = (...ways) => ways.reduce((found, way) => (found.length ? found : way()), []);
     if (sel.all) return { hit: all() };
     if (sel.main) return { hit: type === info.main ? all() : new Set(), typed: true };
     if (sel.or) { const hit = new Set(); let typed = false; for (const s of sel.or) { const r = pick(s, type, spec, items, info); r.hit.forEach((i) => hit.add(i)); typed ||= r.typed; } return { hit, typed }; }
     if (sel.any) {
       const hit = new Set(); let typed = false;
       for (const s of sel.any) {
-        const t = markTypeOf(s);
+        const t = info.typeOf(s);
         // A word that is both a mark word and a name in this figure ("points" as a group, "Lines" as a gene) is the name,
         // and the choice is said once; {"mark": "point"} always means the mark type.
         if (t) {
@@ -500,19 +562,17 @@ export const lookLayer = (words, S, A = {}) => {
           if (!named) { typed = true; if (t === type) items.forEach((it) => hit.add(it.i)); continue; }
           info.clash?.add(s);
         }
-        // A word is a group first, then a mark's name, then any text field ("Healthy controls" on a bar chart).
-        // An exact match wins over one that differs only in case.
-        const by = (get) => { const exact = items.filter((it) => get(it) != null && !String(s).includes('*') && String(get(it)) === String(s)); return exact.length ? exact : items.filter((it) => get(it) != null && wild(s, get(it))); };
-        let g = by((it) => it.group);
-        if (!g.length) g = by((it) => it.name);
-        if (!g.length) g = items.filter((it) => Object.values(it.v).some((x) => typeof x === 'string' && wild(s, x)));
-        g.forEach((it) => hit.add(it.i));
+        const found = first(() => by(s, (it) => it.group), () => by(s, (it) => it.name), () => bySaid(s));
+        found.forEach((it) => hit.add(it.i));
+        // "top 2" is a count only where nothing is called that.
+        const c = found.length ? null : counted(s);
+        if (c) pick(c, type, spec, items, info).hit.forEach((i) => hit.add(i));
       }
       return { hit, typed };
     }
-    if (sel.mark && !sel.mark.includes(type)) return { hit: new Set(), typed: true };
+    if (sel.mark && !sel.mark.some((m) => info.typeOf(m) === type)) return { hit: new Set(), typed: true };
     let list = items;
-    if (sel.name) list = list.filter((it) => it.name != null && sel.name.some((n) => wild(n, it.name)));
+    if (sel.name) { const named = new Set(sel.name.flatMap((n) => first(() => by(n, (it) => it.name), () => bySaid(n), () => by(n, (it) => it.group)))); list = list.filter((it) => named.has(it)); }
     if (sel.group) list = list.filter((it) => it.group != null && sel.group.some((n) => wild(n, it.group)));
     if (sel.where) list = list.filter((it) => sel.where.some((alt) => alt.every((t) => { const f = ['group', 'name'].includes(lower(t.field)) ? lower(t.field) : fieldOf(spec, t.field); return f != null && test({ ...t, f }, it); })));
     if (sel.top || sel.bottom) { const by = sel.by ? fieldOf(spec, sel.by) : spec.rank; const n = sel.top ?? sel.bottom; list = list.filter((it) => typeof it.v[by] === 'number').sort((p, q) => (sel.top ? q.v[by] - p.v[by] : p.v[by] - q.v[by])).slice(0, n); }
@@ -529,7 +589,7 @@ export const lookLayer = (words, S, A = {}) => {
     return out;
   };
   // A selector that picks marks by their values (where, top, bottom, or "all but" those), not by their names.
-  const byValue = (sel) => !!(sel && (sel.where || sel.top || sel.bottom || (sel.or || []).some(byValue) || (sel.not && !sel.any && !sel.name && !sel.group)));
+  const byValue = (sel) => !!(sel && ((sel.any && sel.any.every((s) => counted(s))) || sel.where || sel.top || sel.bottom || (sel.or || []).some(byValue) || (sel.not && !sel.any && !sel.name && !sel.group)));
   const fieldWords = (spec) => Object.entries(spec.fields || {}).map(([f, d]) => (d.label ? `${f} (${d.label})` : f)).join(', ');
 
   const num = (x) => (x !== 0 && (Math.abs(x) < 1e-3 || Math.abs(x) >= 1e5) ? x.toExponential(1).replace('e+', 'e') : String(Math.round(x * 1000) / 1000));
@@ -539,13 +599,13 @@ export const lookLayer = (words, S, A = {}) => {
     const adapter = A[kind] || { marks: {}, main: 'point' }, notes = [], said = [], noted = [];
     const mode = env.mode, P = env.colors, ground = P.ground, presets = (look?.preset || []).map((p) => W.presets[p]);
     const preset = Object.assign({}, ...presets);
-    const textMul = presets.reduce((k, p) => k * (p.text ?? 1), 1), markMul = presets.reduce((k, p) => k * (p.marks ?? 1), 1), lineMul = presets.reduce((k, p) => k * (p.lines ?? 1), 1);
+    const textMul = textTimes(look), markMul = presets.reduce((k, p) => k * (p.marks ?? 1), 1), lineMul = presets.reduce((k, p) => k * (p.lines ?? 1), 1);
     const shapesOn = look?.shapes ?? preset.redundant ?? false;
     const paletteSpec = look?.palette ?? (preset.palette ? { name: preset.palette } : null);
     const legend = look?.legend ?? preset.legend ?? 'auto';
     const labels = look?.labels ?? preset.labels ?? 'auto';
     const grid = look?.grid ?? preset.grid;
-    const types = { ...(adapter.marks || {}) }, info = { main: adapter.main || 'point', groups: [], types, clash: new Set() };
+    const types = { ...(adapter.marks || {}) }, info = { main: adapter.main || 'point', groups: [], types, clash: new Set(), typeOf: (s) => typeIn(types, s) };
     const cache = {}, usedGiven = {};
     // Marks only the page knows (a histogram's bins, everything in a custom figure) cannot be judged before drawing.
     const deferred = (type) => !usedGiven[type] && (adapter.deferred || (adapter.computed || []).includes(type));
@@ -584,18 +644,30 @@ export const lookLayer = (words, S, A = {}) => {
     };
     // The app's tones (accent, info, success, warning) are for interface parts; on a figure each is its own plain color.
     const roleColor = (role) => { if (role.startsWith('series:')) return P.series[Number(role.slice(7)) % P.series.length]; const word = TONES[role]; return word ? tuned(W.hues[word], 0, W.hueLight[word]) : P[role] ?? P.ink; };
-    // `thin` marks (lines, rules, text) have no fill to carry an edge, so an exact colour under 3:1 is lifted and said.
-    const paint = (c, current, thin) => {
+    // An exact color is kept, except where it would vanish: under 3:1, or on the light ground under 1.6:1 for a filled mark, whose
+    // darker edge carries it there (on the dark ground the edge is the darker side, so the fill stands alone). Then it moves
+    // until it does read, at 3:1 and in its own hue, and that is said. A bar is drawn a step nearer the ground than its color, so
+    // it is the drawn color that is measured. A color the person picked for this very mode is theirs: it stays, and the line
+    // says what it is like there. `as` is the mark's type, or true for a line or a text.
+    const paint = (c, current, as, picked) => {
       if (!c) return current;
-      if (c.pair) return paint(c.pair[mode], current, thin);
+      if (c.pair) return paint(c.pair[mode], current, as, c.pair.light.said !== c.pair.dark.said);
       if (c.none) return 'none';
-      // An exact colour is kept, except where it would vanish: under 3:1 for a line or text, under 1.6:1 for a filled mark.
       if (c.reset) return current;
-      if (c.exact) { const need = thin ? 3 : 1.6; if (contrast(c.exact, ground) < need) { const r = reach(c.exact, ground, need); noted.push(`${c.said} would be hard to see on the ${mode} ground, so ${mode} mode draws it ${r} (give {"light": ..., "dark": ...} to choose)`); return r; } return c.exact; }
+      const thin = as === true || THIN.includes(as), share = (mode === 'dark' && S.marks?.[BODY[as]]?.dark) || 1, need = thin || mode === 'dark' ? 3 : 1.6;
+      if (c.exact) {
+        const seen = (h) => contrast(share < 1 ? mix(ground, h, share) : h, ground);
+        if (seen(c.exact) >= need) return c.exact;
+        if (picked) { noted.push(`${c.said} is hard to see on the ${mode} ground`); return c.exact; }
+        let r = reach(c.exact, ground, 3);
+        for (let want = 3.1; seen(r) < 3 && want < 6; want += 0.1) r = reach(c.exact, ground, want);
+        noted.push(`${c.said} would be hard to see on the ${mode} ground, so ${mode} mode draws it ${r} (give {"light": ..., "dark": ...} to choose)`);
+        return r;
+      }
       if (c.role) {
-        const r = roleColor(c.role), need = thin ? 3 : 1.6, t = c.shade ? reach(fromLch(clamp(lch(r)[0] + c.shade, [0.08, 0.96]), lch(r)[1], lch(r)[2]), ground, 3) : r;
-        // "white" is the ground's own colour: on the light ground it would vanish, so it is moved and said.
-        if (contrast(t, ground) < need && c.role !== 'other' && c.role !== 'muted') { const m = reach(t, ground, need); noted.push(`${c.said} is the ${mode} ground's own color, so ${mode} mode draws it ${m}`); return m; }
+        const r = roleColor(c.role), t = c.shade ? reach(fromLch(clamp(lch(r)[0] + c.shade, [0.08, 0.96]), lch(r)[1], lch(r)[2]), ground, 3) : r;
+        // "white" is the ground's own color: on the light ground it would vanish, so it is moved and said.
+        if (contrast(t, ground) < (thin ? 3 : 1.6) && c.role !== 'other' && c.role !== 'muted') { const m = reach(t, ground, 3); noted.push(`${c.said} is the ${mode} ground's own color, so ${mode} mode draws it ${m}`); return m; }
         return t;
       }
       if (c.hue != null) return c.apart ? standOut(c, current) : tuned(c.hue, c.shade, c.light);
@@ -624,20 +696,21 @@ export const lookLayer = (words, S, A = {}) => {
     const colors = (names, roles) => {
       const base = roles ? roles.map(roleColor) : env.colors.defaultColors(names);
       if (!paletteSpec) return dress(names, base);
+      const filled = THIN.includes(info.main) ? false : info.main; // a palette's color is kept on a line as on a fill
       const quiet = names.map((n, i) => (roles ? roles[i] === 'other' : base[i] === P.other));
       let k = 0;
       const p = paletteSpec;
       const out = names.map((n, i) => {
-        if (p.map) { const key = Object.keys(p.map).find((g) => g === n) ?? Object.keys(p.map).find((g) => lower(g) === lower(n)); return key ? paint(p.map[key], base[i]) : base[i]; }
+        if (p.map) { const key = Object.keys(p.map).find((g) => g === n) ?? Object.keys(p.map).find((g) => lower(g) === lower(n)); return key ? paint(p.map[key], base[i], filled) : base[i]; }
         if (quiet[i]) return P.other;
         const at = k++;
-        if (p.list) return paint(p.list[at % p.list.length], base[i]);
+        if (p.list) return paint(p.list[at % p.list.length], base[i], filled);
         const def = W.palettes[p.name], alt = def?.from === 'quick' ? S.quick?.[p.name]?.modes?.[env.mode] : null;
         if (alt?.series) return roles && alt[roles[i]] ? alt[roles[i]] : alt.series[at % alt.series.length];
         if (def?.from === 'quick' && def.fallback) { const fb = W.palettes[def.fallback]; return reach(fb.colors[at % fb.colors.length], ground, 3); }
         if (!def || def.from === 'style') return base[i];
         if (def.grey) return greys(names.filter((_, j) => !quiet[j]).length)[at];
-        if (def.colors) return def.exact ? paint({ exact: def.colors[at % def.colors.length], said: `${p.name}'s ${def.colors[at % def.colors.length]}` }, base[i], false) : reach(def.colors[at % def.colors.length], ground, 3);
+        if (def.colors) return def.exact ? paint({ exact: def.colors[at % def.colors.length], said: `${p.name}'s ${def.colors[at % def.colors.length]}` }, base[i], filled) : reach(def.colors[at % def.colors.length], ground, 3);
         if (def.ramp) return rampOf(def.ramp)(names.length < 2 ? 0.5 : at / (names.length - 1));
         return base[i];
       });
@@ -677,7 +750,7 @@ export const lookLayer = (words, S, A = {}) => {
     const PARTS = ['title', 'axis', 'tick', 'key', 'caption', 'name', 'rule'];
     // What a mark type takes in this kind: some drawings honor less of it than the type could.
     const canOf = (type) => types[type]?.can ?? CAN[type];
-    const namesType = (sel, type) => (sel.mark || []).includes(type) || (sel.any || []).some((s) => markTypeOf(s) === type) || (sel.or || []).some((x) => namesType(x, type));
+    const namesType = (sel, type) => (sel.mark || []).some((m) => info.typeOf(m) === type) || (sel.any || []).some((s) => info.typeOf(s) === type) || (sel.or || []).some((x) => namesType(x, type));
     // The rules for one mark type, evaluated once, the first time a mark of that type is drawn or checked.
     const ensure = (type) => {
       if (done[type]) return;
@@ -686,14 +759,17 @@ export const lookLayer = (words, S, A = {}) => {
         const spec = types[type];
         if ((!spec && !PARTS.includes(type)) || idleHere(adapter, type)) return;
         const items = spec?.each || spec?.of || spec?.single || cache[type] ? itemsOf(type) : null;
-        let hit;
+        // Parts that go with a mark (its error bar, its raw points, the risk table) change only when a rule names them.
+        if (spec?.aside && !namesType(r.marks, type)) return;
+        let hit, kept = null;
         if (!items || (spec?.of && !namesType(r.marks, type))) {
           if (!namesType(r.marks, type)) return;
           hit = 'all';
         } else hit = pick(r.marks, type, spec?.of ? types[spec.of] : spec, items, info).hit;
+        // "only" is a rule for everything it does not name, and one that finds nothing grays nothing.
+        if (r.only && hit !== 'all' && hit.size) { hitsOf[rules.indexOf(r)] += hit.size; kept = hit; hit = new Set(items.filter((it) => !kept.has(it.i)).map((it) => it.i)); }
         const size = hit === 'all' ? 1 : hit.size;
-        // Names the drawing writes in one style cannot differ from each other.
-        if (!size || (spec?.whole && hit !== 'all' && size < items.length)) return;
+        if (!size) return;
         const set = {};
         for (const [k, v] of Object.entries(r.set)) { const can = canOf(type) ?? []; const k2 = can.includes(k) ? k : SAME[type]?.[k]; if (k2 && can.includes(k2)) set[k2] = v; }
         if (!Object.keys(set).length) return;
@@ -706,17 +782,18 @@ export const lookLayer = (words, S, A = {}) => {
         const put = (to) => { const o = { ...(to || {}) }; for (const [k, v] of Object.entries(set)) { if (v?.reset) { delete o[k]; o['reset:' + k] = true; } else { o[k] = v; delete o['reset:' + k]; } } return o; };
         if (hit === 'all') { props[type].all = put(props[type].all); for (const i of Object.keys(props[type])) if (i !== 'all') props[type][i] = put(props[type][i]); return; }
         for (const i of hit) props[type][i] = put(props[type][i] ?? props[type].all);
-        // Names borrow their marks, so a rule for them says nothing about the groups those marks are in.
-        if (type === 'name') { if (size === items.length) props[type].all = put(props[type].all); return; }
+        // Names borrow their marks, so a rule for them says nothing about the groups those marks are in. The few names a rule
+        // singles out are printed first, so that the change is seen.
+        if (type === 'name') { if (size === items.length) props[type].all = put(props[type].all); else if (size <= (S.marks.namesUpTo ?? 8)) for (const i of hit) props[type][i].lift = true; return; }
         if (type === info.main || ['line', 'area'].includes(type)) for (const g of whole) groupProps[g] = { ...put(groupProps[g]), type };
         // Marks a rule singled out (some of a group, or chosen by value) draw in front and are named first.
-        if (['color', 'size', 'shape', 'ring'].some((k) => set[k] && !set[k].reset) && (!whole.length || byValue(r.marks)) && spec?.each && items.length > 1) for (const i of hit) props[type][i].lift = true;
+        if (['color', 'size', 'shape', 'ring'].some((k) => set[k] && !set[k].reset) && (!whole.length || byValue(r.marks)) && spec?.each && items.length > 1) for (const i of kept ?? hit) (props[type][i] ??= { ...props[type].all }).lift = true;
         // A rule chosen by value ("p < 0.05", top 10) always says itself in the key, and groups that end up looking
         // the same as it are folded under its name; a rule over part of a group adds an entry too.
         const mainLike = type === info.main || (types[info.main]?.each == null && type === 'point');
         // What a later rule draws differently no longer belongs to an earlier rule's key entry.
         if (mainLike && (set.color || set.shape)) for (const x of extraKeys) for (const i of hit) if ((set.color && x.set.color) || (set.shape && x.set.shape)) x.hit.delete(i);
-        if ((!whole.length || adapter.colorBy === 'value' || byValue(r.marks)) && ((set.color && !set.color.reset) || (set.shape && !set.shape.reset)) && set.key !== false && mainLike && !spec?.single) extraKeys.push({ name: set.key || describe(r.marks, spec, hit.size), set, type, rule: true, hit: new Set(hit), items });
+        if ((!whole.length || adapter.colorBy === 'value' || byValue(r.marks)) && ((set.color && !set.color.reset) || (set.shape && !set.shape.reset)) && set.key !== false && mainLike && !spec?.single) extraKeys.push({ name: set.key || (r.only || ((r.marks.not || quiet(set.color)) && !named(r.marks)) ? 'Others' : describe(r.marks, spec, hit.size)), set, type, rule: true, hit: new Set(hit), items });
         if (set.label === true || typeof set.label === 'string') labelRules.push({ value: byValue(r.marks), hits: hit.size });
       });
     };
@@ -725,7 +802,12 @@ export const lookLayer = (words, S, A = {}) => {
     // "p < 1e-10") names exactly those marks; a label rule by name adds those names to the default's.
     const labelRules = [];
     const labelMode = () => { ensureAll(); if (look?.labels != null) return look.labels; if (preset.labels) return preset.labels; return labelRules.some((l) => l.value) ? 'none' : 'auto'; };
+    // Marks a rule turns gray, or picks by what they are not ("all but TP53"), are the rest of the figure.
+    const named = (sel) => !!(sel.any || sel.name || sel.where || sel.top || sel.bottom);
+    const quiet = (c) => !!c && (c.pair ? quiet(c.pair.light) && quiet(c.pair.dark) : c.role === 'other' || c.role === 'muted' || (!!c.exact && lch(c.exact)[1] < 0.02));
     function describe(sel, spec, count) {
+      const n = sel.any?.length === 1 && counted(sel.any[0]);
+      if (n) sel = n;
       if (sel.any) return sel.any.slice(0, 3).join(', ') + (sel.any.length > 3 ? ` and ${sel.any.length - 3} more` : '');
       if (sel.name) return sel.name.slice(0, 3).join(', ') + (sel.name.length > 3 ? ` and ${sel.name.length - 3} more` : '');
       const label = (f) => spec?.fields?.[fieldOf(spec, f)]?.label ?? f;
@@ -735,20 +817,22 @@ export const lookLayer = (words, S, A = {}) => {
       return `${count} marked`;
     }
     function notApplied(r, n) {
-      const what = r.at < 0 ? 'the look' : `rule ${r.at + 1}`;
+      const what = r.only ? 'only' : r.at < 0 ? 'the look' : `rule ${r.at + 1}`;
       const reach = r.marks.mark?.length ? r.marks.mark : r.marks.main ? [info.main] : Object.keys(types);
       if (adapter.deferred && !Object.keys(usedGiven).length) return null;
       const takes = (ty, k) => !!canOf(ty)?.includes(SAME[ty]?.[k] && !canOf(ty).includes(k) ? SAME[ty][k] : k), sets = Object.keys(r.set);
       const cannot = (t) => `${what}: ${sets.join(', ')} does not apply to ${r.marks.mark?.join(' or ') ?? t} marks here (${canOf(t) ? `they take ${canOf(t).filter((k) => k !== 'key').join(', ')}` : `marks here: ${Object.keys(types).join(', ')}`})`;
-      const aims = [...(r.marks.mark || []), ...(r.marks.any || []).map(markTypeOf)];
-      if (aims.length && aims.every((t) => idleHere(adapter, t))) return `${what}: ${W.idle[aims[0]]}`;
-      if (aims.length && aims.every((t) => types[t]?.whole) && r.marks.mark) return `${what}: the names here take one style, so style them all ({"marks": "names"})`;
+      const aims = [...(r.marks.mark || []), ...(r.marks.any || []).map(markTypeOf)].map((t) => (t ? info.typeOf(t) : t));
+      const missing = (t) => idleHere(adapter, t) || (['error', 'raw', 'risk'].includes(t) && !adapter.deferred && !itemsOf(t).length);
+      if (aims.length && aims.every(missing)) return `${what}: ${W.idle[aims[0]]}`;
       if (aims.length && aims.every((t) => types[t]) && !aims.some((t) => sets.some((k) => takes(t, k)))) return cannot(aims[0]);
       if (reach.length && reach.every((t) => deferred(t) || types[t]?.of && deferred(types[t].of))) return reach.some((t) => sets.some((k) => takes(t, k))) ? null : cannot(reach[0]);
       if (adapter.engine === 'mermaid' && !Object.values(types).some((sp) => sp.each)) return `${what}: ${adapter.note ?? 'this figure styles only as a whole'}`;
-      const named = r.marks.any || r.marks.name || r.marks.group;
+      const named = (r.marks.any && !r.marks.any.some(counted) && r.marks.any) || r.marks.name || r.marks.group;
       // Groups first, then mark names; each once; the closest by their first letters lead.
-      const all = named ? [...new Set([...info.groups, ...Object.keys(types).filter((t) => types[t]?.each).flatMap((t) => itemsOf(t).map((it) => it.name)).filter(Boolean)])] : [];
+      // One group's marks go by their own label: "5 mg", not "5 mg, IL-6".
+      const own = (it) => (info.groups.length === 1 && typeof it.v.category === 'string' ? it.v.category : it.name);
+      const all = named ? [...new Set([...info.groups, ...Object.keys(types).filter((t) => types[t]?.each).flatMap((t) => itemsOf(t).map(own)).filter(Boolean)])] : [];
       const found = named && named.some((q) => markTypeOf(String(q)) || all.some((x) => wild(String(q), x)));
       if (named && !found) {
         const head = (x, q) => { const a = lower(x), b = lower(String(q)).replace(/\*/g, ''); let k = 0; while (k < a.length && a[k] === b[k]) k++; return k; };
@@ -779,19 +863,19 @@ export const lookLayer = (words, S, A = {}) => {
       const p = { ...(props[type]?.all || {}), ...(own || {}) };
       const it = i != null && types[type]?.each ? itemsOf(type)[typeof i === 'object' ? i.i : i] : null;
       const out = { ...base };
-      const thin = ['line', 'rule', 'edge', 'name', 'title', 'axis', 'tick'].includes(type);
+      const thin = THIN.includes(type);
       if (shapesOn && it?.group != null && ['point', 'node'].includes(type)) { const k = info.groups.indexOf(it.group); out.shape = SHAPES[k % SHAPES.length]; }
       if (shapesOn && it?.group != null && type === 'line') { const k = info.groups.indexOf(it.group); out.dash = DASHES[k % DASHES.length] || undefined; }
       if (markMul !== 1 && out.size != null && ['point', 'node'].includes(type)) out.size = clamp(out.size * markMul, LIM.pointDiameter);
       if (lineMul !== 1 && out.width != null && thin) out.width = clamp(out.width * lineMul, LIM.lineWidth);
       if (p.color && adapter.tone) { const t = toneOf(p.color); if (t) out.tone = t; else said.push(`${quote(p.color.said)} is not one of the app's colors, so the text keeps its own; say muted, accent, info, success or warning`); }
-      else if (p.color) out.color = paint(p.color, out.color, thin);
+      else if (p.color) out.color = paint(p.color, out.color, type);
       if (p.edge) out.edge = paint(p.edge, out.edge ?? P.ink, true);
       if (p.size) {
-        const range = ['name', 'title', 'axis', 'tick', 'key', 'caption', 'word'].includes(type) ? LIM.text : type === 'bar' ? [0.05, 3] : LIM.pointDiameter;
+        const range = ['name', 'title', 'axis', 'tick', 'key', 'caption', 'word', 'risk'].includes(type) ? LIM.text : type === 'bar' ? [0.05, 3] : LIM.pointDiameter;
         out.size = applyAmount(p.size, out.size, range);
         // A point made larger grows by a step the eye catches among many: at least 6 px of diameter per doubling.
-        if (['point', 'node', 'censor'].includes(type) && p.size.mul > 1 && base.size != null) out.size = clamp(Math.max(out.size, base.size * (markMul || 1) + 6 * (Math.min(p.size.mul, LIM.multiplier[1]) - 1)), range);
+        if (['point', 'node', 'censor', 'raw'].includes(type) && p.size.mul > 1 && base.size != null) out.size = clamp(Math.max(out.size, base.size * (markMul || 1) + 6 * (Math.min(p.size.mul, LIM.multiplier[1]) - 1)), range);
         if (p.size.abs != null && out.size !== p.size.abs) said.push(`${type} size ${p.size.abs} px is outside ${range[0]} to ${range[1]} px, so ${out.size} px is used`);
         if (p.size.mul != null && (p.size.mul < LIM.multiplier[0] || p.size.mul > LIM.multiplier[1])) said.push(`size ${amountText(p.size)} is more than the layer allows, so x${clamp(p.size.mul, LIM.multiplier)} is used`);
       }
@@ -813,14 +897,14 @@ export const lookLayer = (words, S, A = {}) => {
       const h = c.hue;
       return h >= 200 && h < 300 ? 'info' : h >= 100 && h < 200 ? 'success' : h >= 40 && h < 100 ? 'warning' : 'accent';
     }
-    const groupPaint = (name, c) => (ensureAll(), groupProps[name]?.color ? paint(groupProps[name].color, c, groupProps[name].type === 'line') : c);
+    const groupPaint = (name, c) => (ensureAll(), groupProps[name]?.color ? paint(groupProps[name].color, c, groupProps[name].type) : c);
     // The key follows the marks: colour and shape of whole groups, hidden groups gone, and one entry per partial highlight.
     const key = (entries) => {
       ensureAll();
       if (legend === 'none' || legend === 'marks') return null;
       const out = entries.filter((e) => !groupProps[e.group ?? e.name]?.hidden && groupProps[e.group ?? e.name]?.key !== false).map((e) => {
         const g = groupProps[e.group ?? e.name] || {}, k = info.groups.indexOf(e.group ?? e.name);
-        return { ...e, ...(g.color && { color: paint(g.color, e.color, g.type === 'line') }), ...(g.opacity && { opacity: clamp(g.opacity.abs ?? g.opacity.mul, LIM.opacity) }), ...(shapesOn && k >= 0 && { shape: e.mark === 'line' ? undefined : SHAPES[k % SHAPES.length], dash: e.mark === 'line' ? DASHES[k % DASHES.length] || undefined : e.dash }), ...(g.shape && { shape: g.shape }), ...(g.hollow != null && { hollow: g.hollow }), ...(g.dash != null && { dash: g.dash }), ...(g.key && { name: g.key }) };
+        return { ...e, ...(g.color && { color: paint(g.color, e.color, g.type) }), ...(g.opacity && { opacity: clamp(g.opacity.abs ?? g.opacity.mul, LIM.opacity) }), ...(shapesOn && k >= 0 && { shape: e.mark === 'line' ? undefined : SHAPES[k % SHAPES.length], dash: e.mark === 'line' ? DASHES[k % DASHES.length] || undefined : e.dash }), ...(g.shape && { shape: g.shape }), ...(g.hollow != null && { hollow: g.hollow }), ...(g.dash != null && { dash: g.dash }), ...(g.key && { name: g.key }) };
       });
       const mainMark = out[0]?.mark ?? (info.main === 'line' ? 'line' : info.main === 'bar' ? 'bar' : 'point');
       // A group whose every mark a rule with its own entry now draws is described by those entries, not its own.
@@ -830,7 +914,7 @@ export const lookLayer = (words, S, A = {}) => {
       // A shape-only entry takes its marks' colour when they share one group, else the ink: the shape is what it names.
       const ownColor = (x) => { const gs = new Set(x.items.filter((m) => x.hit.has(m.i)).map((m) => m.group)), e = gs.size === 1 && orig.find((o) => (o.group ?? o.name) === [...gs][0]); return e ? e.color : gs.size > 1 ? P.ink : orig[0]?.color ?? P.ink; };
       for (let k = out.length - 1; k >= 0; k--) { const g = out[k].group ?? out[k].name, members = items0.filter((it) => it.group === g); if (members.length && members.every((it) => covered.has(it.i))) out.splice(k, 1); }
-      for (const x of live) out.push({ name: x.name, color: x.set.color && !x.set.color.reset ? paint(x.set.color, P.ink) : ownColor(x), mark: x.type === 'line' ? 'line' : x.type === 'bar' ? 'bar' : mainMark, shape: x.set.shape?.reset ? undefined : x.set.shape, hollow: x.set.hollow, rule: true });
+      for (const x of live) out.push({ name: x.name, color: x.set.color && !x.set.color.reset ? paint(x.set.color, P.ink, x.type) : ownColor(x), mark: x.type === 'line' ? 'line' : x.type === 'bar' ? 'bar' : mainMark, shape: x.set.shape?.reset ? undefined : x.set.shape, hollow: x.set.hollow, rule: true });
       // Entries that now look the same share one: "Up and Down", or the rule's own name when a rule made them alike.
       const same = (a, b) => a.color === b.color && (a.mark ?? 'point') === (b.mark ?? 'point') && (a.shape ?? 'circle') === (b.shape ?? 'circle') && !!a.hollow === !!b.hollow && (a.dash || '') === (b.dash || '');
       const merged = [];
@@ -838,21 +922,29 @@ export const lookLayer = (words, S, A = {}) => {
       const join = (ns) => [...new Set(ns)].reduce((t, n, k, a) => (k === 0 ? n : k === a.length - 1 ? `${t} and ${n}` : `${t}, ${n}`), '');
       return merged.map(({ names, rules: rs, rule: _r, ...e }) => ({ ...e, name: join([...rs, ...names]) }));
     };
+    // The name a rule gives a whole group in the key, which the end of its line and its row of a table say too.
+    const called = (name) => { ensureAll(); const own = groupProps[name]?.key; return typeof own === 'string' ? own : name; };
     // Figure-wide: text, size, font, axes. Each answers from the default the drawing passes in.
-    const forPrint = ['mm', 'cm', 'in'].includes(look?.width?.unit) || (look?.preset || []).includes('print');
-    const textRange = forPrint ? LIM.printText : LIM.text;
+    const textRange = forPrint(look) ? LIM.printText : LIM.text;
     const text = (px) => (look?.text || textMul !== 1 ? clamp(applyAmount(look?.text, px * textMul, textRange), textRange) : px);
     // The share of a band a bar takes: "gap": "larger" widens the space between bars, "none" closes it.
     const gap = (share) => { const g = look?.gap; if (!g) return share; if (g.abs === 0) return 1; const space = clamp(applyAmount(g, 1 - share, [0, 0.8]), [0, 0.8]); return clamp(1 - space, [0.2, 1]); };
     const width = (avail, natural = avail) => { const w = look?.width; if (!w) return avail; const v = w.frac != null ? avail * w.frac : applyAmount(w, natural, LIM.width); return Math.max(LIM.width[0], Math.min(avail, v)); };
     const height = (w, natural, asked) => { const h = look?.height; if (!h) return natural; const out = h.aspect != null ? w * h.aspect : applyAmount(h, natural, LIM.height); return Math.round(clamp(out, LIM.height)); };
     const axisOf = (k) => look?.[k] || null;
-    const range = (k) => { const f = adapter.axes?.[k]; if (!f) return null; const v = itemsOf(f.mark).map((it) => it.v[f.field]).filter((x) => typeof x === 'number'); return v.length ? [Math.min(...v), Math.max(...v)] : null; };
+    // The values on an axis, then the ends of the error bars and the raw points on it (`also`), where a logarithm can hold them.
+    const range = (k) => {
+      const f = adapter.axes?.[k]; if (!f) return null;
+      const v = itemsOf(f.mark).map((it) => it.v[f.field]).filter((x) => typeof x === 'number');
+      if (!v.length) return null;
+      const ends = v.some((x) => x <= 0) ? [] : Object.entries(f.also || {}).flatMap(([t, fields]) => itemsOf(t).flatMap((it) => fields.map((q) => it.v[q]))).filter((x) => typeof x === 'number' && x > 0);
+      return [...v, ...ends].reduce(([a, b], x) => [Math.min(a, x), Math.max(b, x)], [Infinity, -Infinity]);
+    };
     // What the figure says about its own look: hidden marks, a cut axis, a key moved into the text alternative.
     const note = (s) => notes.includes(s) || notes.push(s);
     const report = () => { ensureAll(); for (const c of info.clash) noted.push(`${quote(c)} is both a mark word and a name here, so the name was used; {"mark": "${markTypeOf(c)}"} means every ${markTypeOf(c)}`); return [...new Set([...rules.map((r, n) => (hitsOf[n] ? null : notApplied(r, n))).filter(Boolean), ...said])]; };
     const applied = () => (ensureAll(), rules.filter((_, n) => hitsOf[n] > 0));
-    return { on: !!look, look, mode, paint, colors, ramp, diverge, style, key, text, width, height, axis: axisOf, range, font: look?.font, legend, get labels() { return labelMode(); }, grid, gap, shapes: shapesOn, noted: () => (ensureAll(), [...new Set(noted)]), clash: info.clash, items: itemsOf, use: (type, items) => itemsOf(type, items), get groups() { for (const t of Object.keys(types)) if (types[t]?.each) itemsOf(t); ensureAll(); return info.groups; }, deferred, note, notes, report, applied, ensureAll };
+    return { on: !!look, look, mode, paint, colors, ramp, diverge, style, key, called, text, width, height, axis: axisOf, range, font: look?.font, legend, get labels() { return labelMode(); }, grid, gap, shapes: shapesOn, noted: () => (ensureAll(), [...new Set(noted)]), clash: info.clash, items: itemsOf, singled: (type) => (ensure(type), new Set(Object.keys(props[type] ?? {}).filter((i) => props[type][i].lift).map(Number))), use: (type, items) => itemsOf(type, items), get groups() { for (const t of Object.keys(types)) if (types[t]?.each) itemsOf(t); ensureAll(); return info.groups; }, deferred, note, notes, report, applied, ensureAll };
   };
 
   // A setting, or a part of the page, that this kind never has: its adapter lists them, and a kind with no axes or no bars
@@ -864,7 +956,8 @@ export const lookLayer = (words, S, A = {}) => {
     const rest = { ...look }, left = [], drop = (k, why = W.idle[k]) => { left.push(`${k}: ${why}`); delete rest[k]; };
     for (const k of ['height', 'labels', 'shapes', 'gap', 'palette']) if (look[k] != null && look[k] !== false && idleHere(adapter, k)) drop(k);
     if (rest.palette && kind === 'mermaid' && /^\s*(graph|flowchart|sequenceDiagram|classDiagram|stateDiagram|erDiagram|mindmap)/m.test(payload?.code ?? '')) drop('palette', W.idle.plain);
-    if (rest.palette && adapter.colorBy === 'value' && W.palettes[look.palette.name]?.colors) drop('palette', W.idle.values);
+    const named = W.palettes[look.palette?.name];
+    if (rest.palette && adapter.colorBy === 'value' && (named?.colors || named?.from === 'quick')) drop('palette', W.idle.values);
     if (look.grid && idleHere(adapter, 'grid')) drop('grid');
     if (look.legend && look.legend !== 'auto' && idleHere(adapter, 'legend')) drop('legend');
     else if (['bottom', 'right'].includes(look.legend) && adapter.idle?.includes('place')) drop('legend', W.idle.place);
@@ -889,7 +982,7 @@ export const lookLayer = (words, S, A = {}) => {
     const reads = ({ marks: m }) => { const aims = [...(m.mark || []), ...(m.any || []).map(markTypeOf)]; return aims.length > 0 && aims.every((t) => parts[t]); };
     const rest = { ...look, rules: look.rules?.filter(reads) }, left = [];
     for (const [k, on] of Object.entries(follows)) if (!on && look[k] != null) { left.push(k); delete rest[k]; }
-    for (const r of look.rules || []) if (!reads(r)) left.push(r.at < 0 ? Object.keys(r.set).join(', ') : `rule ${r.at + 1}`);
+    for (const r of look.rules || []) if (!reads(r)) left.push(r.only ? 'only' : r.at < 0 ? Object.keys(r.set).join(', ') : `rule ${r.at + 1}`);
     return { look: rest, left };
   };
   // ---- check: the tool result's one line, from the look and the payload only (no drawing). Rust ports this.
@@ -928,7 +1021,7 @@ export const lookLayer = (words, S, A = {}) => {
   const readerNotes = (look, kind, payload, env) => {
     const out = [], b = bind(look, kind, payload, env), adapter = A[kind] || { marks: {} };
     let hidden = 0;
-    for (const t of Object.keys(adapter.marks || {})) if (t !== 'name') for (const it of b.items(t)) if (b.style(t, it.i, {}).hidden) hidden++;
+    for (const t of Object.keys(adapter.marks || {})) if (t !== 'name' && !adapter.marks[t].aside) for (const it of b.items(t)) if (b.style(t, it.i, {}).hidden) hidden++;
     if (hidden) out.push({ figure: `${hidden} ${hidden === 1 ? 'mark is' : 'marks are'} hidden at the reader's request.`, model: `${hidden} hidden ${hidden === 1 ? 'mark is' : 'marks are'} said in the figure's note` });
     const zero = adapter.zero;
     if (zero && look[zero]?.log && b.range(zero)?.[0] > 0) out.push({ figure: `The ${zero} axis is logarithmic, so bar lengths are not proportional to the values.`, model: `bars on a log axis are said in the figure's note` });
@@ -939,14 +1032,14 @@ export const lookLayer = (words, S, A = {}) => {
     // Red with green: only when the look brought colours in, and only true red with true green. The style's own colours
     // never count: its blue and terracotta were chosen to be told apart, and its terracotta sits near red's hue.
     // Only colours the look really drew count: a rule that matched nothing brings no colour in.
-    const ruled = b.applied().filter((r) => r.set.color && !r.set.color.reset);
+    const ruled = b.applied().filter((r) => !r.only && r.set.color && !r.set.color.reset);
     const recoloured = look.palette || ruled.length || (look.preset || []).some((p) => W.presets[p]?.palette);
-    const inPlay = [...(adapter.colorBy === 'value' ? [env.colors.negative, env.colors.positive] : cs), ...ruled.map((r) => b.paint(r.set.color, env.colors.ink))];
+    const inPlay = [...(adapter.colorBy === 'value' ? [env.colors.negative, env.colors.positive] : cs), ...ruled.map((r) => b.paint(r.set.color, env.colors.ink, 'point'))];
     const house = new Set([...(env.colors.series || []), env.colors.negative, env.colors.positive, env.colors.up, env.colors.down].filter(Boolean).map((c) => c.toUpperCase()));
     const is = (c, h, w) => { if (!/^#[0-9A-F]{6}$/i.test(c || '') || house.has(c.toUpperCase())) return false; const [, C, H] = lch(c); return C > 0.08 && hueGap(H, h) < w; };
     const red = inPlay.some((c) => is(c, 27, 14)), green = inPlay.some((c) => is(c, 145, 25));
     if (recoloured && red && green && !b.shapes) out.push({ model: `red with green is hard to tell apart for about 1 in 12 men; ${shaped ? 'shapes: true would help' : 'blue with orange would not be'}` });
-    const narrower = look.width && (look.width.frac < 1 || look.width.mul < 1), bigger = look.text && (look.text.mul > 1 || look.text.add > 0);
+    const narrower = look.width && (look.width.frac < 1 || look.width.mul < 1), bigger = look.text && (look.text.mul > 1 || look.text.add > 0 || look.text.abs > CHAT_TEXT);
     if (narrower && bigger) out.push({ model: 'a narrower figure with larger text holds fewer names, so some labels may drop' });
     if (adapter.engine && (look.height?.mul > 1 || look.height?.add > 0)) out.push({ model: 'a diagram uses more height only where it was shrunk to fit; larger text makes it bigger' });
     if (look.legend === 'none' && groups.length > 1) out.push({ model: 'the key is hidden; the text alternative still names the colors, so say them in your answer if the reader needs them' });
@@ -976,29 +1069,6 @@ export const lookLayer = (words, S, A = {}) => {
     return parts.length ? 'Look: ' + parts.join(' ') : '';
   };
 
-  // The long reference describe_figure({kind, look: true}) returns: this kind's marks and fields, then the shared words.
-  const reference = (kind) => {
-    const ad = A[kind] || { main: 'point', marks: {} }, m = ad.marks || {}, main = ad.main || 'point';
-    const fields = (sp) => Object.entries(sp.fields || {}).map(([f, d]) => (d.label ? `${f} = ${d.label}` : f)).join(', ');
-    const marks = Object.entries(m).filter(([, sp]) => sp.each).map(([t, sp]) => `${t}${t === main ? ' (main)' : ''}${sp.group ? ', by group' : ''}${sp.rank ? `, ranked by ${sp.fields?.[sp.rank]?.label ?? sp.rank}` : ''}${sp.fields && Object.keys(sp.fields).length ? `; fields ${fields(sp)}` : ''}`);
-    const parts = Object.keys(m).filter((t) => !m[t].each);
-    const without = ['height', 'palette', 'legend', 'grid', 'labels', 'shapes'].filter((k) => idleHere(ad, k));
-    const less = Object.entries(m).filter(([, sp]) => sp.can).map(([t, sp]) => `${t}: ${sp.can.filter((k) => k !== 'key').join(', ')}`);
-    return [
-      `Look for ${kind}. Send only what differs; the rest stays the default.`,
-      `Marks: ${marks.join('. ') || 'what the script declares with look.use'}${parts.length ? `. Also ${parts.join(', ')}` : ''}, title, axis, tick, key, caption.`,
-      `text, width, height: 12, "8pt", "85mm", "x1.2", "120%", "+2", "larger", "a bit smaller", "twice"; width also "half"; height also "4:3", "square".`,
-      `palette: ${Object.keys(W.palettes).join(', ')}; or a list ["navy", "gold"]; or {"Treated": "#18A0FB"}. legend: ${W.legend.join(', ')}${ad.directKey ? '' : ' (marks only where lines end in names)'}. grid: true or false. labels: ${W.labels.join(', ')} or a number. shapes: true (a shape per group, a dash per line). font: ${W.fonts.slice(0, 4).join(', ')} and more. preset: ${Object.keys(W.presets).join(', ')}.${without.length ? ` Not in this kind: ${without.join(', ')}.` : ''}`,
-      ad.axes ? `x, y: {title, min, max, log, reverse, ticks}.` : `This kind has no x or y axis.`,
-      `rules, flat: [{"marks": "TP53", "size": "larger", "label": true}], applied in order, later wins, at most ${LIM.rules}.`,
-      `marks: a name, a group, a mark word ("points", "lines", "names", "title"), "TP*", a list, or {"where": "${ad.axes ? 'y > 2 and |x| > 1' : 'value > 2'}", "top": 10, "bottom": 3, "group": [...], "not": ...}.`,
-      `In a rule: color, size, shape (${W.shapes.join(', ')}), hollow, opacity, width, dash (${Object.keys(W.dashes).join(', ')}), label (true, false or text), ring, edge, hidden, order (front, back), key (this rule's name in the key, or false). "default" takes any setting or change back.${ad.main === 'bar' ? ' gap: the space between bars ("larger", "none").' : ''}${less.length ? ` Marks that take only some of these: ${less.join('; ')}.` : ''}`,
-      `Colors: a word (green, light blue, navy, "slightly lighter") takes the palette's own color and stays readable in light and dark; #18A0FB, a CSS name or "UCSF navy" is kept exactly; {"light": ..., "dark": ...} picks each; "other" is the quiet gray.`,
-      `Sizes are relative to the default unless given in px, pt or mm.`,
-      `Not look: a cut-off or overlapping figure is a fault, say so; dropped points, another kind or new groups change the data; a file or dpi is an export.`,
-      `When the request needs marks or layers this kind lacks, another geometry, or more than ${LIM.rules} rules, use kind custom: describe_figure with source: true gives this drawing to start from, and the same look works there.`,
-    ].join('\n');
-  };
   // A color in words for the text alternative: "dark blue", "gray".
   const colorName = (hex) => { if (!/^#[0-9A-F]{6}$/i.test(hex || '')) return 'colored'; const [L, C, H] = lch(hex); if (C < 0.035) return L < 0.3 ? 'black' : L > 0.9 ? 'white' : 'gray'; const words = { red: 29, orange: 58, yellow: 100, green: 150, teal: 190, blue: 250, purple: 315, pink: 352 }; let best = 'red', gap = 999; for (const [w, h] of Object.entries(words)) { const d = hueGap(H, h); if (d < gap) { gap = d; best = w; } } return (L < 0.45 ? 'dark ' : L > 0.8 ? 'light ' : '') + best; };
   // The fields a quick look covers: when the person picks Other colors, the model's palette steps aside, and so on.
@@ -1008,5 +1078,8 @@ export const lookLayer = (words, S, A = {}) => {
     for (const n of names) for (const k of W.quickCovers?.[n] ?? []) delete out[k];
     return Object.keys(out).length ? out : null;
   };
-  return { normalize, canonical, merge, uncover, bind, check, reference, colorName, notesFor: readerNotes, color, amount, contrast, reach, lch, fromLch, mix, markTypeOf, CAN };
+  // The quick looks that change something in this figure, so a choice under it is never one that does nothing.
+  const offers = (kind, payload) => Object.entries({ larger: { text: 'x1.15' }, fewer: { labels: 'fewer' }, other: { palette: 'other' } })
+    .filter(([, set]) => !unfit(normalize(set).look, kind, payload).left.length).map(([name]) => name);
+  return { normalize, canonical, merge, uncover, offers, bind, check, colorName, notesFor: readerNotes, color, amount, contrast, reach, lch, fromLch, mix, markTypeOf, CAN };
 };

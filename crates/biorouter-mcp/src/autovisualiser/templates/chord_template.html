@@ -24,9 +24,9 @@
             const point = (a, r) => [r * Math.sin(a), -r * Math.cos(a)];
 
             const names = (width, size) => {
-                const st = look.style('name', null, { size, color: S.ink }), room = Math.min(220, width * 0.26), lead = st.size * 1.2;
-                const text = labels.map((t, i) => (own[i].label === false || st.hidden || look.labels === 'none' ? '' : typeof own[i].label === 'string' ? own[i].label : t)), lines = text.map((t) => (t ? V.wrap(t, room, st.size).lines : []));
-                const w = Math.max(0, ...lines.flat().map((t) => V.measure(t, st.size))), most = Math.max(0, ...[0, 1].map((s) => d3.sum(chords.groups.filter((g) => ((g.startAngle + g.endAngle) / 2 > Math.PI) === !!s), (g) => lines[g.index].length * lead + 4)));
+                const st = labels.map((_, i) => look.style('name', i, { size, color: S.ink })), room = Math.min(220, width * 0.26), lead = Math.max(...st.map((s) => s.size)) * 1.2;
+                const text = labels.map((t, i) => (own[i].label === false || st[i].hidden || look.labels === 'none' ? '' : typeof own[i].label === 'string' ? own[i].label : t)), lines = text.map((t, i) => (t ? V.wrap(t, room, st[i].size).lines : []));
+                const w = Math.max(0, ...lines.flatMap((part, i) => part.map((t) => V.measure(t, st[i].size)))), most = Math.max(0, ...[0, 1].map((s) => d3.sum(chords.groups.filter((g) => ((g.startAngle + g.endAngle) / 2 > Math.PI) === !!s), (g) => lines[g.index].length * lead + 4)));
                 return { st, lead, text, lines, w, most };
             };
             const plan = (width, size, height) => {
@@ -35,7 +35,7 @@
                 // Too crowded round the ring: the names become a list under it, and the slices that share the gray share one line.
                 const gray = (i) => (own[i].color ?? color[i]) === S.other, rows = p.text.flatMap((t, i) => (t && !own[i].hidden && !gray(i) ? [{ i, t }] : [])), rest = labels.findIndex((_, i) => gray(i));
                 if (rest >= 0) rows.push({ i: rest, t: labels.filter((_, i) => gray(i)).length > 1 ? 'Other' : p.text[rest] });
-                const cols = Math.max(1, Math.floor(width / (Math.max(...rows.map(({ t }) => V.measure(t, p.st.size))) + 36))), big = Math.min(190, width / 2 - 4), under = 24 + Math.ceil(rows.length / cols) * p.lead * 1.25, left = (height - under) / 2;
+                const cols = Math.max(1, Math.floor(width / (Math.max(...rows.map(({ i, t }) => V.measure(t, p.st[i].size))) + 36))), big = Math.min(190, width / 2 - 4), under = 24 + Math.ceil(rows.length / cols) * p.lead * 1.25, left = (height - under) / 2;
                 // A look can ask for larger words or a lower figure: the ring gives way, so the list stays inside.
                 return { ...p, r: left < big - 1 ? Math.max(48, left) : big, list: rows, cols, height: 2 * big + under };
             };
@@ -64,14 +64,14 @@
                     if (p.list) p.list.forEach(({ i, t }, k) => {
                         const x = ((k % p.cols) * width) / p.cols + 7, y = 2 * r + 24 + Math.floor(k / p.cols) * lead * 1.25 + lead / 2;
                         V.el(svg, 'circle', { cx: x, cy: y, r: 5, fill: own[i].color ?? color[i], 'data-s': i });
-                        V.write(svg, t, { x: x + 14, y: y + st.size * 0.35, 'font-size': st.size, fill: st.color, 'data-s': i });
+                        V.write(svg, t, { x: x + 14, y: y + st[i].size * 0.35, 'font-size': st[i].size, fill: st[i].color, 'data-s': i });
                     });
                     else for (const right of [true, false]) {
                         const list = put.filter((q) => q.right === right), gap = Math.max(0, ...list.map((q) => q.tall)) + 2, from = V.spread(list, Math.min(gap, list.length > 1 ? (height - lead) / (list.length - 1) : gap), height / 2 - lead / 2);
                         for (const q of from) {
                             const away = Math.abs(q.at - q.y) > 6, x = (right ? 1 : -1) * Math.max(Math.abs(q.x), Math.sqrt(Math.max(0, (r + 10) ** 2 - q.at ** 2))), [ex, ey] = point(q.a, r + 2);
                             if (away) V.el(g, 'path', { d: `M${ex} ${ey}L${x - (right ? 2 : -2)} ${q.at}`, fill: 'none', stroke: S.link, 'stroke-width': 1 });
-                            p.lines[q.i].forEach((t, k) => V.write(g, t, { x: x + (right ? 2 : -2), y: q.at - q.tall / 2 + st.size * 0.95 + k * lead, 'text-anchor': right ? 'start' : 'end', 'font-size': st.size, fill: st.color, 'data-s': q.i }));
+                            p.lines[q.i].forEach((t, k) => V.write(g, t, { x: x + (right ? 2 : -2), y: q.at - q.tall / 2 + st[q.i].size * 0.95 + k * lead, 'text-anchor': right ? 'start' : 'end', 'font-size': st[q.i].size, fill: st[q.i].color, 'data-s': q.i }));
                         }
                     }
                     return [...marks, ...flows.sort((a, b) => a.size - b.size)];

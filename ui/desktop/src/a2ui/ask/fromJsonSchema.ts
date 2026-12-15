@@ -1,7 +1,7 @@
 import { foldProse } from '../../utils/proseFold';
 import { record } from '../data';
 import { choicesOf, chosen, cleanField, isOther, shownFields } from './ask';
-import { plainText } from './plainText';
+import { plainText } from '../plainText';
 import type { Answer, Ask, AskField } from './types';
 
 /**

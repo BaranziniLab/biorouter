@@ -4405,6 +4405,27 @@ async fn handle_dictation_subcommand(command: DictationCommand) -> Result<()> {
     }
 }
 
+/// Run `biorouter usage`, handed over whole as [`handle_dictate_command`]'s is.
+async fn handle_usage_command(command: Command) -> Result<()> {
+    let Command::Usage {
+        from,
+        to,
+        by,
+        by_model,
+        json,
+        csv,
+    } = command
+    else {
+        unreachable!("dispatch routes only `Command::Usage` here");
+    };
+    let by = by.unwrap_or(if by_model {
+        crate::commands::usage::UsageBy::Model
+    } else {
+        crate::commands::usage::UsageBy::Day
+    });
+    crate::commands::usage::handle_usage(from, to, by, json, csv).await
+}
+
 /// Run `biorouter dictate`. [`dispatch`] hands over the whole `Command::Dictate` so its
 /// table stays one arm per verb; no other variant is routed here.
 async fn handle_dictate_command(command: Command) -> Result<()> {
@@ -4859,21 +4880,7 @@ async fn dispatch(command: Option<Command>) -> anyhow::Result<()> {
             .await
         }
         Some(Command::Schedule { command }) => handle_schedule_command(command).await,
-        Some(Command::Usage {
-            from,
-            to,
-            by,
-            by_model,
-            json,
-            csv,
-        }) => {
-            let by = by.unwrap_or(if by_model {
-                crate::commands::usage::UsageBy::Model
-            } else {
-                crate::commands::usage::UsageBy::Day
-            });
-            crate::commands::usage::handle_usage(from, to, by, json, csv).await
-        }
+        Some(command @ Command::Usage { .. }) => handle_usage_command(command).await,
         Some(Command::Doctor {
             format,
             no_update,

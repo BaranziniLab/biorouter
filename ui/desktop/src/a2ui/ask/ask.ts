@@ -1,6 +1,6 @@
 import { record } from '../data';
 import type { Component } from '../protocol';
-import { plainText } from './plainText';
+import { plainText } from '../plainText';
 import {
   SKETCHES,
   type Answer,
@@ -119,7 +119,7 @@ export function cleanField(raw: unknown): AskField | undefined {
 }
 
 /** The components of a surface in the order they are drawn. */
-function inOrder(root: Component, all: Map<string, Component>): Component[] {
+export function inOrder(root: Component, all: Map<string, Component>): Component[] {
   const found: Component[] = [];
   const seen = new Set<string>();
   const visit = (id: unknown) => {

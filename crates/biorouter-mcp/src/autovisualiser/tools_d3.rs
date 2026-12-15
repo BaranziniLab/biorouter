@@ -199,22 +199,81 @@ pub struct KmGroup {
     /// Group label
     pub label: String,
     /// Survival points (ascending time). The curve is drawn as a step function.
+    #[serde(default)]
     pub points: Vec<KmPoint>,
+    /// Or the follow-up itself, one time for each subject: the curve, its interval and the numbers at risk are worked out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<f64>")]
+    pub times: Option<Value>,
+    /// With `times`: 1 where the event happened, 0 where the subject was censored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<f64>")]
+    pub events: Option<Value>,
     /// Only when the person asks for this color.
     #[serde(default)]
     pub color: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
+#[derive(Debug, Serialize, rmcp::schemars::JsonSchema)]
 pub struct KaplanMeierData {
     /// One or more survival groups
     pub groups: Vec<KmGroup>,
-    #[serde(default)]
+    /// The table of numbers at risk under the plot: {"times": [0, 12, 24], "rows": {"Arm A": [120, 98, 60]}}
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "serde_json::Map<String, Value>")]
+    pub at_risk: Option<AtRisk>,
     pub title: Option<String>,
-    #[serde(default, rename = "xAxisLabel")]
+    #[serde(rename = "xAxisLabel")]
     pub x_axis_label: Option<String>,
-    #[serde(default, rename = "yAxisLabel")]
+    #[serde(rename = "yAxisLabel")]
     pub y_axis_label: Option<String>,
+    /// Numbers worked out here from the follow-up, for the model that has not seen them.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub worked_out: Option<String>,
+}
+
+/// How many are still followed, one row for each group, as `survival` settles it.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AtRisk {
+    pub times: Vec<f64>,
+    pub rows: Vec<AtRiskRow>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct AtRiskRow {
+    pub label: String,
+    pub values: Vec<Option<u64>>,
+}
+
+impl<'de> Deserialize<'de> for KaplanMeierData {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error as DeError;
+        #[derive(Deserialize)]
+        struct Settled {
+            groups: Vec<KmGroup>,
+            at_risk: Option<AtRisk>,
+            title: Option<String>,
+            #[serde(rename = "xAxisLabel")]
+            x_axis_label: Option<String>,
+            #[serde(rename = "yAxisLabel")]
+            y_axis_label: Option<String>,
+        }
+        let mut data = Value::deserialize(d)?;
+        let worked_out = match &mut data {
+            Value::Object(data) => survival::settle(data).map_err(DeError::custom)?,
+            _ => None,
+        };
+        let data: Settled = serde_json::from_value(data).map_err(DeError::custom)?;
+        Ok(Self {
+            groups: data.groups,
+            at_risk: data.at_risk,
+            title: data.title,
+            x_axis_label: data.x_axis_label,
+            y_axis_label: data.y_axis_label,
+            worked_out,
+        })
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
@@ -593,8 +652,10 @@ Example:
         name = "render_kaplan_meier",
         description = r#"Render Kaplan–Meier survival curves (step functions, optional censoring ticks).
 
-- groups (required): [{label, points: [{time, survival (0..1), lower?, upper?, censored?}], color?}]
-  points should be ordered by ascending time; survival is the cumulative survival probability. lower and upper are its confidence interval, drawn as a band.
+- groups (required), either of
+  [{label, points: [{time, survival (0..1), lower?, upper?, censored?}]}]: the curve, by ascending time. lower and upper are its confidence interval, drawn as a band.
+  [{label, times, events}]: one time and one event (1 it happened, 0 censored) for each subject. The curve, its 95% interval and the numbers at risk are worked out.
+- at_risk (optional): the numbers at risk under the plot, {"times": [0, 12, 24], "rows": {"Arm A": [120, 98, 60]}}; with times and events it is there already, and false leaves it out
 - title, xAxisLabel, yAxisLabel (optional); axis titles in Title Case, the unit in parentheses: "Concentration (mg/L)"
 
 Example:
@@ -621,11 +682,15 @@ Example:
                 }
             }
         }
+        let mut label = "Kaplan–Meier plot created.".to_owned();
+        if let Some(worked_out) = &d.worked_out {
+            label = format!("{label} {worked_out}");
+        }
         let data_json = js_value(d)?;
         render(
             "ui://kaplanmeier/chart",
             "kaplan_meier",
-            "Kaplan–Meier plot created.",
+            &label,
             include_str!("templates/kaplan_meier_template.html"),
             &[],
             &[("{{KM_DATA}}", &data_json)],

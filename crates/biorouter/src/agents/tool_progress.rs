@@ -55,6 +55,11 @@ pub(super) fn carry_script<F: Future>(future: F) -> impl Future<Output = F::Outp
     SCRIPT.scope(parent, future)
 }
 
+/// Whether this is a call a script makes, not one the agent made itself.
+pub(super) fn in_script() -> bool {
+    SCRIPT.try_with(|_| ()).is_ok()
+}
+
 pub(super) async fn nested<F: Future>(session: &str, tool: &str, future: F) -> F::Output {
     let notify = |name: Option<&str>| {
         let _ = SCRIPT.try_with(|parent| {

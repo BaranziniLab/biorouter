@@ -4,8 +4,8 @@
   "protocolVersion": "1.0",
   "catalogId": "biorouter:science:v1",
   "title": "Biorouter science",
-  "description": "Local views of supplied data and reviewable follow-up drafts.",
-  "instructions": "Use A2UI Express with one assignment per line. A minimal answer is root = Text(\"Summary\"). Nest children or reference them by name. Bind supported properties with $/ paths and define the data in the same block. Use plain text without scripts, links, credentials or permissions. Events prepare drafts for review.",
+  "description": "Local views of supplied data, and questions the app draws with its own controls.",
+  "instructions": "Use A2UI Express with one assignment per line. A minimal answer is root = Text(\"Summary\"). Nest children or reference them by name. Bind supported properties with $/ paths and define the data in the same block. Use plain text without scripts, links, credentials or permissions. The app adds the controls that send an answer.",
   "$defs": {
     "anyComponent": {
       "oneOf": [
@@ -34,7 +34,10 @@
         {"$ref": "#/components/LineChart"},
         {"$ref": "#/components/BarChart"},
         {"$ref": "#/components/ScatterPlot"},
-        {"$ref": "#/components/Histogram"}
+        {"$ref": "#/components/Histogram"},
+        {"$ref": "#/components/Question"},
+        {"$ref": "#/components/Form"},
+        {"$ref": "#/components/Controls"}
       ]
     },
     "anyFunction": false,
@@ -86,6 +89,269 @@
       "properties": {"event": {"$ref": "#/$defs/Event"}},
       "required": ["event"],
       "additionalProperties": false
+    },
+    "Choice": {
+      "anyOf": [
+        {"type": "string", "minLength": 1, "maxLength": 120},
+        {"type": "number"},
+        {
+          "type": "object",
+          "properties": {
+            "label": {"type": "string", "minLength": 1, "maxLength": 120},
+            "note": {"type": "string", "minLength": 1, "maxLength": 160},
+            "value": {"type": ["string", "number"]},
+            "color": {"type": "integer", "minimum": 1, "maximum": 6},
+            "sketch": {
+              "type": "string",
+              "enum": [
+                "bar",
+                "line",
+                "scatter",
+                "box",
+                "histogram",
+                "heatmap",
+                "volcano",
+                "survival",
+                "network",
+                "table"
+              ]
+            }
+          },
+          "required": ["label"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Choices": {"type": "array", "minItems": 2, "maxItems": 24, "items": {"$ref": "#/$defs/Choice"}},
+    "Chosen": {
+      "anyOf": [
+        {"type": ["string", "number"]},
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": {"type": ["string", "number"]}
+        },
+        {"$ref": "#/$defs/DataBinding"}
+      ]
+    },
+    "Field": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {"$ref": "#/$defs/Id"},
+            "label": {"type": "string", "minLength": 1, "maxLength": 80},
+            "help": {"type": "string", "minLength": 1, "maxLength": 160},
+            "required": {"type": "boolean"},
+            "when": {
+              "type": "object",
+              "properties": {
+                "name": {"$ref": "#/$defs/Id"},
+                "is": {"type": ["string", "number", "boolean"]}
+              },
+              "required": ["name", "is"],
+              "additionalProperties": false
+            },
+            "more": {"type": "boolean"},
+            "type": {"const": "choice"},
+            "options": {"$ref": "#/$defs/Choices"},
+            "value": {"$ref": "#/$defs/Chosen"},
+            "many": {"type": "boolean"},
+            "closed": {"type": "boolean"}
+          },
+          "required": ["name", "label", "type", "options"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {"$ref": "#/$defs/Id"},
+            "label": {"type": "string", "minLength": 1, "maxLength": 80},
+            "help": {"type": "string", "minLength": 1, "maxLength": 160},
+            "required": {"type": "boolean"},
+            "when": {
+              "type": "object",
+              "properties": {
+                "name": {"$ref": "#/$defs/Id"},
+                "is": {"type": ["string", "number", "boolean"]}
+              },
+              "required": ["name", "is"],
+              "additionalProperties": false
+            },
+            "more": {"type": "boolean"},
+            "type": {"const": "number"},
+            "value": {
+              "anyOf": [
+                {"type": "number"},
+                {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+                {"$ref": "#/$defs/DataBinding"}
+              ]
+            },
+            "min": {"type": "number"},
+            "max": {"type": "number"},
+            "step": {"type": "number"},
+            "unit": {"type": "string", "minLength": 1, "maxLength": 12}
+          },
+          "required": ["name", "label", "type"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {"$ref": "#/$defs/Id"},
+            "label": {"type": "string", "minLength": 1, "maxLength": 80},
+            "help": {"type": "string", "minLength": 1, "maxLength": 160},
+            "required": {"type": "boolean"},
+            "when": {
+              "type": "object",
+              "properties": {
+                "name": {"$ref": "#/$defs/Id"},
+                "is": {"type": ["string", "number", "boolean"]}
+              },
+              "required": ["name", "is"],
+              "additionalProperties": false
+            },
+            "more": {"type": "boolean"},
+            "type": {"const": "text"},
+            "value": {"type": "string", "maxLength": 600},
+            "long": {"type": "boolean"}
+          },
+          "required": ["name", "label", "type"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {"$ref": "#/$defs/Id"},
+            "label": {"type": "string", "minLength": 1, "maxLength": 80},
+            "help": {"type": "string", "minLength": 1, "maxLength": 160},
+            "required": {"type": "boolean"},
+            "when": {
+              "type": "object",
+              "properties": {
+                "name": {"$ref": "#/$defs/Id"},
+                "is": {"type": ["string", "number", "boolean"]}
+              },
+              "required": ["name", "is"],
+              "additionalProperties": false
+            },
+            "more": {"type": "boolean"},
+            "type": {"const": "boolean"},
+            "value": {"anyOf": [{"type": "boolean"}, {"$ref": "#/$defs/DataBinding"}]}
+          },
+          "required": ["name", "label", "type"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {"$ref": "#/$defs/Id"},
+            "label": {"type": "string", "minLength": 1, "maxLength": 80},
+            "help": {"type": "string", "minLength": 1, "maxLength": 160},
+            "required": {"type": "boolean"},
+            "when": {
+              "type": "object",
+              "properties": {
+                "name": {"$ref": "#/$defs/Id"},
+                "is": {"type": ["string", "number", "boolean"]}
+              },
+              "required": ["name", "is"],
+              "additionalProperties": false
+            },
+            "more": {"type": "boolean"},
+            "type": {"const": "date"},
+            "value": {
+              "anyOf": [
+                {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+                {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
+                }
+              ]
+            }
+          },
+          "required": ["name", "label", "type"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {"$ref": "#/$defs/Id"},
+            "label": {"type": "string", "minLength": 1, "maxLength": 80},
+            "help": {"type": "string", "minLength": 1, "maxLength": 160},
+            "required": {"type": "boolean"},
+            "when": {
+              "type": "object",
+              "properties": {
+                "name": {"$ref": "#/$defs/Id"},
+                "is": {"type": ["string", "number", "boolean"]}
+              },
+              "required": ["name", "is"],
+              "additionalProperties": false
+            },
+            "more": {"type": "boolean"},
+            "type": {"const": "table"},
+            "columns": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {"type": "string", "minLength": 1, "maxLength": 40}
+            },
+            "rows": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 200,
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 8,
+                "items": {"type": ["string", "number", "boolean", "null"]}
+              }
+            },
+            "edit": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 7,
+              "items": {"type": "string", "minLength": 1, "maxLength": 40}
+            },
+            "value": {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 8,
+              "items": {"type": ["string", "number"]}
+            }
+          },
+          "required": ["name", "label", "type", "columns", "rows"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {"$ref": "#/$defs/Id"},
+            "label": {"type": "string", "minLength": 1, "maxLength": 80},
+            "help": {"type": "string", "minLength": 1, "maxLength": 160},
+            "required": {"type": "boolean"},
+            "when": {
+              "type": "object",
+              "properties": {
+                "name": {"$ref": "#/$defs/Id"},
+                "is": {"type": ["string", "number", "boolean"]}
+              },
+              "required": ["name", "is"],
+              "additionalProperties": false
+            },
+            "more": {"type": "boolean"},
+            "type": {"const": "file"},
+            "value": {"type": "string", "minLength": 1, "maxLength": 400},
+            "folder": {"type": "boolean"}
+          },
+          "required": ["name", "label", "type"],
+          "additionalProperties": false
+        }
+      ]
     },
     "VolcanoPoint": {
       "type": "object",
@@ -722,7 +988,8 @@
         "points": {"$ref": "#/$defs/ChartPoints"},
         "xTitle": {"$ref": "#/$defs/DynamicLabel"},
         "yTitle": {"$ref": "#/$defs/DynamicLabel"},
-        "look": {"$ref": "#/$defs/Look"}
+        "look": {"$ref": "#/$defs/Look"},
+        "highlight": {"$ref": "#/$defs/DynamicLabel"}
       },
       "required": ["id", "component", "points"],
       "additionalProperties": false
@@ -738,7 +1005,14 @@
         "points": {"$ref": "#/$defs/ChartPoints"},
         "xTitle": {"$ref": "#/$defs/DynamicLabel"},
         "yTitle": {"$ref": "#/$defs/DynamicLabel"},
-        "look": {"$ref": "#/$defs/Look"}
+        "look": {"$ref": "#/$defs/Look"},
+        "top": {
+          "anyOf": [
+            {"type": "integer", "minimum": 1, "maximum": 256},
+            {"$ref": "#/$defs/DataBinding"}
+          ]
+        },
+        "highlight": {"$ref": "#/$defs/DynamicLabel"}
       },
       "required": ["id", "component", "points"],
       "additionalProperties": false
@@ -754,7 +1028,8 @@
         "points": {"$ref": "#/$defs/ChartPoints"},
         "xTitle": {"$ref": "#/$defs/DynamicLabel"},
         "yTitle": {"$ref": "#/$defs/DynamicLabel"},
-        "look": {"$ref": "#/$defs/Look"}
+        "look": {"$ref": "#/$defs/Look"},
+        "highlight": {"$ref": "#/$defs/DynamicLabel"}
       },
       "required": ["id", "component", "points"],
       "additionalProperties": false
@@ -786,11 +1061,79 @@
         },
         "xTitle": {"$ref": "#/$defs/DynamicLabel"},
         "yTitle": {"$ref": "#/$defs/DynamicLabel"},
-        "look": {"$ref": "#/$defs/Look"}
+        "look": {"$ref": "#/$defs/Look"},
+        "threshold": {"anyOf": [{"type": "number"}, {"$ref": "#/$defs/DataBinding"}]}
       },
       "required": ["id", "component", "values"],
       "additionalProperties": false
+    },
+    "Question": {
+      "description": "Ask one question with 2 to 12 answers. Short single answers are buttons and pressing one replies. The app adds Something else and Send.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "Question"},
+        "question": {"type": "string", "minLength": 1, "maxLength": 300},
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 12,
+          "items": {"$ref": "#/$defs/Choice"}
+        },
+        "value": {
+          "anyOf": [
+            {"type": ["string", "number"]},
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 12,
+              "items": {"type": ["string", "number"]}
+            }
+          ]
+        },
+        "many": {"type": "boolean"},
+        "closed": {"type": "boolean"},
+        "note": {"type": "string", "minLength": 1, "maxLength": 200}
+      },
+      "required": ["id", "component", "question", "options"],
+      "additionalProperties": false
+    },
+    "Form": {
+      "description": "Collect several answers at once. Give each field the value you would use. The app adds Send.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "Form"},
+        "title": {"type": "string", "minLength": 1, "maxLength": 80},
+        "fields": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"$ref": "#/$defs/Field"}},
+        "note": {"type": "string", "minLength": 1, "maxLength": 200}
+      },
+      "required": ["id", "component", "fields"],
+      "additionalProperties": false
+    },
+    "Controls": {
+      "description": "Up to 4 number, choice or boolean fields that change a chart in the same block at once. Set each value to a $/ path the chart also uses.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "Controls"},
+        "fields": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"$ref": "#/$defs/Field"}}
+      },
+      "required": ["id", "component", "fields"],
+      "additionalProperties": false
     }
+  },
+  "retired": ["Decision", "ParameterForm", "TextField", "CheckBox", "ChoicePicker", "Button"],
+  "neverAsked": {
+    "labelParts": [
+      "password", "passwd", "passphrase", "passcode", "apikey", "privatekey", "secretkey",
+      "sshkey", "accesstoken", "refreshtoken", "apitoken", "authtoken", "bearertoken",
+      "clientsecret", "credential", "seedphrase", "recoveryphrase", "recoverycode",
+      "verificationcode", "securitycode", "onetimecode", "cardnumber"
+    ],
+    "labelWords": ["secret", "pin", "ssn", "cvv", "otp", "pw", "pwd"],
+    "keys": "(?:^|[^A-Za-z0-9_])(?:sk-[A-Za-z0-9_-]{20}|AIza[A-Za-z0-9_-]{30}|gsk_[A-Za-z0-9]{20}|xai-[A-Za-z0-9]{20}|(?:AKIA|ASIA)[A-Z0-9]{16}(?:$|[^A-Za-z0-9_]))",
+    "paths": "(?:^|[/\\\\])(?:\\.(?:ssh|aws|gnupg)(?:$|[/\\\\].*)|id_(?:rsa|dsa|ecdsa|ed25519)|\\.env(?:\\.(?:local|production|development|staging|test))?|secrets\\.[^/\\\\]*|[^/\\\\]*\\.(?:pem|p12|pfx)|[._]netrc|\\.pgpass|\\.git-credentials|\\.credentials\\.json|\\.codex[/\\\\]auth\\.json|\\.docker[/\\\\]config\\.json|\\.kube[/\\\\]config|gh[/\\\\]hosts\\.yml)$"
   },
   "functions": {}
 }

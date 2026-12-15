@@ -44,7 +44,7 @@
                     V.write(svg, say(ends[1]), { x: x1 + bar + 8, y: y + size * 0.95, 'font-size': size });
                     if (missing) { const [bx, by] = three ? [0, y + line] : [x0 + tail + 20, y]; V.el(svg, 'rect', { x: bx, y: by + size * 0.3, width: size * 0.7, height: size * 0.7, rx: 1, fill: hatch, stroke: S.other, 'stroke-width': 0.75 }); V.write(svg, 'No data', { x: bx + size * 0.7 + 7, y: by + size * 0.95, 'font-size': size }); }
 
-                    const map = view.draw(svg, [0, top, width, height], 2), marks = [], words = [], coast = V.el(map.layer, 'g'), g = V.el(map.layer, 'g'), st0 = look.style('name', null, { size, color: null });
+                    const map = view.draw(svg, [0, top, width, height], 2), marks = [], words = [], coast = V.el(map.layer, 'g'), g = V.el(map.layer, 'g');
                     shapes.forEach((f, i) => {
                         const d = map.path(f.geometry), st = look.style('region', i, { color: values[i] == null ? hatch : tone(values[i]), edge: S.ground, width: 0.75 });
                         if (!d || st.hidden) return;
@@ -55,10 +55,10 @@
                         const parts = d.split('M').slice(1).map((p) => { const q = p.slice(0, -1).split('L').map((t) => t.split(' ').map(Number)); let a = 0, x = 0, y = 0; q.forEach(([ax, ay], k) => { const [bx, by] = q[(k + 1) % q.length], c = ax * by - bx * ay; a += c; x += (ax + bx) * c; y += (ay + by) * c; }); return { a: Math.abs(a), x: a ? x / (3 * a) : q[0][0], y: a ? y / (3 * a) : q[0][1] }; }).sort((p, q) => q.a - p.a);
                         const { x, y } = parts[0], point = svg.createSVGPoint(), within = (px, py) => { point.x = px; point.y = py; return el.isPointInFill(point); }, b = el.getBBox();
                         marks.push({ x, y, el, i, inside: (px, py) => px >= b.x && px <= b.x + b.width && py >= b.y && py <= b.y + b.height && within(px, py), value: values[i] == null ? 'No data' : say(values[i]), name: String(called(f)) });
-                        const own = typeof st.label === 'string' ? st.label : String(called(f)), w = V.measure(own, st0.size) / 2 + 3, h = st0.size * 0.6;
-                        if (own && st.label !== false && !st0.hidden && look.labels !== 'none' && (shapes.length <= 60 || st.label || look.labels === 'all') && (st.label || [[0, 0], [-w, -h], [w, -h], [-w, h], [w, h], [0, -h], [0, h]].every(([dx, dy]) => within(x + dx, y + dy)))) words.push({ own, x, y, edge: st.color === hatch ? { stroke: S.ground, 'stroke-width': 4, 'stroke-linejoin': 'round', 'paint-order': 'stroke' } : {}, color: st0.color ?? (st.color === hatch || st.opacity < 0.6 ? S.ink : V.inkOn(st.color)) });
+                        const st0 = look.style('name', i, { size, color: null }), own = typeof st.label === 'string' ? st.label : String(called(f)), w = V.measure(own, st0.size) / 2 + 3, h = st0.size * 0.6;
+                        if (own && st.label !== false && !st0.hidden && look.labels !== 'none' && (shapes.length <= 60 || st.label || look.labels === 'all') && (st.label || [[0, 0], [-w, -h], [w, -h], [-w, h], [w, h], [0, -h], [0, h]].every(([dx, dy]) => within(x + dx, y + dy)))) words.push({ own, x, y, size: st0.size, edge: st.color === hatch ? { stroke: S.ground, 'stroke-width': 4, 'stroke-linejoin': 'round', 'paint-order': 'stroke' } : {}, color: st0.color ?? (st.color === hatch || st.opacity < 0.6 ? S.ink : V.inkOn(st.color)) });
                     });
-                    for (const { own, x, y, edge, color } of words) V.write(svg, own, { ...edge, x, y: y + st0.size * 0.35, 'text-anchor': 'middle', 'font-size': st0.size, fill: color, 'data-s': 0 }); // a name the reading would half cover is hidden whole
+                    for (const { own, x, y, size, edge, color } of words) V.write(svg, own, { ...edge, x, y: y + size * 0.35, 'text-anchor': 'middle', 'font-size': size, fill: color, 'data-s': 0 }); // a name the reading would half cover is hidden whole
                     map.bar(Math.max(12, size * 0.8), marks);
                     return marks;
                 },

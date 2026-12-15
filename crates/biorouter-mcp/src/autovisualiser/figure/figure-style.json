@@ -36,6 +36,9 @@
     "narrowDense": 0.82,
     "pointEdge": 0.75,
     "observationsUpTo": 2000,
+    "rawUpTo": 100,
+    "cap": 0.4,
+    "capMax": 30,
     "line": 2.75,
     "bar": 0.72,
     "barMax": 76,
@@ -118,7 +121,7 @@
         "focus": "#6b6963"
       },
       "dark": {
-        "ground": "#131312",
+        "ground": "#1b1b19",
         "panel": "#1b1b19",
         "ink": "#f4f0e6",
         "muted": "#b0a892",
@@ -143,7 +146,7 @@
         "focus": "#052049"
       },
       "dark": {
-        "ground": "#0a1327",
+        "ground": "#052049",
         "panel": "#052049",
         "ink": "#f2f3f4",
         "muted": "#b4b9bf",
@@ -168,7 +171,7 @@
         "focus": "#6b6963"
       },
       "dark": {
-        "ground": "#131312",
+        "ground": "#1b1b19",
         "panel": "#1b1b19",
         "ink": "#ededea",
         "muted": "#a5a39d",

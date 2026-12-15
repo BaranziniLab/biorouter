@@ -1,7 +1,9 @@
 #[path = "support/path_sandbox.rs"]
 mod path_sandbox;
 
-use biorouter_mcp::a2ui::{parse_messages, project_text, summarize, CATALOG_ID};
+use biorouter_mcp::a2ui::{
+    compile_express, parse_messages, project_text, summarize, summarize_in_prose, CATALOG_ID,
+};
 use serde_json::{json, Value};
 
 fn summary(component: Value) -> String {
@@ -11,7 +13,14 @@ fn summary(component: Value) -> String {
     .to_string();
     let messages = parse_messages(&source).expect("valid form fixture");
     let text = summarize(&messages);
-    assert_eq!(project_text(&format!("```a2ui\n{source}\n```")), text);
+    let shown = summarize_in_prose(&messages);
+    assert_eq!(project_text(&format!("```a2ui\n{source}\n```")), shown);
+    let lines = |text: &str| -> Vec<String> {
+        let lines = text.lines().map(str::trim_end);
+        let lines = lines.filter(|line| !line.is_empty());
+        lines.map(str::to_owned).collect()
+    };
+    assert_eq!(lines(&shown), lines(&text));
     text
 }
 
@@ -38,6 +47,39 @@ fn parameter_summary_explains_required_fields_defaults_bounds_and_choices() {
     assert!(text.contains("Start · number · optional · minimum 0\n"));
     assert!(text.contains("End · number · optional · maximum 20\n"));
     assert!(text.ends_with("Use the dates shown."));
+}
+
+#[test]
+fn a_question_reads_as_numbered_lines_without_the_value_behind_a_label() {
+    let text = summary(json!({
+        "id":"root","component":"Question","question":"Which control group?",
+        "options":[
+            {"label":"Sea level residents","note":"18 samples","value":"hidden_1"},
+            {"label":"GTEx","value":"hidden_2","color":2,"sketch":"box"}
+        ],
+        "value":"hidden_1",
+        "note":"GTEx has no placenta."
+    }));
+    assert_eq!(
+        text,
+        "Which control group?\nGTEx has no placenta.\n1. Sea level residents (18 samples)\n2. GTEx\nOr write your own answer."
+    );
+}
+
+/// In Markdown, a line after a list is part of its last item and two lines are one paragraph.
+#[test]
+fn a_question_in_an_answer_keeps_its_lines_in_markdown() {
+    let prose = |view: &str| summarize_in_prose(&compile_express(view).expect("a valid view"));
+    assert_eq!(
+        prose(r#"root = Question("Which arm?", ["Stage II", "Stage III"])"#),
+        "Which arm?\n1. Stage II\n2. Stage III\n\nOr write your own answer."
+    );
+    assert_eq!(
+        prose(
+            r#"root = Form("Cut", [{name:"as", label:"As", type:"choice", options:["PDF","PNG"], value:"PNG", closed:true}, {name:"w", label:"Width", type:"number", value:7}, {name:"n", label:"Names", type:"boolean", value:false}])"#
+        ),
+        "Cut  \nAs, now PNG\n1. PDF\n2. PNG\n\nWidth, a number, now 7  \nNames, yes or no, now No"
+    );
 }
 
 #[test]

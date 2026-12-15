@@ -95,12 +95,12 @@ or the person's own browser window, use Biorouter Copilot. For the plain text of
 page, webdocuments web_scrape is cheaper. Do not work on the same site through both at once, \
 and do not drive Biorouter's own browser panel with Copilot.
 
-Its tabs are the side panel's tabs (p-1, p-2): the ones you opened and the ones the person \
-opened. browser_snapshot with tab reads the structure of any website, Biorouter application, \
-HTML file or figure there and makes it the tab your next calls act on. HTML files and figures \
-are worked on in a private copy: to change what the person sees, edit the file or render the \
-figure again with its id. browser_open never replaces the person's page, and you can close \
-only tabs you opened.
+Its tabs are the side panel's tabs: the ones you opened and the ones the person opened. Their ids \
+(p-1, p-2) are for your calls only: to the person, name a tab by its title. browser_snapshot with \
+tab reads the structure of any website, Biorouter application, HTML file or figure there and \
+makes it the tab your next calls act on. HTML files and figures are worked on in a private copy: \
+to change what the person sees, edit the file or render the figure again with its id. \
+browser_open never replaces the person's page, and you can close only tabs you opened.
 
 Start with browser_snapshot of an open tab, or browser_open; act on @e references from the \
 latest snapshot and take a new snapshot after the page changes. A reference from an earlier \
@@ -998,6 +998,16 @@ fn take_field(reply: &mut Value, key: &str) -> Option<Value> {
     top.or(inner).filter(|value| !value.is_null())
 }
 
+/// A dialog the page waits in, and how to answer it.
+fn dialog_line(dialog: &Value) -> String {
+    let part = |key: &str| dialog.get(key).and_then(Value::as_str);
+    format!(
+        "A {} dialog is open and the page is waiting: {:?}. Answer it with browser_dialog.",
+        label(part("type").unwrap_or("dialog"), 32),
+        label(part("message").unwrap_or_default(), 1_000)
+    )
+}
+
 /// Render main's reply as the tool's model-visible text (BB-14). Everything a page chose is
 /// either defanged onto one line above the frame or kept inside the frame with its markup
 /// neutralized. `op` is the operation it answers.
@@ -1063,23 +1073,7 @@ pub(crate) fn render_reply(reply: &Value, op: &str) -> (bool, String) {
         }
     }
     if let Some(dialog) = field(reply, "dialog") {
-        lines.push(format!(
-            "A {} dialog is open and the page is waiting: {:?}. Answer it with browser_dialog.",
-            label(
-                dialog
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("dialog"),
-                32
-            ),
-            label(
-                dialog
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-                1_000
-            )
-        ));
+        lines.push(dialog_line(dialog));
     }
     if let Some(download) = field(reply, "download") {
         lines.push(download_line(download));

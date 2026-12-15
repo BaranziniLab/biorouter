@@ -34,7 +34,7 @@ use super::tool_execution::ToolCallResult;
 use super::types::SharedProvider;
 use crate::agents::extension::{Envs, ProcessExit};
 use crate::agents::extension_malware_check;
-use crate::agents::mcp_client::{McpClient, McpClientBox, McpClientTrait, McpMeta};
+use crate::agents::mcp_client::{AskingServer, McpClient, McpClientBox, McpClientTrait, McpMeta};
 use crate::agents::mcp_pool::{PooledEntry, SharedMcpPool};
 use crate::config::search_path::SearchPaths;
 use crate::config::{get_all_extensions, Config};
@@ -1983,6 +1983,7 @@ async fn child_process_client(
     provider: SharedProvider,
     working_dir: Option<&PathBuf>,
     routed_only: bool,
+    server: AskingServer,
 ) -> ExtensionResult<McpClient> {
     #[cfg(unix)]
     command.process_group(0);
@@ -2008,6 +2009,7 @@ async fn child_process_client(
         Duration::from_secs(timeout.unwrap_or(crate::config::DEFAULT_EXTENSION_TIMEOUT)),
         provider,
         routed_only,
+        server,
     )
     .await;
 
@@ -2171,8 +2173,15 @@ async fn create_streamable_http_client(
     let timeout_duration =
         Duration::from_secs(timeout.unwrap_or(crate::config::DEFAULT_EXTENSION_TIMEOUT));
 
-    let client_res =
-        McpClient::connect_routed(transport, timeout_duration, provider.clone(), routed_only).await;
+    let server = AskingServer::named(name);
+    let client_res = McpClient::connect_routed(
+        transport,
+        timeout_duration,
+        provider.clone(),
+        routed_only,
+        server.clone(),
+    )
+    .await;
 
     if extract_auth_error(&client_res).is_some() {
         let am = oauth_flow(&uri.to_string(), &name.to_string())
@@ -2187,7 +2196,8 @@ async fn create_streamable_http_client(
             },
         );
         Ok(Box::new(
-            McpClient::connect_routed(transport, timeout_duration, provider, routed_only).await?,
+            McpClient::connect_routed(transport, timeout_duration, provider, routed_only, server)
+                .await?,
         ))
     } else {
         Ok(Box::new(client_res?))
@@ -2367,9 +2377,34 @@ impl ExtensionManager {
         ))
     }
 
+    /// Whether a view that waits for its answer can wait in this call. A subagent's question
+    /// belongs in its report and a script has no turn to hold open, so there it is shown like any
+    /// other view and answered in the chat. Every other call is left as it is.
+    async fn can_wait_for_an_answer(
+        &self,
+        session_id: &str,
+        config: &ExtensionConfig,
+        arguments: Option<&rmcp::model::JsonObject>,
+    ) -> bool {
+        let waits = matches!(config, ExtensionConfig::Builtin { name, .. } if name == "a2ui")
+            && arguments.is_some_and(|given| given.get("wait") == Some(&Value::Bool(true)));
+        if !waits {
+            return true;
+        }
+        if crate::agents::tool_progress::in_script() || !crate::user_surface::elicitation_possible()
+        {
+            return false;
+        }
+        let session = self.context.session_manager.get_session(session_id, false);
+        // A chat that cannot be read may be a subagent's, so it does not wait either.
+        session.await.is_ok_and(|session| {
+            session.session_type != crate::session::session_manager::SessionType::SubAgent
+        })
+    }
+
     /// Biorouter Copilot's admission and the Biorouter Browser's, each `None` for every other
-    /// extension. One call in `dispatch_tool_call`, which the `clippy::too_many_lines` baseline
-    /// caps.
+    /// extension, and [`Self::can_wait_for_an_answer`]. One call in `dispatch_tool_call`, which the
+    /// `clippy::too_many_lines` baseline caps.
     async fn admit_agent_capabilities(
         &self,
         session_id: &str,
@@ -2381,6 +2416,7 @@ impl ExtensionManager {
     ) -> Result<(
         Option<crate::security::computer_use::ComputerUsePermit>,
         Option<crate::security::browser_use::BrowserPermit>,
+        bool,
     )> {
         let computer = self
             .admit_computer_use(session_id, config, prefixed_name, arguments, cap, cancel)
@@ -2388,7 +2424,10 @@ impl ExtensionManager {
         let browser = self
             .admit_browser(session_id, config, prefixed_name, arguments, cap, cancel)
             .await?;
-        Ok((computer, browser))
+        let can_wait = self
+            .can_wait_for_an_answer(session_id, config, arguments)
+            .await;
+        Ok((computer, browser, can_wait))
     }
 
     /// The Biorouter Browser's consent for this chat, for the status poll (BB-17).
@@ -2821,12 +2860,15 @@ impl ExtensionManager {
         crate::config::extensions::project_builtin(&mut config);
         let config_name = config.key().to_string();
         let sanitized_name = normalize(&config_name);
-        if sanitized_name == "a2ui"
-            && !matches!(&config, ExtensionConfig::Builtin { name, .. } if name == "a2ui")
+        // Its old names too: a chat draws what the built-in returned under either of them.
+        if matches!(
+            sanitized_name.as_str(),
+            "a2ui" | "autovisualiser" | "autovisualizer"
+        ) && !matches!(&config, ExtensionConfig::Builtin { name, .. } if name == "a2ui")
         {
-            return Err(ExtensionError::ConfigError(
-                "The name a2ui is reserved for Biorouter's built-in renderer.".to_owned(),
-            ));
+            return Err(ExtensionError::ConfigError(format!(
+                "The name {sanitized_name} is reserved for Biorouter's built-in renderer."
+            )));
         }
         if sanitized_name == "computercontroller"
             && !matches!(&config, ExtensionConfig::Builtin { name, .. } if name == "computercontroller")
@@ -2983,6 +3025,7 @@ impl ExtensionManager {
                             this.provider.clone(),
                             Some(&working_dir),
                             routed_only,
+                            AskingServer::of(&config),
                         )
                         .await?;
                         Box::new(client)
@@ -3011,6 +3054,7 @@ impl ExtensionManager {
                                 timeout_duration,
                                 this.provider.clone(),
                                 routed_only,
+                                AskingServer::of(&config),
                             )
                             .await?,
                         )
@@ -3049,6 +3093,7 @@ impl ExtensionManager {
                             this.provider.clone(),
                             Some(&working_dir),
                             routed_only,
+                            AskingServer::of(&config),
                         )
                         .await?;
 
@@ -3405,6 +3450,7 @@ impl ExtensionManager {
             (client_read, client_write),
             Duration::from_secs(300),
             self.provider.clone(),
+            AskingServer::named(name),
         )
         .await?;
         let info = client.get_info().cloned();
@@ -4557,7 +4603,8 @@ impl ExtensionManager {
     /// covered on the way back out by [`call_tool_withholding_secrets`].
     ///
     /// Issue #522: the free text of the shipped Todo tools and of
-    /// `execute_code`'s source is left out of the scan ([`FreeTextFields`]).
+    /// `execute_code`'s source is left out of the scan, and the script of a
+    /// built-in figure is read as text ([`FreeTextFields`]).
     async fn secret_guard_denial(&self, scanned: ScannedCall<'_>) -> Option<ErrorData> {
         let args = scanned.call.arguments.as_ref()?;
         let withheld = scanned.free_text.map(|fields| fields.withheld_from(args));
@@ -5366,7 +5413,7 @@ impl ExtensionManager {
                 "Crew tools must resolve to the built-in scoped extension, not an external tool with a similar name.");
         }
         let computer_use = matches!(&client_config, ExtensionConfig::Builtin { name, .. } if name == "computercontroller");
-        let (computer_permit, browser_permit) = self
+        let (computer_permit, browser_permit, can_wait) = self
             .admit_agent_capabilities(
                 session_id,
                 &client_config,
@@ -5435,7 +5482,7 @@ impl ExtensionManager {
             computer_permit.as_ref(),
             file_admission.as_ref(),
         );
-        meta.browser_permit = browser_permit;
+        (meta.browser_permit, meta.can_ask) = (browser_permit, meta.can_ask && can_wait);
         // DR-33, design §2.6. Decided here, at admission, off the same sample.
         let private_content =
             self.private_content_probe(&client_name, &tool_name, arguments.as_ref(), cap);
@@ -9725,6 +9772,25 @@ mod tests {
                 .await,
             "autovisualiser__present_surface"
         );
+    }
+
+    /// A chat draws what comes back under the built-in renderer's names, so nothing else may
+    /// take one of them.
+    #[tokio::test]
+    async fn the_built_in_renderers_names_are_kept_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Arc::new(ExtensionManager::new_without_provider(
+            dir.path().to_path_buf(),
+        ));
+        for name in ["a2ui", "AutoVisualiser", "auto visualizer"] {
+            let other = ExtensionConfig::stdio(name, "true", "", 5u64);
+            let refused = manager.add_extension(other).await.unwrap_err().to_string();
+            assert!(
+                refused.contains("reserved for Biorouter"),
+                "{name}: {refused}"
+            );
+            assert!(!manager.is_extension_enabled(name).await);
+        }
     }
 
     /// Moved here from `resource_refs`, which used to own this table.

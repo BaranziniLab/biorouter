@@ -1,16 +1,18 @@
 import { UIResourceRenderer } from '@mcp-ui/client';
-import { useMemo, useRef, type ReactElement, type ReactNode } from 'react';
+import { useId, useMemo, useRef, type ReactElement, type ReactNode } from 'react';
 import { resolveComponent } from '../../../a2ui/engine';
+import { keptFigure, useFigureLooks } from '../../../a2ui/figureLooks';
 import type { Component, Prompt, Surface } from '../../../a2ui/protocol';
 import { SurfaceView } from '../../../a2ui/SurfaceView';
 import { useResolvedTheme } from '../../../contexts/ThemeContext';
 import { toastError } from '../../../toasts';
 import { isBrowserSurface } from '../../../utils/surface';
 import type { FigureRenderError } from '../ArtifactChatContext';
-import { useArtifactChat } from '../ArtifactChatContext';
+import { useArtifactChat, useArtifactStatus } from '../ArtifactChatContext';
 import { ArtifactFrame } from '../ArtifactFrame';
 import type { ArtifactSource } from '../artifactTypes';
 import { artifactCopyKind, copyArtifact, viewText } from '../copyArtifact';
+import { openInBrowser, useFrameLook } from '../frameDocument';
 import type { ArtifactRenderError } from '../frameMessages';
 import { resolveArtifact } from '../panel/artifactBodies';
 import type { BarAction, BarSpec } from '../panel/barSpec';
@@ -61,6 +63,7 @@ export function ArtifactBody({
   artifactKey,
   title,
   state,
+  sessionId,
   isResizing,
   onPrompt,
   onDirty,
@@ -69,6 +72,7 @@ export function ArtifactBody({
   artifactKey: string;
   title: string;
   state: Extract<PreviewState, { kind: 'html' | 'mcpResource' }>;
+  sessionId?: string;
   isResizing: boolean;
   onPrompt?: Prompt;
   onDirty?: () => void;
@@ -88,6 +92,7 @@ export function ArtifactBody({
         title={title}
         html={state.html}
         source={source}
+        sessionId={sessionId}
         isResizing={isResizing}
         onDirty={onDirty}
         onRenderError={onRenderError}
@@ -106,6 +111,7 @@ function FigureBody({
   title,
   html,
   source,
+  sessionId,
   isResizing,
   onDirty,
   onRenderError,
@@ -114,17 +120,21 @@ function FigureBody({
   title: string;
   html: string;
   source: ArtifactSource | null;
+  sessionId?: string;
   isResizing: boolean;
   onDirty?: () => void;
   onRenderError?: (error: ArtifactRenderError) => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  // The panel draws a figure as its chat does, with the looks the person picked there.
+  const made = source?.kind === 'html' ? source : undefined;
+  const earlier = useArtifactStatus(artifactKey, made?.callId ?? '') === 'earlier';
+  const { quick } = useFigureLooks(useId(), keptFigure(sessionId, made), earlier);
   const { initial, note } = useKeptScroll();
-  const theme = useResolvedTheme();
+  const look = useFrameLook();
   const zoom = useFrameZoom();
   const more = useMemo<BarAction[]>(() => {
-    const open = window.electron?.openArtifactInBrowser;
-    if (!open || isBrowserSurface()) return zoom.actions;
+    if (!window.electron?.openArtifactInBrowser || isBrowserSurface()) return zoom.actions;
     const failed = () =>
       toastError({ title: VIEWER_COPY.couldNotOpenInBrowser, msg: VIEWER_COPY.tryAgain });
     return [
@@ -133,13 +143,13 @@ function FigureBody({
         action: 'open',
         label: VIEWER_COPY.openInBrowser,
         run: () =>
-          void open({ html, title, theme }).then((opened) => {
+          void openInBrowser({ html, title, look, quick }).then((opened) => {
             if (opened?.ok === false) failed();
           }, failed),
       },
       ...zoom.actions,
     ];
-  }, [html, theme, title, zoom.actions]);
+  }, [html, look, quick, title, zoom.actions]);
   useArtifactBar(source, () => frame.current?.closest<HTMLElement>('.br-viewer'), title, more);
   return (
     <ZoomablePreview zoom={zoom}>
@@ -151,6 +161,7 @@ function FigureBody({
         place="panel"
         hideTitle={false}
         isResizing={isResizing}
+        quickLook={quick}
         onDirty={onDirty}
         onError={
           onRenderError &&

@@ -26,11 +26,13 @@ export const figureCore = (S, measure) => {
   const namesFit = (names, band, size) => names.every((n) => wrap(n, band - A.nameGap, size).fits);
 
   // Numbers. Steps are 1, 2 or 5 times a power of ten, so a tick is never -3.68.
+  // Making a formatter costs far more than using one, and a figure of 10,000 points uses it that often.
+  const formatters = new Map();
   const format = (n, step = 0) => {
-    const digits = step ? Math.min(6, Math.max(0, -Math.floor(Math.log10(step) + 1e-9))) : 0;
-    return new Intl.NumberFormat('en-US', step ? { minimumFractionDigits: digits, maximumFractionDigits: digits } : { maximumSignificantDigits: 3 })
-      .format(n === 0 ? 0 : n)
-      .replace('-', '−');
+    const digits = step ? Math.min(6, Math.max(0, -Math.floor(Math.log10(step) + 1e-9))) : -1;
+    if (!formatters.has(digits))
+      formatters.set(digits, new Intl.NumberFormat('en-US', step ? { minimumFractionDigits: digits, maximumFractionDigits: digits } : { maximumSignificantDigits: 3 }));
+    return formatters.get(digits).format(n === 0 ? 0 : n).replace('-', '−');
   };
   // At least three, since two do not show a scale: when the step gives fewer, the next finer one is taken if its
   // numbers fit. `room(text)` is the px one number needs along the axis.
@@ -104,6 +106,8 @@ export const figureCore = (S, measure) => {
       ...F, ...M, ground, font: own.font,
       edge: mode === 'light' ? F.ink : ground,
       edgeOf, lineOf,
+      // Words in a series' colour: its line value, moved toward the ink until it reads as text.
+      wordOf: (hex) => { let c = lineOf(hex); for (let t = 1; contrast(c, ground) < 4.5 && t <= 10; t++) c = mix(lineOf(hex), F.ink, t / 10); return c; },
       // A quiet name never uses up a colour, so the group being shown is always the first one.
       colors: (names) => { let i = 0; return names.map((n) => (isQuiet(n) || i >= M.series.length ? M.other : M.series[i++])); }, // past the sixth, gray: a repeated hue would name two series alike
       ramp: (t) => mix(F.low, M.high, Math.min(1, Math.max(0, t))),
@@ -180,12 +184,13 @@ export const figureCore = (S, measure) => {
     return out;
   };
   // Where both axes go. An axis is numbers ({domain, title, values}) or names ({names}, titled only where the names need it); names on y give bars on their side.
-  const layout = ({ width, height: tall, size, x, y, right = 0 }) => {
+  // `left` is the least room beside the plot, for a table under it; the axis title stays by its numbers (`inset`).
+  const layout = ({ width, height: tall, size, x, y, left: least = 0, right = 0 }) => {
     const line = size * S.type.lineHeight;
     const scale = (axis, length, every, room) => (axis.values && axis.values.length <= A.valuesUpTo ? ticksAt(axis.values) : ticks(...axis.domain, length, every, room));
     const yt = y.names ? { values: y.names.map((_, i) => i), text: y.names.map((n) => wrap(n, width * 0.36, size).lines) } : scale(y, tall - 4 * line, A.yEvery, () => line);
     const xTitle = x.title ? wrap(x.title, width, size).lines : [], yTitle = y.title ? wrap(y.title, tall, size).lines : [];
-    const left = Math.ceil((y.title ? yTitle.length * line + A.titleGap : 0) + Math.max(0, ...yt.text.flat().map((t) => widthOf(t, size))) + A.tickGap + A.tick + 1);
+    const own = Math.ceil((y.title ? yTitle.length * line + A.titleGap : 0) + Math.max(0, ...yt.text.flat().map((t) => widthOf(t, size))) + A.tickGap + A.tick + 1), left = Math.max(own, Math.ceil(least));
     let end = width - Math.max(right, 2);
     // Names across the bottom wrap into their band; when one still does not fit, they stay on one line and stagger over
     // two or three rows (never turned). Past three rows only every nth name is printed (the readout and Show data hold
@@ -206,13 +211,19 @@ export const figureCore = (S, measure) => {
     const plot = { left, right: end, top: Math.ceil(size * 0.5), bottom: Math.floor(tall - (A.tick + A.tickGap + rows * line + (x.title ? A.titleGap + xTitle.length * line : 0))) };
     const w = plot.right - plot.left, h = plot.bottom - plot.top;
     // Names down the side wrap too. `needs` is the height at which none of them reaches the next; a page grows to it.
+    // A place on a names axis is a name or its number in the list, so a drawing may say either.
+    const say = (n) => String(n).trim().toLowerCase(), nth = (names, v) => {
+      if (typeof v !== 'string') return v;
+      const exact = names.indexOf(v), k = exact < 0 ? names.findIndex((n) => say(n) === say(v)) : exact;
+      return k < 0 ? NaN : k;
+    };
     const halves = y.names ? yt.text.map((t) => (t.length * line) / 2) : [], apart = Math.max(0, ...halves.map((half, i) => half + Math.max(halves[i - 1] ?? half, halves[i + 1] ?? half)));
     const needs = y.names ? Math.ceil(tall - h + (apart + size * 0.25) * y.names.length) : 0;
     return {
-      plot, line, needs, xTitle, yTitle, xTicks: xt, yTicks: yt, grid: !!A.grid && !x.names && !y.names,
+      plot, line, needs, inset: left - own, xTitle, yTitle, xTicks: xt, yTicks: yt, grid: !!A.grid && !x.names && !y.names,
       band: x.names ? w / x.names.length : y.names ? h / y.names.length : 0,
-      x: x.names ? (i) => plot.left + ((i + 0.5) * w) / x.names.length : (v) => plot.left + ((v - x.domain[0]) / (x.domain[1] - x.domain[0])) * w,
-      y: y.names ? (i) => plot.top + ((i + 0.5) * h) / y.names.length : (v) => plot.bottom - ((v - y.domain[0]) / (y.domain[1] - y.domain[0])) * h,
+      x: x.names ? (v) => plot.left + ((nth(x.names, v) + 0.5) * w) / x.names.length : (v) => plot.left + ((v - x.domain[0]) / (x.domain[1] - x.domain[0])) * w,
+      y: y.names ? (v) => plot.top + ((nth(y.names, v) + 0.5) * h) / y.names.length : (v) => plot.bottom - ((v - y.domain[0]) / (y.domain[1] - y.domain[0])) * h,
     };
   };
 

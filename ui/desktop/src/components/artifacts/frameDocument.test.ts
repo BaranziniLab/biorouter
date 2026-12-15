@@ -264,15 +264,17 @@ describe('prepareFrameHtml', () => {
 describe('openInBrowser', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('sends the same page with its place, its title and its theme', async () => {
-    const openArtifactInBrowser = vi.fn(async () => ({ ok: true }));
+  it('sends the same page with its place, its title, its theme and its looks', async () => {
+    const openArtifactInBrowser = vi.fn(async (_: { html: string }) => ({ ok: true }));
     vi.stubGlobal('electron', { openArtifactInBrowser });
     const look = { mode: 'dark', family: 'alma-mater', scale: 1.15 } as const;
-    await openInBrowser({ html: LEGACY, title: 'Dose', look });
+    await openInBrowser({ html: LEGACY, title: 'Dose', look, quick: ['larger'] });
+    const { html } = openArtifactInBrowser.mock.calls[0][0];
     expect(openArtifactInBrowser).toHaveBeenCalledExactlyOnceWith({
-      html: withFrameHost(LEGACY, { ...look, place: 'page' }),
+      html: withFrameHost(LEGACY, { ...look, quick: ['larger'], place: 'page' }),
       title: 'Dose',
       theme: 'dark',
     });
+    expect(html).toContain('window.__BR_VIZ_HOST_LOOK__=["larger"];');
   });
 });

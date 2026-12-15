@@ -2,7 +2,7 @@ import { useCallback, useMemo } from 'react';
 import type { FigureCore } from '../../../../../crates/biorouter-mcp/src/autovisualiser/figure/figure-core.mjs';
 import { record } from '../data';
 import type { Component, ScientificProps } from '../protocol';
-import { FigurePlot, useEndNames, useSame, useWidth, type Sheet } from './Charts';
+import { FigurePlot, useEndNames, useFirst, useSame, useWidth, type Sheet } from './Charts';
 import {
   domainOf,
   extent,
@@ -43,7 +43,7 @@ function heights(points: { pValue: number }[], threshold: number) {
   const all = [threshold, ...points.map((p) => p.pValue)];
   const top = Math.max(1, extent(all.map((p) => (p ? -Math.log10(p) : 0))).max);
   const never = all.includes(0) ? top * 1.15 : null;
-  const y = (p: number) => (p ? Math.max(0, -Math.log10(p)) : never!);
+  const y = (p: number) => (p ? Math.max(0, -Math.log10(p)) : (never ?? Infinity));
   return {
     y,
     axis({ core, height, size, style }: Pen) {
@@ -106,17 +106,25 @@ const SIDES = [
   { name: 'Not significant', role: 'other' },
 ];
 
-export function VolcanoPlot({ component: given, ask, readOnly }: ScientificProps) {
+export function VolcanoPlot({ component: given, ask, readOnly, moves }: ScientificProps) {
   const component = useSame(given);
+  const first = useFirst(component);
   const { figure, look } = useLook(component);
   const { core } = figure;
+  // Only the groups that have a point are in the key. One that a control empties stays, with a count of
+  // 0, so the key and the plot keep their places.
+  const began = useMemo(() => {
+    const data = volcano(first);
+    return new Set(typeof data === 'string' ? [] : data.rows.map((r) => r.side));
+  }, [first]);
   const made = useMemo(() => {
     const data = volcano(component);
     if (typeof data === 'string') return data;
-    // Only the groups that have a point: a key names nothing that is not drawn.
-    const groups = SIDES.map((g, side) => ({ ...g, side })).filter(({ side }) =>
-      data.rows.some((r) => r.side === side)
-    );
+    const groups = SIDES.map((g, side) => ({
+      ...g,
+      side,
+      count: data.rows.filter((r) => r.side === side).length,
+    })).filter(({ side, count }) => count || (moves && began.has(side)));
     const colors = look.colors(
       groups.map((g) => g.name),
       groups.map((g) => g.role)
@@ -124,19 +132,29 @@ export function VolcanoPlot({ component: given, ask, readOnly }: ScientificProps
     return {
       ...data,
       colors,
-      keys: groups.map((g, k) => ({ name: g.name, group: g.name, color: colors[k] })),
+      // How many pass is what a person moves the thresholds for. The rest need no number.
+      keys: groups.map((g, k) => ({
+        name: moves && g.side < 2 ? `${g.name}, ${core.format(g.count, 1)}` : g.name,
+        group: g.name,
+        color: colors[k],
+      })),
       place: new Map(groups.map((g, k) => [g.side, k])),
       at: new Map(data.rows.map((r) => [r.i, r])),
     };
-  }, [component, look]);
+  }, [component, began, moves, look, core]);
+  // Room for the thresholds it was first drawn with. Moved past the last gene, a line is past the plot.
+  const { foldChangeThreshold: fold0 = 1, pThreshold: threshold0 = 0.05 } = first;
   const draw = useCallback(
     (pen: Pen) => {
       if (typeof made === 'string') return [];
       const { rows, fold, threshold, colors, place } = made;
-      const scale = heights(rows, threshold);
+      const scale = heights(rows, threshold0 as number);
       const far = extent(rows.map((r) => Math.abs(r.log2FoldChange))).max;
-      // Room for the thresholds too, and for a range that a number can hold.
-      const reach = Math.min(Math.max(fold * 1.15, far) * 1.05 || 1, Number.MAX_VALUE / 4);
+      // A range that a number can hold.
+      const reach = Math.min(
+        Math.max((fold0 as number) * 1.15, far) * 1.05 || 1,
+        Number.MAX_VALUE / 4
+      );
       const a = pen.axes({
         x: { domain: [-reach, reach], title: 'log2 Fold Change' },
         y: scale.axis(pen),
@@ -177,7 +195,7 @@ export function VolcanoPlot({ component: given, ask, readOnly }: ScientificProps
       pen.nameMarks(hits, marks, { plot, italic: true, rules });
       return marks;
     },
-    [made, core]
+    [made, core, fold0, threshold0]
   );
   const sheet = useCallback((): Sheet => {
     const { rows, fold, threshold } = made as Exclude<typeof made, string>;
@@ -506,8 +524,7 @@ export function KaplanMeierPlot({ component: given, ask, readOnly }: ScientificP
       const { arms, end, colors, times } = made;
       const { width, size, style } = pen;
       const ends = direct && pen.namesAtEnds;
-      const printed = names.map((n) => (ends ? pen.cut(n, width * 0.4) : n));
-      const right = ends ? 16 + Math.max(...printed.map((n) => core.widthOf(n, size))) : 0;
+      const { printed, right } = pen.endNames(names, ends);
       // Months are counted in years and half years.
       const step =
         /month/i.test(unit || xTitle) && end >= 12

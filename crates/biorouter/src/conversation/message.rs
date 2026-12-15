@@ -142,6 +142,13 @@ pub enum ActionRequiredData {
         id: String,
         message: String,
         requested_schema: serde_json::Value,
+        /// The view Biorouter draws the question from, as a list of A2UI messages. Only the
+        /// built-in A2UI extension sends one; without it, the card is drawn from the schema.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        surface: Option<serde_json::Value>,
+        /// The extension that asks, by the name Biorouter has it under.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        server: Option<String>,
     },
     ElicitationResponse {
         id: String,
@@ -738,6 +745,8 @@ impl MessageContent {
                 id: id.into(),
                 message,
                 requested_schema,
+                surface: None,
+                server: None,
             },
         })
     }

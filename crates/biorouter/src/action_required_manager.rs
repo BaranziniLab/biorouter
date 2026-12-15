@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 use uuid::Uuid;
 
-use crate::conversation::message::{Message, MessageContent};
+use crate::conversation::message::{ActionRequired, ActionRequiredData, Message, MessageContent};
 
 #[derive(Clone)]
 pub(crate) struct OrdinaryElicitationCancellation {
@@ -49,19 +49,83 @@ impl OrdinaryElicitationCancellation {
     }
 }
 
+/// What an extension asks the person, and what Biorouter adds about it.
+pub(crate) struct ElicitationQuestion {
+    pub message: String,
+    pub schema: Value,
+    /// The view to draw it from, if the built-in A2UI extension asks.
+    pub surface: Option<Value>,
+    /// The extension that asks, by the name Biorouter has it under.
+    pub server: Option<String>,
+}
+
+impl ElicitationQuestion {
+    fn new(message: String, schema: Value) -> Self {
+        Self {
+            message,
+            schema,
+            surface: None,
+            server: None,
+        }
+    }
+}
+
+/// Nobody answered a question in its time.
+#[derive(Debug, thiserror::Error)]
+#[error("Timeout waiting for user response")]
+pub(crate) struct NoAnswerInTime;
+
+/// How long a question that ran out of time still waits for an answer already being stored.
+const CLAIMED_ANSWER: Duration = Duration::from_secs(5);
+
+/// How a question ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ElicitationOutcome {
+    /// The person answered. MCP's `accept`.
+    Answered(Value),
+    /// The person passed on it, or wrote something else. MCP's `decline`.
+    Skipped,
+    /// Nobody was there to ask, or the call ended first. MCP's `cancel`.
+    Nobody,
+}
+
+impl ElicitationOutcome {
+    fn answer(&self) -> Option<&Value> {
+        match self {
+            Self::Answered(data) => Some(data),
+            Self::Skipped | Self::Nobody => None,
+        }
+    }
+
+    fn into_answer(self) -> Option<Value> {
+        match self {
+            Self::Answered(data) => Some(data),
+            Self::Skipped | Self::Nobody => None,
+        }
+    }
+}
+
+impl From<Option<Value>> for ElicitationOutcome {
+    fn from(data: Option<Value>) -> Self {
+        data.map_or(Self::Nobody, Self::Answered)
+    }
+}
+
+type OutcomeSender = tokio::sync::oneshot::Sender<ElicitationOutcome>;
+
 struct PendingRequest {
     /// The session allowed to answer. An unattributed request starts as `None`
     /// and is bound to the first session that drains its unscoped card.
     session_id: Option<String>,
-    /// `Some(data)` = the user answered; `None` = the user (or an
-    /// unattended run) cancelled the elicitation. Carried as an `Option` so
-    /// a cancellation unparks the waiting tool call with a **model-visible**
-    /// `ElicitationAction::Cancel` instead of leaving it to time out.
-    response_tx: Option<tokio::sync::oneshot::Sender<Option<Value>>>,
+    /// Every way a question ends unparks the waiting tool call with a **model-visible** MCP
+    /// action instead of leaving it to time out.
+    response_tx: Option<OutcomeSender>,
     cancellation: Option<OrdinaryElicitationCancellation>,
     /// The form the request asked for, which every answer is checked against before it is
     /// delivered ([`crate::elicitation_answer`]).
     schema: Value,
+    /// The view the question was drawn from, if Biorouter's own extension asked it.
+    surface: Option<Value>,
 }
 
 impl PendingRequest {
@@ -83,14 +147,14 @@ impl PendingRequest {
         answer.and_then(|answer| crate::elicitation_answer::answer_problem(&self.schema, answer))
     }
 
-    fn claim_sender(&mut self) -> Option<tokio::sync::oneshot::Sender<Option<Value>>> {
+    fn claim_sender(&mut self) -> Option<OutcomeSender> {
         if self
             .cancellation
             .as_ref()
             .is_some_and(OrdinaryElicitationCancellation::is_cancelled)
         {
             if let Some(sender) = self.response_tx.take() {
-                let _ = sender.send(None);
+                let _ = sender.send(ElicitationOutcome::Nobody);
             }
             return None;
         }
@@ -177,7 +241,11 @@ pub enum ElicitationClaimRefusal {
 }
 
 enum ElicitationSender {
-    Legacy(tokio::sync::oneshot::Sender<Option<Value>>),
+    Legacy {
+        sender: OutcomeSender,
+        schema: Value,
+        surface: Option<Value>,
+    },
     Pending(tokio::sync::oneshot::Sender<crate::pending_user_action::UserActionOutcome>),
 }
 
@@ -202,16 +270,45 @@ impl OrdinaryElicitationClaim {
     }
     pub fn is_closed(&self) -> bool {
         match &self.sender {
-            ElicitationSender::Legacy(sender) => sender.is_closed(),
+            ElicitationSender::Legacy { sender, .. } => sender.is_closed(),
             ElicitationSender::Pending(sender) => sender.is_closed(),
         }
     }
+
+    /// The answer in the words the person chose, for the chat to keep. Empty when they left every
+    /// field blank.
+    pub fn readable(&self, data: &Value) -> String {
+        use biorouter_mcp::a2ui::answer;
+        match &self.sender {
+            ElicitationSender::Legacy {
+                surface: Some(surface),
+                ..
+            } => {
+                let asks = answer::plain(surface.as_array().map_or(&[], Vec::as_slice));
+                let empty = serde_json::Map::new();
+                answer::answer(&asks, data.as_object().unwrap_or(&empty))
+            }
+            ElicitationSender::Legacy { schema, .. } => {
+                crate::elicitation_answer::readable(schema, data)
+            }
+            ElicitationSender::Pending(_) => {
+                crate::elicitation_answer::readable(&Value::Null, data)
+            }
+        }
+    }
+
+    /// `None` says nobody was there. A person who passed on the question is [`Self::finish`]ed
+    /// with [`ElicitationOutcome::Skipped`].
     pub fn deliver(self, data: Option<Value>) -> crate::pending_user_action::ResolveOutcome {
+        self.finish(data.into())
+    }
+
+    pub fn finish(self, outcome: ElicitationOutcome) -> crate::pending_user_action::ResolveOutcome {
         use crate::pending_user_action::{ResolveOutcome, UserActionOutcome};
         let delivered = match self.sender {
-            ElicitationSender::Legacy(sender) => sender.send(data).is_ok(),
+            ElicitationSender::Legacy { sender, .. } => sender.send(outcome).is_ok(),
             ElicitationSender::Pending(sender) => sender
-                .send(match data {
+                .send(match outcome.into_answer() {
                     Some(data) => UserActionOutcome::Provided { data },
                     None => UserActionOutcome::Cancelled,
                 })
@@ -307,44 +404,37 @@ impl ActionRequiredManager {
         timeout_duration: Duration,
         session_id: Option<&str>,
     ) -> Result<Option<Value>> {
-        self.request_and_wait_inner(message, schema, timeout_duration, session_id, None)
+        let question = ElicitationQuestion::new(message, schema);
+        self.request_and_wait_inner(question, timeout_duration, session_id, None)
             .await
+            .map(ElicitationOutcome::into_answer)
     }
 
     pub(crate) async fn request_and_wait_cancellable(
         &self,
-        message: String,
-        schema: Value,
+        question: ElicitationQuestion,
         timeout_duration: Duration,
         session_id: Option<&str>,
         cancellation: OrdinaryElicitationCancellation,
-    ) -> Result<Option<Value>> {
-        self.request_and_wait_inner(
-            message,
-            schema,
-            timeout_duration,
-            session_id,
-            Some(cancellation),
-        )
-        .await
+    ) -> Result<ElicitationOutcome> {
+        self.request_and_wait_inner(question, timeout_duration, session_id, Some(cancellation))
+            .await
     }
 
     async fn request_and_wait_inner(
         &self,
-        message: String,
-        schema: Value,
+        question: ElicitationQuestion,
         timeout_duration: Duration,
         session_id: Option<&str>,
         cancellation: Option<OrdinaryElicitationCancellation>,
-    ) -> Result<Option<Value>> {
+    ) -> Result<ElicitationOutcome> {
         // ⚠ The unbounded half of the same refusal `PendingUserActions::park`
         // makes. Any MCP server can reach here through `create_elicitation`, so
         // the set of calls that might ask a question is not enumerable — which
         // is precisely why the rule is about the CALLER's surface rather than a
-        // list of tools. `Ok(None)` is already this function's cancellation
-        // shape, so no caller learns a new outcome.
+        // list of tools.
         if crate::user_surface::no_human_surface() {
-            return Ok(None);
+            return Ok(ElicitationOutcome::Nobody);
         }
 
         let id = Uuid::new_v4().to_string();
@@ -353,7 +443,8 @@ impl ActionRequiredManager {
             session_id: session_id.map(str::to_string),
             response_tx: Some(tx),
             cancellation: cancellation.clone(),
-            schema: schema.clone(),
+            schema: question.schema.clone(),
+            surface: question.surface.clone(),
         };
 
         self.pending
@@ -366,9 +457,16 @@ impl ActionRequiredManager {
             id: &id,
         };
 
-        let action_required_message = Message::assistant().with_content(
-            MessageContent::action_required_elicitation(id.clone(), message, schema),
-        );
+        let action_required_message =
+            Message::assistant().with_content(MessageContent::ActionRequired(ActionRequired {
+                data: ActionRequiredData::Elicitation {
+                    id: id.clone(),
+                    message: question.message,
+                    requested_schema: question.schema,
+                    surface: question.surface,
+                    server: question.server,
+                },
+            }));
 
         self.publish(session_id, action_required_message);
 
@@ -378,13 +476,8 @@ impl ActionRequiredManager {
                     biased;
                     response = &mut rx => response,
                     _ = cancellation.cancelled() => {
-                        let cancelled_before_claim = self.pending
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .get_mut(&id)
-                            .is_some_and(|request| request.response_tx.take().is_some());
-                        if cancelled_before_claim {
-                            Ok(None)
+                        if self.close_unclaimed(&id) {
+                            Ok(ElicitationOutcome::Nobody)
                         } else {
                             // A response already owns the sender. Preserve that claim's
                             // result even if Stop arrives before its persistence/delivery.
@@ -395,17 +488,33 @@ impl ActionRequiredManager {
                 None => rx.await,
             }
         };
-        match timeout(timeout_duration, response).await {
-            Ok(Ok(user_data)) => Ok(user_data),
+        tokio::pin!(response);
+        let mut ended = timeout(timeout_duration, &mut response).await;
+        // Whoever claimed the answer is storing it and the chat will show it, so the agent must get
+        // it too. Taking the sender closes the question to any later claim.
+        if ended.is_err() && !self.close_unclaimed(&id) {
+            ended = timeout(CLAIMED_ANSWER, &mut response).await;
+        }
+        match ended {
+            Ok(Ok(outcome)) => Ok(outcome),
             Ok(Err(_)) => {
                 warn!("Response channel closed for request: {}", id);
                 Err(anyhow::anyhow!("Response channel closed"))
             }
             Err(_) => {
                 warn!("Timeout waiting for response: {}", id);
-                Err(anyhow::anyhow!("Timeout waiting for user response"))
+                Err(NoAnswerInTime.into())
             }
         }
+    }
+
+    /// Take the sender of a question nobody has claimed. False if somebody has.
+    fn close_unclaimed(&self, id: &str) -> bool {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(id)
+            .is_some_and(|request| request.response_tx.take().is_some())
     }
 
     /// Resolves as soon as an elicitation request may be waiting for
@@ -495,6 +604,18 @@ impl ActionRequiredManager {
             })
     }
 
+    /// Whether `request_id` still waits for an answer. For a surface that drew the question and has
+    /// to take it down when it ends without one.
+    pub fn is_waiting(&self, request_id: &str) -> bool {
+        let ordinary = {
+            let pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+            pending.get(request_id).map(PendingRequest::is_waiting)
+        };
+        ordinary.unwrap_or_else(|| {
+            crate::pending_user_action::PendingUserActions::global().is_pending(request_id)
+        })
+    }
+
     /// Claim exactly once before persisting an answer, without holding a mutex
     /// during persistence or acquiring the agent's active-turn lock.
     ///
@@ -515,11 +636,14 @@ impl ActionRequiredManager {
                     if let Some(problem) = request.answer_problem(answer) {
                         return Err(ElicitationClaimRefusal::Invalid(problem));
                     }
-                    Some(
-                        request
-                            .claim_sender()
-                            .ok_or(ElicitationClaimRefusal::Unknown)?,
-                    )
+                    let sender = request
+                        .claim_sender()
+                        .ok_or(ElicitationClaimRefusal::Unknown)?;
+                    Some(ElicitationSender::Legacy {
+                        sender,
+                        schema: request.schema.clone(),
+                        surface: request.surface.clone(),
+                    })
                 }
                 Some(_) => return Err(ElicitationClaimRefusal::Unknown),
                 None => None,
@@ -528,7 +652,7 @@ impl ActionRequiredManager {
         match sender {
             Some(sender) => Ok(OrdinaryElicitationClaim {
                 session_id: session_id.into(),
-                sender: ElicitationSender::Legacy(sender),
+                sender,
             }),
             None => crate::pending_user_action::PendingUserActions::global()
                 .claim_elicitation_in_session(session_id, request_id, answer),
@@ -557,23 +681,35 @@ impl ActionRequiredManager {
         request_id: String,
         user_data: Value,
     ) -> Result<()> {
-        self.deliver(session_id, request_id, Some(user_data)).await
+        self.deliver(
+            session_id,
+            request_id,
+            ElicitationOutcome::Answered(user_data),
+        )
+        .await
     }
 
-    /// Cancel a pending elicitation: the parked [`Self::request_and_wait`]
-    /// returns `Ok(None)`, which the MCP client maps to
+    /// Nobody was there to answer: the MCP client maps it to
     /// `ElicitationAction::Cancel` — a model-visible outcome, unlike letting
     /// the request sit until its timeout. Used by unattended runs
     /// (non-interactive / no TTY) that can never collect the input (#40).
     pub async fn submit_cancellation(&self, session_id: &str, request_id: String) -> Result<()> {
-        self.deliver(session_id, request_id, None).await
+        self.deliver(session_id, request_id, ElicitationOutcome::Nobody)
+            .await
+    }
+
+    /// The person passed on the question, or wrote something else instead:
+    /// `ElicitationAction::Decline`.
+    pub async fn submit_decline(&self, session_id: &str, request_id: String) -> Result<()> {
+        self.deliver(session_id, request_id, ElicitationOutcome::Skipped)
+            .await
     }
 
     async fn deliver(
         &self,
         session_id: &str,
         request_id: String,
-        outcome: Option<Value>,
+        outcome: ElicitationOutcome,
     ) -> Result<()> {
         let sender = {
             let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
@@ -581,7 +717,7 @@ impl ActionRequiredManager {
                 Some(request) if request.session_id.as_deref() == Some(session_id) => {
                     // Checked before the sender is taken, so a refused answer leaves the
                     // request waiting for a valid one.
-                    if let Some(problem) = request.answer_problem(outcome.as_ref()) {
+                    if let Some(problem) = request.answer_problem(outcome.answer()) {
                         return Err(InvalidElicitationAnswer(problem).into());
                     }
                     request.claim_sender()
@@ -599,7 +735,7 @@ impl ActionRequiredManager {
             use crate::pending_user_action::{
                 PendingUserActions, ResolveOutcome, UserActionOutcome,
             };
-            if let Some(problem) = outcome.as_ref().and_then(|answer| {
+            if let Some(problem) = outcome.answer().and_then(|answer| {
                 PendingUserActions::global().elicitation_answer_problem(
                     session_id,
                     &request_id,
@@ -608,7 +744,7 @@ impl ActionRequiredManager {
             }) {
                 return Err(InvalidElicitationAnswer(problem).into());
             }
-            let relayed = match outcome {
+            let relayed = match outcome.into_answer() {
                 Some(data) => UserActionOutcome::Provided { data },
                 None => UserActionOutcome::Cancelled,
             };
@@ -644,8 +780,6 @@ impl ActionRequiredManager {
 }
 
 fn action_required_id(message: &Message) -> Option<String> {
-    use crate::conversation::message::ActionRequiredData;
-
     message.content.iter().find_map(|content| match content {
         MessageContent::ActionRequired(action) => match &action.data {
             ActionRequiredData::ToolConfirmation { id, .. }
@@ -662,7 +796,6 @@ fn action_required_id(message: &Message) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conversation::message::ActionRequiredData;
 
     /// Extract the elicitation id a request message carries.
     fn elicitation_id(message: &Message) -> Option<String> {
@@ -743,6 +876,50 @@ mod tests {
         manager.submit_cancellation("sess-1", id).await.unwrap();
         let outcome = waiter.await.unwrap().unwrap();
         assert_eq!(outcome, None, "cancellation must be Ok(None), not an error");
+    }
+
+    /// Passing on a question is not the same as nobody being there: the extension is told
+    /// `decline` for one and `cancel` for the other.
+    #[tokio::test]
+    async fn a_question_says_how_it_ended_and_who_asked_it() {
+        let manager = std::sync::Arc::new(ActionRequiredManager::new());
+        for (skipped, expected) in [
+            (true, ElicitationOutcome::Skipped),
+            (false, ElicitationOutcome::Nobody),
+        ] {
+            let waiter = {
+                let manager = manager.clone();
+                tokio::spawn(async move {
+                    let question = ElicitationQuestion {
+                        message: "Which arm?".into(),
+                        schema: serde_json::json!({}),
+                        surface: Some(serde_json::json!([])),
+                        server: Some("a2ui".into()),
+                    };
+                    let stop = OrdinaryElicitationCancellation::new(Default::default(), vec![]);
+                    manager
+                        .request_and_wait_cancellable(
+                            question,
+                            Duration::from_secs(5),
+                            Some("sess-1"),
+                            stop,
+                        )
+                        .await
+                })
+            };
+            manager.request_arrived("sess-1").await;
+            let asked = manager.drain_requests("sess-1").pop().unwrap();
+            let id = elicitation_id(&asked).unwrap();
+            let stored = serde_json::to_value(&asked.content[0]).unwrap();
+            assert_eq!(stored["data"]["server"], "a2ui");
+            assert_eq!(stored["data"]["surface"], serde_json::json!([]));
+            if skipped {
+                manager.submit_decline("sess-1", id).await.unwrap();
+            } else {
+                manager.submit_cancellation("sess-1", id).await.unwrap();
+            }
+            assert_eq!(waiter.await.unwrap().unwrap(), expected);
+        }
     }
 
     /// #40: `request_arrived` must resolve — and the cancel must land — while

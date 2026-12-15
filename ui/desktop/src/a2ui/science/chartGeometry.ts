@@ -859,12 +859,11 @@ export class Pen {
   endLabels(items: { name: string; s: number; y: number; color: string }[]) {
     const { core, look, size, colors, axis } = this;
     if (!this.namesAtEnds || !axis) return;
-    const named = items.flatMap((item) => {
-      const st = look.style('name', item.s, { size, color: colors.ink });
-      if (st.hidden || st.label === false || look.labels === 'none') return [];
-      return [{ ...item, name: typeof st.label === 'string' ? st.label : item.name, st }];
-    });
-    for (const it of core.spread(named, size * 1.3, axis.plot.bottom)) {
+    const named = items
+      .map((item) => ({ ...item, st: look.style('name', item.s, { size, color: colors.ink }) }))
+      .filter((item) => item.name && !item.st.hidden);
+    const tall = Math.max(size, ...named.map((it) => it.st.size)) * 1.3;
+    for (const it of core.spread(named, tall, axis.plot.bottom)) {
       const moved = Math.abs(it.at - it.y) > 3;
       const from = axis.plot.right;
       if (moved)
@@ -883,17 +882,30 @@ export class Pen {
         fill: it.st.color,
         'data-s': it.s,
       });
-      this.ends.push({ s: it.s, name: it.name, x, y: it.at, width: core.widthOf(it.name, size) });
+      const width = core.widthOf(it.name, it.st.size);
+      this.ends.push({ s: it.s, name: it.name, x, y: it.at, width });
     }
   }
 
-  /** A name cut to a width, with the sign that it goes on. */
-  cut(text: string, room: number) {
-    const { core, size } = this;
-    if (core.widthOf(text, size) <= room) return text;
-    let t = text;
-    while (t && core.widthOf(t + '…', size) > room) t = t.slice(0, -1);
-    return t.trimEnd() + '…';
+  /**
+   * The names for the ends of lines, each cut to its share of the width at its own size, and the room they
+   * take beside the plot. A drawing that does not name its lines there (`on`) keeps them whole.
+   */
+  endNames(names: string[], on: boolean) {
+    const { core, look, size, colors, width } = this;
+    if (!on) return { printed: names, right: 0 };
+    let wide = 0;
+    const printed = names.map((name, s) => {
+      const st: MarkStyle & { size: number } = look.style('name', s, { size, color: colors.ink });
+      if (st.hidden || st.label === false || look.labels === 'none') return '';
+      const text = typeof st.label === 'string' ? st.label : name;
+      let t = text;
+      while (t && core.widthOf(t === text ? t : t + '…', st.size) > width * 0.4) t = t.slice(0, -1);
+      if (t !== text) t = t.trimEnd() + '…';
+      wide = Math.max(wide, core.widthOf(t, st.size));
+      return t;
+    });
+    return { printed, right: 16 + wide };
   }
 
   /** A line that stops early is named where it stops, beside any other line; the rest at the right edge. */
@@ -918,7 +930,11 @@ export class Pen {
         )
       );
       const picks = early.map((m): PlotMark => ({ ...m, r: 4, i: m.s, word: m.name }));
-      for (const { mark, box, lines: text } of this.nameMarks(picks, dots, { plot, rules })) {
+      for (const { mark, box, lines: text } of this.nameMarks(picks, dots, {
+        plot,
+        rules,
+        of: 's',
+      })) {
         const { s = 0, word } = mark as PlotMark;
         near.add(s);
         const tall = this.size * this.style.type.lineHeight;
@@ -929,62 +945,67 @@ export class Pen {
     this.endLabels(last.filter((m) => !near.has(m.s)));
   }
 
-  /** Names beside a few marks, never on another mark, a threshold, a link or each other. */
+  /**
+   * Names beside a few marks, never on another mark, a threshold, a link or each other. With a look each
+   * name has its own size and color, so each is placed at its own size. `of` is where a mark keeps the
+   * place of its name in the data: its own (`i`), or its line's (`s`).
+   */
   nameMarks(
     given: PlotMark[],
     marks: PlotMark[],
-    { italic, rules = [], plot }: { italic?: boolean; rules?: Segment[]; plot: Plot }
+    {
+      italic,
+      rules = [],
+      plot,
+      of = 'i',
+    }: { italic?: boolean; rules?: Segment[]; plot: Plot; of?: 'i' | 's' }
   ): Placed[] {
     const { core, look, colors, width } = this;
     type Named = PlotMark & { name: string };
+    type Told = MarkStyle & { size: number; color: string };
     // One object per mark, in the names asked for and in what they keep clear of, so a mark is never its own obstacle.
     const twins = new Map<PlotMark, Named>();
     const named = (m: PlotMark, name = m.word ?? m.value ?? '') => {
       if (!twins.has(m)) twins.set(m, { ...m, name });
       return twins.get(m)!;
     };
-    let { size } = this;
-    let fill = colors.ink;
-    let most: number | undefined;
-    let own: Named[] = [];
-    let picks: Named[] = [];
+    const own: Named[] = [];
+    let picks = given;
+    const n = look.labels;
+    const base = this.style.marks.namesUpTo;
+    const counts: Record<string, number> = {
+      none: 0,
+      fewer: Math.ceil(base / 2),
+      more: base * 2,
+      all: 200,
+    };
+    const most = look.on ? (typeof n === 'number' ? n : (counts[n] ?? base)) : base;
+    const told = new Map<Named, Told>();
+    const styleOf = (m: Named) => {
+      if (!told.has(m))
+        told.set(m, look.style('name', m[of] ?? null, { size: this.size, color: colors.ink }));
+      return told.get(m)!;
+    };
     if (look.on) {
-      const st = look.style('name', null, { size, color: colors.ink });
-      const base = this.style.marks.namesUpTo;
-      const n = look.labels;
-      ({ size, color: fill } = st);
-      most =
-        n === 'none'
-          ? 0
-          : n === 'fewer'
-            ? Math.ceil(base / 2)
-            : n === 'more'
-              ? base * 2
-              : n === 'all'
-                ? 200
-                : typeof n === 'number'
-                  ? n
-                  : base;
       const says = (m: PlotMark) => m.look?.label === true || typeof m.look?.label === 'string';
-      own = marks
-        .filter(says)
-        .map((m) => named(m, typeof m.look!.label === 'string' ? m.look!.label : undefined));
-      if (st.hidden) most = 0;
-      else picks = given.filter((m) => m.look?.label !== false && !says(m)).map((m) => named(m));
-    } else picks = given.map((m) => named(m));
+      for (const m of marks.filter(says))
+        own.push(named(m, typeof m.look!.label === 'string' ? m.look!.label : undefined));
+      picks = given.filter((m) => m.look?.label !== false && !says(m));
+    }
+    const free = picks.map((m) => named(m)).filter((m) => m.name && !styleOf(m).hidden);
     const others = marks.map((m) => twins.get(m) ?? m);
-    const put = (n: Placed, halo: boolean) => {
-      const m = n.mark as Named;
-      n.lines.forEach((line, k) =>
+    const put = (p: Placed, { size, color }: Told, halo: boolean) => {
+      const m = p.mark as Named;
+      p.lines.forEach((line, k) =>
         this.write(line, {
           'data-s': m.s,
           'data-m': m.id,
-          x: f(n.x),
-          y: f(n.y + k * size * this.style.type.lineHeight),
-          textAnchor: n.anchor,
+          x: f(p.x),
+          y: f(p.y + k * size * this.style.type.lineHeight),
+          textAnchor: p.anchor,
           fontSize: size,
           fontStyle: italic ? 'italic' : undefined,
-          fill,
+          fill: color,
           ...(halo && {
             stroke: colors.ground,
             strokeWidth: 3,
@@ -996,22 +1017,26 @@ export class Pen {
     };
     const boxes: Placed['box'][] = [];
     const out: Placed[] = [];
-    for (const m of own) {
-      let placed = core.placeNames([m], others, size, plot, {
-        lines: rules,
-        width,
-        boxes,
-        most: 1,
-      })[0];
-      const halo = !placed;
-      placed ??= core.placeNames([m], [], size, plot, { width, boxes, most: 1 })[0];
-      if (!placed) continue;
-      boxes.push(placed.box);
-      out.push(placed);
-      put(placed, halo);
+    const place = (m: Named, halo = false) => {
+      const st = styleOf(m);
+      const clear = halo ? [] : others;
+      const avoid = { ...(!halo && { lines: rules }), width, boxes, most: 1 };
+      const [at] = core.placeNames([m], clear, st.size, plot, avoid);
+      if (!at) return false;
+      boxes.push(at.box);
+      out.push(at);
+      put(at, st, halo);
+      return true;
+    };
+    for (const m of own) if (!place(m)) place(m, true);
+    // The few names a rule singled out come first, so that the change is seen.
+    const few = look.on ? look.singled?.('name') : undefined;
+    const rank = (m: Named) => (few?.has(m[of] ?? -1) ? 0 : 1);
+    let left = most;
+    for (const m of free.sort((p, q) => rank(p) - rank(q))) {
+      if (left <= 0) break;
+      if (place(m)) left--;
     }
-    const free = core.placeNames(picks, others, size, plot, { lines: rules, width, boxes, most });
-    for (const placed of free) put(placed, false);
-    return [...out, ...free];
+    return out;
   }
 }

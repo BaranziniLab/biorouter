@@ -143,7 +143,13 @@
   overflow: hidden;
 }
 
-/* A tall report or page is cut: what is under the cut is not drawn, and the whole of it opens beside
+/* A tall report is cut under a whole figure, and the button opens the rest of it where it stands. */
+.br-inline-artifact__more {
+  position: absolute;
+  inset: auto 0 0;
+}
+
+/* Any other tall page is cut where it falls: what is under the cut is not drawn, and the whole of it opens beside
    the chat. Nothing scrolls inside the answer, so the wheel is always the chat's. */
 .br-inline-artifact[data-cut] {
   position: relative;
@@ -173,7 +179,8 @@
 
 /* A picture of the figure is the figure alone. Clear and not hidden: a hidden button loses the
    keyboard's place in the row. */
-[data-figure-block][data-capturing] :is(.br-figure-row, .br-inline-artifact__foot) {
+[data-figure-block][data-capturing]
+  :is(.br-figure-row, .br-inline-artifact__foot, .br-inline-artifact__more) {
   opacity: 0 !important;
   transition: none !important;
 }
@@ -223,7 +230,8 @@
 
 @media print {
   .br-figure-row,
-  .br-inline-artifact__foot {
+  .br-inline-artifact__foot,
+  .br-inline-artifact__more {
     display: none;
   }
 

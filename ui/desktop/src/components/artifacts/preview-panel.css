@@ -701,11 +701,11 @@ canvas.br-preview-page[data-rendered='true'] {
   white-space: nowrap;
 }
 
-/* Where it is, or what it is. It gives way before the name does. */
+/* Where it is, or what it is: the room the name leaves. The name gives up none of its own until
+   this is down to its least width, because a tenth of a pixel less already cuts a letter off. */
 .br-start__detail {
-  flex: 0 100 auto;
+  flex: 1 1 0;
   min-width: 48px;
-  margin-inline-start: auto;
   overflow: hidden;
   color: var(--text-muted);
   text-align: end;

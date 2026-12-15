@@ -16,13 +16,17 @@
   margin-block: 16px;
   container: br-a2ui / inline-size;
 }
-/* A titled block stands in the answer with the room a figure has. */
-.br-a2ui:has(.br-a2ui-inspect) {
+/* A titled block and a question stand in the answer with the room a figure has. */
+.br-a2ui:has(.br-a2ui-inspect, .br-ask) {
   margin-block: 28px;
 }
-.br-a2ui-column > .br-a2ui-inspect:not(:first-child),
-.br-a2ui-column > .br-a2ui-inspect + * {
+.br-a2ui-column > :is(.br-a2ui-inspect, .br-ask):not(:first-child),
+.br-a2ui-column > :is(.br-a2ui-inspect, .br-ask) + * {
   margin-block-start: 16px;
+}
+/* What moves a figure belongs to it: it stands right under the figure's last line. */
+.br-a2ui-column > .br-a2ui-inspect + .br-ask-controls {
+  margin-block-start: 4px;
 }
 .br-a2ui > [data-slot='button'],
 .br-a2ui-proposal > [data-slot='button'] {
@@ -91,6 +95,10 @@
   --br-control-hover: var(--background-fill-strong);
   --br-track-ground: var(--background-fill-strong);
 }
+/* What a question cuts out around its marks is the ground it stands on. */
+.br-a2ui-card .br-ask {
+  --background-canvas: var(--background-fill);
+}
 .br-a2ui-card :is(.br-a2ui-card, .br-fill-surface) {
   padding: 0;
   border: 0;
@@ -128,47 +136,11 @@
   line-height: 1.45;
   white-space: pre-wrap;
 }
-.br-a2ui-field,
 .br-a2ui-proposal {
   display: flex;
   flex-direction: column;
   min-width: 0;
   gap: 8px;
-}
-.br-a2ui-field {
-  gap: 6px;
-}
-.br-a2ui-field > label,
-.br-a2ui-check,
-.br-a2ui-choices > legend {
-  font-size: var(--text-label);
-  line-height: var(--text-label--line-height);
-  font-weight: var(--text-label--font-weight);
-}
-.br-a2ui-check {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-height: var(--control-md);
-  margin-inline-start: -6px;
-}
-.br-a2ui-check:has(input:enabled) {
-  cursor: pointer;
-}
-.br-a2ui-choices {
-  min-inline-size: 0;
-  border: 0;
-  margin: 0;
-  padding: 0;
-}
-.br-a2ui-options {
-  position: relative;
-  margin-block: 6px 10px;
-  max-height: 260px;
-  overflow-y: auto;
-}
-.br-a2ui-options > label {
-  padding-block: 4px;
 }
 .br-a2ui-context {
   display: grid;

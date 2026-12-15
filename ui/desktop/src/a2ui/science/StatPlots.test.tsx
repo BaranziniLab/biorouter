@@ -102,6 +102,65 @@ describe('volcano plot', () => {
     expect(names()).toEqual(['Up', 'Not significant']);
   });
 
+  it('counts, names and colors by the threshold a control moves, on axes that stand still', () => {
+    const genes = {
+      ...changes,
+      points: [
+        { label: 'ALB', log2FoldChange: 2.4, pValue: 1e-8 },
+        { label: 'TTR', log2FoldChange: 1.2, pValue: 1e-6 },
+        { label: 'EPO', log2FoldChange: -1.6, pValue: 1e-5 },
+        { label: 'GCK', log2FoldChange: 0.2, pValue: 0.4 },
+      ],
+      foldChangeThreshold: 1,
+      pThreshold: 0.05,
+    };
+    const at = (foldChangeThreshold: number) => (
+      <VolcanoPlot
+        component={{ ...genes, foldChangeThreshold }}
+        ask={vi.fn()}
+        readOnly={false}
+        moves
+      />
+    );
+    const ticks = () =>
+      [...plot().querySelectorAll('[data-tick]')].map((t) => [t.textContent, t.getAttribute('x')]);
+    const lines = () =>
+      [...plot().querySelectorAll('line[stroke-dasharray]')].map((l) => l.getAttribute('x1'));
+    const { rerender } = render(at(1));
+    expect(names()).toEqual(['Up, 2', 'Down, 1', 'Not significant']);
+    expect(words()).toEqual(expect.arrayContaining(['ALB', 'TTR', 'EPO']));
+    const [axis, rules] = [ticks(), lines()];
+    // A closer look and the open table survive a moved threshold: it is the same figure.
+    fireEvent.click(button('Show data')!);
+    rerender(at(1.5));
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    fireEvent.click(button('Show plot')!);
+    expect(names()).toEqual(['Up, 1', 'Down, 1', 'Not significant']);
+    expect(words()).toEqual(expect.arrayContaining(['ALB', 'EPO']));
+    expect(words()).not.toContain('TTR');
+    expect(ticks()).toEqual(axis);
+    expect(lines()).not.toEqual(rules);
+    // Past the last gene nothing passes. The key keeps its place, and no line is drawn on the edge.
+    rerender(at(9));
+    expect(names()).toEqual(['Up, 0', 'Down, 0', 'Not significant']);
+    expect(lines()).toHaveLength(1);
+    expect(ticks()).toEqual(axis);
+  });
+
+  it('names eight genes at most, the strongest first, each clear of the lines and the others', () => {
+    const points = Array.from({ length: 60 }, (_, i) => ({
+      label: 'GENE' + i,
+      log2FoldChange: (i % 2 ? 1 : -1) * (1.1 + (i % 13) / 4),
+      pValue: 10 ** -(3 + i / 4),
+    }));
+    render(<VolcanoPlot component={{ ...changes, points }} ask={vi.fn()} readOnly={false} />);
+    const named = [...plot().querySelectorAll('text[data-m]')];
+    expect(named.length).toBeLessThanOrEqual(8);
+    expect(named.length).toBeGreaterThan(3);
+    expect(named[0]).toHaveTextContent('GENE59');
+    for (const name of named) expect(name).toHaveAttribute('font-style', 'italic');
+  });
+
   it('tells features apart by their whole name', () => {
     const prefix = 'x'.repeat(160);
     const points = ['B', 'A'].map((end, i) => ({ ...changes.points[i], label: prefix + end }));
