@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { BaamRegistry, RegistryLoad } from '../baam/registry';
 import { Button } from '../ui/button';
-import { getExtensionDetails, sharedLoad } from './catalog';
+import { getExtensionDetails, sharedLoad, skillTopic } from './catalog';
 import { rank, titles } from './search';
 import type { LibraryItem, LibraryKind } from './types';
 
@@ -26,7 +26,7 @@ async function otherItems(kind: LibraryKind, registry: BaamRegistry): Promise<En
     ];
   }
   if (kind === 'skill') {
-    const { fetchSkillCatalog, standaloneSkills, pickerBundles } =
+    const { bundleAbout, fetchSkillCatalog, standaloneSkills, pickerBundles } =
       await import('../skills/useSkillCatalog');
     const [catalog, { CONTEXTS }, { marketplaceDetails }] = await Promise.all([
       fetchSkillCatalog(null),
@@ -42,7 +42,7 @@ async function otherItems(kind: LibraryKind, registry: BaamRegistry): Promise<En
       })),
       ...pickerBundles(catalog).map((b) => ({
         name: b.displayName,
-        description: b.skills.join(', '),
+        description: bundleAbout(b),
         keywords: b.skills,
         registryId: b.baam?.registryId,
       })),
@@ -51,6 +51,7 @@ async function otherItems(kind: LibraryKind, registry: BaamRegistry): Promise<En
       local,
       registry.skills.map((s) => ({
         ...s,
+        category: skillTopic(s.id, s.category),
         keywords: [...s.keywords, s.type, ...(marketplaceDetails(s)?.members ?? [])],
       }))
     );

@@ -1,4 +1,3 @@
-import { Lock } from '../icons/app-icons';
 import { assignments, categories, categoryHues, glyphs, keywordGlyphs } from './glyphs';
 import type { LibraryItem, LibraryKind } from './types';
 
@@ -67,11 +66,6 @@ export function Tile({
       data-hue={neutral ? 'neutral' : typeof hue === 'string' ? hue : 'slate'}
     >
       <Glyph name={glyphFor(kind, item)} />
-      {item.private && (
-        <span className="br-library-lock">
-          <Lock />
-        </span>
-      )}
     </span>
   );
 }

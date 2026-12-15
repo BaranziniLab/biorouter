@@ -13,7 +13,7 @@ function joinWithAnd(items: string[]): string {
  */
 export const SKILLS_COPY = {
   title: 'Skills',
-  info: 'Reusable instructions Biorouter follows when a task calls for them.',
+  info: 'Instructions Biorouter follows when a task calls for them. What you turn on or off here applies to every new chat; to change one chat, use + in its composer.',
 
   /** The full name remains available even when the placeholder shortens. */
   filterLabel: 'Search skills and the marketplace',
@@ -29,6 +29,8 @@ export const SKILLS_COPY = {
   groups: {
     biorouter: 'Biorouter',
     extension: (extension: string) => `From ${extension}`,
+    /** One group for all of them; each row names its own. */
+    extensions: 'From your extensions',
     other: 'From other agents',
     project: 'From this project',
     matches: 'Matches',
@@ -79,12 +81,17 @@ export const SKILLS_COPY = {
   openFolder: 'Open folder',
   copySkillMd: 'Copy SKILL.md',
   delete: 'Delete…',
+  /** A skill whose folder is a link: only the link can go. */
+  removeLink: 'Remove link…',
 
-  expand: (name: string) => `Expand ${name}`,
-  collapse: (name: string) => `Collapse ${name}`,
-  bundleSummary: (count: number, version?: string | null) =>
-    [`${count} skill${count === 1 ? '' : 's'}`, version].filter(Boolean).join(' · '),
-  entryPoint: (name: string) => `Entry point: ${name}`,
+  bundleSummary: (count: number) => `${count} skill${count === 1 ? '' : 's'}`,
+  /** What to type in a chat to load the skill. */
+  command: 'Command',
+  /** The skill a bundle hands a task to first. */
+  entryPoint: 'Entry point',
+  /** A listing's version and members come from the catalog the app shipped with, so both say so. */
+  marketVersion: (version: string) => `${version} in the bundled catalog`,
+  marketMembers: 'Active skills in the bundled catalog',
 
   emptyTitle: 'No skills yet',
   emptyDescription: 'Add one from the marketplace, a repository or a .zip file.',
@@ -92,6 +99,8 @@ export const SKILLS_COPY = {
   noMatchDescription: 'Try a different name, description or package.',
 
   notSaved: (error: string) => `The change was not saved: ${error}`,
+  /** Read before every write, so a file that cannot be read is never written over. */
+  choicesUnreadable: 'your saved skill choices could not be read.',
   packageRemoved: 'Package removed',
   skillDeleted: 'Skill deleted',
   deleteFailed: 'Delete failed',
@@ -116,6 +125,11 @@ export const SKILLS_COPY = {
    */
   confirmDeleteKeepsEditedCopies: (count: number) =>
     `${count} earlier ${count === 1 ? 'copy' : 'copies'} of your edits ${count === 1 ? 'is' : 'are'} kept; delete ${count === 1 ? 'it' : 'them'} on the Skills page.`,
+  confirmRemoveLinkTitle: (name: string) => `Remove the link to "${name}"?`,
+  confirmRemoveLinkMessage: (folder: string) =>
+    `This removes the link in ${folder}. The skill's own folder stays where it is.`,
+  confirmRemoveLink: 'Remove link',
+  linkRemoved: 'Link removed',
   confirmDeletePackage: 'Delete package',
   confirmDelete: 'Delete',
   cancel: 'Cancel',

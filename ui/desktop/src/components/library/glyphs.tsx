@@ -3,6 +3,17 @@ import type { LibraryKind } from './types';
 
 // Reviewed 16-unit artwork from the library design. Catalog values select local glyphs only.
 export const glyphs = new Map<string, ReactNode>([
+  // gptr's own logo without its word: the hexagon, the prompt, the short bar and the block. The two
+  // fills are the logo's red and blue moved to one lightness, 3:1 or more on every tile, light and dark.
+  [
+    'gptr',
+    <>
+      <path d="M8 .6 14.41 4.3v7.4L8 15.4 1.59 11.7V4.3Z" />
+      <path d="M3.75 5.5 6.25 8l-2.5 2.5" />
+      <rect x="7.5" y="8" width="1.5" height="3" fill="#c5645f" stroke="none" />
+      <rect x="10" y="5" width="3" height="6" fill="#5a7eb4" stroke="none" />
+    </>,
+  ],
   [
     'clinical-data',
     <>
@@ -1571,7 +1582,7 @@ export const assignments = new Map(
     'ext-spoke': 'graph',
     'ext-biorouter-codegraph': 'network',
     'ext-bioroffice': 'briefcase',
-    'ext-gptr': 'terminal',
+    'ext-gptr': 'gptr',
     'ext-biorouter-open-computer-use': 'monitor',
     'ext-idc': 'scan',
     'ext-folklore-clinical-variant-interpretation-mcp': 'variant',
@@ -1818,7 +1829,22 @@ export const categories: Record<LibraryKind, Record<string, string>> = {
     'Web & browser': 'globe',
     'Compute & workflows': 'pipeline',
   },
-  skill: { Biomedical: 'helix', Developer: 'code', Core: 'bulb' },
+  // The topics of `skillTopics.json`, in the order the page lists them.
+  skill: {
+    'Research & literature': 'book',
+    'Writing & publishing': 'pen',
+    'Figures & documents': 'chart-bar',
+    'Statistics & study design': 'bell',
+    'Data & machine learning': 'database',
+    'Sequencing & genomics': 'helix',
+    'Omics & single-cell': 'cells',
+    'Lab, proteins & drugs': 'flask',
+    'Clinical & health': 'stethoscope',
+    'Imaging & neuroscience': 'brain',
+    'Math & physical sciences': 'atom',
+    'Code & computing': 'code',
+    'Privacy, safety & compliance': 'shield-check',
+  },
   workflow: {
     Clinical: 'stethoscope',
     Genomics: 'helix',
@@ -1840,10 +1866,25 @@ export const categoryHues: Record<LibraryKind, Record<string, string>> = {
     'Web & browser': 'slate',
     'Compute & workflows': 'slate',
   },
-  skill: { Biomedical: 'teal', Developer: 'slate', Core: 'ochre' },
+  skill: {
+    'Research & literature': 'ochre',
+    'Writing & publishing': 'ochre',
+    'Figures & documents': 'plum',
+    'Statistics & study design': 'blue',
+    'Data & machine learning': 'blue',
+    'Sequencing & genomics': 'teal',
+    'Omics & single-cell': 'teal',
+    'Lab, proteins & drugs': 'green',
+    'Clinical & health': 'blue',
+    'Imaging & neuroscience': 'plum',
+    'Math & physical sciences': 'plum',
+    'Code & computing': 'slate',
+    'Privacy, safety & compliance': 'slate',
+  },
   workflow: { Clinical: 'blue', Genomics: 'teal', Literature: 'ochre', Visualization: 'plum' },
 };
 export const keywordGlyphs: Array<[RegExp, string]> = [
+  [/^gptr(-|$)/i, 'gptr'],
   [/(^|[^a-z0-9])(sql|database|duckdb)/i, 'database'],
   [/(^|[^a-z0-9])(genom|dna|rna|gene|cloning|plasmid|sequenc|crispr|variant)/i, 'helix'],
   [/(^|[^a-z0-9])(clinical|biomedical|ehr|patient|medical|health)/i, 'clinical-data'],

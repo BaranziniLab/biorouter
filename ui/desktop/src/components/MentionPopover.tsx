@@ -3,12 +3,14 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { ItemIcon } from './ItemIcon';
+import { ChevronRight } from './icons/app-icons';
 import BuiltInBadge from './ui/BuiltInBadge';
 import { DROPDOWN_ROW_CLASS_NAME as MENU_ROW_CLASS_NAME } from './ui/dropdown-menu';
 import { Spinner } from './ui/spinner';
@@ -18,14 +20,20 @@ import { cn } from '../utils';
 import './composer/composer.css';
 import { CommandType, getSessionExtensions, getSlashCommands, listBases } from '../api';
 import { userActionHeaders } from '../utils/userAction';
-import type { CatalogView } from '../api';
+import type { CatalogSkill, CatalogView } from '../api';
 import { readKnowledgeSelection, type KnowledgeSelection } from './knowledge/knowledgeSelection';
 import { getInitialWorkingDir } from '../utils/workingDir';
 import { IMAGE_EXTENSIONS } from '../utils/imageFormats';
 import { labelledRefTag, refTag, type RefKind } from '../utils/resourceRefs';
 import { isChipCommand, joinLeadingCommand } from '../utils/composerCommand';
 import { useConfig } from './ConfigContext';
-import { fetchSkillCatalog, pickerBundles, standaloneSkills } from './skills/useSkillCatalog';
+import {
+  bundleMembers,
+  fetchSkillCatalog,
+  pickerBundles,
+  standaloneSkills,
+} from './skills/useSkillCatalog';
+import { SKILLS_COPY } from './skills/copy';
 import { extensionReferenceItems } from './extensionReferenceItems';
 
 type DisplayItemType = CommandType | 'Directory' | 'File' | 'KnowledgeBase' | 'Skill' | 'Extension';
@@ -209,23 +217,40 @@ export interface DisplayItem {
   relativePath: string;
   builtIn?: boolean;
   searchTerms?: string[];
+  /** A bundle's skills. Its row opens to these and is never inserted itself. */
+  members?: DisplayItem[];
 }
 
 export interface DisplayItemWithMatch extends DisplayItem {
   matchScore: number;
   matches: number[];
   matchedText: string;
+  /** Set on a bundle's row: whether its skills are the rows after it. */
+  open?: boolean;
+  /** Set on a bundle the search found by what is in it: the skills it found, best first. */
+  found?: DisplayItemWithMatch[];
+  /** Set on the row of a skill in an open bundle: the bundle's name. */
+  bundle?: string;
 }
 
 const uniqueDisplayItems = (displayItems: DisplayItem[]) => {
   const seen = new Set<string>();
   return displayItems.filter((item) => {
-    const key = `${item.itemType}\0${item.relativePath}\0${item.name}`;
+    const key = `${item.itemType}\0${item.relativePath}\0${item.name}\0${!!item.members}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
 };
+
+/** A skill as it is typed after the `/`, still found by `skill:`. */
+const skillItem = (skill: CatalogSkill): DisplayItem => ({
+  name: skill.slash ? withoutSlash(skill.slash) : `skill:${skill.name}`,
+  extra: skill.description,
+  itemType: 'Skill',
+  relativePath: skill.name,
+  searchTerms: [`skill:${skill.name}`],
+});
 
 /** A path that lists as something with entries is a folder (the way a symlinked one reads). */
 const readsAsFolder = async (fullPath: string) => {
@@ -252,6 +277,16 @@ export const mentionRowDetail = (item: DisplayItem): string | undefined => {
   const slash = item.relativePath.lastIndexOf('/');
   return slash > 0 ? item.relativePath.slice(0, slash) : undefined;
 };
+
+/** How deep in the chat's folder a row sits; only a file or a folder has a depth. */
+const depthOf = (item: DisplayItem, folder: string) =>
+  folder && isFileSystemItem(item) ? item.extra.replace(folder, '').split('/').length - 1 : 0;
+
+/**
+ * How much better a skill must match than its bundle to open the bundle. Less than this is the
+ * length of their names, which `fuzzyMatch` counts, and not a better match.
+ */
+const MEMBER_LEAD = 5;
 
 const MAX_FILE_SCAN_RESULTS = 300;
 const MAX_FILE_DISPLAY_RESULTS = 80;
@@ -334,6 +369,32 @@ const fuzzyMatch = (pattern: string, text: string): { score: number; matches: nu
   return { score: -1, matches: [] };
 };
 
+/** The best match of a query among an item's texts. */
+const bestOf = (query: string, texts: string[]) =>
+  texts
+    .map((text) => ({ match: fuzzyMatch(query, text), text }))
+    .reduce((best, current) => (current.match.score > best.match.score ? current : best));
+
+/**
+ * The skills of a bundle that match a query better than the bundle's own name does, best first.
+ * Where no name does, a description counts if it holds the query as typed: all six long ones hold
+ * its letters somewhere, and the main skill's names the other five.
+ */
+const membersFound = (members: DisplayItem[], query: string, own: number) => {
+  const matching = (texts: (item: DisplayItem) => string[]) =>
+    members
+      .map((item): DisplayItemWithMatch => {
+        const { match, text } = bestOf(query, texts(item));
+        return { ...item, matchScore: match.score, matches: match.matches, matchedText: text };
+      })
+      .filter((item) => item.matchScore > Math.max(own, 0) + MEMBER_LEAD)
+      .sort((a, b) => b.matchScore - a.matchScore);
+  const named = matching((item) => [item.name, ...(item.searchTerms ?? [])]);
+  if (named.length) return named;
+  const typed = query.toLowerCase();
+  return matching((item) => (item.extra.toLowerCase().includes(typed) ? [item.extra] : ['']));
+};
+
 const MentionPopover = forwardRef<
   { getDisplayFiles: () => DisplayItemWithMatch[]; selectFile: (index: number) => void },
   MentionPopoverProps
@@ -362,11 +423,14 @@ const MentionPopover = forwardRef<
     // during render so a frame never shows the other list's rows or a stale answer.
     const listKind = !isOpen ? 'closed' : isSlashCommand ? 'commands' : 'files';
     const [loadedKind, setLoadedKind] = useState(listKind);
+    // The bundles the person opened or closed, for each query, so clearing one brings back the rest.
+    const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
     if (loadedKind !== listKind) {
       setLoadedKind(listKind);
       setItems([]);
       setIsLoading(false);
       setHasAnswered(false);
+      setChosen(new Map());
     }
     const popoverRef = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
@@ -703,20 +767,18 @@ const MentionPopover = forwardRef<
           });
         }
         for (const bundle of pickerBundles(skillsResult)) {
+          const members = bundleMembers(skillsResult, bundle).map(skillItem);
           commandItems.push({
-            name: `skill:${bundle.name}`,
-            extra: `${bundle.skills.length} skill${bundle.skills.length === 1 ? '' : 's'} in bundle`,
+            name: bundle.name,
+            extra: SKILLS_COPY.bundleSummary(members.length || bundle.skills.length),
             itemType: 'Skill',
             relativePath: bundle.name,
+            searchTerms: [`skill:${bundle.name}`],
+            members: members.length ? members : undefined,
           });
         }
         for (const skill of standaloneSkills(skillsResult)) {
-          commandItems.push({
-            name: `skill:${skill.name}`,
-            extra: skill.description,
-            itemType: 'Skill',
-            relativePath: skill.name,
-          });
+          commandItems.push(skillItem(skill));
         }
 
         commandItems.push(
@@ -741,8 +803,24 @@ const MentionPopover = forwardRef<
     };
 
     const displayItems = useMemo((): DisplayItemWithMatch[] => {
+      // Each open bundle is followed by its skills, so the list stays one run of options.
       const shown = (list: DisplayItemWithMatch[]) =>
-        isSlashCommand ? withoutCrewExtensionBesideCommand(list) : list;
+        withoutCrewExtensionBesideCommand(list).flatMap((item) => {
+          if (!item.members) return [item];
+          const open = chosen.get(JSON.stringify([query, item.name])) ?? !!item.found;
+          const members: DisplayItemWithMatch[] =
+            item.found ??
+            item.members.map((member) => ({
+              ...member,
+              matchScore: 0,
+              matches: [],
+              matchedText: member.name,
+            }));
+          return [
+            { ...item, open },
+            ...(open ? members.map((member) => ({ ...member, bundle: item.name })) : []),
+          ];
+        });
       if (!query.trim()) {
         // Nothing typed yet: every command, or the chat folder's entries (its own
         // first, then the ones a level down), so an `@` alone already offers files.
@@ -752,9 +830,7 @@ const MentionPopover = forwardRef<
             matchScore: 0,
             matches: [],
             matchedText: file.name,
-            depth: currentWorkingDir
-              ? file.extra.replace(currentWorkingDir, '').split('/').length - 1
-              : 0,
+            depth: depthOf(file, currentWorkingDir),
           }))
           .sort((a, b) => {
             if (a.depth !== b.depth) return a.depth - b.depth;
@@ -766,22 +842,18 @@ const MentionPopover = forwardRef<
 
       const matchedItems = items
         .map((file) => {
-          const matches = [
-            { match: fuzzyMatch(query, file.name), text: file.name },
-            { match: fuzzyMatch(query, file.relativePath), text: file.relativePath },
-            ...(file.searchTerms ?? []).map((text) => ({ match: fuzzyMatch(query, text), text })),
-          ];
-          if (isSlashCommand) {
-            matches.push({ match: fuzzyMatch(query, file.extra), text: file.extra });
-          }
+          const { match: bestMatch, text: matchedText } = bestOf(query, [
+            file.name,
+            file.relativePath,
+            ...(file.searchTerms ?? []),
+            // A bundle's second line is only its count.
+            ...(isSlashCommand && !file.members ? [file.extra] : []),
+          ]);
+          const found = membersFound(file.members ?? [], query, bestMatch.score);
 
-          const { match: bestMatch, text: matchedText } = matches.reduce((best, current) =>
-            current.match.score > best.match.score ? current : best
-          );
-
-          let finalScore = bestMatch.score;
+          let finalScore = found[0]?.matchScore ?? bestMatch.score;
           if (finalScore > 0 && currentWorkingDir) {
-            const depth = file.extra.replace(currentWorkingDir, '').split('/').length - 1;
+            const depth = depthOf(file, currentWorkingDir);
             finalScore += depth <= 1 ? 50 : depth <= 2 ? 30 : depth <= 3 ? 15 : 0;
           }
 
@@ -790,6 +862,7 @@ const MentionPopover = forwardRef<
             matchScore: finalScore,
             matches: bestMatch.matches,
             matchedText,
+            ...(found.length > 0 && { found }),
           };
         })
         .filter((file) => file.matchScore > 0)
@@ -808,22 +881,39 @@ const MentionPopover = forwardRef<
         });
 
       return isSlashCommand ? shown(matchedItems) : matchedItems.slice(0, MAX_FILE_DISPLAY_RESULTS);
-    }, [items, query, currentWorkingDir, isSlashCommand]);
+    }, [items, query, currentWorkingDir, isSlashCommand, chosen]);
+
+    // A bundle opens or closes in place, its first skill taking the highlight. Any other row is
+    // what the person came for: it goes into the message and the list closes.
+    const choose = useCallback(
+      (index: number) => {
+        const item = displayItems[index];
+        if (!item) return;
+        if (item.members) {
+          setChosen((prev) => new Map(prev).set(JSON.stringify([query, item.name]), !item.open));
+          onSelectedIndexChange(item.open ? index : index + 1);
+          return;
+        }
+        onSelect(getMentionInsertText(item));
+        onClose();
+      },
+      [displayItems, query, onSelect, onClose, onSelectedIndexChange]
+    );
 
     // Expose methods to parent component
-    useImperativeHandle(
-      ref,
-      () => ({
-        getDisplayFiles: () => displayItems,
-        selectFile: (index: number) => {
-          const item = displayItems[index];
-          if (!item) return;
-          onSelect(getMentionInsertText(item));
-          onClose();
-        },
-      }),
-      [displayItems, onSelect, onClose]
-    );
+    useImperativeHandle(ref, () => ({ getDisplayFiles: () => displayItems, selectFile: choose }), [
+      displayItems,
+      choose,
+    ]);
+
+    // A search whose best answer is a skill in a bundle rests on the skill, so Enter picks it.
+    const restsOnMember = !!displayItems[0]?.found && !!displayItems[0].open;
+    const highlight = useRef({ selectedIndex, onSelectedIndexChange });
+    highlight.current = { selectedIndex, onSelectedIndexChange };
+    useLayoutEffect(() => {
+      if (restsOnMember && highlight.current.selectedIndex === 0)
+        highlight.current.onSelectedIndexChange(1);
+    }, [restsOnMember, query]);
 
     useEffect(() => {
       if (!isOpen) return;
@@ -895,9 +985,7 @@ const MentionPopover = forwardRef<
     const handleItemClick = (index: number) => {
       if (index >= 0 && index < displayItems.length) {
         onSelectedIndexChange(index);
-        const displayItem = displayItems[index];
-        onSelect(getMentionInsertText(displayItem));
-        onClose();
+        choose(index);
       }
     };
 
@@ -937,18 +1025,24 @@ const MentionPopover = forwardRef<
               const detail = mentionRowDetail(item);
               return (
                 <div
-                  key={`${item.itemType}-${item.relativePath}-${item.name}`}
+                  key={`${item.itemType}-${item.relativePath}-${item.name}-${item.bundle ?? !!item.members}`}
                   role="option"
                   aria-selected={index === selectedIndex}
                   data-selected={index === selectedIndex ? '' : undefined}
                   title={isFileSystemItem(item) ? item.extra : undefined}
+                  data-bundle={item.members ? '' : undefined}
+                  data-member={item.bundle ? '' : undefined}
+                  // Opening a bundle leaves the caret in the composer, whose arrows drive the list.
+                  onMouseDown={item.members && ((event) => event.preventDefault())}
                   onClick={() => handleItemClick(index)}
                   onMouseEnter={() => onSelectedIndexChange(index)}
                   className={cn(MENU_ROW_CLASS_NAME, 'cursor-pointer')}
                 >
-                  <span className="flex-shrink-0 text-text-muted">
-                    <ItemIcon item={item} />
-                  </span>
+                  {!item.bundle && (
+                    <span className="flex-shrink-0 text-text-muted">
+                      <ItemIcon item={item} />
+                    </span>
+                  )}
                   <span className="min-w-0 flex-1">
                     <span className="flex min-w-0 items-center gap-1.5">
                       <span className="truncate text-secondary text-text-default">{item.name}</span>
@@ -960,6 +1054,13 @@ const MentionPopover = forwardRef<
                       </span>
                     )}
                   </span>
+                  {item.members && (
+                    <ChevronRight
+                      aria-hidden
+                      className="br-mention-chevron"
+                      data-open={item.open ? '' : undefined}
+                    />
+                  )}
                 </div>
               );
             })}

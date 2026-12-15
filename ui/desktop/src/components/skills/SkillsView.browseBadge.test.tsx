@@ -18,12 +18,18 @@
  * here is mocked between the catalog the daemon serves and the badge, and the
  * only mock in that path is `loadRegistry`, which is a network fetch.
  */
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SkillsView from './SkillsView';
 import { SKILLS_COPY } from './copy';
 import { BROWSE_SKILLS_COPY } from '../baam/copy';
+import bundledCredits from '../baam/credits.fallback.json';
+import { readCreditsDocument, registryCredit } from '../baam/credits';
+import { FALLBACK_REGISTRY } from '../baam/registry';
+import { CARD_COPY } from '../library/copy';
+import { CURATOR, fact, madeBy } from '../library/cardTestHelpers';
+import { marketplaceDetails } from './MarketplaceSkillDetails';
 import type { CatalogBundle, CatalogSkill, CatalogView } from '../../api';
 
 const mocks = vi.hoisted(() => ({
@@ -189,6 +195,61 @@ beforeEach(() => {
 });
 
 describe('Skills marketplace', () => {
+  it('opens a listing on who made it, its version, license and skills, and its row on none of them', async () => {
+    const credits = readCreditsDocument(bundledCredits)!;
+    // One listing from each BAAM category, a bundle among them.
+    const ofCategory = new Map(FALLBACK_REGISTRY.skills.map((entry) => [entry.category, entry]));
+    const single = FALLBACK_REGISTRY.skills.find((entry) => entry.id === 'single-cell')!;
+    const skills = [...new Set([single, ...ofCategory.values()])];
+    mocks.loadRegistry.mockResolvedValue({
+      registry: { ...FALLBACK_REGISTRY, extensions: [], skills },
+      live: true,
+    });
+    serve({ skills: [] });
+    render(<SkillsView />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Show all 4/ }));
+    for (const entry of skills) {
+      const opener = (await screen.findAllByRole('button', { name: entry.name }))[0];
+      const { line } = registryCredit(credits, 'skills', entry.id)!;
+      const { members, version } = marketplaceDetails(entry)!;
+      const text = opener.closest('[data-library-id]')!.textContent!;
+      expect(text, entry.id).toBe(entry.name + entry.description);
+
+      fireEvent.click(opener);
+      const card = await screen.findByRole('dialog', { name: entry.name });
+      expect(fact(card, CARD_COPY.madeBy), entry.id).toBe(madeBy(line));
+      expect(fact(card, CARD_COPY.curatedBy), entry.id).toBe(CURATOR);
+      expect(fact(card, CARD_COPY.version)).toBe(
+        CARD_COPY.version + ' ' + SKILLS_COPY.marketVersion(version)
+      );
+      if (entry.license) expect(fact(card, CARD_COPY.license)).toContain(entry.license);
+      const heading = within(card).queryByRole('heading', { name: SKILLS_COPY.marketMembers });
+      expect(Boolean(heading), entry.id).toBe(members.length > 0);
+      if (members.length > 6)
+        expect(within(card).getByRole('button', { name: 'Show all ' + members.length }));
+      fireEvent.click(within(card).getByRole('button', { name: 'Close' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    }
+  });
+
+  it("gives an installed copy its listing's source, license and tags in its card", async () => {
+    const entry = FALLBACK_REGISTRY.skills.find((skill) => skill.id === 'scientific-research')!;
+    mocks.loadRegistry.mockResolvedValue({
+      registry: { ...FALLBACK_REGISTRY, extensions: [], skills: [entry] },
+      live: true,
+    });
+    const baam = { registryId: entry.id, state: 'upToDate', version: '1.2.0', updates: 'auto' };
+    serve({ skills: [{ ...installedSkill(entry.id), baam } as CatalogSkill] });
+    render(<SkillsView />);
+    fireEvent.click(await screen.findByRole('button', { name: entry.id }));
+    const card = await screen.findByRole('dialog', { name: entry.id });
+    await waitFor(() => expect(fact(card, CARD_COPY.source)).not.toBeNull());
+    expect(fact(card, CARD_COPY.source)).toBe(CARD_COPY.source + ' BaranziniLab/biorouter-skills');
+    expect(fact(card, CARD_COPY.license)).toBe(CARD_COPY.license + ' ' + entry.license);
+    expect(fact(card, CARD_COPY.tags)).toBe(CARD_COPY.tags + ' ' + entry.tags.join(', '));
+    expect(fact(card, CARD_COPY.version)).toMatch('1.2.0');
+  });
+
   it('installs by registry id and reports a replacement from the daemon', async () => {
     serve({ skills: [] });
     mocks.installSkillPackage.mockResolvedValue({

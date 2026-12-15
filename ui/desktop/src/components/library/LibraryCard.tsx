@@ -1,15 +1,30 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import {
+  Fragment,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { openInBrowser } from '../../utils/openInBrowser';
 import { ModalShell } from '../ModalShell';
-import { ChevronRight, ExternalLink } from '../icons/app-icons';
+import { ExternalLink } from '../icons/app-icons';
+import { CREDITS_COPY } from '../baam/copy';
 import { Button } from '../ui/button';
+import { PrivacyBadge } from '../ui/PrivacyBadge';
 import { RowActions } from '../ui/row-actions';
+import { ShowAll } from '../ui/show-all';
 import { Switch } from '../ui/switch';
 import { Tile } from './Artwork';
+import { BundleSwitch } from './BundleControls';
 import { getExtensionDetails } from './catalog';
+import { CARD_COPY as copy, LIBRARY_COPY } from './copy';
+import { leadOf } from './lead';
 import { installedWord, toggleAction, type ItemControl } from './LibraryRow';
-import { trustedUrl } from './search';
+import { titles, trustedUrl } from './search';
 import { downloadListing } from './download';
+import type { LibraryItem, LibrarySection } from './types';
 
 export function BrowserLink({ url, children }: { url: string; children: ReactNode }) {
   return (
@@ -20,65 +35,93 @@ export function BrowserLink({ url, children }: { url: string; children: ReactNod
   );
 }
 
-function List({ title, items }: { title: string; items?: string[] }) {
+/** Entries a list shows before "Show all". */
+const LIST_ROWS = 6;
+
+function Section({ title, text, items = [] }: LibrarySection) {
   const [all, setAll] = useState(false);
-  if (!items?.length) return null;
+  const id = useId();
+  const folds = items.length > LIST_ROWS;
+  if (!text && !items.length) return null;
   return (
     <section>
       <h3>{title}</h3>
-      <ul>
-        {items.slice(0, all ? items.length : 8).map((text, i) => (
-          <li key={i}>{text}</li>
-        ))}
-      </ul>
-      {items.length > 8 && (
-        <Button variant="link" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? 'Show fewer' : 'Show all ' + items.length}
-        </Button>
+      {text && <p>{text}</p>}
+      {items.length > 0 && (
+        <ul id={id}>
+          {(all ? items : items.slice(0, LIST_ROWS)).map((entry, i) => (
+            <li key={i}>{entry}</li>
+          ))}
+        </ul>
+      )}
+      {folds && (
+        <ShowAll total={items.length} expanded={all} onExpandedChange={setAll} controls={id} />
       )}
     </section>
   );
 }
 
+/** The tier's sentence beside its chip, which has said the word already. */
+function tierSentence({ tierHelp = '', affiliation }: LibraryItem) {
+  const text = tierHelp.replace(/^(?:Private|Public): /, '');
+  return [
+    text && text.charAt(0).toUpperCase() + text.slice(1).replace(/\.$/, ''),
+    affiliation && copy.affiliation(affiliation),
+  ]
+    .filter(Boolean)
+    .map((sentence) => sentence + '.')
+    .join(' ');
+}
+
+/** A credit under its label: the catalog's words, less the ones the label says. */
+function under(label: RegExp, line?: string | null) {
+  return line?.replace(label, '');
+}
+
+/** "owner/repository" for GitHub, the host for anywhere else. */
+function placeOf(address: string) {
+  const { hostname, pathname } = new URL(address);
+  const [owner, repository] = pathname.split('/').filter(Boolean);
+  return hostname === 'github.com' && repository ? owner + '/' + repository : hostname;
+}
+
 interface CardProps extends ItemControl {
   panel: RefObject<HTMLElement | null>;
   close: () => void;
+  /** Open a member's card in place of its bundle's. */
+  open?: (item: LibraryItem) => void;
   onTag: (tag: string) => void;
   progress?: string;
   actionError?: string;
 }
 
-function shorten(text: string) {
-  if (text.length <= 330) return text;
-  const prefix = text.slice(0, 330);
-  const sentence = prefix.lastIndexOf('. ');
-  if (sentence >= 125) return prefix.slice(0, sentence + 1);
-  const end = prefix.lastIndexOf(' ');
-  return prefix.slice(0, end > 0 ? end : 329) + '…';
-}
-
+/**
+ * Everything there is to know about one item, in one order for every kind: what it is called, what
+ * can be done with it, who may use it, what it is, its facts, and its longer lists. Nothing is
+ * behind a second step, and a list that folds says how much it holds.
+ */
 export function LibraryCard({
   kind,
   item,
   panel,
   close,
+  open,
   run,
   onTag,
   progress,
   actionError,
 }: CardProps) {
-  const [expanded, setExpanded] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const primary = useRef<HTMLButtonElement>(null);
-  const copy =
+  const stateId = useId();
+  const details =
     kind === 'extension' && item.registryId
       ? getExtensionDetails(item.registryId, item.version)
       : undefined;
-  const facts = item.facts?.filter(([, value]) => value != null && value !== '');
-  const summary = item.summary ?? copy?.what;
-  const text = typeof summary === 'string' ? summary : '';
-  const intro = text ? shorten(text) : summary;
+  const { credit, tags, onProvenance, members = [] } = item;
+  const [lead, rest] = leadOf(item.description);
+  const about = [details?.what, rest, ...(item.about ?? [])].filter(Boolean);
   const download = item.download && trustedUrl(item.download.url, true) ? item.download : undefined;
   const source = item.sourceUrl && trustedUrl(item.sourceUrl) ? item.sourceUrl : undefined;
   const menu = item.menu
@@ -99,17 +142,55 @@ export function LibraryCard({
           }
         : entry
     );
-  const more = !!(
-    item.details ||
-    item.tags?.length ||
-    facts?.length ||
-    item.credit ||
-    download ||
-    source ||
-    copy ||
-    (text && text !== intro) ||
-    item.description.length > 150
-  );
+  const facts = (
+    [
+      [copy.madeBy, under(/^Made by /, credit?.line)],
+      [copy.curatedBy, under(/^Curated (?:and organized )?by /, credit?.curator)],
+      [copy.source, source && <BrowserLink url={source}>{placeOf(source)}</BrowserLink>],
+      [
+        copy.version,
+        item.release?.length && item.release.map((line, i) => <div key={i}>{line}</div>),
+      ],
+      [copy.license, item.license],
+      [copy.requirements, details?.needs],
+      [
+        copy.tags,
+        tags?.length &&
+          tags.map((tag, i) => (
+            <Fragment key={i}>
+              {i > 0 && ', '}
+              <Button variant="link" className="br-library-tag" onClick={() => onTag(tag)}>
+                {tag}
+              </Button>
+            </Fragment>
+          )),
+      ],
+      ...(item.facts ?? []),
+      [
+        copy.download,
+        download && (
+          <Button
+            variant="link"
+            className="br-library-link"
+            aria-label={copy.download + ' ' + download.filename}
+            disabled={!!item.busy}
+            onClick={() =>
+              run(item, { label: 'Downloading', onSelect: () => downloadListing(kind, item) })
+            }
+          >
+            {download.filename}
+            {kind !== 'workflow' && <ExternalLink aria-hidden />}
+          </Button>
+        ),
+      ],
+    ] satisfies Array<[string, ReactNode]>
+  ).filter(([, value]) => value);
+
+  const switchProps = {
+    'aria-label': item.toggleLabel ?? 'Enable ' + item.name,
+    disabled: !!item.busy,
+    onCheckedChange: () => run(item, toggleAction(item)),
+  };
 
   // Radix portals to the document for trapping and return focus. Keep the visible
   // sheet and its scrim inside this library pane, including a split preview.
@@ -170,7 +251,7 @@ export function LibraryCard({
         const button =
           primary.current ??
           (event.target as HTMLElement | null)?.querySelector<HTMLButtonElement>(
-            '[role="switch"],:scope > button:last-child'
+            '.br-switch,:scope > button:last-child'
           );
         if (button && !button.disabled) {
           event.preventDefault();
@@ -183,18 +264,23 @@ export function LibraryCard({
           <span>{item.name}</span>
         </>
       }
-      subtitle={item.description}
+      subtitle={lead}
     >
       <div className="br-library-card-controls" data-scrolled={scrolled}>
         {item.onToggle && (
           <label>
-            <Switch
-              aria-label={item.toggleLabel ?? 'Enable ' + item.name}
-              checked={!!item.enabled}
-              disabled={!!item.busy}
-              onCheckedChange={() => run(item, toggleAction(item))}
-            />
-            {item.enabled ? 'On' : 'Off'}
+            {item.switchState ? (
+              <BundleSwitch {...switchProps} aria-describedby={stateId} state={item.switchState} />
+            ) : (
+              <Switch {...switchProps} checked={!!item.enabled} />
+            )}
+            <span id={stateId}>
+              {item.switchState === 'some' && members.length
+                ? LIBRARY_COPY.someOn(members.filter((m) => m.enabled).length, members.length)
+                : item.enabled
+                  ? 'On'
+                  : 'Off'}
+            </span>
           </label>
         )}
         {item.installed && <span className="br-library-status">{installedWord(kind)}</span>}
@@ -228,84 +314,71 @@ export function LibraryCard({
         ref={setBody}
         onScroll={(event) => setScrolled(event.currentTarget.scrollTop > 0)}
       >
-        {item.badges && <div className="br-library-badges">{item.badges}</div>}
         {(item.error || actionError) && (
           <p role="alert" className="br-library-error">
             {item.error || actionError}
           </p>
         )}
+        {item.waiting && <p>{item.waiting}</p>}
         {item.notice && <div className="br-library-notice">{item.notice}</div>}
         {item.hint}
-        {intro && <div>{intro}</div>}
-        {more && (
-          <div>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="br-library-disclosure"
-              aria-expanded={expanded}
-              onClick={() => setExpanded(!expanded)}
-            >
-              Details
-              <ChevronRight aria-hidden />
-            </Button>
-            {expanded && (
-              <div className="br-library-details">
-                {item.description.length > 150 && <p>{item.description}</p>}
-                {text && text !== intro && (
-                  <p>{text.slice(String(intro).replace(/…$/, '').length).trim()}</p>
-                )}
-                {item.details}
-                <List title="Examples" items={copy?.asks} />
-                <List title="Tools" items={copy?.tools} />
-                {copy?.needs && (
-                  <section>
-                    <h3>Requirements</h3>
-                    <p>{copy.needs}</p>
-                  </section>
-                )}
-                <List title="Sources" items={copy?.sources} />
-                {item.tags?.length ? (
-                  <div className="br-library-tags">
-                    {item.tags.map((tag, i) => (
-                      <Button variant="secondary" size="xs" key={i} onClick={() => onTag(tag)}>
-                        {tag}
-                      </Button>
-                    ))}
-                  </div>
-                ) : null}
-                {facts?.length ? (
-                  <dl>
-                    {facts.map(([label, value], i) => (
-                      <div key={i}>
-                        <dt>{label}</dt>
-                        <dd>{value}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                ) : null}
-                {item.credit}
-                {download && (
-                  <Button
-                    variant="link"
-                    className="br-library-link"
-                    disabled={!!item.busy}
-                    onClick={() =>
-                      run(item, {
-                        label: 'Downloading',
-                        onSelect: () => downloadListing(kind, item),
-                      })
-                    }
-                  >
-                    Download {download.filename}
-                    {kind !== 'workflow' && <ExternalLink aria-hidden />}
-                  </Button>
-                )}
-                {source && <BrowserLink url={source}>View source</BrowserLink>}
-              </div>
-            )}
+        {item.tier && (
+          <p className="br-library-tier">
+            <PrivacyBadge tier={item.tier} />
+            <span>{tierSentence(item)}</span>
+          </p>
+        )}
+        {about.length > 0 && (
+          <div className="br-library-about">
+            {about.map((text, i) => (
+              <p key={i}>{text}</p>
+            ))}
           </div>
         )}
+        {facts.length > 0 && (
+          <dl>
+            {facts.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt> <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {onProvenance && (
+          <Button
+            variant="link"
+            className="br-library-link"
+            onClick={() => {
+              close();
+              onProvenance();
+            }}
+          >
+            {CREDITS_COPY.showProvenance}
+          </Button>
+        )}
+        <Section
+          title={titles[kind]}
+          items={members.map((member) => (
+            <Fragment key={member.id}>
+              <Button variant="link" className="br-library-link" onClick={() => open?.(member)}>
+                {member.name}
+              </Button>
+              {(member.group || member.enabled === false) && (
+                <span className="br-library-aside">
+                  {[member.group, member.enabled === false && 'Off']
+                    .filter(Boolean)
+                    .map((text) => ' · ' + text)}
+                </span>
+              )}
+            </Fragment>
+          ))}
+        />
+        {item.sections?.map((section) => (
+          <Section key={section.title} {...section} />
+        ))}
+        <Section title={copy.tools} items={details?.tools} />
+        <Section title={copy.examples} items={details?.asks} />
+        <Section title={copy.sources} items={details?.sources} />
       </div>
     </ModalShell>
   );

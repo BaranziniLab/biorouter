@@ -223,6 +223,8 @@ export async function claimSkillNotices(): Promise<SkillNotice[]> {
 }
 
 export interface SkillUpdates {
+  /** True once the first read settles, failed or not. */
+  ready: boolean;
   /** Every BAAM skill's status, by install folder name; empty until read. */
   byId: Map<string, SkillUpdateStatus>;
   /** The install ids that wait for a person. */
@@ -239,11 +241,13 @@ export interface SkillUpdates {
  */
 export function useSkillUpdates(revision: number): SkillUpdates {
   const [overview, setOverview] = useState<SkillUpdatesOverview | null>(null);
+  const [ready, setReady] = useState(false);
   const read = useRef(0);
   const adopt = useCallback((value: SkillUpdatesOverview) => {
     // A read started before the person's decision must never reinstate the old action.
     ++read.current;
     setOverview(value);
+    setReady(true);
   }, []);
   const reload = useCallback(async () => {
     const request = ++read.current;
@@ -252,6 +256,8 @@ export function useSkillUpdates(revision: number): SkillUpdates {
       if (request === read.current) setOverview(response.data);
     } catch {
       // Quiet: the rows keep their versions from the catalog and lose only the state line.
+    } finally {
+      if (request === read.current) setReady(true);
     }
   }, []);
   useEffect(() => {
@@ -265,7 +271,7 @@ export function useSkillUpdates(revision: number): SkillUpdates {
     () => (overview?.items ?? []).filter((item) => needsPerson(item.state)).map((i) => i.installId),
     [overview]
   );
-  return { byId, waiting, adopt, reload };
+  return { ready, byId, waiting, adopt, reload };
 }
 
 /** A catalog row's BAAM summary, if it has one. */

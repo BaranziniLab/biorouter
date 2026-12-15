@@ -11,7 +11,8 @@ import { WorkflowParameter } from './shared/workflowFormSchema';
 import { toastError } from '../../toasts';
 import { saveWorkflow } from '../../workflow/workflow_management';
 import type { ExtensionConfig, Manifest } from '../../api';
-import { fetchSkillCatalog, pickerBundles, standaloneSkills } from '../skills/useSkillCatalog';
+import { fetchSkillCatalog } from '../skills/useSkillCatalog';
+import { skillResourceItems } from './shared/skillResourceItems';
 import type { WorkflowResourceItem } from './shared/WorkflowResourcePicker';
 import { ModalShell } from '../ModalShell';
 import { Spinner } from '../ui/spinner';
@@ -206,18 +207,7 @@ export default function CreateWorkflowFromSessionModal({
       fetchSkillCatalog()
         .then((view) => {
           if (cancelled) return;
-          const bundleItems: WorkflowResourceItem[] = pickerBundles(view).map((bundle) => ({
-            id: bundle.name,
-            label: bundle.displayName,
-            description: bundle.skills.join(', '),
-            badge: 'bundle',
-          }));
-          const singleItems: WorkflowResourceItem[] = standaloneSkills(view).map((skill) => ({
-            id: skill.name,
-            label: skill.name,
-            description: skill.description,
-          }));
-          setSkillItems([...bundleItems, ...singleItems]);
+          setSkillItems(skillResourceItems(view));
         })
         .catch((error) => {
           if (cancelled) return;

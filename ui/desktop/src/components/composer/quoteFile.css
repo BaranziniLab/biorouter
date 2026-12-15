@@ -20,6 +20,7 @@
 .br-quote-file__contents,
 .br-quote-file__contents .br-paper-table-scroll {
   max-height: 48vh;
+  position: relative;
   overflow: auto;
   user-select: text;
 }

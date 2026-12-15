@@ -2,37 +2,66 @@ import { useEffect, useRef, useState } from 'react';
 import type { LibraryAction, LibraryItem, LibraryKind } from './types';
 
 const FOLD_KEY = 'biorouter:library-folds';
-function readFolds(): string[] {
+function readFolds(): Record<string, boolean> {
   try {
-    const stored = JSON.parse(sessionStorage.getItem(FOLD_KEY) ?? '[]');
-    return Array.isArray(stored) ? stored.filter((key) => typeof key === 'string') : [];
+    const stored = JSON.parse(sessionStorage.getItem(FOLD_KEY) ?? '{}');
+    if (!stored || Array.isArray(stored)) return {};
+    return Object.fromEntries(
+      Object.entries(stored).filter((entry): entry is [string, boolean] => entry[1] === !!entry[1])
+    );
   } catch {
-    return [];
+    return {};
   }
 }
 
-export function useFolds(kind: LibraryKind) {
-  const [expanded, setExpanded] = useState(() => new Set(readFolds()));
+/**
+ * The page's folds. Each is open or closed by default, and what the person chose wins for the
+ * rest of the window's session, so only their choices are stored.
+ */
+export function useFolds(kind: LibraryKind, openByDefault: string[]) {
+  const [chosen, setChosen] = useState(() =>
+    Object.entries(readFolds()).filter(([key]) => key.startsWith(kind + ':'))
+  );
+  const folds = new Map(chosen);
   function isOpen(key: string) {
-    return expanded.has(kind + ':' + key);
+    return folds.get(kind + ':' + key) ?? openByDefault.includes(key);
   }
   function setOpen(keys: string[], value = true) {
-    const next = new Set([
-      ...readFolds().filter((key) => !key.startsWith(kind + ':')),
-      ...[...expanded].filter((key) => key.startsWith(kind + ':')),
-    ]);
-    for (const key of keys) {
-      if (value) next.add(kind + ':' + key);
-      else next.delete(kind + ':' + key);
-    }
+    for (const key of keys) folds.set(kind + ':' + key, value);
     try {
-      sessionStorage.setItem(FOLD_KEY, JSON.stringify([...next]));
+      sessionStorage.setItem(
+        FOLD_KEY,
+        JSON.stringify({ ...readFolds(), ...Object.fromEntries(folds) })
+      );
     } catch {
       /* In-memory folds still work when storage is blocked. */
     }
-    setExpanded(next);
+    setChosen([...folds]);
   }
   return { isOpen, setOpen };
+}
+
+/**
+ * Where a row sits in its group: first what has an update or arrived since the page opened, then
+ * what was on when the row first showed, then what was off, each by name. A row keeps its place
+ * while the person is here, so switching one off or updating it never moves it.
+ */
+export function useRowOrder(items: LibraryItem[], ready: boolean) {
+  const [places, setPlaces] = useState(new Map<string, number>());
+  const placeOf = (item: LibraryItem) => (item.updateVersion ? 0 : item.enabled === false ? 2 : 1);
+  const moved = items.filter(
+    (item) => !places.has(item.id) || (item.updateVersion && places.get(item.id))
+  );
+  if (ready && moved.length) {
+    const next = new Map(places);
+    for (const item of moved) next.set(item.id, places.size ? 0 : placeOf(item));
+    setPlaces(next);
+  }
+  const rank = (item: LibraryItem) => places.get(item.id) ?? placeOf(item);
+  return {
+    inOrder: (a: LibraryItem, b: LibraryItem) => rank(a) - rank(b) || a.name.localeCompare(b.name),
+    reset: () => setPlaces(new Map()),
+  };
 }
 
 export function useItemActions(items: LibraryItem[], close: () => void) {

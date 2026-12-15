@@ -1,6 +1,7 @@
 import { load } from 'js-yaml';
 import isEqual from 'lodash/isEqual';
 import type { Workflow } from '../../api';
+import credits from '../baam/credits.fallback.json';
 import type { LibraryItem } from '../library/types';
 import { workflowsCopy as copy } from './copy';
 
@@ -36,13 +37,12 @@ export const workflowListing: LibraryItem = {
     filename: 'ehr-diabetes-dashboard.yaml',
     url: 'https://biorouter.ucsf.edu/assets/ehr-diabetes-recipe.yaml',
   },
-  credit: 'BaranziniLab',
-  facts: [
-    ['Format', 'YAML'],
-    ['Version', template.version],
-  ],
-  summary: 'Adding saves a copy. ' + copy.reviewData,
-  details: template.instructions,
+  // The page names the publisher on the listing and the curator under the Workflows shelf.
+  credit: { line: 'BaranziniLab', curator: credits.curated_by },
+  release: template.version ? [template.version] : undefined,
+  facts: [['Format', 'YAML']],
+  about: ['Adding saves a copy. ' + copy.reviewData],
+  sections: [{ title: 'Instructions', text: template.instructions ?? undefined }],
 };
 
 // Manifests store no origin. Only the unchanged definition identifies a copy.

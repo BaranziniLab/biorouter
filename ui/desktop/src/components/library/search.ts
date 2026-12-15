@@ -10,12 +10,12 @@ export function terms(query: string) {
   return query.toLowerCase().split(/\s+/).filter(Boolean);
 }
 
-export function rank<T extends SearchEntry>(items: T[], query: string): T[] {
+function scorer(query: string) {
   const patterns = terms(query).map((term) => ({
     term,
     start: new RegExp('(^|[^a-z0-9])' + escape(term), 'i'),
   }));
-  function score(item: T) {
+  return (item: SearchEntry) => {
     let total = 0;
     for (const { term, start } of patterns) {
       if (item.name.toLowerCase().startsWith(term)) total += 100;
@@ -27,12 +27,46 @@ export function rank<T extends SearchEntry>(items: T[], query: string): T[] {
       else return 0;
     }
     return total;
-  }
+  };
+}
+
+function best<T extends SearchEntry>(items: T[], score: (item: T) => number) {
   return items
     .map((item) => ({ item, score: score(item) }))
     .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name))
-    .map((entry) => entry.item);
+    .sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name));
+}
+
+export function rank<T extends SearchEntry & { members?: SearchEntry[] }>(
+  items: T[],
+  query: string
+): T[] {
+  return rankBundles(items, query).rows;
+}
+
+/**
+ * The matching rows, best first. A bundle is one row, found by its own words or by a member's.
+ * `found` holds the members that match better than the bundle itself does: those rows open, and
+ * show only these.
+ */
+function rankBundles<M extends SearchEntry, T extends SearchEntry & { members?: M[] }>(
+  items: T[],
+  query: string
+) {
+  const score = scorer(query);
+  const found = new Map<T, M[]>();
+  const rows = best(items, (item) => {
+    const own = score(item);
+    const members = best(item.members ?? [], score).filter((member) => member.score > own);
+    if (!members.length) return own;
+    found.set(
+      item,
+      members.map((member) => member.item)
+    );
+    // Just under a row of that name: the thing itself comes before what holds one.
+    return members[0].score - 1;
+  }).map((entry) => entry.item);
+  return { rows, found };
 }
 
 export function highlightedParts(name: string, query: string) {
@@ -49,7 +83,8 @@ export function searchLibrary(items: LibraryItem[], query: string, stay: Readonl
   const market = items.filter(
     (item) => item.source === 'market' && !(item.registryId && installed.has(item.registryId))
   );
-  return { yours: rank(yours, query), market: rank(market, query) };
+  const { rows, found } = rankBundles<LibraryItem, LibraryItem>(yours, query);
+  return { yours: rows, market: rank(market, query), found };
 }
 
 export const titles: Record<LibraryKind, string> = {

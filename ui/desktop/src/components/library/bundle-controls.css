@@ -1,0 +1,27 @@
+/*
+ * A bundle's two controls, shared by the Skills page, the composer's Skills list and the workflow
+ * picker. The switch is the app's own (`.br-switch` in main.css); this file only adds its middle.
+ */
+.br-switch[data-some] > .br-switch-thumb {
+  transform: translateX(11px);
+}
+
+/* The accent as text is drawn in: the fill alone is under 3:1 on Roche Limit's light track. */
+@media (forced-colors: none) {
+  .br-switch[data-some] > .br-switch-thumb {
+    background-color: var(--text-accent);
+  }
+}
+
+.br-members-button svg {
+  transition: rotate 120ms ease-out;
+}
+.br-members-button[aria-expanded='true'] svg {
+  rotate: 90deg;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .br-members-button svg {
+    transition: none;
+  }
+}

@@ -189,6 +189,8 @@ export interface PickerRowProps {
   /** Beside the name: the `BuiltInBadge`, a bundle's count. */
   badge?: React.ReactNode;
   meta?: string;
+  /** The count in digits, so a long name keeps its room; `meta` is then what a reader hears. */
+  digits?: string;
   /** A visible second line, for a refusal or a lock: never tooltip-only. */
   note?: string;
   /** What the row is, on hover of its name line. Never `title=`, which would rename the row. */
@@ -206,6 +208,7 @@ export function PickerRow({
   label,
   badge,
   meta,
+  digits,
   note,
   description,
   'data-testid': testId,
@@ -230,7 +233,12 @@ export function PickerRow({
         {name}
       </span>
       {badge}
-      {meta && <span className="br-picker-row__meta">{meta}</span>}
+      {digits && (
+        <span className="br-picker-row__meta tabular-nums" aria-hidden>
+          {digits}
+        </span>
+      )}
+      {meta && <span className={digits ? 'sr-only' : 'br-picker-row__meta'}>{meta}</span>}
     </span>
   );
   const picture = React.useRef<HTMLButtonElement>(null);
@@ -319,10 +327,7 @@ export function PickerBundle({
     <div role="group" aria-label={name} className="br-picker-bundle">
       <div className="br-picker-bundle__line">
         {row}
-        <span
-          className="br-picker-bundle__open"
-          onMouseDown={(event) => event.preventDefault()}
-        >
+        <span className="br-picker-bundle__open" onMouseDown={(event) => event.preventDefault()}>
           <MembersButton
             kind="skill"
             name={name}

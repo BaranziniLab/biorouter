@@ -1,21 +1,24 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useInRouterContext, useLocation, useNavigate } from 'react-router-dom';
 import { PageHeader, PageHeaderMenu } from '../Layout/PageHeader';
 import { ChevronDown, ChevronRight, Plus } from '../icons/app-icons';
 import { Button } from '../ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../ui/dropdown-menu';
 import { FilterInput } from '../ui/filter-input';
+import { InfoTip } from '../ui/info-tip';
 import { RowActionMenuItems } from '../ui/row-actions';
+import { ShowAll, foldedCount } from '../ui/show-all';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip';
 import { CategoryIcon } from './Artwork';
 import { CrossMatches, type CrossProps } from './CrossMatches';
 import { BrowserLink, LibraryCard } from './LibraryCard';
 import { LibraryRow } from './LibraryRow';
-import { getExtensionDetails } from './catalog';
+import { getExtensionDetails, skillTopic, startHere, topicOrder } from './catalog';
+import { LIBRARY_COPY as copy } from './copy';
 import { categories } from './glyphs';
 import { publicKey, searchLibrary, titles } from './search';
 import type { LibraryItem, LibraryPageProps } from './types';
-import { grouped, useFolds, useItemActions } from './useLibraryState';
+import { grouped, useFolds, useItemActions, useRowOrder } from './useLibraryState';
 import './library.css';
 
 const createLabel = {
@@ -23,11 +26,25 @@ const createLabel = {
   extension: 'Custom extension…',
   workflow: 'Create a workflow',
 };
-const personalHelp = {
-  skill: 'Written or imported by you',
-  extension: 'Made or added by you',
-  workflow: 'Made by you',
-};
+/** Rows a group of one's own shows, and a marketplace group, before "Show all". */
+const OWN_ROWS = 10;
+const MARKET_ROWS = 6;
+/** Above this many listings the rest of the marketplace is one line per topic, not one fold. */
+const BROWSE_BY_TOPIC = 36;
+const EVERY_LISTING = 'marketplace';
+const OPEN_BY_DEFAULT = ['installed'];
+
+interface Group {
+  name: string;
+  rows: LibraryItem[];
+  /** The fold that shows every row, and how many rows show while it is closed. */
+  fold: string;
+  shown: number;
+}
+
+function ownGroup(name: string, rows: LibraryItem[]): Group {
+  return { name, rows, fold: 'group:' + name, shown: foldedCount(rows.length, OWN_ROWS) };
+}
 
 interface Route {
   query?: string;
@@ -65,17 +82,15 @@ function Routed(props: LibraryPageProps) {
   return <Page {...props} route={route} />;
 }
 
+/** How old the catalog in hand is. Being offline is said on the page; this is the rest of it. */
 function freshness(load: LibraryPageProps['registry']) {
   if (!load) return '';
   const date = load.fetchedAt && new Date(load.fetchedAt);
   const stamp =
-    date &&
-    Number.isFinite(date.getTime()) &&
-    date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-  if (load.live) return stamp ? 'Checked ' + stamp + '.' : 'Checked just now.';
-  return stamp
-    ? 'Offline. Showing the catalog saved ' + stamp + '.'
-    : 'Offline. Showing the bundled catalog.';
+    date && Number.isFinite(date.getTime())
+      ? date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+      : undefined;
+  return load.live ? copy.checked(stamp) : copy.saved(stamp);
 }
 
 function Page({
@@ -99,42 +114,87 @@ function Page({
   const [query, setQuery] = useState(route?.query ?? '');
   const [more, setMore] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
+  // Bundles the person opened or closed in this search, over what the search opened by itself.
+  const [turned, setTurned] = useState(new Map<string, boolean>());
   const [announcement, announce] = useState('');
   const [stay, setStay] = useState(new Set<string>());
-  const [placeholder, setPlaceholder] = useState('Search ' + kind + 's and the marketplace');
-  const { isOpen, setOpen } = useFolds(kind);
+  const { isOpen, setOpen } = useFolds(kind, OPEN_BY_DEFAULT);
+  // The fold the person just worked: only that one eases in, never a page as it opens.
+  const [toggled, setToggled] = useState('');
   const searching = !!query.trim();
   const items = props.items.map((item) => {
+    if (kind === 'skill') return { ...item, category: skillTopic(item.registryId, item.category) };
     if (kind !== 'extension' || !item.registryId || item.category) return item;
     return { ...item, category: getExtensionDetails(item.registryId, item.version)?.domain };
   });
   const owned = items.filter((item) => item.source !== 'market');
   const market = items.filter((item) => item.source === 'market');
-  const personal = owned.filter((item) => item.source === 'personal');
+  const order = useRowOrder(owned, !loading);
+  owned.sort(order.inOrder);
+  const personal = ownGroup(
+    'Personal',
+    owned.filter((item) => item.source === 'personal')
+  );
   const builtin = owned.filter((item) => item.source === 'builtin');
   const installed = owned.filter((item) => item.source === 'installed');
   const available = installed.filter((item) => item.updateVersion);
-  const [priority, setPriority] = useState<string[] | null>(null);
-  if (!priority && installed.length && !loading) setPriority(available.map((item) => item.id));
-  if (priority)
-    installed.sort((a, b) => Number(priority.includes(b.id)) - Number(priority.includes(a.id)));
-  const groups = grouped(installed, 'From the marketplace', ['From the marketplace']);
+  const local = [
+    ...grouped(installed, copy.fromMarket, [
+      copy.fromMarket,
+      ...installed.map((item) => item.group ?? copy.fromMarket).sort(),
+    ]),
+    [copy.builtIn, builtin] as const,
+  ]
+    .filter(([, rows]) => rows.length)
+    .map(([name, rows]) => ownGroup(name, rows));
+  const byTopic = market.length > BROWSE_BY_TOPIC;
+  const place = (item: LibraryItem) => topicOrder.get(item.registryId ?? '') ?? topicOrder.size;
   const listings = grouped(
-    market,
+    kind === 'skill' ? [...market].sort((a, b) => place(a) - place(b)) : market,
     'Other',
-    kind === 'skill' ? ['Core', 'Biomedical', 'Developer'] : Object.keys(categories[kind])
+    Object.keys(categories[kind])
+  ).map(
+    ([name, rows]): Group => ({
+      name,
+      rows,
+      fold: 'category:' + name,
+      shown: byTopic ? 0 : foldedCount(rows.length, MARKET_ROWS),
+    })
   );
-  const selected = items.find((item) => item.id === openId);
+  // Chosen once the page knows what is installed, then kept: installing one leaves it in place.
+  const [kept, setKept] = useState<string[]>();
+  const picks =
+    kept ??
+    (startHere[kind] ?? [])
+      // One with a note, or that belongs to an institution, has something to sort out first.
+      .filter((id) =>
+        market.some(
+          (item) => item.registryId === id && !item.installed && !item.notice && !item.affiliation
+        )
+      )
+      .slice(0, MARKET_ROWS);
+  if (!kept && market.length && !loading && !marketLoading) setKept(picks);
+  // A marketplace with picks opens on them, and folds the rest when that hides enough to matter.
+  const folds =
+    !byTopic && !!picks.length && foldedCount(market.length, picks.length) < market.length;
+  const pickRows = picks.flatMap((id) => market.filter((item) => item.registryId === id));
+  // Every item with a card of its own: the rows, and the members their bundles hold.
+  const everything = items.flatMap((item) => [item, ...(item.members ?? [])]);
+  const selected = everything.find((item) => item.id === openId);
   const pendingRequest = useRef<typeof openRequest>(undefined);
   const revealed = useRef<string | undefined>(undefined);
   const restored = useRef<string | null>(null);
-  const results = searching ? searchLibrary(items, query, stay) : { yours: [], market: [] };
+  const opened = useRef<string | null>(null);
+  const results = searching
+    ? searchLibrary(items, query, stay)
+    : { yours: [], market: [], found: new Map<LibraryItem, LibraryItem[]>() };
   const count = results.yours.length + results.market.length;
 
   function select(item?: LibraryItem) {
     const id = item?.id ?? null;
     setOpenId(id);
     onOpenIdChange?.(id);
+    if (id && searching) opened.current = id;
     const linked = publicKey(kind, item);
     const key = linked && market.some((entry) => publicKey(kind, entry) === linked) ? linked : null;
     restored.current = key ?? route?.key ?? null;
@@ -143,7 +203,7 @@ function Page({
   function close() {
     select();
   }
-  const { run, error, progress, busy } = useItemActions(items, close);
+  const { run, error, progress, busy } = useItemActions(everything, close);
   function track(item: LibraryItem) {
     const id = item.registryId;
     if (searching && item.source === 'market' && id) setStay((prev) => new Set(prev).add(id));
@@ -151,29 +211,38 @@ function Page({
   function change(text: string) {
     setQuery(text);
     setMore(false);
+    setTurned(new Map());
     setStay(new Set());
     if (scroll.current) scroll.current.scrollTop = 0;
+    if (text.trim()) return;
+    // Leaving a search returns to what was opened from it, when the page shows its row.
+    if (opened.current) land(opened.current);
+    opened.current = null;
+  }
+  /** Open the folds that hold an item, then bring its row into view. A search has no folds. */
+  function reveal(item: LibraryItem) {
+    const bundle = items.find((entry) => entry.members?.includes(item));
+    const row = bundle ?? item;
+    const group = [personal, ...local, ...listings].find(({ rows }) => rows.includes(row));
+    if (!group) return;
+    if (!searching) {
+      const holds = local.includes(group) ? ['installed'] : [];
+      if (folds && listings.includes(group)) holds.push(EVERY_LISTING);
+      if (group.rows.indexOf(row) >= group.shown) holds.push(group.fold);
+      if (bundle?.fold) holds.push(bundle.fold);
+      setOpen(holds);
+    }
+    land(item.id);
+  }
+  function land(id: string) {
+    requestAnimationFrame(() => {
+      // A listing can also be under Start here; its place in its topic comes later on the page.
+      const rows = scroll.current?.querySelectorAll<HTMLElement>('[data-library-id]') ?? [];
+      const row = [...rows].filter((node) => node.dataset.libraryId === id).pop();
+      row?.scrollIntoView?.({ block: 'center' });
+    });
   }
 
-  useLayoutEffect(() => {
-    const field = search.current;
-    if (!field) return;
-    const update = () => {
-      const width = field.clientWidth;
-      const basic = 'Search ' + kind + 's';
-      setPlaceholder(
-        width && width < 155
-          ? 'Search'
-          : width && width < 270
-            ? basic
-            : basic + ' and the marketplace'
-      );
-    };
-    update();
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null;
-    observer?.observe(field);
-    return () => observer?.disconnect();
-  }, [kind]);
   useEffect(() => {
     if (route?.query) search.current?.focus();
   }, [route?.query]);
@@ -189,23 +258,15 @@ function Page({
   // listing. Activation, review and installs always require a separate action.
   useEffect(() => {
     const request = openRequest && pendingRequest.current !== openRequest ? openRequest : undefined;
-    const reveal = revealId && revealed.current !== revealId ? revealId : undefined;
-    const target = items.find((item) => item.id === (request?.id ?? reveal));
+    const wanted = revealId && revealed.current !== revealId ? revealId : undefined;
+    const target = everything.find((item) => item.id === (request?.id ?? wanted));
     if (target) {
-      if (target.source === 'builtin') setOpen(['installed', 'builtin']);
-      if (target.source === 'installed') setOpen(['installed']);
-      if (target.source === 'market') setOpen(['category:' + (target.category || 'Other')]);
+      reveal(target);
       if (request) {
         pendingRequest.current = request;
         select(target);
       } else {
-        revealed.current = reveal;
-        requestAnimationFrame(() => {
-          const row = Array.from(
-            scroll.current?.querySelectorAll<HTMLElement>('[data-library-id]') ?? []
-          ).find((node) => node.dataset.libraryId === target.id);
-          row?.scrollIntoView?.({ block: 'nearest' });
-        });
+        revealed.current = wanted;
       }
       return;
     }
@@ -213,7 +274,7 @@ function Page({
     if (route?.key && restored.current !== route.key && !marketLoading) {
       const found = market.find((entry) => publicKey(kind, entry) === route.key);
       if (found || !loading) {
-        if (found) setOpen(['category:' + (found.category ?? 'Other')]);
+        if (found) reveal(found);
         select(found);
       }
       return;
@@ -222,6 +283,7 @@ function Page({
   });
 
   function browse() {
+    opened.current = null;
     change('');
     requestAnimationFrame(() => {
       marketplace.current?.scrollIntoView?.({
@@ -231,7 +293,7 @@ function Page({
           : 'smooth',
       });
       marketplace.current
-        ?.querySelector<HTMLElement>('[data-library-open]')
+        ?.querySelector<HTMLElement>('[data-library-open], [data-library-fold]')
         ?.focus({ preventScroll: true });
     });
   }
@@ -244,64 +306,150 @@ function Page({
   const pageActions = [...(props.pageActions ?? [])];
   if (onRefresh)
     pageActions.push({
-      label: 'Refresh the marketplace',
+      // Workflows ships its listing with the app, so there it reads the person's own files again.
+      label: kind === 'workflow' ? 'Refresh' : 'Refresh the marketplace',
       disabled: !!marketLoading,
       onSelect: () => {
-        setPriority(null);
+        order.reset();
+        setKept(undefined);
         onRefresh();
       },
     });
   const addLabel = props.addLabel ?? 'Add ' + kind;
 
+  /** The rows a bundle shows under its own: all of its members, or the ones a search found. */
+  function membersOf(item: LibraryItem) {
+    const { members, fold } = item;
+    if (!members?.length) return undefined;
+    const found = results.found.get(item);
+    const open = searching ? (turned.get(item.id) ?? !!found) : !!fold && isOpen(fold);
+    return {
+      rows: open ? (found ?? members).map((member) => row(member, true)) : null,
+      eased: !searching && toggled === fold,
+      toggle: () => {
+        if (searching) setTurned((prev) => new Map(prev).set(item.id, !open));
+        else if (fold) toggle(fold);
+      },
+    };
+  }
+  function row(item: LibraryItem, member = false) {
+    return (
+      <LibraryRow
+        key={item.id}
+        kind={kind}
+        item={busy.has(item.id) ? { ...item, busy: busy.get(item.id) } : item}
+        query={query}
+        open={() => {
+          track(item);
+          select(item);
+        }}
+        selected={item.id === openId}
+        progress={progress.get(item.id)}
+        run={(target, action) => {
+          track(target);
+          void run(target, action);
+        }}
+        member={member}
+        members={membersOf(item)}
+      />
+    );
+  }
   function grid(rows: LibraryItem[]) {
     return (
       <ul role="list" className="br-library-grid">
-        {rows.map((item) => (
-          <LibraryRow
-            key={item.id}
-            kind={kind}
-            item={busy.has(item.id) ? { ...item, busy: busy.get(item.id) } : item}
-            query={query}
-            open={() => {
-              track(item);
-              select(item);
-            }}
-            selected={item.id === openId}
-            progress={progress.get(item.id)}
-            run={(target, action) => {
-              track(target);
-              void run(target, action);
-            }}
-          />
-        ))}
+        {rows.map((item) => row(item))}
       </ul>
     );
   }
-  function head(label: string, rows: LibraryItem[], help?: string, icon?: ReactNode) {
+  function head(label: string, count?: number, icon?: ReactNode) {
     return (
       <div className="br-library-head">
         {icon}
         <h3>{label}</h3>
-        <span className="br-library-count">{rows.length}</span>
-        {help && <span className="br-library-help">{help}</span>}
+        {count !== undefined && <span className="br-library-count">{count}</span>}
       </div>
     );
   }
-  function fold(key: string, label: string, count: number) {
+  function toggle(fold: string) {
+    setToggled(fold);
+    setOpen([fold], !isOpen(fold));
+  }
+  /** The attributes of what a fold opens, and the id its control names. */
+  function folded(fold: string) {
+    return {
+      id: kind + '-' + fold.replace(/\W+/g, '-').toLowerCase(),
+      'data-eased': toggled === fold || undefined,
+    };
+  }
+  function showAll(fold: string, total: number, noun?: string) {
+    const { id } = folded(fold);
     return (
-      <Button
-        variant="ghost"
-        size="sm"
-        className="br-library-disclosure"
-        data-library-fold={key}
-        aria-expanded={isOpen(key)}
-        aria-controls={kind + '-' + key}
-        onClick={() => setOpen([key], !isOpen(key))}
-      >
-        {label}
-        <span className="br-library-count">{count}</span>
-        <ChevronRight aria-hidden />
-      </Button>
+      <ShowAll
+        total={total}
+        noun={noun}
+        expanded={isOpen(fold)}
+        controls={id}
+        onExpandedChange={(next) => {
+          toggle(fold);
+          // Folding from the foot of a long group would leave the person past it.
+          const group = !next && document.getElementById(id)?.closest('section');
+          if (group) requestAnimationFrame(() => group.scrollIntoView?.({ block: 'nearest' }));
+        }}
+      />
+    );
+  }
+  function groupRows({ rows, fold, shown }: Group) {
+    return (
+      <div id={folded(fold).id}>
+        {grid(isOpen(fold) ? rows : rows.slice(0, shown))}
+        {shown < rows.length && showAll(fold, rows.length)}
+      </div>
+    );
+  }
+  function category(group: Group) {
+    const icon = <CategoryIcon kind={kind} category={group.name} />;
+    return (
+      <section key={group.name}>
+        {head(group.name, group.rows.length, icon)}
+        {groupRows(group)}
+      </section>
+    );
+  }
+  /** One line per topic, opening its listings in place under it. */
+  function topic({ name, rows, fold }: Group) {
+    const expanded = isOpen(fold);
+    const { id, ...eased } = folded(fold);
+    return (
+      <section key={name}>
+        <h4>
+          <button
+            type="button"
+            className="br-library-topic"
+            data-library-fold={fold}
+            aria-label={name + ', ' + rows.length + ' ' + kind + (rows.length === 1 ? '' : 's')}
+            aria-describedby={expanded ? undefined : id + '-preview'}
+            aria-expanded={expanded}
+            aria-controls={id}
+            onClick={() => toggle(fold)}
+          >
+            <CategoryIcon kind={kind} category={name} />
+            <span className="br-library-topic-name">
+              {name} <span className="br-library-count">{rows.length}</span>
+            </span>
+            <span className="br-library-preview" id={id + '-preview'}>
+              {!expanded &&
+                rows
+                  .slice(0, 3)
+                  .map((item) => item.name)
+                  .join(', ')}
+            </span>
+            <ChevronRight aria-hidden />
+          </button>
+        </h4>
+        <div className="br-library-topic-rows" id={id} {...eased} hidden={!expanded}>
+          {expanded && grid(rows)}
+        </div>
+      </section>
     );
   }
   const create =
@@ -313,83 +461,84 @@ function Page({
   const yours = (
     <section className="br-library-part">
       <h2>Yours</h2>
-      {kind !== 'workflow' && (
-        <div className="br-library-note">
-          {props.scopeNote ??
-            'What you turn on or off here applies to every new chat. To change one chat, use + in its composer.'}
-        </div>
-      )}
       {props.notices}
       {loading ? (
         (props.loadingContent ?? <p role="status">Loading {kind}s…</p>)
       ) : (
         <>
-          {!props.reviewOnly && (!props.hideEmptyPrompt || personal.length > 0) && (
+          {personal.rows.length > 0 && (
             <section>
-              {head('Personal', personal, personalHelp[kind])}
-              {personal.length ? (
-                grid(personal)
-              ) : (
-                <div className="br-library-empty">Nothing here yet. {create}</div>
-              )}
+              {head('Personal', personal.rows.length)}
+              {groupRows(personal)}
             </section>
           )}
-          <section>
-            <div className="br-library-head">
-              <h3>{fold('installed', 'Local', installed.length + builtin.length)}</h3>
-              <span className="br-library-help">
-                {kind === 'workflow'
-                  ? 'Added from the marketplace'
-                  : 'Installed from the marketplace, or built into Biorouter'}
-              </span>
-              {updateAll && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={updateAll.disabled}
-                      onClick={() => void updateAll.onSelect()}
-                    >
-                      {updateAll.label}
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    Update {available.map((item) => item.name).join(', ')}
-                  </TooltipContent>
-                </Tooltip>
-              )}
-            </div>
-            <div
-              className="br-library-local"
-              id={kind + '-installed'}
-              hidden={!isOpen('installed')}
-            >
-              {isOpen('installed') && (
-                <>
-                  {!groups.length && (
-                    <p className="br-library-empty">Nothing installed from the marketplace yet.</p>
-                  )}
-                  {groups.map(([name, rows]) => (
-                    <section key={name}>
-                      <h4>
-                        {name} <span className="br-library-count">{rows.length}</span>
-                      </h4>
-                      {grid(rows)}
+          {local.length > 0 && (
+            <section>
+              <div className="br-library-head">
+                <h3>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="br-library-disclosure"
+                    data-library-fold="installed"
+                    aria-expanded={isOpen('installed')}
+                    aria-controls={folded('installed').id}
+                    onClick={() => toggle('installed')}
+                  >
+                    Local
+                    <span className="br-library-count">{installed.length + builtin.length}</span>
+                    <ChevronRight aria-hidden />
+                  </Button>
+                </h3>
+                <InfoTip
+                  label="Local"
+                  help={local.length === 1 ? local[0].name + '.' : copy.localHelp[kind]}
+                />
+                {updateAll && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={updateAll.disabled}
+                        onClick={() => void updateAll.onSelect()}
+                      >
+                        {updateAll.label}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      Update {available.map((item) => item.name).join(', ')}
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+              </div>
+              <div
+                className="br-library-local"
+                {...folded('installed')}
+                hidden={!isOpen('installed')}
+              >
+                {isOpen('installed') &&
+                  local.map((group) => (
+                    <section key={group.name}>
+                      {local.length > 1 && (
+                        <h4>
+                          {group.name} <span className="br-library-count">{group.rows.length}</span>
+                        </h4>
+                      )}
+                      {groupRows(group)}
                     </section>
                   ))}
-                  {builtin.length > 0 && (
-                    <section>
-                      <h4>{fold('builtin', 'Built into Biorouter', builtin.length)}</h4>
-                      <div hidden={!isOpen('builtin')} id={kind + '-builtin'}>
-                        {isOpen('builtin') && grid(builtin)}
-                      </div>
-                    </section>
-                  )}
-                </>
-              )}
+              </div>
+            </section>
+          )}
+          {!props.reviewOnly && !props.hideEmptyPrompt && !owned.length && (
+            <div className="br-library-note br-library-none">
+              Nothing here yet.{' '}
+              <Button variant="link" className="br-library-link" onClick={props.onCreate}>
+                {createLabel[kind]}
+              </Button>
             </div>
-          </section>
+          )}
         </>
       )}
       {props.afterYours}
@@ -397,10 +546,14 @@ function Page({
   );
   const listingsPart = (
     <section className="br-library-part" ref={marketplace}>
-      <h2>Marketplace</h2>
-      <div className="br-library-note">
-        From BAAM, the Biorouter AI Agent Marketplace. {props.marketNote ?? freshness(registry)}{' '}
-        <BrowserLink url="https://biorouter.ucsf.edu/baam.html">Open in browser</BrowserLink>
+      <div className="br-library-title">
+        <h2>Marketplace</h2>
+        <InfoTip
+          label="the marketplace"
+          help={[copy.market, freshness(registry)].filter(Boolean).join(' ')}
+        />
+        {registry && !registry.live && <span className="br-library-count">{copy.offline}</span>}
+        <BrowserLink url="https://biorouter.ucsf.edu/baam.html">{copy.openInBrowser}</BrowserLink>
       </div>
       {marketLoading && <p role="status">Loading marketplace…</p>}
       {!marketLoading && !market.length && (
@@ -413,28 +566,27 @@ function Page({
           )}
         </div>
       )}
-      {listings.map(([category, rows]) => {
-        const key = 'category:' + category;
-        const expanded = isOpen(key);
-        return (
-          <section key={category}>
-            {head(category, rows, undefined, <CategoryIcon kind={kind} category={category} />)}
-            {grid(expanded ? rows : rows.slice(0, 6))}
-            {rows.length > 6 && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="br-library-more"
-                aria-expanded={expanded}
-                onClick={() => setOpen([key], !expanded)}
-              >
-                {expanded ? 'Show fewer' : 'Show all ' + rows.length}
-                <ChevronDown aria-hidden />
-              </Button>
-            )}
-          </section>
-        );
-      })}
+      {(byTopic || folds) && pickRows.length > 0 && (
+        <section>
+          {head('Start here')}
+          {grid(pickRows)}
+        </section>
+      )}
+      {byTopic ? (
+        <section className="br-library-topics">
+          {head('Browse by topic', market.length)}
+          {listings.map(topic)}
+        </section>
+      ) : folds ? (
+        <div className="br-library-every">
+          <div {...folded(EVERY_LISTING)} hidden={!isOpen(EVERY_LISTING)}>
+            {isOpen(EVERY_LISTING) && listings.map(category)}
+          </div>
+          {showAll(EVERY_LISTING, market.length, kind + 's')}
+        </div>
+      ) : (
+        listings.map(category)
+      )}
     </section>
   );
   const resultsPart = (
@@ -442,21 +594,16 @@ function Page({
       {props.notices}
       {results.yours.length > 0 && (
         <section>
-          {head('Yours', results.yours)}
+          {head('Yours', results.yours.length)}
           {grid(results.yours)}
         </section>
       )}
       {results.market.length > 0 && (
         <section>
-          {head('Marketplace', results.market)}
+          {head('Marketplace', results.market.length)}
           {grid(more ? results.market : results.market.slice(0, 8))}
           {!more && results.market.length > 8 && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="br-library-more"
-              onClick={() => setMore(true)}
-            >
+            <Button variant="ghost" size="sm" className="br-show-all" onClick={() => setMore(true)}>
               Show {results.market.length - 8} more
               <ChevronDown aria-hidden />
             </Button>
@@ -493,7 +640,7 @@ function Page({
                 value={query}
                 onValueChange={change}
                 label={props.filterLabel ?? 'Search ' + kind + 's and the marketplace'}
-                placeholder={placeholder}
+                placeholder={'Search ' + kind + 's'}
                 findShortcut={!selected}
                 className="br-library-search"
               />
@@ -551,6 +698,7 @@ function Page({
           progress={progress.get(selected.id)}
           actionError={error?.id === selected.id ? error.message : undefined}
           close={close}
+          open={select}
           run={run}
           onTag={(tag) => {
             close();

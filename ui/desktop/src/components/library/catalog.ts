@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { loadRegistry, type RegistryLoad } from '../baam/registry';
 import descriptions from './extensionDetails.json';
+import skillTopics from './skillTopics.json';
+import type { LibraryKind } from './types';
 
 interface ExtensionDetails {
   version: string;
@@ -18,6 +20,24 @@ export function getExtensionDetails(id: string, version?: string) {
   const entry = details.get(id);
   return version && version !== entry?.version ? undefined : entry;
 }
+
+const filed = new Map<string, string>();
+/** Where each skill stands in its topic: the map lists the usual first choices first. */
+export const topicOrder = new Map<string, number>();
+for (const [topic, ids] of Object.entries(skillTopics.topics))
+  for (const id of ids) {
+    filed.set(id, topic);
+    topicOrder.set(id, topicOrder.size);
+  }
+const byCategory = new Map<string, string>(Object.entries(skillTopics.fallback));
+
+/** The topic a skill is listed under. One the map does not know yet goes by its BAAM category. */
+export function skillTopic(id?: string, category?: string) {
+  return filed.get(id ?? '') ?? byCategory.get(category ?? '') ?? category;
+}
+
+/** The listings a long marketplace opens on, best first; the page shows those not yet installed. */
+export const startHere: Partial<Record<LibraryKind, string[]>> = skillTopics.startHere;
 
 let pending: Promise<RegistryLoad> | null = null;
 

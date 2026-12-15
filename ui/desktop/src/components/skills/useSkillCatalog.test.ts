@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest';
+import cases from '../../../../../crates/biorouter/src/agents/skill_choice_cases.json';
 import {
   applyOptimistically,
   bundleCatalogEntryKey,
+  bundleCountText,
+  bundleMembers,
   CATALOG_CHANGED_EVENT,
   keptOffNotice,
   keptOffRows,
+  machineWrite,
   movedChoicesNotice,
+  nextEnabled,
   pickerBundles,
   resolveSkillKeys,
   skillCatalogToggleKey,
   standaloneSkills,
+  type SkillCatalogBundleEntry,
 } from './useSkillCatalog';
 import { SKILLS_COPY } from './copy';
 import type { CatalogBundle, CatalogSkill, CatalogView } from '../../api';
@@ -120,6 +126,114 @@ describe('same-named bundle identities', () => {
         })
       )
     ).toEqual(['pack', 'pack']);
+  });
+});
+
+/** A folder bundle whose router has the bundle's own name, as the daemon sends one. */
+const KIT = ['kit', 'kit-a', 'kit-b'];
+const kitView = (on: string[]): CatalogView => ({
+  generation: 1,
+  roots: [],
+  skills: [
+    skill('solo', null),
+    ...KIT.map((name) => ({
+      ...skill(name, 'kit', on.includes(name)),
+      choice: name === 'kit' ? 'kit/kit' : name,
+    })),
+  ],
+  bundles: [
+    {
+      ...bundle('kit', KIT),
+      choice: 'kit',
+      switchState: on.length === 0 ? 'off' : on.length === KIT.length ? 'on' : 'some',
+    },
+  ],
+});
+
+const effective = (next: CatalogView) =>
+  Object.fromEntries(next.skills.map((s) => [s.name, s.state.effective]));
+
+const row = (from: CatalogView): SkillCatalogBundleEntry => ({
+  kind: 'bundle',
+  key: 'kit',
+  bundle: from.bundles[0],
+  enabled: from.bundles[0].switchState !== 'off',
+  members: bundleMembers(from, from.bundles[0]).map((member) => ({
+    kind: 'single',
+    key: member.name,
+    skill: member,
+    enabled: member.state.effective,
+  })),
+});
+
+describe('a bundle and its members', () => {
+  it('switches the router alone, not the bundle that shares its name', () => {
+    const next = applyOptimistically(kitView(KIT), ['kit/kit'], false, true);
+    expect(effective(next)).toEqual({ solo: true, kit: false, 'kit-a': true, 'kit-b': true });
+    expect(next.bundles[0].switchState).toBe('some');
+  });
+
+  it('moves every member with the bundle, and the bundle with its last member', () => {
+    const off = applyOptimistically(kitView(['kit-a']), ['kit'], false, true);
+    expect(effective(off)).toEqual({ solo: true, kit: false, 'kit-a': false, 'kit-b': false });
+    expect(off.bundles[0].switchState).toBe('off');
+
+    const last = applyOptimistically(kitView(['kit-a']), ['kit-a'], false, true);
+    expect(last.bundles[0].switchState).toBe('off');
+    const all = applyOptimistically(kitView(['kit', 'kit-a']), ['kit-b'], true, true);
+    expect(all.bundles[0].switchState).toBe('on');
+  });
+
+  it('counts the members that are on, and one click from some turns the rest on', () => {
+    expect(bundleCountText(row(kitView(KIT)))).toBe('3 skills');
+    expect(bundleCountText(row(kitView(['kit-a'])))).toBe('1 of 3 on');
+    expect(bundleCountText(row(kitView([])))).toBe('3 skills');
+    expect([KIT, ['kit-a'], []].map((on) => nextEnabled(row(kitView(on))))).toEqual([
+      false,
+      true,
+      true,
+    ]);
+  });
+
+  it('takes members by root and bundle, in the catalog order, without old names', () => {
+    const from = kitView(KIT);
+    const other = { ...skill('kit-z', 'kit'), sourceRoot: '/project/.claude/skills' };
+    const stub = { ...skill('kit-0', 'kit'), replacement: 'kit-a' };
+    expect(
+      bundleMembers({ skills: [other, stub, ...from.skills].reverse() }, from.bundles[0]).map(
+        (member) => member.name
+      )
+    ).toEqual(KIT);
+  });
+});
+
+/**
+ * The daemon's CLI and this window write one file. Both run these cases, so neither can start
+ * writing it another way.
+ */
+describe('what a switch for all chats writes', () => {
+  const ids = [...new Set(cases.skills.flatMap((s) => (s.bundle ? [s.bundle] : [])))];
+  const shared: CatalogView = {
+    generation: 1,
+    roots: [],
+    skills: cases.skills.map((s) => ({
+      ...skill(s.name, s.bundle),
+      choice: !s.links && s.bundle === s.name ? `${s.bundle}/${s.name}` : s.name,
+    })),
+    bundles: ids.map((id) => {
+      const members = cases.skills.filter((s) => s.bundle === id);
+      return {
+        ...bundle(
+          id,
+          members.map((s) => s.name)
+        ),
+        choice: members[0].links ? `${id}/` : id,
+      };
+    }),
+  };
+
+  it.each(cases.machine)('$case', ({ disabled, target, on, expect: written }) => {
+    expect(machineWrite(shared, disabled, target, on)).toEqual(written);
   });
 });
 

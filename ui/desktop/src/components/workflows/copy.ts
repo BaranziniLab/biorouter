@@ -13,12 +13,9 @@ export const workflowsCopy = {
   filterLabel: 'Search workflows',
   reviewData:
     'Before running, review the instructions, your database access and your model’s data policy.',
-  fewer: 'Show fewer',
-  showAll: (count: number) => `Show all ${count}`,
   remove: 'Remove…',
   addToMine: 'Add to my workflows',
   adding: 'Adding…',
-  marketNote: 'Bundled with Biorouter. Refresh checks your saved workflows.',
   invalidTemplate: 'The parsed workflow differs from the bundled file.',
   unconfirmed: 'Saved, but the new copy could not be verified. Refresh before adding again.',
   unavailable: 'Reload your workflows to check for an existing copy.',
@@ -52,6 +49,9 @@ export const workflowsCopy = {
   // A destructive consequence: stays visible at the moment of decision (principle 2), as one
   // line. "Permanently" already says it cannot be undone, so that sentence is not repeated.
   deleteMessage: 'This permanently removes the workflow file and its future schedules.',
+  // Biorouter writes its own workflow and schedule again at every start (`knowledge/soul.rs`).
+  deleteBuiltInMessage:
+    'This removes the workflow and its schedule. Biorouter adds both back the next time it starts.',
   deleteConfirm: 'Delete',
   cancel: 'Cancel',
 
