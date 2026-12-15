@@ -862,7 +862,11 @@ pub(crate) fn can_request_background(tool_name: &str) -> bool {
         "code_execution" => action == "execute_code",
         "workspace" => !matches!(
             action,
-            "subagent" | "workspace_read_panel" | "workspace_watch" | "workspace_send_prompt"
+            "subagent"
+                | "workspace_read_panel"
+                | "workspace_show_in_panel"
+                | "workspace_watch"
+                | "workspace_send_prompt"
         ),
         _ => true,
     }

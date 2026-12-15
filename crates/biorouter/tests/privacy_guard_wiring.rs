@@ -634,6 +634,15 @@ const REGISTRY: &[Guard] = &[
                        `POST /workflows/delete` — a different function, with its own row below",
             },
             Site {
+                file: "crates/biorouter-server/src/routes/usage.rs",
+                counts: c(0, 1, 0),
+                kind: SiteKind::Unrelated,
+                what: "the MODULE qualifier on `session_reach::http_caller` for `GET \
+                       /usage/report?group=chat`, which names each chat's row through \
+                       `lists_session` rather than refusing: a listing of spend, not a route \
+                       that names one chat",
+            },
+            Site {
                 file: "crates/biorouter-server/src/routes/session_meta.rs",
                 counts: c(0, 1, 0),
                 kind: SiteKind::Unrelated,
@@ -776,6 +785,12 @@ const REGISTRY: &[Guard] = &[
                 counts: c(1, 0, 0),
                 kind: SiteKind::Guard,
                 what: "`GET /sessions/changes`, excluding Crew-owned sessions from the long-poll metadata feed",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/usage.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`GET /usage/report?group=chat`, moving a Crew-owned chat's spend into the unnamed row before the report is built",
             },
         ],
     },
@@ -976,6 +991,13 @@ const REGISTRY: &[Guard] = &[
                        base",
             },
             Site {
+                file: "crates/biorouter-server/src/routes/usage.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`GET /usage/report?group=chat`, the spend of every chat by name, \
+                       resolved once for the whole report, then asked of each chat",
+            },
+            Site {
                 file: "crates/biorouter-server/src/routes/active_work.rs",
                 counts: c(1, 0, 0),
                 kind: SiteKind::Guard,
@@ -1166,6 +1188,15 @@ const REGISTRY: &[Guard] = &[
                 counts: c(1, 0, 0),
                 kind: SiteKind::Guard,
                 what: "`GET /schedule/{id}/sessions`, filtered BEFORE its limit",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/usage.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`GET /usage/report?group=chat`, whether a chat's row may carry its name and \
+                       id. A chat the caller may not list keeps its spend in one unnamed row, so \
+                       the report's total never drops what was spent and no title, id or count \
+                       of what was withheld reaches the caller",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/session_meta.rs",

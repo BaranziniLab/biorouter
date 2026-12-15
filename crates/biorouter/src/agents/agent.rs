@@ -1132,6 +1132,30 @@ const CODING_AGENT_BRIDGE_ALLOWED_WORKSPACE_TOOLS: &[&str] = &[
     "workspace__workspace_monitor",
 ];
 
+/// Workspace Control's tools about this chat's own side panel. Offered whether or not the child
+/// may delegate, and never sent to the child-supervision checks, so they are not in the list
+/// above; `enforce_tool_access` holds them to the bridge's own chat.
+const CODING_AGENT_BRIDGE_ALLOWED_PANEL_TOOLS: &[&str] = &[
+    "workspace__workspace_read_panel",
+    "workspace__workspace_show_in_panel",
+];
+
+/// What the `workspace` row of [`CODING_AGENT_BRIDGE_POLICIES`] lets cross: the delegation names
+/// and the panel names, written out because a capability has one row. A test asserts it is exactly
+/// their union.
+const CODING_AGENT_BRIDGE_WORKSPACE_ROW_TOOLS: &[&str] = &[
+    "workspace__subagent",
+    "workspace__workspace_list",
+    "workspace__workspace_read_conversation",
+    "workspace__workspace_send_prompt",
+    "workspace__workspace_close",
+    "workspace__workspace_watch",
+    "workspace__workspace_orchestrate",
+    "workspace__workspace_monitor",
+    "workspace__workspace_read_panel",
+    "workspace__workspace_show_in_panel",
+];
+
 // The FULL Developer roster, deliberately — a coding-agent child gets the same
 // developer surface every other provider's model gets.
 //
@@ -1479,7 +1503,7 @@ const CODING_AGENT_BRIDGE_POLICIES: &[CodingAgentBridgePolicy] = &[
     CodingAgentBridgePolicy {
         capability_name: "Workspace Control",
         target_name: "workspace",
-        tools: CODING_AGENT_BRIDGE_ALLOWED_WORKSPACE_TOOLS,
+        tools: CODING_AGENT_BRIDGE_WORKSPACE_ROW_TOOLS,
     },
     CodingAgentBridgePolicy {
         capability_name: "Crew",
@@ -2084,6 +2108,17 @@ impl ChatBridgeDispatch {
             return Err(format!(
                 "Tool '{name}' is not in this turn's coding-agent bridge"
             ));
+        }
+        // A panel tool needs no argument to mean this chat, so an absent id passes; another
+        // chat's panel is not this connection's to read.
+        if CODING_AGENT_BRIDGE_ALLOWED_PANEL_TOOLS.contains(&name)
+            && call
+                .arguments
+                .as_ref()
+                .and_then(|arguments| arguments.get("session_id"))
+                .is_some_and(|id| !id.is_null() && id.as_str() != Some(session_id))
+        {
+            return Err("This connection reads only this chat's panel.".into());
         }
         if CODING_AGENT_BRIDGE_ALLOWED_WORKSPACE_TOOLS.contains(&name) {
             self.enforce_child_supervision_scope(session_id, call).await
@@ -5359,20 +5394,32 @@ type DictionaryTurnOrigin = (
 /// private model applies at once, and a switch to a more private one at the
 /// next turn, whose Gate B takes a new ceiling.
 ///
-/// Keyed by chat because `biorouter web` shares one agent across chats. On the
-/// Agent rather than in the reply generator (the stack cliff); a plain `Mutex`
-/// because it is never held across an await.
+/// The entry also names the provider the loop pinned, for the one rule a
+/// capability cannot decide: a page the person opened is read by the provider
+/// they allowed, and two public providers have one tier
+/// (`panel_context::page_reader`).
+///
+/// Keyed by chat because `biorouter web` shares one agent across chats. Held
+/// by the Agent and its [`ExtensionManager`] together, never in the reply
+/// generator (the stack cliff); a plain `Mutex` because it is never held
+/// across an await.
 #[derive(Default)]
 pub(super) struct TurnCeilings {
-    /// Per chat: the token of the turn that opened the entry, and its ceiling.
-    by_session: std::sync::Mutex<HashMap<String, (u64, crate::privacy::CallCapability)>>,
+    by_session: std::sync::Mutex<HashMap<String, RunningTurn>>,
     next_token: AtomicU64,
 }
 
+/// One chat's running turn, in [`TurnCeilings`].
+struct RunningTurn {
+    /// Which turn opened the entry.
+    token: u64,
+    ceiling: crate::privacy::CallCapability,
+    /// The provider its requests go to, once the loop pinned it.
+    provider: Option<String>,
+}
+
 impl TurnCeilings {
-    fn lock(
-        &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<String, (u64, crate::privacy::CallCapability)>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, RunningTurn>> {
         self.by_session
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -5388,7 +5435,14 @@ impl TurnCeilings {
         ceiling: crate::privacy::CallCapability,
     ) -> TurnCeilingHeld<'_> {
         let token = self.next_token.fetch_add(1, Ordering::Relaxed);
-        self.lock().insert(session_id.to_string(), (token, ceiling));
+        self.lock().insert(
+            session_id.to_string(),
+            RunningTurn {
+                token,
+                ceiling,
+                provider: None,
+            },
+        );
         TurnCeilingHeld {
             ceilings: self,
             session_id: session_id.to_string(),
@@ -5398,14 +5452,26 @@ impl TurnCeilings {
 
     /// The running turn's ceiling, or `None` outside a turn.
     fn get(&self, session_id: &str) -> Option<crate::privacy::CallCapability> {
-        self.lock().get(session_id).map(|(_, ceiling)| *ceiling)
+        self.lock().get(session_id).map(|turn| turn.ceiling)
     }
 
     /// Narrow the running turn's ceiling to `observed`. Never widens it.
     fn lower(&self, session_id: &str, observed: crate::privacy::CallCapability) {
-        if let Some((_, ceiling)) = self.lock().get_mut(session_id) {
-            *ceiling = observed.no_wider_than(*ceiling);
+        if let Some(turn) = self.lock().get_mut(session_id) {
+            turn.ceiling = observed.no_wider_than(turn.ceiling);
         }
+    }
+
+    /// Name the provider the running turn's requests go to.
+    pub(super) fn pin_provider(&self, session_id: &str, name: &str) {
+        if let Some(turn) = self.lock().get_mut(session_id) {
+            turn.provider = Some(name.to_string());
+        }
+    }
+
+    /// The provider the running turn's requests go to, or `None` outside a turn.
+    pub(super) fn pinned_provider(&self, session_id: &str) -> Option<String> {
+        self.lock().get(session_id)?.provider.clone()
     }
 }
 
@@ -5421,7 +5487,7 @@ impl Drop for TurnCeilingHeld<'_> {
         let mut by_session = self.ceilings.lock();
         if by_session
             .get(&self.session_id)
-            .is_some_and(|(token, _)| *token == self.token)
+            .is_some_and(|turn| turn.token == self.token)
         {
             by_session.remove(&self.session_id);
         }
@@ -5707,7 +5773,7 @@ pub struct Agent {
     pub(super) unchecked_monitors_named: UncheckedMonitorsNamed,
     /// Issue #56: the capability each chat's running turn started with, which
     /// no call on that turn may exceed. See [`TurnCeilings`].
-    pub(super) turn_ceilings: TurnCeilings,
+    pub(super) turn_ceilings: Arc<TurnCeilings>,
 }
 
 /// What an accepted steer is waiting behind. See [`AgentEvent::SteerWaiting`].
@@ -7079,6 +7145,7 @@ impl Agent {
         let mode = config.biorouter_mode.get();
         extension_manager.computer_use.set_mode(mode);
         extension_manager.browser_use.set_mode(mode);
+        let turn_ceilings = Arc::clone(extension_manager.turn_ceilings());
         Self {
             provider: provider.clone(),
             fixed_provider: std::sync::OnceLock::new(),
@@ -7136,7 +7203,7 @@ impl Agent {
             pending_retry_note: std::sync::Mutex::new(None),
             decisions: Default::default(),
             unchecked_monitors_named: Default::default(),
-            turn_ceilings: TurnCeilings::default(),
+            turn_ceilings,
         }
     }
 
@@ -8727,7 +8794,17 @@ impl Agent {
             })
             .map(Message::as_concat_text)?;
 
-        let refs = extract_resource_refs(&latest_user_text);
+        let mut refs = extract_resource_refs(&latest_user_text);
+        // `/<skill> do this`: the message's first word names a skill (or
+        // `/<bundle>:<skill>`), so it is loaded like a picked one. Commands and
+        // workflows answered before the message got here, and the message is
+        // stored as typed.
+        if let Some(skill) = crate::agents::skill_bundles::resolve_skill_command(&latest_user_text)
+        {
+            if !refs.skills.contains(&skill) {
+                refs.skills.push(skill);
+            }
+        }
         if refs.is_empty() {
             return None;
         }
@@ -9158,10 +9235,9 @@ impl Agent {
     /// through; this closes the same hole for sessions with no MOIM provider.
     /// `BIOROUTER_NORMALIZE_EACH_TURN=false` restores the old behaviour.
     /// `cancel` is the turn's own token. It reaches this far down because the
-    /// workspace map's directory walk is the one piece of per-turn context
-    /// assembly that touches the filesystem, and a `Stop` has to be able to end
-    /// the wait for it — see `agents::workspace_summary` and finding M1 of the
-    /// 2026-09-10 test drive.
+    /// workspace map's directory walk touches the filesystem and the side panel's
+    /// part waits for a window, and a `Stop` has to be able to end either wait:
+    /// see `agents::workspace_summary` and finding M1 of the 2026-09-10 test drive.
     async fn assemble_turn_context(
         &self,
         session_id: &str,
@@ -9205,6 +9281,11 @@ impl Agent {
         // one plus its new tail and the provider's prompt cache reaches the
         // whole conversation. Boxed: it reads and writes the chat's anchors.
         // See `agents::moim`.
+        //
+        // The turn's capability is sampled here, once, and threaded: the side
+        // panel's part shows a private knowledge base's page to a private model
+        // only, and nothing below may ask again.
+        let cap = self.call_capability(session_id).await;
         let (conversation, moim_injected) = boxed_off_frame(|| {
             super::moim::inject_anchored_moim(
                 session_id,
@@ -9212,6 +9293,7 @@ impl Agent {
                 &self.extension_manager,
                 working_dir,
                 &self.normalizer,
+                cap,
                 cancel,
                 reminder.as_deref(),
                 &self.config.session_manager,
@@ -12160,15 +12242,13 @@ impl Agent {
             tool_call.name.as_ref(),
             "workspace__workspace_read_panel" | "workspace_read_panel"
         ) {
-            inner = Box::new(Box::pin(
-                super::workspace_extension::PANEL_TRANSCRIPT_CALL.scope(
-                    crate::context_mgmt::completion_evidence::SourceCall {
-                        session_id: session.id.clone(),
-                        call_id: request_id.clone(),
-                    },
-                    inner,
-                ),
-            ));
+            inner = Box::new(Box::pin(super::panel_context::PANEL_TRANSCRIPT_CALL.scope(
+                crate::context_mgmt::completion_evidence::SourceCall {
+                    session_id: session.id.clone(),
+                    call_id: request_id.clone(),
+                },
+                inner,
+            )));
         }
 
         // BR-58: the returned future is what `select_all` drives concurrently, so
@@ -16344,6 +16424,8 @@ impl Agent {
         // back before the turn ends.
         let pinned_with = self.call_capability(&session_config.id).await;
         self.turn_ceilings.lower(&session_config.id, pinned_with);
+        self.turn_ceilings
+            .pin_provider(&session_config.id, reply_provider.get_name());
         let context = self
             .prepare_reply_context(
                 &session_config.id,
@@ -24738,7 +24820,8 @@ mod tests {
             "code_execution__read_module",
             "workspace__workspace_set_tools",
             "workspace__workspace_open",
-            "workspace__workspace_read_panel",
+            // The retired alias of `workspace_read_panel`: dispatched, never offered.
+            "workspace__workspace_capture_panel",
             "knowledge__kb_export",
             "knowledge__kb_import",
             "knowledge__kb_write_page",
@@ -24755,6 +24838,8 @@ mod tests {
             );
         }
         for allowed in [
+            "workspace__workspace_read_panel",
+            "workspace__workspace_show_in_panel",
             "developer__shell",
             "developer__text_editor",
             "developer__image_processor",
@@ -25042,12 +25127,111 @@ mod tests {
         for never in [
             "workspace__workspace_open",
             "workspace__workspace_set_tools",
-            "workspace__workspace_read_panel",
         ] {
             assert!(
                 !coding_agent_bridge_policy_allows_tool(never),
                 "{never} must stay off the bridge"
             );
+        }
+        // The child may read its own chat's side panel, which is not a conversation.
+        assert!(coding_agent_bridge_policy_allows_tool(
+            "workspace__workspace_read_panel"
+        ));
+    }
+
+    /// One capability has one bridge row, so the `workspace` row repeats two lists. It must be
+    /// exactly both of them, and no name may be in both: a panel tool in the delegation list
+    /// would need delegation and a direct child's session id.
+    #[test]
+    fn the_workspace_bridge_row_is_the_delegation_tools_and_the_panel_tools() {
+        let union: Vec<&str> = CODING_AGENT_BRIDGE_ALLOWED_WORKSPACE_TOOLS
+            .iter()
+            .chain(CODING_AGENT_BRIDGE_ALLOWED_PANEL_TOOLS)
+            .copied()
+            .collect();
+        assert_eq!(CODING_AGENT_BRIDGE_WORKSPACE_ROW_TOOLS, union.as_slice());
+        let distinct: std::collections::BTreeSet<&str> = union.iter().copied().collect();
+        assert_eq!(distinct.len(), union.len());
+    }
+
+    /// A chat that may not delegate still has a side panel: both tools cross, for its own chat
+    /// only.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_bridged_child_gets_its_own_chats_panel_with_delegation_off() {
+        let (agent, session_id) = agent_with_one_extension_for_tests().await;
+        agent
+            .add_extension(ExtensionConfig::Platform {
+                name: crate::agents::workspace_extension::EXTENSION_NAME.into(),
+                description: "Workspace Control".into(),
+                bundled: Some(true),
+                available_tools: Vec::new(),
+            })
+            .await
+            .expect("Workspace Control loads");
+        let provider: Arc<dyn Provider> = Arc::new(BridgedChildProvider { name: "codex" });
+        let tools = agent.list_tools(&session_id, None).await;
+        let mut plan = agent
+            .prepare_coding_agent_bridge_plan(&session_id, &provider, &tools)
+            .await
+            .expect("Codex needs a bridge plan");
+        let offered: Vec<String> = agent
+            .prepare_coding_agent_bridge_tools(
+                &tools,
+                false,
+                false,
+                &plan.targets,
+                &plan.extension_targets,
+            )
+            .await
+            .iter()
+            .map(|tool| tool.name.to_string())
+            .collect();
+        for tool in CODING_AGENT_BRIDGE_ALLOWED_PANEL_TOOLS {
+            assert!(
+                offered.iter().any(|name| name == tool),
+                "{tool}: {offered:?}"
+            );
+        }
+        for tool in CODING_AGENT_BRIDGE_ALLOWED_WORKSPACE_TOOLS {
+            assert!(!offered.iter().any(|name| name == tool), "{tool}");
+        }
+
+        plan.delegation_available = false;
+        let dispatch = agent.chat_bridge_dispatch(&provider, None, plan);
+        let call = |name: &'static str, arguments: serde_json::Value| CallToolRequestParams {
+            name: name.into(),
+            arguments: arguments.as_object().cloned(),
+            meta: None,
+            task: None,
+        };
+        let read = "workspace__workspace_read_panel";
+        let show = "workspace__workspace_show_in_panel";
+        for allowed in [
+            CallToolRequestParams {
+                arguments: None,
+                ..call(read, serde_json::json!({}))
+            },
+            call(read, serde_json::json!({ "tab": "p-1" })),
+            call(read, serde_json::json!({ "session_id": session_id })),
+            call(show, serde_json::json!({ "action": "show", "tab": "p-1" })),
+        ] {
+            // Both halves of the door: neither asks a panel tool for a child's session id.
+            coding_agent_bridge::BridgeToolDispatch::preflight(&dispatch, &session_id, &allowed)
+                .await
+                .unwrap_or_else(|refusal| panic!("{allowed:?}: {refusal}"));
+        }
+        for name in [read, show] {
+            for other in [serde_json::json!("another-chat"), serde_json::json!(7)] {
+                let refused = dispatch
+                    .enforce_tool_access(
+                        &session_id,
+                        &call(name, serde_json::json!({ "session_id": other })),
+                    )
+                    .await
+                    .expect_err("another chat's panel is not this connection's");
+                assert_eq!(refused, "This connection reads only this chat's panel.");
+            }
         }
     }
 
@@ -28510,20 +28694,23 @@ mod tests {
             "auto-injection must grant the subagent monitor tool: {names:?}"
         );
         // …and the entry it rides decides the per-turn context: the plan
-        // summary belongs to `workspace_orchestrate`, the preview panel to
+        // summary belongs to `workspace_orchestrate`, the side panel to
         // `workspace_read_panel`, which this entry does not hold
-        // (`WorkspaceClient::get_moim_for`).
+        // (`WorkspaceClient::get_moim_sections`).
         let extensions = &agent.extension_manager;
         assert!(
             extensions
                 .is_extension_tool_available(Agent::SPAWN_EXTENSION, "workspace_orchestrate")
                 .await
         );
-        assert!(
-            !extensions
-                .is_extension_tool_available(Agent::SPAWN_EXTENSION, "workspace_read_panel")
-                .await
-        );
+        for panel_tool in ["workspace_read_panel", "workspace_show_in_panel"] {
+            assert!(
+                !extensions
+                    .is_extension_tool_available(Agent::SPAWN_EXTENSION, panel_tool)
+                    .await,
+                "{panel_tool}"
+            );
+        }
         // Cross-chat injection, and the discovery half without which its one
         // required argument is unobtainable. Both were on the excluded list
         // below until the write rule stopped reading lineage; a delegating
@@ -33644,9 +33831,12 @@ mod session_scope_tests {
     use tempfile::TempDir;
 
     /// Reads the session task-local from exactly where `RequestLog::start`
-    /// reads it: inside the provider's own completion body.
+    /// reads it: inside the provider's own completion body. Also which provider
+    /// the running turn is recorded under then.
     struct SessionSpyProvider {
         seen: Arc<Mutex<Vec<Option<String>>>>,
+        turns: Arc<TurnCeilings>,
+        pinned: Arc<Mutex<Vec<Option<String>>>>,
     }
 
     #[async_trait]
@@ -33666,10 +33856,12 @@ mod session_scope_tests {
             _messages: &[Message],
             _tools: &[Tool],
         ) -> Result<(Message, ProviderUsage), ProviderError> {
-            self.seen
-                .lock()
-                .unwrap()
-                .push(crate::session_context::current_session_id());
+            let session = crate::session_context::current_session_id();
+            let name = self
+                .turns
+                .pinned_provider(session.as_deref().unwrap_or_default());
+            self.pinned.lock().unwrap().push(name);
+            self.seen.lock().unwrap().push(session);
             Ok((
                 Message::assistant().with_text("ok"),
                 ProviderUsage::new("spy-model".to_string(), Usage::default()),
@@ -33704,15 +33896,21 @@ mod session_scope_tests {
             .unwrap();
 
         let seen = Arc::new(Mutex::new(Vec::new()));
+        let pinned = Arc::new(Mutex::new(Vec::new()));
+        // The record the side panel and the browser ask is the agent's own.
+        let turns = Arc::clone(agent.extension_manager.turn_ceilings());
         agent
             .update_provider(
                 Arc::new(SessionSpyProvider {
                     seen: Arc::clone(&seen),
+                    turns: Arc::clone(&turns),
+                    pinned: Arc::clone(&pinned),
                 }),
                 &session.id,
             )
             .await
             .unwrap();
+        assert_eq!(turns.pinned_provider(&session.id), None);
 
         // The task-local is unset outside a turn, so a test that only asserted
         // "the id is right" would pass against a scope that never opened if the
@@ -33737,6 +33935,15 @@ mod session_scope_tests {
             .unwrap();
         while stream.next().await.is_some() {}
         drop(stream);
+
+        // A turn's requests are made under the provider it pinned, which is how the side
+        // panel knows the chat was moved to another one meanwhile; the name goes with the turn.
+        let pinned = pinned.lock().unwrap().clone();
+        assert!(
+            pinned.iter().any(|name| name.as_deref() == Some("spy")),
+            "{pinned:?}"
+        );
+        assert_eq!(turns.pinned_provider(&session.id), None);
 
         let seen = seen.lock().unwrap().clone();
         assert!(

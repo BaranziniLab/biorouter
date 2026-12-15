@@ -16688,15 +16688,11 @@
         "type": "object",
         "required": [
           "session_id",
-          "challenge_id",
-          "grant"
+          "challenge_id"
         ],
         "properties": {
           "challenge_id": {
             "type": "string"
-          },
-          "grant": {
-            "$ref": "#/components/schemas/BrowserGrant"
           },
           "lifetime": {
             "allOf": [
@@ -16733,7 +16729,6 @@
           "destination",
           "public_model",
           "state",
-          "observe",
           "challenge_id",
           "disclosure"
         ],
@@ -16763,7 +16758,7 @@
           },
           "disclosure": {
             "type": "string",
-            "description": "The consent the card shows for `requested` (or for the active grant)."
+            "description": "The consent the card shows."
           },
           "enabled": {
             "type": "boolean",
@@ -16771,10 +16766,6 @@
           },
           "model": {
             "type": "string"
-          },
-          "observe": {
-            "type": "boolean",
-            "description": "Reading is allowed for this chat."
           },
           "provider": {
             "type": "string"

@@ -61,6 +61,7 @@ pub mod operation_outcome;
 // A chat's orchestration plan (phases of delegated work) and the roster of its
 // subagents that every interface reads.
 pub mod orchestration_plan;
+pub(crate) mod panel_context;
 // The one approval card `platform__manage_workflow` and `platform__manage_schedule`
 // park before they change the user's setup — shared so the two cannot disagree
 // about whether to ask (QA 2026-09-10, F1).
@@ -102,6 +103,7 @@ pub mod session_extensions;
 // BR-71 decision (c): per-session skill enablement, kept strictly out of the
 // machine-wide `skills-config.json`.
 pub mod session_skills;
+pub mod skill_bundles;
 pub mod skill_catalog;
 pub mod skill_credits;
 pub mod skill_package;

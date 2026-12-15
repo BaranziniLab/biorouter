@@ -483,6 +483,10 @@ pub struct ExtensionManager {
     /// The chat's pinned install archives and the retries a person allowed for
     /// them. In memory only: a restart forgets every one.
     install_retry_approvals: crate::agents::install_retry_approval::InstallRetryApprovals,
+    /// The running turn of each chat, which the Agent this manager belongs to
+    /// writes. Read here for the provider it pinned, never for its ceiling:
+    /// every call arrives already capped to that.
+    turn_ceilings: Arc<crate::agents::agent::TurnCeilings>,
 }
 
 struct WorkspaceBinding {
@@ -2174,7 +2178,12 @@ impl ExtensionManager {
             spawn_stand_in: std::sync::Mutex::default(),
             tool_clamp: std::sync::OnceLock::new(),
             install_retry_approvals: Default::default(),
+            turn_ceilings: Arc::default(),
         }
+    }
+
+    pub(super) fn turn_ceilings(&self) -> &Arc<crate::agents::agent::TurnCeilings> {
+        &self.turn_ceilings
     }
 
     pub(super) fn client_extensions_only(&self) -> bool {
@@ -2354,10 +2363,20 @@ impl ExtensionManager {
         Ok(status)
     }
 
+    /// Whether this chat can open a web address at all: a desktop app hosts the browser, and the
+    /// capability is on here.
+    pub(crate) async fn browser_can_open(&self) -> bool {
+        crate::agents::browser_extension::desktop_browser_available()
+            && self
+                .is_extension_enabled(crate::security::browser_use::EXTENSION_KEY)
+                .await
+    }
+
     /// BB-17: admit a Biorouter Browser call. Reserves the `browser__browser_` names to the
     /// built-in extension (a Copilot grant never admits them, and a browser grant never admits
-    /// `computercontroller__*`), picks the grant from the tool and its arguments, and waits for
-    /// the person when it is not held. `None` for every other extension.
+    /// `computercontroller__*`) and picks the grant from the tool and its arguments. Reading asks
+    /// nothing; acting waits for the person when their grant is not held. `None` for every other
+    /// extension.
     async fn admit_browser(
         &self,
         session_id: &str,
@@ -2426,7 +2445,7 @@ impl ExtensionManager {
         }
     }
 
-    /// The act grant for a call admitted under observe whose target turned out to need it
+    /// The act grant for a call admitted to read whose target turned out to need it
     /// (`browser_click` on something other than a plain link to the page's own origin). Called
     /// by the browser extension
     /// with the same session and the call's own cancel token.
@@ -2454,7 +2473,6 @@ impl ExtensionManager {
         &self,
         session_id: &str,
         challenge_id: &str,
-        grant: crate::security::browser_use::BrowserGrant,
         lifetime: crate::security::browser_use::ActLifetime,
     ) -> Result<crate::security::browser_use::BrowserUseStatus> {
         anyhow::ensure!(
@@ -2463,7 +2481,7 @@ impl ExtensionManager {
             "Turn on the Biorouter Browser for this chat before allowing it"
         );
         self.browser_use
-            .approve(session_id, challenge_id, grant, lifetime, &self.provider)
+            .approve(session_id, challenge_id, lifetime, &self.provider)
             .await
     }
 
@@ -5595,6 +5613,52 @@ impl ExtensionManager {
         ))
     }
 
+    /// Let `tool` read `path` for this chat, as a Developer read of it would be let: the same
+    /// refusals, and the same folder card outside the working folder
+    /// (`workspace_show_in_panel`, which is a platform tool and so never passes
+    /// [`Self::admit_file_access`]).
+    pub(crate) async fn admit_panel_path(
+        &self,
+        session_id: &str,
+        tool: &str,
+        path: &Path,
+        folder: bool,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        let (cwd, filesystem) = {
+            let binding = self.working_dir.lock().await;
+            (binding.directory.clone(), binding.filesystem.clone())
+        };
+        let plan = biorouter_mcp::FileAccessPlan {
+            requests: vec![biorouter_mcp::FileAccessRequest {
+                path: path.to_path_buf(),
+                access: biorouter_sandbox::AccessMode::Read,
+                recursive: folder,
+            }],
+        };
+        let prefixed_name = format!("workspace__{tool}");
+        let call = CallToolRequestParams {
+            meta: None,
+            task: None,
+            name: prefixed_name.clone().into(),
+            arguments: None,
+        };
+        Self::ensure_file_access_permitted(&prefixed_name, tool, &call, &plan, &cwd)?;
+        let filesystem = filesystem.ok_or_else(|| {
+            crate::folder_access::authorization_required(
+                &cwd,
+                biorouter_sandbox::AccessMode::Read,
+                "The workspace was unavailable when this chat was bound. Select an available folder before retrying.",
+            )
+        })?;
+        let manager = crate::folder_access::FolderAccessManager::global();
+        manager.pin_workspace_handle(session_id, &cwd, filesystem);
+        manager
+            .admit(session_id, &prefixed_name, &cwd, &plan, cancel)
+            .await?;
+        Ok(())
+    }
+
     /// The refusals [`Self::admit_file_access`] makes before any folder card,
     /// in this order: the never-allow preference, managed policy, an explicit
     /// denial of the call, and a denial for a requested directory. Split out
@@ -5608,6 +5672,33 @@ impl ExtensionManager {
         plan: &biorouter_mcp::FileAccessPlan,
         cwd: &Path,
     ) -> Result<()> {
+        Self::ensure_principal_permitted(prefixed_name, tool_name, call)?;
+        anyhow::ensure!(
+            !crate::permission::ToolPermissionStore::load()?.denies_file_access(
+                prefixed_name,
+                &plan
+                    .requests
+                    .iter()
+                    .map(|request| request.path.clone())
+                    .collect::<Vec<_>>(),
+                cwd,
+                Config::global()
+                    .get_param::<bool>("PERMISSION_SCOPED_GRANTS")
+                    .unwrap_or(true),
+            ),
+            "This file operation was denied for a requested directory"
+        );
+        Ok(())
+    }
+
+    /// Whether the person, or their organization, has forbidden this tool: the never-allow
+    /// preference, managed policy and a stored denial of the call. The inspectors ask the same
+    /// for a call the model makes; this is for one tool that calls another.
+    pub(crate) fn ensure_principal_permitted(
+        prefixed_name: &str,
+        tool_name: &str,
+        call: &CallToolRequestParams,
+    ) -> Result<()> {
         let permissions = crate::config::permission::PermissionManager::instance();
         for principal in [
             prefixed_name,
@@ -5619,7 +5710,7 @@ impl ExtensionManager {
                     != Some(crate::config::permission::PermissionLevel::NeverAllow)
                     && permissions.get_smart_approve_permission(principal)
                         != Some(crate::config::permission::PermissionLevel::NeverAllow),
-                "This file operation is forbidden by the user's never-allow preference"
+                "This operation is forbidden by the user's never-allow preference"
             );
         }
         anyhow::ensure!(
@@ -5638,22 +5729,7 @@ impl ExtensionManager {
         anyhow::ensure!(
             crate::permission::ToolPermissionStore::load()?.check_permission(&request)
                 != Some(false),
-            "This file operation was explicitly denied"
-        );
-        anyhow::ensure!(
-            !crate::permission::ToolPermissionStore::load()?.denies_file_access(
-                prefixed_name,
-                &plan
-                    .requests
-                    .iter()
-                    .map(|request| request.path.clone())
-                    .collect::<Vec<_>>(),
-                cwd,
-                Config::global()
-                    .get_param::<bool>("PERMISSION_SCOPED_GRANTS")
-                    .unwrap_or(true),
-            ),
-            "This file operation was denied for a requested directory"
+            "This operation was explicitly denied"
         );
         Ok(())
     }
@@ -5996,34 +6072,42 @@ impl ExtensionManager {
             .map(|ext| ext.get_client())
     }
 
-    /// `cancel` is the turn's cancellation token, threaded down to the
-    /// workspace map so a `Stop` is honoured while its directory walk is still
-    /// outstanding. See `agents::workspace_summary`.
-    ///
     /// The whole block, as one string: [`Self::collect_moim_sections_at`]
-    /// rendered by [`crate::agents::moim::render_full_block`]. The agent loop
-    /// asks for the sections instead, so a later note can carry only the parts
-    /// that changed (`agents::moim`).
-    pub async fn collect_moim(
+    /// rendered by [`crate::agents::moim::render_full_block`], for a test that
+    /// reads the block and runs no turn.
+    #[cfg(test)]
+    pub(crate) async fn collect_moim(
         &self,
         session_id: &str,
         working_dir: &std::path::Path,
         cancel: Option<&tokio_util::sync::CancellationToken>,
     ) -> Option<String> {
         let sections = self
-            .collect_moim_sections_at(session_id, working_dir, cancel, chrono::Local::now())
+            .collect_moim_sections_at(
+                session_id,
+                working_dir,
+                crate::privacy::CallCapability::for_test_restricted(),
+                cancel,
+                chrono::Local::now(),
+            )
             .await?;
         Some(crate::agents::moim::render_full_block(&sections))
     }
 
     /// The per-turn context as keyed parts, in the order a full block shows
     /// them: the clock, the working directory (or a Crew chat's scope line),
-    /// the workspace map, then each platform extension's part. `now` is the
-    /// clock to state, so a test can let time pass.
+    /// the workspace map, each platform extension's part, then the side panel's
+    /// two. `now` is the clock to state, so a test can let time pass.
+    ///
+    /// `cap` is the turn's capability, sampled once by the agent loop
+    /// (`Agent::call_capability`): nothing here samples again. `cancel` is the
+    /// turn's cancellation token, so a `Stop` is honoured while the workspace
+    /// map's directory walk or the panel's window is still outstanding.
     pub async fn collect_moim_sections_at(
         &self,
         session_id: &str,
         working_dir: &std::path::Path,
+        cap: crate::privacy::CallCapability,
         cancel: Option<&tokio_util::sync::CancellationToken>,
         now: chrono::DateTime<chrono::Local>,
     ) -> Option<Vec<crate::agents::moim::MoimSection>> {
@@ -6064,34 +6148,27 @@ impl ExtensionManager {
             sections.push(MoimSection::new(moim::WORKSPACE_MAP_KEY, map));
         }
 
-        for (name, part) in self.platform_moim_parts(session_id).await {
-            sections.push(MoimSection::new(moim::extension_key(&name), part));
-        }
+        sections.extend(self.platform_moim_sections(session_id, cap, cancel).await);
         Some(sections)
     }
 
-    /// Every platform extension's per-turn context, each part on its own line.
+    /// Every platform extension's keyed per-turn parts, in the extension map's
+    /// order, with the side panel's two after all of them.
     ///
     /// Each client is asked with the entry this chat holds
-    /// ([`McpClientTrait::get_moim_for`]), so a part that belongs to a tool the
-    /// entry does not grant is left out by the extension that owns it. This
+    /// ([`McpClientTrait::get_moim_sections`]), so a part that belongs to a tool
+    /// the entry does not grant is left out by the extension that owns it. This
     /// replaced a gate here that compared the map key with
     /// `workspace_extension::EXTENSION_NAME`: the map is keyed by
     /// `normalize(config.key())`, which lowercases, so `"workspace"` never
     /// equalled `"Workspace"` and the gate never applied.
-    #[cfg(test)]
-    async fn platform_moim(&self, session_id: &str) -> String {
-        let mut content = String::new();
-        for (_, part) in self.platform_moim_parts(session_id).await {
-            content.push('\n');
-            content.push_str(&part);
-        }
-        content
-    }
-
-    /// [`Self::platform_moim`] as `(extension name, part)` pairs, in the
-    /// extension map's order.
-    async fn platform_moim_parts(&self, session_id: &str) -> Vec<(String, String)> {
+    async fn platform_moim_sections(
+        &self,
+        session_id: &str,
+        cap: crate::privacy::CallCapability,
+        cancel: Option<&CancellationToken>,
+    ) -> Vec<crate::agents::moim::MoimSection> {
+        use crate::agents::moim;
         let platform_clients: Vec<(String, ExtensionConfig, McpClientBox)> = {
             let extensions = self.extensions.lock().await;
             extensions
@@ -6112,11 +6189,25 @@ impl ExtensionManager {
 
         let mut parts = Vec::new();
         for (name, config, client) in platform_clients {
-            if let Some(moim_content) = client.get_moim_for(session_id, &config).await {
-                tracing::debug!("MOIM content from {}: {} chars", name, moim_content.len());
-                parts.push((name, moim_content));
+            for section in client
+                .get_moim_sections(&name, session_id, &config, cap, cancel)
+                .await
+            {
+                tracing::debug!(
+                    "MOIM {} from {}: {} chars",
+                    section.key,
+                    name,
+                    section.text.len()
+                );
+                parts.push(section);
             }
         }
+        // Stable, so the rest keep the map's order.
+        parts.sort_by_key(|section| match section.key.as_str() {
+            moim::PANEL_TABS_KEY => 1,
+            moim::PANEL_TEXT_KEY => 2,
+            _ => 0,
+        });
         parts
     }
 }
@@ -6782,7 +6873,7 @@ mod tests {
             manager.admit_browser(
                 &session,
                 &config,
-                "browser__browser_snapshot",
+                "browser__browser_fill",
                 None,
                 cap,
                 &cancel,
@@ -6805,8 +6896,10 @@ mod tests {
 
         // Control: a host that cannot tell keeps today's wait, so the check was the cause.
         crate::workspace_services::set_for_tests(Some(Arc::new(NullServices)));
-        let parked = tokio::time::timeout(
-            std::time::Duration::from_millis(100),
+        // Reading asks nothing here: whether a page may be read is the person's answer in the
+        // window, per site.
+        tokio::time::timeout(
+            std::time::Duration::from_secs(1),
             manager.admit_browser(
                 &session,
                 &config,
@@ -6816,10 +6909,26 @@ mod tests {
                 &cancel,
             ),
         )
+        .await
+        .expect("a reading call never waits for a card")
+        .expect("and is admitted");
+        let status = manager.browser_use_status(&session).await.unwrap();
+        assert_eq!(status.requested, None);
+        let parked = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            manager.admit_browser(
+                &session,
+                &config,
+                "browser__browser_fill",
+                None,
+                cap,
+                &cancel,
+            ),
+        )
         .await;
         assert!(parked.is_err(), "the consent wait is unchanged elsewhere");
         let status = manager.browser_use_status(&session).await.unwrap();
-        assert_eq!(status.requested, Some(BrowserGrant::Observe));
+        assert_eq!(status.requested, Some(BrowserGrant::Act));
     }
 
     /// BB-09 and BB-18: the `browser` key and the `browser__browser_*` names belong to the
@@ -8392,7 +8501,7 @@ mod tests {
     }
 
     /// A client that answers with the tools its entry grants, so a test can
-    /// see which entry `platform_moim` asked it with.
+    /// see which entry `platform_moim_sections` asked it with.
     struct GrantEchoClient;
 
     #[async_trait::async_trait]
@@ -8456,10 +8565,13 @@ mod tests {
         em.add_client(key, restricted, Arc::new(GrantEchoClient), None, None)
             .await;
 
-        assert_eq!(
-            em.platform_moim("chat-1").await,
-            "\nchat-1: panel=false plan=true"
-        );
+        let cap = crate::privacy::CallCapability::for_test_restricted();
+        let parts = em.platform_moim_sections("chat-1", cap, None).await;
+        let parts: Vec<(&str, &str)> = parts
+            .iter()
+            .map(|part| (part.key.as_str(), part.text.as_str()))
+            .collect();
+        assert_eq!(parts, [("ext:workspace", "chat-1: panel=false plan=true")]);
     }
 
     /// Only platform entries contribute: a builtin's client is never asked.
@@ -8469,7 +8581,81 @@ mod tests {
         let em = ExtensionManager::new_without_provider(temp_dir.path().to_path_buf());
         em.add_mock_extension("echo".to_string(), Arc::new(GrantEchoClient))
             .await;
-        assert_eq!(em.platform_moim("chat-1").await, "");
+        let cap = crate::privacy::CallCapability::for_test_restricted();
+        assert!(em
+            .platform_moim_sections("chat-1", cap, None)
+            .await
+            .is_empty());
+    }
+
+    /// The side panel's two parts come after every other extension's, whatever order the map
+    /// is in, so the parts that change most often are at the block's end.
+    #[tokio::test]
+    async fn the_panel_parts_come_last_tabs_before_text() {
+        struct PanelClient;
+        #[async_trait::async_trait]
+        impl McpClientTrait for PanelClient {
+            async fn list_tools(
+                &self,
+                _cursor: Option<String>,
+                _cancel: CancellationToken,
+            ) -> Result<ListToolsResult, Error> {
+                Err(Error::TransportClosed)
+            }
+            async fn call_tool(
+                &self,
+                _name: &str,
+                _arguments: Option<JsonObject>,
+                _meta: McpMeta,
+                _cancel: CancellationToken,
+            ) -> Result<CallToolResult, Error> {
+                Err(Error::TransportClosed)
+            }
+            fn get_info(&self) -> Option<&InitializeResult> {
+                None
+            }
+            async fn get_moim_sections(
+                &self,
+                name: &str,
+                _session_id: &str,
+                _config: &ExtensionConfig,
+                _cap: crate::privacy::CallCapability,
+                _cancel: Option<&CancellationToken>,
+            ) -> Vec<crate::agents::moim::MoimSection> {
+                use crate::agents::moim::{self, MoimSection};
+                vec![
+                    MoimSection::new(moim::PANEL_TEXT_KEY, "text".to_string()),
+                    MoimSection::new(moim::PANEL_TABS_KEY, "tabs".to_string()),
+                    MoimSection::new(moim::extension_key(name), "plan".to_string()),
+                ]
+            }
+        }
+        let temp_dir = tempfile::tempdir().unwrap();
+        let em = ExtensionManager::new_without_provider(temp_dir.path().to_path_buf());
+        for name in ["workspace", "todo"] {
+            let config = ExtensionConfig::Platform {
+                name: name.to_string(),
+                description: String::new(),
+                bundled: Some(true),
+                available_tools: Vec::new(),
+            };
+            let client: McpClientBox = if name == "workspace" {
+                Arc::new(PanelClient)
+            } else {
+                Arc::new(GrantEchoClient)
+            };
+            em.add_client(name.to_string(), config, client, None, None)
+                .await;
+        }
+        let cap = crate::privacy::CallCapability::for_test_restricted();
+        let keys: Vec<String> = em
+            .platform_moim_sections("chat-1", cap, None)
+            .await
+            .into_iter()
+            .map(|part| part.key)
+            .collect();
+        assert_eq!(keys.len(), 4, "{keys:?}");
+        assert_eq!(keys[2..], ["panel_tabs", "panel_text"], "{keys:?}");
     }
 
     #[tokio::test]

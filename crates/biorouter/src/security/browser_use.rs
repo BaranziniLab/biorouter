@@ -7,17 +7,21 @@
 //! never grant it.
 //!
 //! It differs in one way, because reading a page and acting on a site carry different risk:
-//! there are two grants.
+//! only acting is asked about.
 //!
-//! * **Observe** (the chat's lifetime): reading the pages the agent has open, snapshots,
-//!   screenshots, scrolling, hovering, waiting, stopping a load, and following a plain link to
-//!   the page's own origin.
+//! * **Observe** asks nothing: reading the pages open in the chat's side panel, snapshots,
+//!   screenshots, waiting and stopping a load, and, on a page the agent opened, scrolling,
+//!   hovering and following a plain link to the page's own origin. What a model may see of a
+//!   page the person opened is main's one rule (`embeddedBrowser.ts`), judged for the chat's tier
+//!   and provider on every operation. Every refusal a call can meet still applies to it: Chat
+//!   mode, a stopped request, a changed model, nobody present.
 //! * **Act** (the request, or the chat when the person chooses "Allow for this chat"): opening
 //!   an address, going back, forward or reloading, following a link to another origin,
 //!   clicking anything other than a link, filling, typing, pressing keys, choosing options,
-//!   answering dialogs, downloading. An address the agent opens is text it chose, so a page that
-//!   slipped it instructions could have it carry page content off in a query string; the act
-//!   grant is the person's say in that (BB-17).
+//!   answering dialogs, downloading, and anything that moves a page the person opened. An
+//!   address the agent opens is text it chose, so a page that slipped it instructions could have
+//!   it carry page content off in a query string; the act grant is the person's say in that
+//!   (BB-17).
 //!
 //! A Copilot grant does not admit browser tools and a browser grant does not admit Copilot tools
 //! (BB-18, "No conflicts when both are on"); one Stop revokes both (the revoke routes call both).
@@ -144,9 +148,11 @@ pub fn press_is_observation(key: &str) -> bool {
 /// to a site of its choosing) and going back, forward or reloading. Stopping a load does not.
 ///
 /// `browser_click` starts at observe: main finds out when it resolves the reference whether the
-/// target is a plain http(s) link to the page's own origin, and answers `needs_act_grant`
-/// without acting when it is not (a link to another origin, a button, a form control), so the
-/// extension asks for the act grant and sends the same operation again.
+/// target is a plain http(s) link to the page's own origin, on a page the agent opened, and
+/// answers `needs_act_grant` without acting when it is not (a link to another origin, a button, a
+/// form control, the person's own page), so the extension asks for the act grant and sends the
+/// same operation again. Scrolling, hovering and a navigation key do the same on the person's
+/// page.
 pub fn grant_for_call(tool: &str, arguments: Option<&JsonObject>) -> BrowserGrant {
     let bare = tool.strip_prefix("browser__").unwrap_or(tool);
     match bare {
@@ -191,14 +197,12 @@ pub struct BrowserUseStatus {
     pub public_model: bool,
     /// `idle`, `approval_required`, `active` or `stopped`.
     pub state: String,
-    /// The grant a call is waiting for, if any.
+    /// The grant a call is waiting for, if any: only acting is ever asked about.
     pub requested: Option<BrowserGrant>,
-    /// Reading is allowed for this chat.
-    pub observe: bool,
     /// Acting is allowed, and for how long.
     pub act: Option<ActLifetime>,
     pub challenge_id: String,
-    /// The consent the card shows for `requested` (or for the active grant).
+    /// The consent the card shows.
     pub disclosure: String,
     /// The most recent request that used the browser in this chat.
     #[serde(default)]
@@ -220,9 +224,9 @@ struct State {
     task_binding: Option<Scope>,
     scope: Option<Scope>,
     challenge: String,
-    observe: bool,
     act: Option<ActLifetime>,
-    requested: Option<BrowserGrant>,
+    /// A call is waiting for the act grant.
+    asking: bool,
     activity_id: Option<String>,
     stopped: bool,
     /// Cancelled by every revoke, so an operation in flight under a grant stops with it.
@@ -236,9 +240,8 @@ impl Default for State {
             task_binding: None,
             scope: None,
             challenge: Uuid::new_v4().to_string(),
-            observe: false,
             act: None,
-            requested: None,
+            asking: false,
             activity_id: None,
             stopped: false,
             cancel: CancellationToken::new(),
@@ -247,17 +250,14 @@ impl Default for State {
 }
 
 impl State {
+    /// Reading needs no grant, so a chat always holds it.
     fn holds(&self, grant: BrowserGrant) -> bool {
-        match grant {
-            BrowserGrant::Observe => self.observe,
-            BrowserGrant::Act => self.act.is_some(),
-        }
+        grant == BrowserGrant::Observe || self.act.is_some()
     }
 
     fn release(&mut self) {
-        self.observe = false;
         self.act = None;
-        self.requested = None;
+        self.asking = false;
         self.cancel.cancel();
         self.cancel = CancellationToken::new();
         self.challenge = Uuid::new_v4().to_string();
@@ -288,35 +288,21 @@ impl Default for BrowserUseConsent {
     }
 }
 
-/// The consent sentences (BB-17), with the browser's facts in Copilot's words.
-pub fn disclosure(
-    grant: BrowserGrant,
-    provider: &str,
-    model: &str,
-    destination: &str,
-    public_model: bool,
-) -> String {
+/// The question the card asks before the agent acts (BB-17), with the browser's facts in
+/// Copilot's words. Reading asks nothing, so it has none.
+pub fn disclosure(provider: &str, model: &str, destination: &str, public_model: bool) -> String {
     let private_note = if public_model {
-        String::new()
+        ""
     } else {
-        " Private classification does not mean on-device processing.".to_string()
+        " Private classification does not mean on-device processing."
     };
-    match grant {
-        BrowserGrant::Observe => format!(
-            "Let Biorouter read web pages with {provider}/{model}? The pages it has open in the \
-             Biorouter Browser, including sites where you are logged in, and screenshots of them \
-             go to {destination}. It can read, scroll and follow links within the same site for \
-             this chat until you stop it. Opening another address needs your permission to \
-             act.{private_note}"
-        ),
-        BrowserGrant::Act => format!(
-            "Let Biorouter open websites, click, type and submit forms in the Biorouter Browser \
-             using {provider}/{model}? It acts on websites as you, including where you are logged \
-             in, and the pages it opens and screenshots of them go to {destination}. Allow for \
-             this request, until the reply finishes or you stop it?{private_note} Stop cannot \
-             undo changes already made."
-        ),
-    }
+    format!(
+        "Let Biorouter open websites, click, type and submit forms in the Biorouter Browser, also \
+         in the pages you have open in this chat, using {provider}/{model}? It acts on websites as \
+         you, including where you are logged in, and the pages it uses and screenshots of them go \
+         to {destination}. Allow for this request, until the reply finishes or you stop \
+         it?{private_note} Stop cannot undo changes already made."
+    )
 }
 
 impl BrowserUseConsent {
@@ -330,15 +316,15 @@ impl BrowserUseConsent {
         }
     }
 
-    /// A new request. The observe grant lives on (it is the chat's); a request lifetime act grant
-    /// and any unanswered ask end with the request the guard belongs to.
+    /// A new request. A request lifetime act grant and any unanswered ask end with the request the
+    /// guard belongs to.
     pub fn task_guard(self: &Arc<Self>) -> BrowserUseTaskGuard {
         let mut state = self.lock();
         let task = Uuid::new_v4().to_string();
         state.task = Some(task.clone());
         state.task_binding = None;
         state.stopped = false;
-        state.requested = None;
+        state.asking = false;
         if state.act == Some(ActLifetime::Request) {
             state.act = None;
         }
@@ -432,21 +418,16 @@ impl BrowserUseConsent {
     }
 
     fn describe(&self, scope: &Scope, state: &State) -> BrowserUseStatus {
-        let active = state.observe || state.act.is_some();
-        let state_word = if state.requested.is_some() && !state.stopped {
+        let asking = state.asking && !state.stopped;
+        let state_word = if asking {
             "approval_required"
-        } else if active {
+        } else if state.act.is_some() {
             "active"
-        } else if state.activity_id.is_none() {
-            "idle"
-        } else {
+        } else if state.stopped && state.activity_id.is_some() {
             "stopped"
-        };
-        let shown = state.requested.unwrap_or(if state.act.is_some() {
-            BrowserGrant::Act
         } else {
-            BrowserGrant::Observe
-        });
+            "idle"
+        };
         BrowserUseStatus {
             enabled: true,
             available: true,
@@ -456,12 +437,10 @@ impl BrowserUseConsent {
             destination: scope.destination.clone(),
             public_model: scope.public_model,
             state: state_word.into(),
-            requested: state.requested.filter(|_| !state.stopped),
-            observe: state.observe,
+            requested: asking.then_some(BrowserGrant::Act),
             act: state.act,
             challenge_id: state.challenge.clone(),
             disclosure: disclosure(
-                shown,
                 &scope.provider,
                 &scope.model,
                 &scope.destination,
@@ -471,24 +450,20 @@ impl BrowserUseConsent {
         }
     }
 
-    /// Call only from a human-authenticated host surface, never a model tool.
+    /// The person allows acting. Call only from a human-authenticated host surface, never a model
+    /// tool.
     pub async fn approve(
         &self,
         session: &str,
         challenge: &str,
-        grant: BrowserGrant,
         lifetime: ActLifetime,
         provider: &SharedProvider,
     ) -> Result<BrowserUseStatus> {
         let scope = Self::scope(session, provider).await?;
         let mut state = self.lock();
         ensure!(
-            state.task.is_some() && !state.stopped && state.requested.is_some(),
+            state.task.is_some() && !state.stopped && state.asking,
             "Biorouter Browser approval requires a live request waiting to use the browser. Ask in this chat first."
-        );
-        ensure!(
-            state.requested == Some(grant),
-            "The Biorouter Browser is asking for a different permission now. Review the current request and allow again."
         );
         ensure!(
             state.scope.as_ref() == Some(&scope) && state.challenge == challenge && !challenge.is_empty(),
@@ -498,11 +473,8 @@ impl BrowserUseConsent {
             state.task_binding.as_ref() == Some(&scope),
             "The model changed during this request. Start a new request before allowing the Biorouter Browser."
         );
-        state.observe = true;
-        if grant == BrowserGrant::Act {
-            state.act = Some(lifetime);
-        }
-        state.requested = None;
+        state.act = Some(lifetime);
+        state.asking = false;
         state.challenge = Uuid::new_v4().to_string();
         state.stopped = false;
         let status = self.describe(&scope, &state);
@@ -526,6 +498,8 @@ impl BrowserUseConsent {
         self.lock().holds(grant)
     }
 
+    /// Admit an operation. Reading comes back at once, once nothing forbids it, with the token
+    /// Stop cancels; acting waits for the person while its grant is not held.
     pub async fn permit(
         &self,
         session: &str,
@@ -562,11 +536,7 @@ impl BrowserUseConsent {
                     cancel: state.cancel.clone(),
                 });
             }
-            // The wider ask wins: an act ask covers an observe ask already shown.
-            state.requested = match (state.requested, grant) {
-                (Some(BrowserGrant::Act), _) => Some(BrowserGrant::Act),
-                _ => Some(grant),
-            };
+            state.asking = true;
             state.challenge = Uuid::new_v4().to_string();
             (state.scope.clone(), state.task.clone())
         };
@@ -600,7 +570,7 @@ impl BrowserUseConsent {
                 tokio::select! {
                     _ = cancel.cancelled() => {
                         let mut state = self.lock();
-                        state.requested = None;
+                        state.asking = false;
                         drop(state);
                         self.changed.notify_waiters();
                         bail!("The Biorouter Browser was canceled while waiting for approval")
@@ -613,7 +583,7 @@ impl BrowserUseConsent {
             Ok(result) => result,
             Err(_) => {
                 let mut state = self.lock();
-                state.requested = None;
+                state.asking = false;
                 state.stopped = true;
                 drop(state);
                 self.changed.notify_waiters();
@@ -638,7 +608,7 @@ impl Drop for BrowserUseTaskGuard {
         if state.task.as_deref() == Some(&self.task) {
             state.task = None;
             state.task_binding = None;
-            state.requested = None;
+            state.asking = false;
             if state.act == Some(ActLifetime::Request) {
                 state.act = None;
             }
@@ -690,15 +660,14 @@ mod tests {
         )))
     }
 
-    /// Ask for `grant`, answer the card, and return the permit.
+    /// Ask to act, answer the card, and return the permit.
     async fn allow(
         consent: &BrowserUseConsent,
         provider: &SharedProvider,
-        grant: BrowserGrant,
         lifetime: ActLifetime,
     ) -> BrowserPermit {
         let cancel = CancellationToken::new();
-        let mut pending = Box::pin(consent.permit("chat", provider, grant, &cancel));
+        let mut pending = Box::pin(consent.permit("chat", provider, BrowserGrant::Act, &cancel));
         assert!(
             tokio::time::timeout(std::time::Duration::from_millis(10), &mut pending)
                 .await
@@ -707,9 +676,9 @@ mod tests {
         );
         let status = consent.status("chat", provider).await.unwrap();
         assert_eq!(status.state, "approval_required");
-        assert_eq!(status.requested, Some(grant));
+        assert_eq!(status.requested, Some(BrowserGrant::Act));
         consent
-            .approve("chat", &status.challenge_id, grant, lifetime, provider)
+            .approve("chat", &status.challenge_id, lifetime, provider)
             .await
             .unwrap();
         pending.await.unwrap()
@@ -814,43 +783,40 @@ mod tests {
         assert!(is_reserved_browser_name("browser__browser_anything"));
     }
 
+    /// Reading answers at once, shows no card and still carries the token Stop cancels.
+    async fn read(consent: &BrowserUseConsent, provider: &SharedProvider) -> Result<BrowserPermit> {
+        let cancel = CancellationToken::new();
+        tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            consent.permit("chat", provider, BrowserGrant::Observe, &cancel),
+        )
+        .await
+        .expect("reading waits for nobody")
+    }
+
     #[tokio::test]
-    async fn observe_lasts_the_chat_and_act_lasts_the_request() {
+    async fn reading_asks_nothing_and_act_lasts_the_request() {
         let consent = Arc::new(BrowserUseConsent::default());
         let provider = model(ProviderTier::Public);
         let task = consent.task_guard();
         consent.bind_task("chat", &provider).await.unwrap();
-        allow(
-            &consent,
-            &provider,
-            BrowserGrant::Observe,
-            ActLifetime::Request,
-        )
-        .await;
-        allow(&consent, &provider, BrowserGrant::Act, ActLifetime::Request).await;
+        let permit = read(&consent, &provider).await.unwrap();
+        assert_eq!(permit.grant, BrowserGrant::Observe);
+        let status = consent.status("chat", &provider).await.unwrap();
+        assert_eq!((status.state.as_str(), status.requested), ("idle", None));
+        assert!(!consent.holds(BrowserGrant::Act), "reading is not acting");
+
+        allow(&consent, &provider, ActLifetime::Request).await;
         assert!(consent.holds(BrowserGrant::Act));
+        let status = consent.status("chat", &provider).await.unwrap();
+        assert_eq!(status.state, "active");
         drop(task);
-        assert!(
-            consent.holds(BrowserGrant::Observe),
-            "observe is the chat's"
-        );
         assert!(
             !consent.holds(BrowserGrant::Act),
             "act ended with the request"
         );
-
-        // The next request reads without asking again.
-        let _task = consent.task_guard();
-        consent.bind_task("chat", &provider).await.unwrap();
-        let cancel = CancellationToken::new();
-        let permit = tokio::time::timeout(
-            std::time::Duration::from_millis(50),
-            consent.permit("chat", &provider, BrowserGrant::Observe, &cancel),
-        )
-        .await
-        .expect("an observe grant needs no second card")
-        .unwrap();
-        assert_eq!(permit.grant, BrowserGrant::Observe);
+        let status = consent.status("chat", &provider).await.unwrap();
+        assert_eq!(status.state, "idle", "ended, not stopped");
     }
 
     #[tokio::test]
@@ -861,13 +827,9 @@ mod tests {
         consent.bind_task("chat", &provider).await.unwrap();
         let status = consent.status("chat", &provider).await.unwrap();
         assert!(!status.public_model);
-        allow(&consent, &provider, BrowserGrant::Act, ActLifetime::Chat).await;
+        allow(&consent, &provider, ActLifetime::Chat).await;
         drop(task);
         assert!(consent.holds(BrowserGrant::Act));
-        assert!(
-            consent.holds(BrowserGrant::Observe),
-            "acting implies reading"
-        );
     }
 
     #[tokio::test]
@@ -876,19 +838,22 @@ mod tests {
         let provider = model(ProviderTier::Public);
         let _task = consent.task_guard();
         consent.bind_task("chat", &provider).await.unwrap();
-        let permit = allow(&consent, &provider, BrowserGrant::Act, ActLifetime::Chat).await;
+        let reading = read(&consent, &provider).await.unwrap();
+        let permit = allow(&consent, &provider, ActLifetime::Chat).await;
         consent.revoke();
         assert!(permit.cancel.is_cancelled(), "an operation in flight stops");
-        assert!(!consent.holds(BrowserGrant::Observe));
+        assert!(reading.cancel.is_cancelled(), "a read in flight stops too");
         assert!(!consent.holds(BrowserGrant::Act));
-        let cancel = CancellationToken::new();
-        let refused = consent
-            .permit("chat", &provider, BrowserGrant::Observe, &cancel)
-            .await
-            .unwrap_err()
-            .to_string();
+        let status = consent.status("chat", &provider).await.unwrap();
+        assert_eq!(status.state, "stopped");
+        // Stopped for this request, reading included.
+        let refused = read(&consent, &provider).await.unwrap_err().to_string();
         assert!(refused.contains("Do not retry"), "{refused}");
         assert!(refused.contains("Biorouter Copilot"), "{refused}");
+        // The next request reads again without a question.
+        let _next = consent.task_guard();
+        consent.bind_task("chat", &provider).await.unwrap();
+        assert!(read(&consent, &provider).await.is_ok());
     }
 
     #[tokio::test]
@@ -897,18 +862,15 @@ mod tests {
         let provider = model(ProviderTier::Public);
         let task = consent.task_guard();
         consent.bind_task("chat", &provider).await.unwrap();
-        let permit = allow(
-            &consent,
-            &provider,
-            BrowserGrant::Observe,
-            ActLifetime::Request,
-        )
-        .await;
-        drop(task);
+        let reading = read(&consent, &provider).await.unwrap();
+        allow(&consent, &provider, ActLifetime::Chat).await;
         *provider.lock().await = Some(Arc::new(Model(ProviderTier::Public, "m2")));
         let status = consent.status("chat", &provider).await.unwrap();
-        assert!(!status.observe);
-        assert!(permit.cancel.is_cancelled());
+        assert_eq!(status.act, None);
+        assert!(reading.cancel.is_cancelled());
+        // The request began on the other model, so this one reads nothing in it.
+        assert!(read(&consent, &provider).await.is_err());
+        drop(task);
     }
 
     #[tokio::test]
@@ -918,7 +880,7 @@ mod tests {
         let _task = consent.task_guard();
         consent.bind_task("chat", &provider).await.unwrap();
         let cancel = CancellationToken::new();
-        let pending = consent.permit("chat", &provider, BrowserGrant::Observe, &cancel);
+        let pending = consent.permit("chat", &provider, BrowserGrant::Act, &cancel);
         let decline = async {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             consent.revoke();
@@ -934,75 +896,51 @@ mod tests {
         let provider = model(ProviderTier::Public);
         let _task = consent.task_guard();
         consent.bind_task("chat", &provider).await.unwrap();
-        allow(
-            &consent,
-            &provider,
-            BrowserGrant::Observe,
-            ActLifetime::Request,
-        )
-        .await;
+        allow(&consent, &provider, ActLifetime::Request).await;
         consent.set_mode(crate::config::BioRouterMode::Chat);
-        assert!(!consent.holds(BrowserGrant::Observe));
+        assert!(!consent.holds(BrowserGrant::Act));
+        let error = read(&consent, &provider).await.unwrap_err();
+        assert!(error.downcast_ref::<ModeForbidsBrowser>().is_some());
         let error = consent.status("chat", &provider).await.unwrap_err();
         assert!(error.downcast_ref::<ModeForbidsBrowser>().is_some());
     }
 
     #[tokio::test]
-    async fn approval_needs_the_current_challenge_and_grant() {
+    async fn approval_needs_a_waiting_request_and_the_current_challenge() {
         let consent = Arc::new(BrowserUseConsent::default());
         let provider = model(ProviderTier::Public);
         let _task = consent.task_guard();
         consent.bind_task("chat", &provider).await.unwrap();
-        // Nothing is waiting: setup does not grant.
+        // Nothing is waiting: neither setup nor reading grants acting.
+        read(&consent, &provider).await.unwrap();
         let status = consent.status("chat", &provider).await.unwrap();
         assert!(consent
             .approve(
                 "chat",
                 &status.challenge_id,
-                BrowserGrant::Observe,
                 ActLifetime::Request,
                 &provider
             )
             .await
             .is_err());
         let cancel = CancellationToken::new();
-        let mut pending =
-            Box::pin(consent.permit("chat", &provider, BrowserGrant::Observe, &cancel));
+        let mut pending = Box::pin(consent.permit("chat", &provider, BrowserGrant::Act, &cancel));
         assert!(
             tokio::time::timeout(std::time::Duration::from_millis(10), &mut pending)
                 .await
                 .is_err()
         );
-        let status = consent.status("chat", &provider).await.unwrap();
         assert!(consent
-            .approve(
-                "chat",
-                "stale",
-                BrowserGrant::Observe,
-                ActLifetime::Request,
-                &provider
-            )
+            .approve("chat", "stale", ActLifetime::Request, &provider)
             .await
             .is_err());
+        assert!(!consent.holds(BrowserGrant::Act));
         assert!(
-            consent
-                .approve(
-                    "chat",
-                    &status.challenge_id,
-                    BrowserGrant::Act,
-                    ActLifetime::Chat,
-                    &provider
-                )
-                .await
-                .is_err(),
-            "a card for reading cannot be answered with acting"
+            read(&consent, &provider).await.is_ok(),
+            "a waiting card does not hold up reading"
         );
-        assert!(consent
-            .status("chat", &provider)
-            .await
-            .unwrap()
-            .disclosure
-            .contains("browse"));
+        let status = consent.status("chat", &provider).await.unwrap();
+        assert_eq!(status.state, "approval_required");
     }
 
     #[tokio::test]
@@ -1026,16 +964,21 @@ mod tests {
 
     #[test]
     fn the_consent_text_names_the_destination_and_the_private_caveat() {
-        let public = disclosure(BrowserGrant::Observe, "p", "m", "https://api.example", true);
-        assert!(public.contains("p/m") && public.contains("https://api.example"));
+        let public = disclosure("p", "m", "https://api.example", true);
+        assert!(
+            public.starts_with(
+                "Let Biorouter open websites, click, type and submit forms in the Biorouter \
+                 Browser, also in the pages you have open in this chat, using p/m?"
+            ),
+            "{public}"
+        );
+        assert!(
+            public.contains("the pages it uses and screenshots of them go to https://api.example.")
+        );
         assert!(public.contains("logged in"));
+        assert!(public.contains("Stop cannot undo changes already made."));
         assert!(!public.contains("Private classification"));
-        assert!(public.contains("Opening another address needs your permission to act."));
-        let private = disclosure(BrowserGrant::Act, "p", "m", "d", false);
+        let private = disclosure("p", "m", "d", false);
         assert!(private.contains("Private classification does not mean on-device processing."));
-        assert!(private.contains("Stop cannot undo changes already made."));
-        // An approved act grant also allows reading, so its text names where pages go.
-        let act = disclosure(BrowserGrant::Act, "p", "m", "https://api.example", true);
-        assert!(act.contains("open websites") && act.contains("https://api.example"));
     }
 }

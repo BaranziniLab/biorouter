@@ -549,7 +549,7 @@ async fn a_first_prompt_slower_than_the_idle_bound_names_the_bound_and_is_sent_o
         1,
     )
     .await;
-    let system = "s".repeat(160_000);
+    let system = "s".repeat(150_000);
     let turn = turn(&provider, &system, "hello", &code_execution_roster()).await;
     let error = turn.error.expect("the bound fires before the first byte");
     let text = error.to_string();

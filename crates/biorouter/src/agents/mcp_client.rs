@@ -649,6 +649,33 @@ pub trait McpClientTrait: Send + Sync {
         let _ = config;
         self.get_moim(session_id).await
     }
+
+    /// The per-turn context as keyed parts, each resent on its own when it
+    /// changes: what `ExtensionManager::collect_moim_sections_at` asks. `name`
+    /// is the key the chat holds this extension under. `cap` is the turn's
+    /// capability, sampled once by the agent loop: a client that shows
+    /// something a public model may not see judges it on this value and never
+    /// samples again. `cancel` is the turn's token.
+    async fn get_moim_sections(
+        &self,
+        name: &str,
+        session_id: &str,
+        config: &crate::agents::extension::ExtensionConfig,
+        cap: crate::privacy::CallCapability,
+        cancel: Option<&CancellationToken>,
+    ) -> Vec<crate::agents::moim::MoimSection> {
+        let _ = (cap, cancel);
+        self.get_moim_for(session_id, config)
+            .await
+            .map(|text| {
+                crate::agents::moim::MoimSection::new(
+                    crate::agents::moim::extension_key(name),
+                    text,
+                )
+            })
+            .into_iter()
+            .collect()
+    }
 }
 
 pub struct BioRouterClient {

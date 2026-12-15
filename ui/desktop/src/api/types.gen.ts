@@ -524,7 +524,6 @@ export type BrowserGrant = 'observe' | 'act';
 
 export type BrowserUseConsentRequest = {
     challenge_id: string;
-    grant: BrowserGrant;
     lifetime?: ActLifetime | null;
     session_id: string;
 };
@@ -546,7 +545,7 @@ export type BrowserUseStatus = {
     challenge_id: string;
     destination: string;
     /**
-     * The consent the card shows for `requested` (or for the active grant).
+     * The consent the card shows.
      */
     disclosure: string;
     /**
@@ -554,10 +553,6 @@ export type BrowserUseStatus = {
      */
     enabled: boolean;
     model: string;
-    /**
-     * Reading is allowed for this chat.
-     */
-    observe: boolean;
     provider: string;
     public_model: boolean;
     requested?: BrowserGrant | null;

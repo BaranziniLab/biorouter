@@ -104,6 +104,8 @@ fn is_completed_input(tool: &str, result: &rmcp::model::CallToolResult) -> bool 
                 | "workspace__workspace_read_panel"
                 | "workspace_capture_panel"
                 | "workspace__workspace_capture_panel"
+                | "workspace_show_in_panel"
+                | "workspace__workspace_show_in_panel"
         )
     {
         return false;

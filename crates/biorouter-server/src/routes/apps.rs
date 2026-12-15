@@ -430,20 +430,178 @@ fn launch_answer(path: &str, base: Option<&str>) -> serde_json::Value {
 /// hole in the proxy: the proxy adds the daemon's secret to what it forwards, so
 /// letting browser requests through it would hand any local page an app's socket
 /// token and agent. `url` is left out when the daemon published no base.
-async fn launch_app_route(Path(id): Path<String>) -> Response {
+///
+/// `private_model` says whose models read what is typed into the page
+/// ([`app_private_model`]), for the panel, where a chat's agent on one model can
+/// read and work in a page whose own agent runs on another.
+async fn launch_app_route(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     if validate_artifact_id(&id).is_err() {
         return (StatusCode::BAD_REQUEST, "invalid app id").into_response();
     }
     if !store().exists(&id) {
         return (StatusCode::NOT_FOUND, "no such app").into_response();
     }
+    // Before the token: resolving the models can take a moment, and the link's
+    // minutes count from its minting.
+    let private_model = match store().load_manifest(&id) {
+        Ok(manifest) => app_private_model(&state, &manifest).await,
+        Err(_) => None,
+    };
     let token = biorouter_server::auth::mint_app_launch(&id);
     let base = std::env::var("BIOROUTER_APP_BASE_URL").ok();
-    Json(launch_answer(
-        &format!("/apps/{id}/?t={token}"),
-        base.as_deref(),
-    ))
-    .into_response()
+    let mut answer = launch_answer(&format!("/apps/{id}/?t={token}"), base.as_deref());
+    answer["private_model"] = json!(private_model);
+    Json(answer).into_response()
+}
+
+/// Whether this application is a private model's, for the launch answer.
+///
+/// `Some(true)` when anything about it is private: the provider its own agent
+/// resolves to, one a model route or a worker profile resolves to, a data source
+/// that must not leave a private provider ([`app_has_sensitive_source`]), or its
+/// own conversation, which keeps its classification after a change of model.
+/// `Some(false)` when nothing is.
+///
+/// `None` is "cannot be said as one thing", and the window takes the stricter side
+/// of it both ways: a public chat does not read the page, and a private chat does
+/// not type into it. That is the answer when the models cannot be read, and when
+/// the application mixes the two: `true` there would let a private chat type into
+/// a page whose words also reach a public model.
+async fn app_private_model(state: &AppState, manifest: &Manifest) -> Option<bool> {
+    let conversation = app_conversation_is_private(state, manifest).await;
+    let Some(cfg) = manifest.agent.as_ref() else {
+        // No agent, so no model reads the page.
+        return conversation;
+    };
+    let models = app_models_are_private(cfg).await?;
+    let private = models.iter().any(|private| *private)
+        || app_has_sensitive_source(cfg)
+        || cfg
+            .orchestration
+            .agents
+            .values()
+            .any(app_has_sensitive_source)
+        || conversation?;
+    if private && models.iter().any(|private| !private) {
+        return None;
+    }
+    Some(private)
+}
+
+/// For every model this application's agents can run on, whether it is private:
+/// its own agent's first, then its worker profiles' and its model routes'. `None`
+/// when its own agent has no model that can be named.
+///
+/// Resolved as `configure_main_provider` and `configure_worker_provider` resolve
+/// them: a pin only when it names both a provider and a model, else the
+/// application's own model, else the global one. The tier is the constructed
+/// instance's, which sees the address the provider really uses; a provider that
+/// cannot be constructed answers by its name.
+async fn app_models_are_private(cfg: &AgentConfig) -> Option<Vec<bool>> {
+    async fn instance(provider: &str, model: &str) -> Option<bool> {
+        let model = ModelConfig::new(model).ok()?;
+        let built = app_provider_bind::app_provider(provider, model)
+            .await
+            .ok()?;
+        Some(built.tier().is_private())
+    }
+    async fn pinned(cfg: &AgentConfig) -> Option<(String, bool)> {
+        let pin = cfg.model.as_ref()?;
+        let (provider, model) = (pin.provider.as_ref()?, pin.model.as_ref()?);
+        Some((model.clone(), instance(provider, model).await?))
+    }
+
+    let (own_model, own) = match pinned(cfg).await {
+        Some(resolved) => resolved,
+        None => {
+            let global = biorouter::config::Config::global();
+            let provider = global.get_biorouter_provider().ok()?;
+            let model = global.get_biorouter_model().ok()?;
+            let private = match instance(&provider, &model).await {
+                Some(private) => private,
+                None => provider_is_private_for_app(&provider).await,
+            };
+            (model, private)
+        }
+    };
+    let mut models = vec![own];
+    for profile in cfg.orchestration.agents.values() {
+        if let Some((_, private)) = pinned(profile).await {
+            models.push(private);
+        }
+    }
+    for route in cfg.orchestration.routes.values() {
+        let Some(provider) = route.provider.as_deref().filter(|p| !p.trim().is_empty()) else {
+            continue;
+        };
+        let model = route.model.as_deref().unwrap_or(&own_model);
+        models.push(match instance(provider, model).await {
+            Some(private) => private,
+            None => provider_is_private_for_app(provider).await,
+        });
+    }
+    Some(models)
+}
+
+/// The key a chat's row carries for the application it belongs to.
+///
+/// The row's name says it only until the auto-namer titles the chat, and its
+/// external key holds the page's own client id, which a launch does not know.
+const APP_OWNER_KEY: &str = "brsdk_app";
+const APP_OWNER_VER: &str = "1";
+
+/// Record on `session_id`'s row which application it belongs to, once.
+async fn record_app_owner(state: &AppState, session_id: &str, manifest: &Manifest) {
+    let owner = json!(app_session_scope(manifest));
+    let sm = state.session_manager();
+    let recorded = match sm.get_session(session_id, false).await {
+        Ok(row) => {
+            row.extension_data
+                .get_extension_state(APP_OWNER_KEY, APP_OWNER_VER)
+                == Some(&owner)
+        }
+        Err(_) => return,
+    };
+    if recorded {
+        return;
+    }
+    let written = sm
+        .update_extension_data(session_id, move |data| {
+            data.set_extension_state(APP_OWNER_KEY, APP_OWNER_VER, owner);
+            Ok(())
+        })
+        .await;
+    if let Err(e) = written {
+        warn!(app = %manifest.id, session = %session_id, "could not record the chat's app: {e}");
+    }
+}
+
+/// Whether any conversation of this application is classified private, its worker
+/// profiles' included. `None` when the store cannot be read.
+async fn app_conversation_is_private(state: &AppState, manifest: &Manifest) -> Option<bool> {
+    let rows = state
+        .session_manager()
+        .list_sessions_by_types_including_empty(&[SessionType::User])
+        .await
+        .map_err(|e| warn!(app = %manifest.id, "could not read the app's conversations: {e}"))
+        .ok()?;
+    let owner = json!(app_session_scope(manifest));
+    let name = format!("app:{}", manifest.id);
+    let profiles = format!("{name}:");
+    Some(
+        rows.iter()
+            .filter(|row| {
+                match row
+                    .extension_data
+                    .get_extension_state(APP_OWNER_KEY, APP_OWNER_VER)
+                {
+                    Some(recorded) => *recorded == owner,
+                    // A chat from before the key existed, by the daemon's name for it.
+                    None => row.name == name || row.name.starts_with(&profiles),
+                }
+            })
+            .any(|row| row.privacy_tier.is_private()),
+    )
 }
 
 #[derive(Deserialize)]
@@ -3520,6 +3678,7 @@ async fn configure_agent_for_connection(
     let _ = agent.remove_extension("dictionary").await;
     // A cached chat may have a wider grant from a previous connection.
     let _ = agent.remove_extension("a2ui").await;
+    record_app_owner(state, session_id, manifest).await;
     // Before the early return: a manifest that lost its agent block (or its
     // list) releases the registration a previous connect made.
     register_always_confirm(
@@ -4130,6 +4289,7 @@ async fn configure_worker_agent(
     let _ = agent.remove_extension("dictionary").await;
     // A cached chat may have a wider grant from a previous connection.
     let _ = agent.remove_extension("a2ui").await;
+    record_app_owner(state, session_id, manifest).await;
     // Issue #56, DR-21. Surfaced on the MAIN bridge (a worker has no page of its
     // own) and stamped with the profile, so a refused worker reads as a refusal
     // rather than as a worker that mysteriously has no model.
@@ -9344,13 +9504,17 @@ mod tests {
     /// app, on a page that sends the browser on to the app without the token.
     #[tokio::test]
     async fn a_launch_link_is_redeemed_once_for_a_cookie_scoped_to_its_app() {
-        use axum::extract::{Path, Query};
+        use axum::extract::{Path, Query, State};
         use axum::http::{header, StatusCode};
         use biorouter_mcp::agent_drafter::store::ArtifactKind;
+        use std::sync::Arc;
 
-        let missing = super::launch_app_route(Path("hrd1-no-such-app".into())).await;
+        let state = crate::state::AppState::new().await.unwrap();
+        let launch_route =
+            |id: &str| super::launch_app_route(State(Arc::clone(&state)), Path(id.to_string()));
+        let missing = launch_route("hrd1-no-such-app").await;
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
-        let invalid = super::launch_app_route(Path("bad\r\nid".into())).await;
+        let invalid = launch_route("bad\r\nid").await;
         assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
 
         super::store()
@@ -9367,7 +9531,7 @@ mod tests {
             )
             .unwrap();
         let launch = || async {
-            let launched = super::launch_app_route(Path("hrd1-launch".into())).await;
+            let launched = launch_route("hrd1-launch").await;
             assert_eq!(launched.status(), StatusCode::OK);
             let body = axum::body::to_bytes(launched.into_body(), 4096)
                 .await
@@ -16600,5 +16764,236 @@ mod opening_is_not_activity_app_tests {
 
         forget_bridge(&session);
         let _ = store.delete(&app);
+    }
+}
+
+/// What a launch says about whose model reads the page (`private_model`).
+#[cfg(test)]
+mod launch_private_model_tests {
+    use super::{
+        app_conversation_is_private, app_private_model, configure_agent, launch_app_route, store,
+    };
+    use crate::state::AppState;
+    use axum::extract::{Path, State};
+    use biorouter::config::with_config_overrides;
+    use biorouter::privacy::SessionClassification;
+    use biorouter::session::session_manager::SessionType;
+    use biorouter_mcp::agent_drafter::control::UiBridge;
+    use biorouter_mcp::agent_drafter::manifest::{DataSource, ModelRoute};
+    use biorouter_mcp::agent_drafter::store::{
+        AgentConfig, ArtifactKind, Manifest, ModelSelection,
+    };
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    /// `ollama` on this machine is private and `anthropic` is public, whatever the developer
+    /// has set up. Building either opens no connection.
+    fn providers() -> HashMap<String, String> {
+        HashMap::from([
+            ("OLLAMA_HOST".into(), "http://127.0.0.1:1".into()),
+            ("OLLAMA_TIMEOUT".into(), "1".into()),
+            ("ANTHROPIC_API_KEY".into(), "placeholder-never-sent".into()),
+            ("BIOROUTER_PROVIDER".into(), "anthropic".into()),
+            ("BIOROUTER_MODEL".into(), "claude-sonnet-4-5".into()),
+        ])
+    }
+
+    fn on(provider: &str) -> AgentConfig {
+        let model = if provider == "ollama" {
+            "qwen3.5:4b"
+        } else {
+            "claude-sonnet-4-5"
+        };
+        AgentConfig {
+            model: Some(ModelSelection {
+                provider: Some(provider.to_string()),
+                model: Some(model.to_string()),
+                settings: None,
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn app(id: &str, agent: Option<AgentConfig>) -> Manifest {
+        Manifest {
+            id: id.to_string(),
+            title: id.to_string(),
+            description: String::new(),
+            kind: ArtifactKind::Agentic,
+            entry: "index.html".to_string(),
+            created_at: 0,
+            updated_at: 0,
+            agent,
+            width: None,
+            height: None,
+            built_at: None,
+            sdk_hash: None,
+            session_id: None,
+            app_uid: Some(format!("{id}-uid")),
+            surface: Default::default(),
+            theme: Default::default(),
+        }
+    }
+
+    fn route(provider: Option<&str>, model: &str) -> ModelRoute {
+        ModelRoute {
+            provider: provider.map(str::to_string),
+            model: Some(model.to_string()),
+        }
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn an_app_is_private_when_every_model_it_names_is() {
+        let state = AppState::new().await.unwrap();
+        let mut rows: Vec<(&str, Option<AgentConfig>, Option<bool>)> = vec![
+            ("pm-none", None, Some(false)),
+            ("pm-default", Some(AgentConfig::default()), Some(false)),
+            ("pm-public", Some(on("anthropic")), Some(false)),
+            ("pm-private", Some(on("ollama")), Some(true)),
+        ];
+        // A pin that names no model is no pin: the person's own model answers.
+        let mut half = on("ollama");
+        half.model.as_mut().unwrap().model = None;
+        rows.push(("pm-half", Some(half), Some(false)));
+        // A route or a worker on another kind of model makes the page neither one.
+        let mut routed = on("ollama");
+        routed.orchestration.routes = HashMap::from([
+            ("same".into(), route(None, "qwen3.5:4b")),
+            ("more".into(), route(Some("ollama"), "qwen3.5:9b")),
+        ]);
+        rows.push(("pm-routed", Some(routed.clone()), Some(true)));
+        routed
+            .orchestration
+            .routes
+            .insert("out".into(), route(Some("anthropic"), "claude-sonnet-4-5"));
+        rows.push(("pm-routed-mixed", Some(routed), None));
+        for (id, main, worker, expected) in [
+            ("pm-worker-private", "ollama", "ollama", Some(true)),
+            ("pm-worker-public", "anthropic", "anthropic", Some(false)),
+            ("pm-worker-mixed", "anthropic", "ollama", None),
+        ] {
+            let mut agent = on(main);
+            agent
+                .orchestration
+                .agents
+                .insert("reader".into(), on(worker));
+            rows.push((id, Some(agent), expected));
+        }
+        // Patient records behind a public model: not something a private chat may add to.
+        let mut records = on("anthropic");
+        records.capabilities.data = Some(Default::default());
+        records.capabilities.data.as_mut().unwrap().sources.push(
+            serde_json::from_value::<DataSource>(
+                serde_json::json!({ "name": "cohort", "kind": "omop" }),
+            )
+            .unwrap(),
+        );
+        rows.push(("pm-records", Some(records.clone()), None));
+        records.model = on("ollama").model;
+        rows.push(("pm-records-private", Some(records), Some(true)));
+
+        for (id, agent, expected) in rows {
+            let manifest = app(id, agent);
+            let answer =
+                with_config_overrides(providers(), app_private_model(&state, &manifest)).await;
+            assert_eq!(answer, expected, "{id}");
+        }
+    }
+
+    /// The application's own conversation counts, found by what its row says after the chat has
+    /// been given a title, and only its own.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn an_apps_own_private_conversation_is_found_by_its_row() {
+        let state = AppState::new().await.unwrap();
+        let sessions = state.session_manager();
+        let dir = tempfile::TempDir::new().unwrap();
+        let manifest = app("pm-conversation", Some(on("anthropic")));
+        let other = app("pm-conversation-2", Some(on("anthropic")));
+        let chat = |name: String| {
+            sessions.create_session(dir.path().to_path_buf(), name, SessionType::User)
+        };
+        let id = chat("app:pm-conversation".to_string()).await.unwrap().id;
+        let agent = state.get_agent(id.clone()).await.unwrap();
+        with_config_overrides(
+            providers(),
+            configure_agent(&agent, &state, &id, &manifest, &UiBridge::new(), false),
+        )
+        .await;
+        assert_eq!(
+            app_conversation_is_private(&state, &manifest).await,
+            Some(false)
+        );
+
+        let rename = sessions.update(&id).user_provided_name("Cohort questions");
+        rename.apply().await.unwrap();
+        let raise = sessions
+            .update(&id)
+            .raise_privacy(SessionClassification::Private, "test");
+        raise.apply().await.unwrap();
+        assert_eq!(
+            app_conversation_is_private(&state, &manifest).await,
+            Some(true)
+        );
+        assert_eq!(
+            app_conversation_is_private(&state, &other).await,
+            Some(false),
+            "another application's id may begin with this one's"
+        );
+        // Private words behind a public model are neither one.
+        let answer = with_config_overrides(providers(), app_private_model(&state, &manifest)).await;
+        assert_eq!(answer, None);
+
+        // A worker profile's chat from before rows said whose they are.
+        let worker = chat("app:pm-conversation-2:reader".to_string())
+            .await
+            .unwrap();
+        let raise = sessions
+            .update(&worker.id)
+            .raise_privacy(SessionClassification::Private, "test");
+        raise.apply().await.unwrap();
+        assert_eq!(
+            app_conversation_is_private(&state, &other).await,
+            Some(true)
+        );
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn the_launch_answer_carries_it() {
+        let state = AppState::new().await.unwrap();
+        let mut manifest = store()
+            .create_with_id(
+                "pm-launch",
+                "Launch",
+                "",
+                ArtifactKind::Agentic,
+                "index.html",
+                &[],
+            )
+            .unwrap();
+        for (agent, expected) in [
+            (on("anthropic"), serde_json::json!(false)),
+            (on("ollama"), serde_json::json!(true)),
+        ] {
+            manifest.agent = Some(agent);
+            store().save_manifest(&manifest).unwrap();
+            let response = with_config_overrides(
+                providers(),
+                launch_app_route(State(Arc::clone(&state)), Path("pm-launch".to_string())),
+            )
+            .await;
+            let body = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body["private_model"], expected);
+            assert!(body["path"]
+                .as_str()
+                .unwrap()
+                .starts_with("/apps/pm-launch/?t="));
+        }
+        store().delete("pm-launch").unwrap();
     }
 }
