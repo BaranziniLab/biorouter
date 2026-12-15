@@ -15,6 +15,10 @@
  * `contextmenu` being prevented is what keeps Electron's own menu away: it sends
  * the main process no `context-menu` for an event the page took.
  *
+ * A right press is the mouse's own, sent through the browser, so that on a Mac Chromium does
+ * here what it does in the app: it selects the word under the pointer, but only after the page
+ * has had the event. With nothing selected, the page must pick the word itself.
+ *
  * Set `SELECTION_SHOTS_DIR` to save the menu in every family and mode.
  */
 import { readFileSync } from 'node:fs';
@@ -42,6 +46,7 @@ import { TranscriptScrollArea } from './TranscriptSelectionMenu';
 import { Note } from './ui/note';
 import { Button } from './ui/button';
 import { onQuotedText, quoteTag } from '../utils/quotedText';
+import { annotationContextText, onArtifactAnnotation } from '../utils/annotationChannel';
 
 window.copied = [];
 window.quotes = [];
@@ -52,6 +57,14 @@ window.electron = {
   on() {},
   off() {},
   copySelectedText: async (text) => void window.copied.push(text),
+  readArtifactFile: async (path) => ({
+    kind: 'image', title: 'volcano.svg', path, mimeType: 'image/svg+xml', size: 1, found: true,
+    dataUrl: 'data:image/svg+xml;base64,' +
+      btoa('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="teal"/></svg>'),
+  }),
+  // The clipboard of this machine is never written.
+  copyImageFile: async (path) => { window.copied.push('picture ' + path); return true; },
+  saveDataUrlToTemp: async (url) => ({ id: 'p', filePath: '/tmp/' + url.slice(0, 14) }),
 };
 // Kept, not read: what a menu on the page decides comes after this.
 window.addEventListener('contextmenu', (event) => window.taken.push(event), true);
@@ -62,6 +75,9 @@ const text = (value) => ({ type: 'text', text: value });
 const FOLDED = Array.from({ length: 30 }, (_, i) => 'Folded line ' + (i + 1)).join('\\n');
 
 const MESSAGES = [
+  row('a5', 'assistant', [text('Read [the trial register](https://example.org/trial) or ' +
+    '[write to us](mailto:lab@example.org). It took CO~~2~~, **EPAS**1 and foo-bar.\\n\\n' +
+    '- Fibroblasts rose\\n- Astrocytes fell\\n\\n![Volcano plot](/work/volcano.svg)')]),
   row('u1', 'user', [text('Which genes moved in the hypoxia arm?')]),
   row('a1', 'assistant', [
     text('<think>Compare the two arms first.</think>EPAS1 moved most in the hypoxia arm.\\n\\n' +
@@ -84,13 +100,15 @@ const MESSAGES = [
     ' after the quote')]),
   row('u6', 'user', [text('How many desks?')]),
   row('a4', 'assistant', [text('Counted by floor.\\n\\n<a2ui>\\nroot = DataFrameViewer(title="Desks", ' +
-    'columns=["Floor","Count"], rows=[["North floor",4]])\\n</a2ui>')]),
+    'columns=["Floor","Count"], rows=[["North floor",4]], caption="Counted in May")\\n</a2ui>')]),
   row('a3', 'assistant', [text('The last answer ends here.')]),
 ];
 
 function App() {
   const live = !new URLSearchParams(location.hash.slice(1)).has('saved');
   React.useEffect(() => onQuotedText('chat-one', (quote) => window.quotes.push(quote)), []);
+  React.useEffect(() => onArtifactAnnotation('chat-one', (asked) =>
+    window.quotes.push({ text: annotationContextText(asked) })), []);
   return (
     <div style={{ display: 'flex', height: '100vh' }}>
       <nav id="nav" style={{ width: 200, flexShrink: 0 }}>
@@ -115,6 +133,7 @@ function App() {
               onA2UIPrompt={live ? () => true : undefined}
               onOpenArtifact={() => {}}
               onRunInTerminal={null}
+              workingDir="/work"
             />
             <Note tone="danger">Error code 529 from the provider.</Note>
           </div>
@@ -205,7 +224,7 @@ describe('selecting text in a conversation', () => {
   }, 120_000);
 
   async function open(hash = '', html = '') {
-    tab = await browser!.newPage({ viewport: { width: 1100, height: 1500 } });
+    tab = await browser!.newPage({ viewport: { width: 1100, height: 1900 } });
     tab.setDefaultTimeout(8000);
     const errors: string[] = [];
     tab.on('pageerror', (error) => errors.push(String(error)));
@@ -262,6 +281,8 @@ describe('selecting text in a conversation', () => {
     await tab.mouse.move(to.x, to.y, { steps: 12 });
     await tab.mouse.up();
   }
+
+  const points = (point: { x: number; y: number }) => [point.x, point.y] as const;
 
   const selected = () => tab.evaluate(() => getSelection()!.toString());
 
@@ -511,6 +532,216 @@ describe('selecting text in a conversation', () => {
       expect(await selected()).toContain('Detail');
       await menuAt(await at(answer('Error code 529'), 'code'));
       expect((await asked()).text).toBe('Error code 529 from the provider.');
+    });
+  });
+
+  describe('with nothing selected, selects what is under the pointer and opens there', () => {
+    /** Right-clicks with nothing selected, and reads what the menu is about by copying it. */
+    async function about(point: { x: number; y: number }) {
+      await tab.evaluate(() => getSelection()!.removeAllRanges());
+      await menuAt(point);
+      const words = (await selected()).trim();
+      expect((await copied())!.trim()).toBe(words);
+      return words;
+    }
+    const middle = async (target: Locator) => {
+      await target.scrollIntoViewIfNeeded();
+      const box = (await target.boundingBox())!;
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+
+    it('a word of an answer, of a person’s message, of a list, of code and of a notice', async () => {
+      for (const [line, needle, word = needle] of [
+        ['EPAS1 moved most', 'moved'],
+        ['Which genes moved', 'genes'],
+        ['Fibroblasts rose', 'rose'],
+        ['Error code 529', 'provider'],
+        // A word stands by itself beside a hyphen, and runs on through markup.
+        ['It took CO', 'foo'],
+        ['It took CO', '2', 'CO2'],
+        ['It took CO', '1', 'EPAS1'],
+        ['It took CO', 'EPAS', 'EPAS1'],
+      ] as const) {
+        const target = answer(line);
+        const point = await at(target, needle);
+        expect(await about({ x: point.x + 2, y: point.y }), needle).toBe(word);
+        // Its last character too, where the caret falls after the word.
+        expect(await about(await at(target, needle, 'end')), needle).toBe(word);
+      }
+      expect(await about(await at(tab.locator('.br-md-code-body').first(), 'fit'))).toBe('fit');
+    });
+
+    it('the word beside a space or a full stop, and between two lines of a paragraph', async () => {
+      const line = answer('EPAS1 moved most');
+      const space = await at(line, ' most');
+      expect(await about({ x: space.x + 1, y: space.y })).toBe('moved');
+      expect(await about(await at(line, '.', 'end'))).toBe('arm');
+      const { top, word } = await line.evaluate((p) => {
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        const box = p.getBoundingClientRect();
+        return { top: box.top, word: range.getBoundingClientRect().top };
+      });
+      expect(word).toBeGreaterThan(top);
+      const point = await at(line, 'moved');
+      expect(await about({ x: point.x + 3, y: top + 1 })).toBe('moved');
+    });
+
+    it('a table’s cell and its header, beside their words as well', async () => {
+      const cell = tab.locator('.biorouter-markdown td', { hasText: 'VHL' });
+      expect(await about(await at(cell, 'VHL'))).toBe('VHL');
+      const box = (await cell.boundingBox())!;
+      expect(await about({ x: box.x + box.width - 2, y: box.y + box.height / 2 })).toBe('VHL');
+      const head = tab.locator('.biorouter-markdown th', { hasText: 'Change' });
+      expect(await about(await at(head, 'Change'))).toBe('Change');
+      // The arrow that sorts by it.
+      expect(await about(await middle(head.getByRole('button')))).toBe('Change');
+    });
+
+    it('the whole of a link and of a button, wherever it is pressed', async () => {
+      const line = answer('It took CO');
+      expect(await about(await at(line, 'register'))).toBe('the trial register');
+      expect(await about(await at(line, 'write'))).toBe('write to us');
+      const head = tab.locator('button.br-transcript-row-head', { hasText: 'wc -l' }).first();
+      const label = await about(await at(head, 'wc'));
+      expect(label).toContain('counts.tsv');
+      expect(await about(await middle(head.locator('svg').first()))).toBe(label);
+      // It only opened the menu: the row is as it was.
+      expect(await head.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('all of a block of code, from the line above it', async () => {
+      const head = tab.locator('.br-md-code-head').first();
+      expect(await about(await middle(head.getByRole('button').last()))).toBe('summary(fit)');
+      expect(await about(await middle(head.locator('.br-md-code-lang')))).toBe('summary(fit)');
+    });
+
+    it('a picture, which is asked about and copied as a picture', async () => {
+      const picture = tab.locator('img[alt="Volcano plot"]');
+      await picture.waitFor();
+      const point = await middle(picture);
+      await menuAt(point);
+      expect(await copied()).toBe('picture /work/volcano.svg');
+      // What is selected elsewhere is not what the click is about.
+      const line = answer('EPAS1 moved most');
+      await tab.mouse.dblclick((await at(line, 'moved')).x + 4, (await at(line, 'moved')).y);
+      await menuAt(await middle(picture));
+      const { text } = await asked();
+      expect(text).toMatch(
+        /^\[Picture from this conversation\]\nSource: Volcano plot \(\/work\/volcano\.svg\)\nSize: 80×60 px/
+      );
+    });
+
+    it('the caption and the cell of a figure, in the figure’s own menu', async () => {
+      const view = tab.locator('.br-a2ui-inspect');
+      for (const target of [
+        view.locator('figcaption span'),
+        view.locator('td', { hasText: 'North floor' }),
+      ]) {
+        await tab.evaluate(() => getSelection()!.removeAllRanges());
+        await menuAt(await middle(target));
+        expect(await copied()).toBeTruthy();
+      }
+    });
+
+    it('quotes the word, its message and the sort of its table', async () => {
+      await tab.locator('.biorouter-markdown th button').first().click();
+      await menuAt(await at(tab.locator('.biorouter-markdown td', { hasText: 'VHL' }), 'VHL'));
+      const quote = await asked();
+      expect(quote.text).toBe('VHL');
+      expect(quote.source.title).toMatch(/^Agent response · Sorted by Gene/);
+      expect(quote.source.locator).toBe('conversation:chat-one/message:a1');
+    });
+
+    it('the next word, with the one before still selected', async () => {
+      expect(await about(await at(answer('EPAS1 moved most'), 'moved'))).toBe('moved');
+      expect(await selected()).toBe('moved');
+      await menuAt(await at(answer('The second paragraph'), 'second'));
+      expect(await copied()).toBe('second');
+      // A press on a link or a button leaves the selection where it was.
+      await menuAt(await at(answer('It took CO'), 'register'));
+      expect(await copied()).toBe('the trial register');
+      const head = tab.locator('button.br-transcript-row-head', { hasText: 'wc -l' }).first();
+      await menuAt(await at(head, 'wc'));
+      expect(await copied()).toContain('counts.tsv');
+    });
+
+    it('opens nothing on empty space or an icon, and not the system’s menu either', async () => {
+      const line = answer('The second paragraph');
+      const box = (await line.boundingBox())!;
+      const words = await at(line, 'HIF2A', 'end');
+      const last = answer('Astrocytes fell');
+      const item = (await last.boundingBox())!;
+      for (const point of [
+        { x: box.x + box.width - 2, y: words.y },
+        { x: words.x + 60, y: words.y },
+        // Between this paragraph and the table under it.
+        { x: words.x - 10, y: box.y + box.height + 3 },
+        // The gutter beside the column.
+        { x: 204, y: words.y },
+        { x: item.x + item.width - 2, y: item.y + item.height / 2 },
+      ]) {
+        await tab.mouse.click(point.x, point.y, { button: 'right' });
+        expect(await taken(), JSON.stringify(point)).toBe(true);
+        expect(await tab.getByRole('menu').count()).toBe(0);
+        expect(await selected()).toBe('');
+      }
+    });
+
+    it('in a saved conversation, with Copy alone', async () => {
+      await tab.close();
+      await open('#saved');
+      await tab.mouse.click(...points(await at(answer('EPAS1 moved most'), 'moved')), {
+        button: 'right',
+      });
+      await tab.getByRole('menuitem', { name: 'Copy', exact: true }).waitFor();
+      expect(await items()).toEqual([['Copy', MENU_KEYS.copy]]);
+      expect(await copied()).toBe('moved');
+    }, 60_000);
+  });
+
+  describe('from the keyboard', () => {
+    const heads = () => tab.locator('button.br-transcript-row-head', { hasText: 'wc -l' }).first();
+
+    it.each(['Shift+F10', 'ContextMenu'])(
+      '%s opens on the selection, at its words',
+      async (key) => {
+        const line = answer('EPAS1 moved most');
+        const from = await at(line, 'moved');
+        await drag(from, await at(line, 'most', 'end'));
+        await tab.keyboard.press(key);
+        await tab.getByRole('menuitem', { name: 'Copy', exact: true }).waitFor();
+        expect(await tab.getByRole('menu').count()).toBe(1);
+        const menu = (await tab.getByRole('menu').boundingBox())!;
+        expect(Math.abs(menu.x - from.x)).toBeLessThan(12);
+        expect(menu.y).toBeGreaterThan(from.y);
+        expect(menu.y - from.y).toBeLessThan(40);
+        expect(await copied()).toBe('moved most');
+      }
+    );
+
+    it('opens on the row that has the focus, and gives the focus back', async () => {
+      await heads().focus();
+      await tab.keyboard.press('Shift+F10');
+      await tab.getByRole('menuitem', { name: 'Copy', exact: true }).waitFor();
+      await tab.keyboard.press('Escape');
+      await tab.getByRole('menu').waitFor({ state: 'detached' });
+      await expect
+        .poll(() => heads().evaluate((head) => head === document.activeElement))
+        .toBe(true);
+      await tab.keyboard.press('Shift+F10');
+      expect(await copied()).toContain('counts.tsv');
+    });
+
+    it('is left to a field, to the control outside that has the focus, and to empty focus', async () => {
+      await tab.locator('#field').focus();
+      await tab.keyboard.press('Shift+F10');
+      await tab.locator('#chat-row').focus();
+      await tab.keyboard.press('Shift+F10');
+      await tab.evaluate(() => (document.activeElement as HTMLElement).blur());
+      await tab.keyboard.press('Shift+F10');
+      await tab.waitForTimeout(100);
+      expect(await tab.getByRole('menu').count()).toBe(0);
     });
   });
 

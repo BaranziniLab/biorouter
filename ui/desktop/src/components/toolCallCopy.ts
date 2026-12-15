@@ -6,7 +6,7 @@
  */
 
 /** A tool row's state, carried by its verb. */
-export type ToolRowState = 'running' | 'done' | 'failed' | 'stopped';
+export type ToolRowState = 'running' | 'done' | 'failed' | 'stopped' | 'site';
 
 /**
  * The summaries `summarizeToolCall` writes start with a gerund ("Reading
@@ -322,6 +322,7 @@ export function stepActionPhrase(step: string): string {
  * - done: past tense ("Read package.json").
  * - failed: "Failed to read package.json".
  * - stopped: "Stopped reading package.json".
+ * - site: what the call waits for, whatever it asked of the page.
  *
  * A summary that does not open with a known gerund (a tool's display name, a
  * plan step's own words such as "Attempt the command", see
@@ -331,6 +332,7 @@ export function stepActionPhrase(step: string): string {
  * "Stopped: X".
  */
 export function toolRowLabel(summary: string, state: ToolRowState): string {
+  if (state === 'site') return TOOL_ROW_COPY.waitingForSite;
   const match = /^([A-Z][a-z]+)\b(.*)$/s.exec(summary);
   const forms = match ? VERB_FORMS[match[1]] : undefined;
   if (match && forms) {
@@ -372,6 +374,9 @@ export const TOOL_ROW_COPY = {
   liveLogs: 'Live logs',
   progress: 'Progress',
   error: 'Tool call failed',
+  // A page the person has not allowed this chat's model to read yet.
+  waitingForSite: 'Waiting for you to allow this site',
+  allowSite: 'Press Allow above the page in the side panel.',
   executedCalls: (count: number) => `Executed calls (${count})`,
   recordedCalls: (recorded: number, total: number) =>
     `Recorded calls (${recorded} of ${total} executed)`,

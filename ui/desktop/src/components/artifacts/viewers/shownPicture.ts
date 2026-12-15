@@ -42,7 +42,16 @@ function draw(image: HTMLImageElement, maxSide: number, ground?: string): HTMLCa
 /** Attaches the whole picture to the chat's composer. False when it could not be taken. */
 export async function askAboutPicture(
   image: HTMLImageElement,
-  source: { sessionId: string; title: string; path: string; revision?: string }
+  source: {
+    sessionId: string;
+    title: string;
+    /** The file it is, or the address it was loaded from. A picture in a tool's output has none. */
+    path?: string;
+    revision?: string;
+    /** It came from a website. */
+    untrusted?: boolean;
+    inConversation?: boolean;
+  }
 ): Promise<boolean> {
   let dataUrl = draw(image, ASK_MAX_SIDE)?.toDataURL('image/png');
   // A photograph is far larger as a PNG. JPEG has no transparency, so it gets a white ground.
@@ -59,11 +68,12 @@ export async function askAboutPicture(
     sourceTitle: source.title,
     sourceLocator: source.path,
     sourceRevision: source.revision,
-    sourceTrust: 'local',
+    sourceTrust: source.untrusted ? 'untrusted_external' : 'local',
     region: { x: 0, y: 0, width, height, surfaceWidth: width, surfaceHeight: height },
     width,
     height,
     whole: true,
+    inConversation: source.inConversation,
   });
   return true;
 }
@@ -76,12 +86,12 @@ const writePng = (png: Promise<Blob>) =>
  * read (it decodes PNG and JPEG), and every picture in `biorouter serve`, is copied as it is shown.
  */
 export async function copyPicture(
-  path: string,
+  path: string | undefined,
   image: HTMLImageElement | null,
   write: (png: Promise<Blob>) => Promise<void> = writePng
 ): Promise<boolean> {
   try {
-    if ((await window.electron?.copyImageFile?.(path)) === true) return true;
+    if (path && (await window.electron?.copyImageFile?.(path)) === true) return true;
     const canvas = image && draw(image, COPY_MAX_SIDE);
     if (!canvas) return false;
     await write(

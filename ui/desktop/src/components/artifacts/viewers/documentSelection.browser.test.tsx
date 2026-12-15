@@ -14,6 +14,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
  * selection comes over the frame's channel; Word and PowerPoint are drawn in the app's page. A PDF's text layer has a file of its own
  * (`pdfTextLayer.browser.test.tsx`); here is the drag that starts beside its words.
  *
+ * With nothing selected, a right press picks the word under the pointer, in these and in a text
+ * file, and the system's menu never opens.
+ *
  * Nothing reaches the network or a port, and Copy goes to a stand-in, never the clipboard.
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -145,17 +148,21 @@ import { AppTooltipProvider } from '../../ui/Tooltip';
 import { onQuotedText } from '../../../utils/quotedText';
 import DocumentPreview from '../DocumentPreview';
 import NotebookPreview from '../NotebookPreview';
+import { TextFilePreview } from './TextFile';
 
 window.__quotes = [];
 window.__copied = [];
+window.__pressed = [];
+window.addEventListener('contextmenu', (event) => window.__pressed.push(event), true);
 window.electron = { copySelectedText: async (text) => void window.__copied.push(text), on() {}, off() {} };
 onQuotedText('session-1', (quote) => window.__quotes.push(quote), () => document.getElementById('composer'));
 
 const { format, data } = window.__file;
 const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
 const title = 'report.' + format;
-const file = format === 'ipynb' ? {
-  kind: 'text', title, path: '/work/' + title, mimeType: 'application/x-ipynb+json',
+const text = ['ipynb', 'md', 'csv', 'r'].includes(format);
+const file = text ? {
+  kind: 'text', title, path: '/work/' + title, mimeType: 'text/plain',
   text: new TextDecoder().decode(bytes), size: bytes.length, found: true,
 } : {
   kind: 'document', format, title, path: '/work/' + title,
@@ -176,6 +183,7 @@ function Panel() {
         <div data-preview-layer="current" className="h-full">
           {format === 'ipynb'
             ? <NotebookPreview file={file} resolvedTheme="light" />
+            : text ? <TextFilePreview file={file} resolvedTheme="light" />
             : <DocumentPreview file={file} resolvedTheme="light" isResizing={false} />}
         </div>
       </div>
@@ -442,6 +450,90 @@ describe('text in an Office document', () => {
       const box = (await line.boundingBox())!;
       await drag(page, box, box);
       await askAndCopy(page, box, words(text), '/work/report.pptx');
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+});
+
+describe('a right press with nothing selected', () => {
+  const base64 = (text: string) => Buffer.from(text).toString('base64');
+  const files: [string, string | (() => string | Promise<string>), string, string][] = [
+    ['docx', wordDocument, 'Carriers were older at onset.', 'Carriers'],
+    ['pdf', () => pdf('Carriers were older at onset.'), 'Carriers were older', 'Carriers'],
+    ['xlsx', workbook, 'APOE', 'APOE'],
+    ['ipynb', notebook, 'GFAP', 'GFAP'],
+    ['md', base64('# Onset\n\nCarriers were older at onset.'), 'Carriers were older', 'Carriers'],
+    ['csv', base64('Gene,Tissue\nAPOE,Liver'), 'APOE', 'APOE'],
+    ['r', base64('# Carriers were older\nsummary(fit)'), 'Carriers were older', 'Carriers'],
+  ];
+  it.for(files)(
+    'picks its word: %s',
+    { timeout: 120_000 },
+    async ([format, data, line, word], ctx) => {
+      if (!browser) return ctx.skip();
+      const page = await open(format, typeof data === 'string' ? data : await data());
+      try {
+        const framed = format === 'xlsx' || format === 'ipynb';
+        const at = (
+          framed ? page.frameLocator('iframe[name="biorouter-artifact-preview"]') : page
+        ).getByText(line);
+        await at.first().waitFor({ timeout: 30_000 });
+        const box = (await at.first().boundingBox())!;
+        // The word's own place: the line of a script starts with its number and a mark.
+        const dx = await at.first().evaluate((element, needle) => {
+          const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+          while (walker.nextNode()) {
+            const from = walker.currentNode.textContent!.indexOf(needle);
+            if (from < 0) continue;
+            const range = document.createRange();
+            range.setStart(walker.currentNode, from);
+            range.setEnd(walker.currentNode, from + needle.length);
+            const rect = range.getBoundingClientRect();
+            return rect.left + rect.width / 2 - element.getBoundingClientRect().left;
+          }
+          throw new Error(`no ${needle}`);
+        }, word);
+        const point = { x: box.x + dx, y: box.y + box.height / 2 };
+        await page.mouse.click(point.x, point.y, { button: 'right' });
+        await page.getByRole('menuitem', { name: 'Copy' }).click();
+        await expect.poll(() => page.getByRole('menu').count()).toBe(0);
+        expect(
+          await page.evaluate(() => (window as unknown as { __copied: string[] }).__copied)
+        ).toEqual([word]);
+
+        // Under the last line: no menu, and not the system's.
+        if (framed) return;
+        await page.evaluate(() => getSelection()!.removeAllRanges());
+        const body = (await page.locator('#body').boundingBox())!;
+        await page.mouse.click(body.x + 20, body.y + body.height - 8, { button: 'right' });
+        expect(await page.getByRole('menu').count()).toBe(0);
+        expect(
+          await page.evaluate(() =>
+            (window as unknown as { __pressed: Event[] }).__pressed.map(
+              ({ defaultPrevented }) => defaultPrevented
+            )
+          )
+        ).toEqual([true, true]);
+      } finally {
+        await page.close();
+      }
+    }
+  );
+
+  it('asks about a word of a PDF with its page', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const page = await open('pdf', pdf('Carriers were older at onset.'));
+    try {
+      const line = page.locator('.textLayer > span').first();
+      await line.waitFor({ timeout: 30_000 });
+      await line.click({ button: 'right', position: { x: 6, y: 6 } });
+      await page.getByRole('menuitem', { name: 'Ask about it' }).click();
+      const quotes = () =>
+        page.evaluate(() => (window as unknown as { __quotes: object[] }).__quotes);
+      await expect
+        .poll(quotes)
+        .toMatchObject([{ text: 'Carriers', source: { locator: '/work/report.pdf, page 1' } }]);
     } finally {
       await page.close();
     }

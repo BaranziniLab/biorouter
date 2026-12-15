@@ -86,13 +86,17 @@ describe("the conversation's selection menu", () => {
     expect((await ask()).text).toBe('The answer');
   });
 
-  it('leaves a click with nothing selected, or in a field, to the system', () => {
+  // The word under the pointer needs a layout: `transcriptSelection.browser.test.tsx`.
+  it('leaves a field to the system, and nothing else', () => {
     render(
       <Conversation>
         <textarea defaultValue="A reply" />
       </Conversation>
     );
-    expect(fireEvent.contextMenu(screen.getByText('The answer'))).toBe(true);
+    expect(fireEvent.contextMenu(screen.getByText('The answer'))).toBe(false);
+    expect(fireEvent.contextMenu(screen.getByTestId('conversation'))).toBe(false);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(fireEvent.contextMenu(screen.getByRole('textbox'))).toBe(true);
     select('The answer');
     expect(fireEvent.contextMenu(screen.getByRole('textbox'))).toBe(true);
     expect(screen.queryByRole('menu')).toBeNull();

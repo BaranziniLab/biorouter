@@ -42,6 +42,8 @@ export type ArtifactAnnotation = {
   height: number;
   /** The whole picture rather than an area of the panel: an image file, from its own menu. */
   whole?: true;
+  /** A picture of the conversation itself, not of the panel. */
+  inConversation?: boolean;
 };
 
 const pendingAnnotations = new Map<string, ArtifactAnnotation[]>();
@@ -137,7 +139,7 @@ export function annotationContextText(annotation: ArtifactAnnotation): string {
   const { region } = annotation;
   return [
     annotation.whole
-      ? '[Picture from the preview panel]'
+      ? `[Picture from ${annotation.inConversation ? 'this conversation' : 'the preview panel'}]`
       : '[Selected region from the preview panel]',
     `Source: ${source}`,
     annotation.whole ? `Size: ${size}` : `Region: ${size}`,

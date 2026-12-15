@@ -276,7 +276,7 @@ const ENTRIES = [
   },
   {
     id: 'row.menu',
-    label: 'Open the right-click menu of a focused row',
+    label: 'Open the right-click menu of a focused row or the selected text',
     group: 'chats',
     owner: 'page',
     // The Menu key does it too, on a keyboard that has one.

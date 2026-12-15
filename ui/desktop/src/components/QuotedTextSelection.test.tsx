@@ -7,6 +7,7 @@ import {
   useTextSelection,
   type SelectionSnapshot,
 } from './QuotedTextSelection';
+import { pictureMark } from '../utils/pictureMark';
 import { onQuotedText } from '../utils/quotedText';
 import { menuKeys } from '../test/menuKeys';
 
@@ -119,7 +120,7 @@ describe('response selection menu', () => {
           fireEvent(document, new Event('selectionchange'));
         });
       extend(next.firstChild!, 3);
-      expect(fireEvent.contextMenu(source)).toBe(true);
+      expect(fireEvent.contextMenu(source)).toBe(false);
       expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
       // Where Chromium ends a triple click: the start of the block after it.
       extend(next, 0);
@@ -138,12 +139,69 @@ describe('response selection menu', () => {
     rerender(<Fixture text="New" sourceKey="next" />);
     expect(ask).toHaveAttribute('aria-disabled', 'true');
   });
-  it('clears the selection when the source changes', () => {
+  it('reads what is selected on the page at the click, not what the source before it had', async () => {
+    const receive = vi.fn();
+    const off = onQuotedText('selection-test', receive);
     const { rerender } = render(<Fixture text="Old text" />);
     act(selectText);
     rerender(<Fixture text="New text" sourceKey="new" />);
-    fireEvent.contextMenu(screen.getByTestId('source'));
+    document.getSelection()!.removeAllRanges();
+    expect(fireEvent.contextMenu(screen.getByTestId('source'))).toBe(false);
     expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
+    act(selectText);
+    fireEvent.contextMenu(screen.getByTestId('source'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
+    expect(receive).toHaveBeenCalledExactlyOnceWith({
+      source: { sessionId: 'selection-test', title: 'new' },
+      text: 'New text',
+    });
+    off();
+  });
+});
+
+describe('a picture in a document', () => {
+  function Document({ readOnly = false }: { readOnly?: boolean }) {
+    const ref = useRef<HTMLDivElement>(null);
+    const selection = useTextSelection(ref, 'report');
+    return (
+      <QuotedTextSelection
+        source={{ sessionId: 'selection-test', title: 'report.md' }}
+        selection={selection}
+        readOnly={readOnly}
+      >
+        <div ref={ref} data-testid="source">
+          <button type="button" aria-label="Open volcano plot">
+            <img alt="Volcano plot" {...pictureMark({ path: '/work/volcano.png' })} />
+          </button>
+          <img alt="" data-testid="icon" />
+        </div>
+      </QuotedTextSelection>
+    );
+  }
+
+  it('is asked about or copied as a picture, and an icon is not one', async () => {
+    const copyImageFile = vi.fn(async () => true);
+    vi.stubGlobal('electron', { copyImageFile });
+    try {
+      const { rerender } = render(<Document />);
+      expect(fireEvent.contextMenu(screen.getByTestId('icon'))).toBe(false);
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+      // On the button that opens it, which the picture fills.
+      fireEvent.contextMenu(screen.getByRole('button', { name: 'Open volcano plot' }));
+      await screen.findByRole('menu');
+      expect(menuKeys(screen.getByRole('menu'))).toEqual([
+        ['Ask about it', 'A'],
+        ['Copy', 'C'],
+      ]);
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Copy' }));
+      expect(copyImageFile).toHaveBeenCalledExactlyOnceWith('/work/volcano.png');
+      rerender(<Document readOnly />);
+      fireEvent.contextMenu(screen.getByAltText('Volcano plot'));
+      await screen.findByRole('menu');
+      expect(menuKeys(screen.getByRole('menu'))).toEqual([['Copy', 'C']]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

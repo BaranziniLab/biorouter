@@ -12,7 +12,7 @@ import {
 } from '../utils/operationOutcome';
 import { ToolContentPreview } from './ToolContentPreview';
 import { ToolCallStatus } from './ToolCallStatusIndicator';
-import { toolGlyphFor } from '../utils/toolGlyph';
+import { parseToolName, toolGlyphFor } from '../utils/toolGlyph';
 import React from 'react';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { useResolvedTheme, useThemeFamily } from '../contexts/ThemeContext';
@@ -54,6 +54,7 @@ import {
   fileArtifactPathsFromSuccessfulToolCall,
   PROVIDER_EXECUTED_KEY,
 } from './artifacts/artifactUtils';
+import { pictureMark } from '../utils/pictureMark';
 import { crossAffiliationOffer } from '../utils/crossAffiliation';
 import { personFacingToolError } from '../utils/repetitionStop';
 import { CrossAffiliationAcceptCard } from './privacy/CrossAffiliationAcceptCard';
@@ -482,6 +483,23 @@ function getToolResultError(toolResult: unknown): string | null {
   // here would leak content the user was never meant to see. Backends that
   // want a specific message must supply user-visible error text.
   return 'The tool reported that it could not complete the request.';
+}
+
+/**
+ * What the agent is told of a page the person has not allowed its model to read yet
+ * (`SITE_NOT_ALLOWED` in `agents/panel_context.rs`, `closedSentence` in
+ * `browser/agent/driver.ts`), from the side panel's tools and from the browser's.
+ */
+const SITE_NOT_ALLOWED =
+  /^(?:Biorouter Browser could not do that: )?The person has not allowed this site for this chat's model yet\./;
+
+/** Whether a call only waits for the person to press Allow: nothing failed. */
+function waitsForSite(toolName: string, error: string | null | undefined): boolean {
+  return (
+    !!error &&
+    ['workspace', 'browser'].includes(parseToolName(toolName).extension) &&
+    SITE_NOT_ALLOWED.test(personFacingToolError(plainToolFailureText(error)))
+  );
 }
 
 /** Text content that holds nothing to read, and nothing else beside it. */
@@ -2378,11 +2396,14 @@ function ToolCallView({
   // "Stopped running ls"), so the row needs no suffix. The one exception is a
   // real progress message from a tool that is still working: issue #72's shell
   // heartbeat is how a quiet, slow command tells a person it is not hung.
+  const siteToAllow = waitsForSite(toolCall.name, toolError);
   const rowState: ToolRowState =
     loadingStatus === 'loading'
       ? 'running'
       : loadingStatus === 'error'
-        ? 'failed'
+        ? siteToAllow
+          ? 'site'
+          : 'failed'
         : loadingStatus === 'interrupted'
           ? 'stopped'
           : 'done';
@@ -2549,7 +2570,11 @@ function ToolCallView({
 
       {toolError && (
         <div className="flex min-w-0 flex-col gap-2">
-          <ToolFailureNotice title={TOOL_ROW_COPY.error} message={toolError} />
+          {siteToAllow ? (
+            <p className="text-supporting text-text-muted">{TOOL_ROW_COPY.allowSite}</p>
+          ) : (
+            <ToolFailureNotice title={TOOL_ROW_COPY.error} message={toolError} />
+          )}
           {refusalHint && <p className="text-supporting text-text-muted">{refusalHint}</p>}
           {/*
             Issue #56, DR-26 / Task 57 — the accept control, on the surface the
@@ -2623,7 +2648,7 @@ function ToolCallView({
       statusLabel={
         operationError && !toolError
           ? 'Operation failed; status lookup completed'
-          : TOOL_ROW_COPY.statusLabel(toolCallStatus)
+          : TOOL_ROW_COPY.statusLabel(siteToAllow ? 'waiting' : toolCallStatus)
       }
       open={isOpen}
       onOpenChange={setOpenChoice}
@@ -2915,6 +2940,8 @@ function ExecutedCallsView({ calls, dropped }: { calls: ExecutedToolCall[]; drop
 
 function ExecutedCallRow({ call }: { call: ExecutedToolCall }) {
   const operationError = operationFailureText(call.operation ?? null);
+  const siteToAllow = call.status === 'error' && waitsForSite(call.tool, call.error);
+  const rowState = siteToAllow ? 'site' : call.status === 'error' ? 'failed' : 'done';
   const parsedArgs = parsedCallArguments(call.args);
   const taskSummary = call.todoTasks
     ? summarizeTodoBatch(parsedArgs ?? {}, call.todoTasks)
@@ -2942,13 +2969,15 @@ function ExecutedCallRow({ call }: { call: ExecutedToolCall }) {
         label={
           operationError && call.status === 'ok'
             ? `Operation failed · ${toolRowLabel(summary, 'done')}`
-            : toolRowLabel(summary, call.status === 'error' ? 'failed' : 'done')
+            : toolRowLabel(summary, rowState)
         }
-        tone={call.status === 'error' || operationError ? 'danger' : 'muted'}
+        tone={rowState === 'failed' || operationError ? 'danger' : 'muted'}
         statusLabel={
           operationError && call.status === 'ok'
             ? 'Operation failed; status lookup completed'
-            : TOOL_ROW_COPY.statusLabel(call.status === 'error' ? 'error' : 'success')
+            : TOOL_ROW_COPY.statusLabel(
+                siteToAllow ? 'waiting' : call.status === 'error' ? 'error' : 'success'
+              )
         }
       />
       <div className="flex min-w-0 flex-col gap-2 pl-6">
@@ -2966,7 +2995,11 @@ function ExecutedCallRow({ call }: { call: ExecutedToolCall }) {
         ) : (
           <div className="text-supporting text-text-muted">{TOOL_ROW_COPY.noArguments}</div>
         )}
-        {call.error && <ToolFailureNotice message={call.error} />}
+        {siteToAllow ? (
+          <p className="text-supporting text-text-muted">{TOOL_ROW_COPY.allowSite}</p>
+        ) : (
+          call.error && <ToolFailureNotice message={call.error} />
+        )}
         {operationError && <ToolFailureNotice title="Operation failed" message={operationError} />}
       </div>
     </div>
@@ -3017,6 +3050,7 @@ function ToolResultView({ result, onOpenArtifact, workingDir }: ToolResultViewPr
       )}
       {hasImage(result) && (
         <img
+          {...pictureMark()}
           src={`data:${result.mimeType};base64,${result.data}`}
           alt={TOOL_ROW_COPY.imageAlt}
           className="h-auto max-w-full rounded-element"

@@ -238,6 +238,47 @@ describe('HTML preview context actions', () => {
     }
   });
 
+  it('picks the word or the link under the pointer with nothing selected, and keeps the system out', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const page = await preview(
+      browser,
+      '<html><head><style>body{margin:0}p{margin:8px;line-height:24px}</style></head><body>' +
+        '<p id="a">Dose rose <b>two</b>fold</p><p id="b"><a href="#x">The register</a></p>' +
+        '<p id="own">Their own menu</p><input value="typed"><div style="height:200px"></div>' +
+        '<script>window.left = [];' +
+        "window.addEventListener('contextmenu', (event) => setTimeout(() => left.push(event.defaultPrevented)));" +
+        "own.addEventListener('contextmenu', (event) => event.preventDefault());</script></body></html>"
+    );
+    try {
+      const frame = page.frameLocator('iframe');
+      const press = async (selector: string, x: number, y: number) =>
+        frame.locator(selector).click({ button: 'right', position: { x, y } });
+      const texts = async () => (await menus(page)).map(({ text }) => text);
+      await press('#a', 8, 12);
+      await expect.poll(texts).toEqual(['Dose']);
+      const wide = (await frame.locator('#a b').boundingBox())!;
+      await page.mouse.click(wide.x + 6, wide.y + 8, { button: 'right' });
+      await expect.poll(texts).toEqual(['Dose', 'twofold']);
+      await press('#b', 8, 12);
+      await expect.poll(texts).toEqual(['Dose', 'twofold', 'The register']);
+      // Empty space, the page's own menu, and a field.
+      await press('#a', 400, 12);
+      await press('#own', 8, 12);
+      await press('input', 8, 8);
+      await expect
+        .poll(() =>
+          frame.locator('body').evaluate(() => (window as unknown as { left: boolean[] }).left)
+        )
+        .toEqual([true, true, true, true, true, false]);
+      expect(await texts()).toHaveLength(3);
+      await frame.locator('#b a').focus();
+      await page.keyboard.press('Shift+F10');
+      await expect.poll(texts).toEqual(['Dose', 'twofold', 'The register', 'The register']);
+    } finally {
+      await page.close();
+    }
+  });
+
   for (const [kind, html] of Object.entries(REPORTS)) {
     it(`relays a visible SVG tooltip from a ${kind} under the real sandbox policy`, async (ctx) => {
       if (!browser) return ctx.skip();

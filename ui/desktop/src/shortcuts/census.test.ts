@@ -57,6 +57,7 @@ const OTHER_LISTENERS: Readonly<Record<string, string>> = {
   'components/ui/Tooltip.tsx': 'Tab, to know how focus moved',
   'components/ui/inputTrail.ts': 'any key, to know whether the keyboard is in use',
   'components/ui/sidebar.tsx': 'Escape closes the column lying over the page',
+  'components/useContextMenuKey.ts': 'the Menu key, and Shift+F10 as each row reads it',
   'hooks/useEscapeKey.ts': 'Escape',
 };
 

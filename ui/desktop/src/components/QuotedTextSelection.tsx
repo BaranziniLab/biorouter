@@ -5,7 +5,14 @@ import {
   type PreviewSelection,
   hasSelectedText,
 } from '../utils/previewTextSelection';
-import { useEffect, useRef, useState, type RefObject, type ReactElement } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type RefObject,
+  type ReactElement,
+} from 'react';
 import { flushSync } from 'react-dom';
 import {
   ContextMenu,
@@ -15,14 +22,24 @@ import {
   ContextMenuSeparator,
   ContextMenuItem,
 } from './ui/context-menu';
-import { highlightedText, withoutEdgeBreaks } from '../utils/conversationSelection';
+import { answersClick, highlightedText, withoutEdgeBreaks } from '../utils/conversationSelection';
+import { readPointed } from '../utils/pointedText';
 import { sendQuotedText, type QuoteSource } from '../utils/quotedText';
 import { toastError } from '../toasts';
 import { pdfPageLocator } from './artifacts/pdfLocator';
+import { askAboutPointed, copyPointed, pictureAt, type PointedPicture } from './pointedPicture';
 import { selectionSort, sourceWithSort } from './tableSortSelection';
+import { useContextMenuKey } from './useContextMenuKey';
 
-/** `page`: the PDF page the text is on, as it ends a quote's locator (", page 3"). */
-export type SelectionSnapshot = PreviewSelection & { sort?: string; page?: string };
+/**
+ * `page`: the PDF page the text is on, as it ends a quote's locator (", page 3").
+ * `inFrame`: the words are selected in a page's own frame, which says so in a message.
+ */
+export type SelectionSnapshot = PreviewSelection & {
+  sort?: string;
+  page?: string;
+  inFrame?: boolean;
+};
 
 /**
  * The selected text, when all of it is inside `root`. A selection may end past
@@ -47,6 +64,19 @@ export function textSelectedInside(root: HTMLElement | null, target?: Node): str
   return reachesOut ? withoutEdgeBreaks(selection.toString()) : selection.toString();
 }
 
+/** The selection as it is now, with what a quote says of the place it was taken from. */
+function readSelection(
+  root: HTMLElement | null,
+  readProse: (root: HTMLElement | null) => string = textSelectedInside
+) {
+  const text = readProse(root);
+  const sort = text ? selectionSort(root) : undefined;
+  const page = (text && pdfPageLocator(root)) || undefined;
+  return { text, sort, page };
+}
+
+const hasSelectionInside = (root: HTMLElement) => !!textSelectedInside(root).trim();
+
 export function useTextSelection(
   root: RefObject<HTMLElement | null>,
   sourceKey: string,
@@ -59,9 +89,7 @@ export function useTextSelection(
   useEffect(() => {
     const ownerDocument = root.current?.ownerDocument ?? document;
     const update = () => {
-      const text = (readProse ?? textSelectedInside)(root.current);
-      const sort = text ? selectionSort(root.current) : undefined;
-      const page = (text && pdfPageLocator(root.current)) || undefined;
+      const { text, sort, page } = readSelection(root.current, readProse);
       setSelection((previous) =>
         previous.key === sourceKey &&
         previous.text === text &&
@@ -75,7 +103,7 @@ export function useTextSelection(
       if (!root.current) return;
       const report = previewSelectionReport(root.current, event);
       if (!report) return;
-      const updateSelection = () => setSelection({ key: sourceKey, ...report });
+      const updateSelection = () => setSelection({ key: sourceKey, ...report, inFrame: true });
       // Chromium can clear the iframe selection in the same render batch.
       // Let the menu capture the verified point before processing that reset.
       if (report.menu) flushSync(updateSelection);
@@ -139,6 +167,11 @@ export async function copySelection(text: string) {
   }
 }
 
+/**
+ * The right-click menu of a preview. With nothing selected it opens on what is under the
+ * pointer, as a conversation's does (`TranscriptSelectionMenu`): the word is selected first, a
+ * picture is taken whole, and empty space opens nothing, not the system's menu either.
+ */
 export function QuotedTextSelection({
   source,
   selection,
@@ -159,9 +192,32 @@ export function QuotedTextSelection({
   const [snapshot, setSnapshot] = useState<{
     source: QuoteSource;
     selection: SelectionSnapshot;
+    picture?: PointedPicture;
     origin: HTMLElement;
     sourceKey?: string;
   } | null>(null);
+  // What the right click of the moment is on. `selection` follows the page a moment later, and is
+  // all there is to know of words selected in a page's frame.
+  const [pointed, setPointed] = useState<(SelectionSnapshot & { picture?: PointedPicture }) | null>(
+    null
+  );
+  const inFrame = !!selection.inFrame && hasSelectedText(selection.text);
+  const opens = inFrame || !!pointed;
+  const giveBackFocus = useContextMenuKey(trigger, hasSelectionInside);
+  const point = (event: ReactMouseEvent<HTMLElement>) => {
+    const { currentTarget: root, target: hit, clientX: x, clientY: y } = event;
+    let next: typeof pointed = null;
+    if (!inFrame && answersClick(root, hit)) {
+      const picture = pictureAt(hit);
+      next = picture
+        ? { text: '', picture }
+        : readPointed(root, hit, { x, y }, () => {
+            const now = readSelection(root);
+            return hasSelectedText(now.text) ? now : null;
+          });
+    }
+    if (next || pointed) flushSync(() => setPointed(next));
+  };
   const lastMenu = useRef<SelectionSnapshot['menu']>(undefined);
   const lastOpened = useRef(-Infinity);
   useEffect(() => {
@@ -200,14 +256,36 @@ export function QuotedTextSelection({
       onOpenChange={(open) => {
         const origin = trigger.current;
         setSnapshot(
-          open && origin ? { source: { ...source }, selection, origin, sourceKey } : null
+          open && origin
+            ? {
+                source: { ...source },
+                selection: pointed ?? selection,
+                picture: pointed?.picture,
+                origin,
+                sourceKey,
+              }
+            : null
         );
+        if (!open) setPointed(null);
       }}
     >
-      <ContextMenuTrigger asChild ref={trigger} disabled={!hasSelectedText(selection.text)}>
+      <ContextMenuTrigger
+        asChild
+        ref={trigger}
+        disabled={!opens}
+        onContextMenuCapture={point}
+        onContextMenu={(event) => {
+          if (!opens && answersClick(event.currentTarget, event.target)) event.preventDefault();
+        }}
+      >
         {children}
       </ContextMenuTrigger>
-      <ContextMenuContent onCloseAutoFocus={(event) => event.preventDefault()}>
+      <ContextMenuContent
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          giveBackFocus();
+        }}
+      >
         {snapshot?.selection.preview && typeof snapshot.selection.text === 'string' && (
           <>
             <ContextMenuLabel>From preview</ContextMenuLabel>
@@ -220,13 +298,15 @@ export function QuotedTextSelection({
             <ContextMenuSeparator />
           </>
         )}
-        {!readOnly && (source.sessionId || source.scope) && (
+        {!readOnly && (source.sessionId || (source.scope && !snapshot?.picture)) && (
           <ContextMenuItem
             action="ask"
             disabled={!current}
             onSelect={() => {
               if (!current || selectionContext(current.selection, current.origin) === null) return;
-              if (onAsk) {
+              if (current.picture) {
+                void askAboutPointed(current.picture, source.sessionId);
+              } else if (onAsk) {
                 const { text, sort, page } = current.selection;
                 onAsk({ text, sort, page });
               } else {
@@ -241,7 +321,8 @@ export function QuotedTextSelection({
           action="copy"
           disabled={!current || typeof current.selection.text !== 'string'}
           onSelect={() => {
-            if (
+            if (current?.picture) void copyPointed(current.picture);
+            else if (
               current &&
               selectionContext(current.selection, current.origin) !== null &&
               typeof current.selection.text === 'string'

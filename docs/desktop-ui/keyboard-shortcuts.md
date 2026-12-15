@@ -61,7 +61,7 @@ An empty cell means that system has no key.
 | Search chats | ⌘K | Ctrl+K |  |
 | Rename this chat | ⌥⌘R | F2 |  |
 | Rename a focused row or tab | F2 | F2 |  |
-| Open the right-click menu of a focused row | ⇧F10 | Shift+F10 |  |
+| Open the right-click menu of a focused row or the selected text | ⇧F10 | Shift+F10 |  |
 
 ### Getting around
 
@@ -172,7 +172,7 @@ With [`biorouter serve`](../deployment/browser-access.md), the browser keeps its
 | Search chats | ⌘K | Ctrl+K |
 | Rename this chat | F2 | F2 |
 | Rename a focused row or tab | F2 | F2 |
-| Open the right-click menu of a focused row | ⇧F10 | Shift+F10 |
+| Open the right-click menu of a focused row or the selected text | ⇧F10 | Shift+F10 |
 | Show or hide conversations | ⌘B | Ctrl+B |
 | Show or hide the side panel | ⌥⌘B | Ctrl+Shift+B |
 | Keyboard shortcuts | ⌘/ | Ctrl+/ |

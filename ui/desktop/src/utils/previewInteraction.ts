@@ -1,3 +1,4 @@
+import { pointedWord } from './pointedText';
 import { MAX_QUOTE_CHARS } from './quotedText';
 
 export const PREVIEW_SELECTION_MESSAGE_TYPE = 'biorouter-preview-text-selection';
@@ -10,6 +11,7 @@ function selectionReporter(gesture: string) {
   const gesture = '${gesture}';
   const type = '${PREVIEW_SELECTION_MESSAGE_TYPE}';
   const limit = ${MAX_QUOTE_CHARS};
+  const pointedWord = (${pointedWord});
   const protectedControl = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [inert], [hidden]';
 
   function selected() {
@@ -46,13 +48,10 @@ function selectionReporter(gesture: string) {
     return target.getAttribute('aria-label') || target.querySelector(':scope > title')?.textContent || '';
   }
 
-  document.addEventListener('selectionchange', () => report(selected()));
-  document.addEventListener('contextmenu', event => {
-    if (!gesture || !event.isTrusted || !(event.target instanceof Element) || event.target.closest(protectedControl)) return;
-    const text = selected() || datum(event.target);
+  // The host's menu for a text, at the pointer or, from the keyboard, at what it is about.
+  function open(event, text, x, y) {
+    event.preventDefault();
     if (!text.trim()) return;
-    let x = event.clientX;
-    let y = event.clientY;
     if (!x && !y) {
       const selection = window.getSelection();
       const box = selection?.rangeCount && !selection.isCollapsed
@@ -61,9 +60,46 @@ function selectionReporter(gesture: string) {
       x = Math.max(1, Math.min(window.innerWidth - 1, box.left + 1));
       y = Math.max(1, Math.min(window.innerHeight - 1, box.bottom - 1));
     }
-    event.preventDefault();
     report(text, {x, y});
+  }
+
+  function select(range) {
+    const selection = window.getSelection();
+    if (!range || !selection) return '';
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return selected();
+  }
+
+  const asks = event => gesture && event.isTrusted && event.target instanceof Element && !event.target.closest(protectedControl);
+
+  document.addEventListener('selectionchange', () => report(selected()));
+  document.addEventListener('contextmenu', event => {
+    if (!asks(event)) return;
+    // A press on a link keeps what is selected elsewhere.
+    const link = event.target.closest('a[href]');
+    const selection = window.getSelection();
+    const elsewhere = link && selection?.rangeCount && !selection.getRangeAt(0).intersectsNode(link);
+    const text = !elsewhere && selected() || datum(event.target);
+    if (text.trim()) open(event, text, event.clientX, event.clientY);
   }, true);
+  // Neither a selection nor a chart's mark: the word under the pointer, or a whole link, unless
+  // the page has a menu of its own for the click. Empty space opens nothing, and no system menu
+  // either.
+  window.addEventListener('contextmenu', event => {
+    if (event.defaultPrevented || !asks(event)) return;
+    const link = event.target.closest('a[href]');
+    const range = link ? document.createRange() : pointedWord(document, event.clientX, event.clientY);
+    if (link) range.selectNodeContents(link);
+    open(event, select(range), event.clientX, event.clientY);
+  });
+  // A Mac sends no contextmenu for these keys.
+  window.addEventListener('keydown', event => {
+    const key = event.key === 'F10' ? event.shiftKey : event.key === 'ContextMenu' && !event.shiftKey;
+    if (!key || event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented || !asks(event)) return;
+    const text = selected() || datum(event.target) || (event.target === document.body ? '' : event.target.innerText || '');
+    if (text.trim()) open(event, text, 0, 0);
+  });
 })()`;
 }
 

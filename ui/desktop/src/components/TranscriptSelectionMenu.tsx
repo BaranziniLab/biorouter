@@ -1,21 +1,26 @@
 import {
   forwardRef,
+  useCallback,
   useId,
+  useRef,
   useState,
   type ComponentProps,
   type MouseEvent,
   type ReactElement,
+  type Ref,
 } from 'react';
 import { flushSync } from 'react-dom';
 import {
-  EDITABLE_FIELD,
+  answersClick,
   readConversationSelection,
   selectionReachesOutside,
   type ConversationSelection,
 } from '../utils/conversationSelection';
+import { readPointed } from '../utils/pointedText';
 import type { QuoteSource } from '../utils/quotedText';
 import { BIOROUTER_DICTIONARY_LABEL } from './dictionary/contextMenu';
 import { offerTerm } from './dictionary/termDoor';
+import { askAboutPointed, copyPointed, pictureAt, type PointedPicture } from './pointedPicture';
 import { attachSelectedText, copySelection } from './QuotedTextSelection';
 import { selectionSort } from './tableSortSelection';
 import {
@@ -25,16 +30,24 @@ import {
   ContextMenuTrigger,
 } from './ui/context-menu';
 import { ScrollArea, type ScrollAreaHandle } from './ui/scroll-area';
+import { useContextMenuKey } from './useContextMenuKey';
 
 export type TranscriptQuoteTarget = Pick<QuoteSource, 'sessionId' | 'scope'>;
 
-type Snapshot = {
+type Words = {
   selection: ConversationSelection;
   source: QuoteSource;
   sort?: string;
   /** Adds the selection to the dictionary, where it can be a term. */
   addTerm: (() => void) | null;
   origin: HTMLElement;
+};
+
+type Snapshot = {
+  /** What the click was on: words, or a picture. */
+  on: Words | PointedPicture;
+  /** The chat it was in. */
+  target: TranscriptQuoteTarget | undefined;
   open: boolean;
 };
 
@@ -54,15 +67,22 @@ function quoteSource(target: TranscriptQuoteTarget, title: string, range: Range)
   };
 }
 
+const hasSelection = (root: HTMLElement) => readConversationSelection(root) !== null;
+
 /**
- * The right-click menu for selected text anywhere in a conversation: part of a
- * message, several messages, a tool's output, a thought or a notice. One menu on
- * the scroll box, so no row can be left with the system's.
+ * The right-click menu of a conversation: part of a message, several messages, a
+ * tool's output, a thought or a notice. One menu on the scroll box, so no row can
+ * be left with the system's.
+ *
+ * It opens on what is selected, and with nothing selected on what is under the
+ * pointer, which it selects first: the word, the whole of a link or a button, a
+ * table's cell, a picture. The system's menu never opens here. Empty space opens
+ * nothing. Only a field being edited keeps the system's, for its spelling, and a
+ * figure has a menu of its own.
  *
  * A selection that can be a dictionary term can be added to the dictionary too, as
  * the system's menu offers it elsewhere. Without `target` (a saved or shared
- * transcript) there is no Ask. A right click with nothing selected, in a field
- * being edited, or in a figure that has a menu of its own is left alone.
+ * transcript) there is no Ask.
  */
 export function TranscriptSelectionMenu({
   target,
@@ -75,40 +95,49 @@ export function TranscriptSelectionMenu({
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const reasonId = useId();
+  const box = useRef<HTMLElement | null>(null);
+  // A scroll area's ref is a handle, not the box it draws.
+  const setBox = useCallback((child: HTMLElement | ScrollAreaHandle | null) => {
+    box.current = child && 'viewportRef' in child ? child.viewportRef.current : child;
+  }, []);
+  const giveBackFocus = useContextMenuKey(box, hasSelection);
+
+  const pointed = (event: MouseEvent<HTMLElement>): Snapshot['on'] | null => {
+    const { currentTarget: origin, target: hit, clientX: x, clientY: y } = event;
+    if (!answersClick(origin, hit)) return null;
+    const figure = hit.closest<HTMLElement>('.br-a2ui-inspect, [data-artifact-frame]');
+    if (figure && !selectionReachesOutside(figure, hit)) return null;
+    const picture = pictureAt(hit);
+    if (picture) return picture;
+    const selection = readPointed(origin, hit, { x, y }, () => readConversationSelection(origin));
+    return (
+      selection && {
+        selection,
+        source: quoteSource(target ?? { sessionId: '' }, title, selection.range),
+        sort: selectionSort(origin, selection.range),
+        addTerm: offerTerm({ selectionText: selection.copy, x, y }),
+        origin,
+      }
+    );
+  };
 
   // Read in the capture phase and rendered at once, so the trigger already knows
   // whether there is anything to open for when the same event reaches it.
   const read = (event: MouseEvent<HTMLElement>) => {
-    const origin = event.currentTarget;
-    const hit = event.target;
-    const figure =
-      hit instanceof Element && hit.closest<HTMLElement>('.br-a2ui-inspect, [data-artifact-frame]');
-    const selection =
-      !(hit instanceof Element) ||
-      !origin.contains(hit) ||
-      hit.closest(EDITABLE_FIELD) ||
-      (figure && !selectionReachesOutside(figure, hit))
-        ? null
-        : readConversationSelection(origin);
-    const next = selection && {
-      selection,
-      source: quoteSource(target ?? { sessionId: '' }, title, selection.range),
-      sort: selectionSort(origin, selection.range),
-      addTerm: offerTerm({ selectionText: selection.copy, x: event.clientX, y: event.clientY }),
-      origin,
-      open: true,
-    };
-    if (next || snapshot) flushSync(() => setSnapshot(next));
+    const on = pointed(event);
+    if (on || snapshot) flushSync(() => setSnapshot(on && { on, target, open: true }));
   };
 
-  const ask = snapshot?.selection.ask;
+  const on = snapshot?.on;
+  const words = on && 'selection' in on ? on : null;
+  const ask = words?.selection.ask;
   const reason = ask && 'unavailable' in ask ? ask.unavailable : null;
   // Another chat took this box while the menu was open: its composer is not the
   // one these words were picked for.
   const current =
     !!snapshot &&
-    snapshot.source.sessionId === target?.sessionId &&
-    snapshot.source.scope === target?.scope;
+    snapshot.target?.sessionId === target?.sessionId &&
+    snapshot.target?.scope === target?.scope;
   return (
     <ContextMenu
       onOpenChange={(open) => {
@@ -116,12 +145,25 @@ export function TranscriptSelectionMenu({
         if (!open) setSnapshot((shown) => shown && { ...shown, open: false });
       }}
     >
-      <ContextMenuTrigger asChild disabled={!snapshot?.open} onContextMenuCapture={read}>
+      <ContextMenuTrigger
+        asChild
+        ref={setBox as Ref<HTMLSpanElement>}
+        disabled={!snapshot?.open}
+        onContextMenuCapture={read}
+        onContextMenu={(event) => {
+          // Nothing to open for, and still not the system's to answer.
+          if (!snapshot?.open && answersClick(event.currentTarget, event.target))
+            event.preventDefault();
+        }}
+      >
         {children}
       </ContextMenuTrigger>
       <ContextMenuContent
         aria-describedby={target && reason ? reasonId : undefined}
-        onCloseAutoFocus={(event) => event.preventDefault()}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          giveBackFocus();
+        }}
       >
         {target && (
           <>
@@ -134,12 +176,13 @@ export function TranscriptSelectionMenu({
               action="ask"
               disabled={!current || !!reason}
               onSelect={() => {
-                if (!snapshot || !ask || !('text' in ask)) return;
-                attachSelectedText(
-                  snapshot.source,
-                  { text: ask.text, sort: snapshot.sort },
-                  snapshot.origin
-                );
+                if (on && 'image' in on) void askAboutPointed(on, target.sessionId, true);
+                else if (words && ask && 'text' in ask)
+                  attachSelectedText(
+                    words.source,
+                    { text: ask.text, sort: words.sort },
+                    words.origin
+                  );
               }}
             >
               Ask about it
@@ -149,13 +192,13 @@ export function TranscriptSelectionMenu({
         <ContextMenuItem
           action="copy"
           onSelect={() => {
-            if (snapshot) void copySelection(snapshot.selection.copy);
+            if (on) void ('image' in on ? copyPointed(on) : copySelection(on.selection.copy));
           }}
         >
           Copy
         </ContextMenuItem>
-        {snapshot?.addTerm && (
-          <ContextMenuItem action="add-to-dictionary" onSelect={snapshot.addTerm}>
+        {words?.addTerm && (
+          <ContextMenuItem action="add-to-dictionary" onSelect={words.addTerm}>
             {BIOROUTER_DICTIONARY_LABEL}
           </ContextMenuItem>
         )}

@@ -280,7 +280,7 @@ describe('selecting my message', () => {
     render(transcript(user('long words '.repeat(80)), true));
     expect(prose()).toHaveAttribute('data-clamped');
     select(prose());
-    expect(fireEvent.contextMenu(prose())).toBe(true);
+    expect(fireEvent.contextMenu(prose())).toBe(false);
     expect(screen.queryByRole('menuitem')).toBeNull();
   });
 });

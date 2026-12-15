@@ -409,7 +409,7 @@ import { readBoundedResponse } from './utils/boundedDownload';
 import { stagedAssetPath } from './utils/registryDownload';
 import { readArtifactDirectoryTree } from './utils/artifactDirectory';
 import { isSignInAccount, signInLaunch } from './utils/accountSignIn';
-import { editMenuItems } from './utils/nativeContextMenu';
+import { editMenuItems, opensSystemMenu } from './utils/nativeContextMenu';
 import { ALWAYS_ON_TOP_ITEM, applicationMenuTemplate } from './applicationMenu';
 import { nativeLabel, shortcutAccelerator } from './shortcuts/format';
 import { MENU_KEYS } from './shortcuts/menuKeys';
@@ -2420,6 +2420,7 @@ const createChat = async (
 
   mainWindow.webContents.session.setSpellCheckerLanguages(['en-US', 'en-GB']);
   mainWindow.webContents.on('context-menu', (_event, params) => {
+    if (!opensSystemMenu(params)) return;
     const menu = new Menu();
 
     // The spelling part (DD-68, `components/dictionary/contextMenu.ts`): the

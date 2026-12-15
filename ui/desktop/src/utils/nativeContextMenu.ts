@@ -14,6 +14,23 @@ export interface EditMenuItem {
   role: 'cut' | 'copy' | 'paste';
 }
 
+/**
+ * Whether a right click the page left unanswered opens this menu. A conversation and a preview
+ * answer every click that is not in a field (`TranscriptSelectionMenu`, `QuotedTextSelection`),
+ * and Chromium then sends the main process no `context-menu`. A frame is a page of its own,
+ * though, written by a model or read from a file: only figures, documents and HTML files stand
+ * in one, so a click one lets through is still not the system's to answer. Its fields are.
+ */
+export function opensSystemMenu({
+  isEditable,
+  frame,
+}: {
+  isEditable?: boolean;
+  frame?: { parent: unknown } | null;
+}): boolean {
+  return !!isEditable || !frame?.parent;
+}
+
 /** The letters are the system's own: T for Cut, C for Copy, P for Paste. */
 const EDIT_ITEMS: Record<EditMenuItem['role'], [label: string, letter: string]> = {
   cut: ['Cut', 'T'],
@@ -23,9 +40,7 @@ const EDIT_ITEMS: Record<EditMenuItem['role'], [label: string, letter: string]> 
 
 /**
  * Cut and Paste change text, so only an editable field offers them; selected
- * text anywhere else offers Copy alone. A conversation never gets here: its own
- * menu (`TranscriptSelectionMenu`) prevents the event, and Chromium then sends
- * the main process no `context-menu`.
+ * text anywhere else offers Copy alone.
  */
 export function editMenuItems(
   { selectionText, isEditable }: EditMenuFacts,

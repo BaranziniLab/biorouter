@@ -63,6 +63,7 @@ import { isOpenableFileLink, useFileLinkExistence } from './artifacts/fileLinkSt
 import { opensInDefaultBrowser, withLinkClickOrigin } from './artifacts/browserLinks';
 import { readLinkTarget } from './artifacts/linkPreference';
 import { openInBrowser } from '../utils/openInBrowser';
+import { pictureMark } from '../utils/pictureMark';
 import { remoteImageTarget, type RemoteImageTarget } from '../utils/remoteImage';
 
 const codeCopy = transcriptCopy.code;
@@ -590,6 +591,7 @@ const RemoteMarkdownImage = memo(function RemoteMarkdownImage({
   if (state.phase === 'shown') {
     return (
       <img
+        {...pictureMark({ url: target.url })}
         src={state.src}
         alt={alt ?? ''}
         referrerPolicy="no-referrer"
@@ -747,6 +749,7 @@ const NonRemoteMarkdownImage = memo(function NonRemoteMarkdownImage({
   if (!resolvedSrc) return <LoadingImage alt={alt} />;
   return (
     <img
+      {...pictureMark({ path: source.kind === 'local' ? source.path : undefined })}
       src={resolvedSrc}
       alt={alt ?? ''}
       className="mx-auto my-2 h-auto max-w-full rounded-element"

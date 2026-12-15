@@ -5,6 +5,11 @@ import { hasInvalidQuoteUnicode, MAX_QUOTE_CHARS } from './quotedText';
 export const EDITABLE_FIELD =
   'input,textarea,select,[contenteditable]:not([contenteditable="false"])';
 
+/** Whether a click in a box is the box's to answer: not a portalled dialog's, not a field's. */
+export function answersClick(box: Element, hit: EventTarget): hit is Element {
+  return hit instanceof Element && box.contains(hit) && !hit.closest(EDITABLE_FIELD);
+}
+
 /** The characters `from` to `to` of one text node. */
 type Run = { node: Text; from: number; to: number };
 

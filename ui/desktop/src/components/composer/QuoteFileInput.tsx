@@ -221,7 +221,13 @@ function QuoteFileDialog({
           all rows.
         </p>
       )}
-      <QuotedTextSelection source={source} sourceKey={sourceKey} selection={selection} onAsk={ask}>
+      <QuotedTextSelection
+        source={source}
+        sourceKey={sourceKey}
+        selection={selection}
+        readOnly={!ready}
+        onAsk={ask}
+      >
         <div
           ref={region}
           role="region"

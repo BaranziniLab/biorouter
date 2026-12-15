@@ -3,6 +3,7 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { useThemeFamily, type ThemeFamily } from '../../contexts/ThemeContext';
 import { useFontSize } from '../../hooks/useFontSize';
 import { CODE_FONT_FAMILY, codeThemesByFamily } from '../../styles/codeTheme';
+import { pictureMark } from '../../utils/pictureMark';
 import MarkdownContent from '../MarkdownContent';
 import { ArtifactFrame } from './ArtifactFrame';
 import type { ArtifactFilePreview } from './artifactTypes';
@@ -163,7 +164,11 @@ function NotebookOutputView({
   if (png) {
     return (
       <div className="br-paper-nb-figure overflow-auto">
-        <img src={`data:image/png;base64,${png.replace(/\s/g, '')}`} alt="Notebook output" />
+        <img
+          {...pictureMark()}
+          src={`data:image/png;base64,${png.replace(/\s/g, '')}`}
+          alt="Notebook output"
+        />
       </div>
     );
   }
@@ -172,7 +177,11 @@ function NotebookOutputView({
   if (jpeg) {
     return (
       <div className="br-paper-nb-figure overflow-auto">
-        <img src={`data:image/jpeg;base64,${jpeg.replace(/\s/g, '')}`} alt="Notebook output" />
+        <img
+          {...pictureMark()}
+          src={`data:image/jpeg;base64,${jpeg.replace(/\s/g, '')}`}
+          alt="Notebook output"
+        />
       </div>
     );
   }
@@ -182,6 +191,7 @@ function NotebookOutputView({
     return (
       <div className="br-paper-nb-figure overflow-auto">
         <img
+          {...pictureMark()}
           src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`}
           alt="Notebook output"
         />
