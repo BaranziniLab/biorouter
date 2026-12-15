@@ -35,9 +35,16 @@
             const color = V.colors(groups), groupOf = (it) => Math.min(Math.max(0, order.findIndex((b) => b.i === branchOf(it).i)), groups.length - 1);
             const part = (v) => { const p = (100 * v) / root.total; return p < 0.1 && p > 0 ? '<0.1%' : V.format(p, p < 10 ? 0.1 : 1) + '%'; };
             const listed = () => { const out = []; (function add(it) { if (!it.kids.length || it.own) out.push([trail(it).map((n) => n.name).join(' / ') || it.name, it.kids.length ? it.own : it.total, root.total ? Math.round((1000 * (it.kids.length ? it.own : it.total)) / root.total) / 10 : 0]); it.kids.forEach(add); })(root); return { columns: ['Name', 'Value', 'Share (%)'], rows: out }; };
-            // The names on one figure's regions keep one ink, black on a light page and white on a dark one, wherever it reads 4.5:1 on
-            // the region; on the others they take the stronger of the two.
-            const pageInk = V.inkOn(S.ground), { contrast } = figureCore(__BR_VIZ_STYLE__, V.measure), onRegion = (fill) => (contrast(pageInk, fill) >= 4.5 ? pageInk : V.inkOn(fill));
+            // The names keep one ink through a figure, black on a light page and white on a dark one. A palette color that ink cannot be read
+            // on is mixed with the ground until it reads 4.5:1 there.
+            const pageInk = V.inkOn(S.ground), core = figureCore(__BR_VIZ_STYLE__, V.measure), reads = (ink, fill) => core.contrast(ink, fill) >= 4.5;
+            const carrying = (color, wide = true) => { let c = color; for (let t = 0.97; t > 0.4 && S.series.includes(color) && !reads(pageInk, V.body(c, wide).fill); t -= 0.03) c = core.mix(S.ground, color, t); return c; };
+            // Colors a look asks for stay as asked. Then the ink that reads on every named region is taken, or the one that reads on the
+            // most, and only the others take the stronger ink.
+            const ink = (said) => {
+                const [own, other] = [pageInk, V.inkOn(pageInk)], count = (c) => said.filter((n) => reads(c, n.fill)).length, one = count(other) > count(own) ? other : own;
+                for (const n of said) if (n.color === pageInk) n.words.forEach((t) => t.setAttribute('fill', reads(one, n.fill) ? one : V.inkOn(n.fill)));
+            };
             const levels = Math.max(1, deepest(root)), shape = (width, size, given) => { const R = Math.min(given ? Math.max(70, given / 2 - 2) : size * (levels > 2 ? 16.5 : 14), width / 2 - 2), hole = R * (levels > 2 ? 0.25 : 0.29); return { R, hole, deep: (R - hole) / levels }; };
             // Where each node stands: a turn and a ring. Siblings run from the largest, from twelve o'clock.
             const placed = [];
@@ -66,8 +73,7 @@
             // The width and the text size the figure will have, read before it is drawn since its key depends on them.
             const about = { width: host.clientWidth || 720 };
             if (look.on) about.width = look.width(about.width);
-            about.core = figureCore(__BR_VIZ_STYLE__, V.measure);
-            about.size = about.core.textSize(about.width) * S.scale;
+            about.size = core.textSize(about.width) * S.scale;
             if (look.on) about.size = look.text(about.size);
             const spoken = !crowd && placed.filter((p) => p.it.depth === 1).every((p) => fit(p, p.it.name, about.size * 1.06, shape(about.width, about.size)));
             V.figure(host, {
@@ -77,7 +83,7 @@
                 key: order.length > 1 && groups.map((name, k) => ({ name, group: name, color: color[k], mark: 'bar' })),
                 data: listed(),
                 draw(svg, { width, height, size }) {
-                    const at = shape(width, size, held(height)), { R, hole, deep } = at, cx = width / 2, cy = R + 2, marks = [], words = V.el(null, 'g');
+                    const at = shape(width, size, held(height)), { R, hole, deep } = at, cx = width / 2, cy = R + 2, marks = [], said = [], words = V.el(null, 'g');
                     grow(svg, width, Math.ceil(2 * R + 4));
                     if (!root.total) { V.el(svg, 'circle', { cx, cy, r: (R + hole) / 2, fill: 'none', stroke: S.fill, 'stroke-width': R - hole }); V.write(svg, 'All values are zero.', { x: cx, y: cy + size * 0.35, 'text-anchor': 'middle', 'font-size': size }); return marks; }
                     const on = (r, t) => `${(cx + r * Math.sin(t)).toFixed(2)} ${(cy - r * Math.cos(t)).toFixed(2)}`, ring = (r, way) => `M${on(r, 0)}A${r} ${r} 0 1 ${way} ${on(r, Math.PI)}A${r} ${r} 0 1 ${way} ${on(r, 0)}Z`;
@@ -88,15 +94,16 @@
                         return ring.filter((p) => fit(p, p.it.name, size, at)).reduce((t, p) => t + p.to - p.from, 0) > all * 0.5;
                     });
                     for (const p of placed) {
-                        const [r0, r1] = [hole + (p.it.depth - 1) * deep, hole + p.it.depth * deep], [a, b] = [p.from, p.to].map((t) => t * 2 * Math.PI), whole = p.to - p.from > 0.9999, wide = b - a > Math.PI ? 1 : 0, s = groupOf(p.it), own = color[s] ?? S.series[0], st = look.style('slice', p.it.i, { color: own });
+                        const [r0, r1] = [hole + (p.it.depth - 1) * deep, hole + p.it.depth * deep], [a, b] = [p.from, p.to].map((t) => t * 2 * Math.PI), whole = p.to - p.from > 0.9999, wide = b - a > Math.PI ? 1 : 0, s = groupOf(p.it), own = carrying(color[s] ?? S.series[0]), st = look.style('slice', p.it.i, { color: own });
                         const el = V.region(svg, whole ? ring(r1, 1) + ring(r0, 0) : `M${on(r1, a)}A${r1} ${r1} 0 ${wide} 1 ${on(r1, b)}L${on(r0, b)}A${r0} ${r0} 0 ${wide} 0 ${on(r0, a)}Z`, own, { 'data-s': groups.length > 1 ? s : null, look: st });
                         if (!el) continue;
                         const inside = (x, y) => { const far = Math.hypot(x - cx, y - cy); let t = Math.atan2(x - cx, cy - y) / (2 * Math.PI); if (t < 0) t += 1; return far >= r0 && far < r1 && t >= p.from && t <= p.to; };
                         const mid = (a + b) / 2, r = (r0 + r1) / 2;
                         marks.push({ x: cx + r * Math.sin(mid), y: cy - r * Math.cos(mid), r: 4, inside, el, s: groups.length > 1 ? s : undefined, label: [cx, cy, hole], value: p.it.name, name: `${say(p.it.total)} (${part(p.it.total)})` });
-                        const told = look.style('name', p.it.i, { size, color: onRegion(V.body(st.color, true).fill) }), name = told.hidden || (!called[p.it.depth] && typeof told.label !== 'string') ? null : fit(p, typeof told.label === 'string' ? told.label : p.it.name, told.size, at), line = told.size * 1.2;
-                        name?.lines.forEach((t, k) => V.write(words, t, { 'data-s': groups.length > 1 ? s : null, x: cx + name.x, y: cy + name.y + told.size * 0.35 + (k - (name.lines.length - 1) / 2) * line, 'text-anchor': 'middle', 'font-size': told.size, fill: told.color }));
+                        const told = look.style('name', p.it.i, { size, color: pageInk }), name = told.hidden || (!called[p.it.depth] && typeof told.label !== 'string') ? null : fit(p, typeof told.label === 'string' ? told.label : p.it.name, told.size, at), line = told.size * 1.2;
+                        if (name) said.push({ fill: V.body(st.color, true).fill, color: told.color, words: name.lines.map((t, k) => V.write(words, t, { 'data-s': groups.length > 1 ? s : null, x: cx + name.x, y: cy + name.y + told.size * 0.35 + (k - (name.lines.length - 1) / 2) * line, 'text-anchor': 'middle', 'font-size': told.size, fill: told.color })) });
                     }
+                    ink(said);
                     svg.append(words);
                     return marks;
                 },

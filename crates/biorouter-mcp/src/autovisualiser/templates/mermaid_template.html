@@ -76,12 +76,20 @@
                     ${/^\s*stateDiagram/m.test(mermaidCode) ? `.outer-path path { stroke: ${L.ink} !important; stroke-width: 1.25px !important }` : ''}
                     .link { mix-blend-mode: normal !important } .items .node rect { fill: ${L.fill} !important } .commit-label, .tag-label { font-size: 12px !important } .actor-man line, .actor-man circle { stroke: ${L.ink} !important; stroke-width: 1.25px !important }
                     ${/^\s*journey/m.test(mermaidCode) ? colors.map((color, i) => `.actor-${i} { fill: ${color} !important }`).join(' ') : ''}
-                    .edge, .section-edge-0, [class*="section-edge-"] { stroke: ${L.other} !important; stroke-width: 1.25px !important }`,
-                flowchart: { useMaxWidth: false, htmlLabels: true, curve: 'linear', padding: 12, nodeSpacing: 32, rankSpacing: 44 },
+                    .edge, .section-edge-0, [class*="section-edge-"]${MINDMAP ? ', .flowchart-link' : ''} { stroke: ${L.other} !important; stroke-width: 1.25px !important }`,
+                flowchart: { useMaxWidth: false, htmlLabels: true, curve: 'linear', padding: 12, nodeSpacing: 32, rankSpacing: 44, ...(tight && MINDMAP && { nodeSpacing: 14, rankSpacing: 22, wrappingWidth: 120 }) },
                 sequence: { useMaxWidth: false, mirrorActors: false, ...(tight && { width: 64, height: 44, actorMargin: 8, diagramMarginX: 4, wrapPadding: 5, messageMargin: 30 }), actorFontSize: size, messageFontSize: size, noteFontSize: size, actorFontFamily: L.font, messageFontFamily: L.font, noteFontFamily: L.font },
                 state: { useMaxWidth: false }, class: { useMaxWidth: false }, er: { useMaxWidth: false, fontSize: size, rankSpacing: 88 }, mindmap: { useMaxWidth: false, padding: 12 }, timeline: { useMaxWidth: false, disableMulticolor: true },
                 pie: { useMaxWidth: false }, gitGraph: { useMaxWidth: false }, journey: { useMaxWidth: false, taskFontSize: size, taskFontFamily: L.font, titleFontFamily: L.font, titleColor: L.ink }, quadrantChart: { useMaxWidth: false }, xyChart: { useMaxWidth: false }, sankey: { useMaxWidth: false, linkColor: L.other },
             };
+        };
+
+        // A mindmap as a tree, its parts numbered in the order of the data. A part's words stay inside their quotes.
+        const MINDMAP = /^\s*mindmap\b/m.test(mermaidCode);
+        const outline = (root) => {
+            if (!root) return null;
+            const out = [], walk = (part, from) => { const at = out.length; out.push(`${from == null ? '' : `n${from} --- `}n${at}("${String(part.descr).replace(/\s+/g, ' ').replace(/"/g, '#quot;')}")`); part.children?.forEach((child) => walk(child, at)); };
+            walk(root); return 'graph LR\n' + out.join('\n');
         };
 
         // What a look changes, as Mermaid's own lines after the source. The ids are the ones Rust wrote (`br_` and the name in
@@ -120,7 +128,7 @@
             if (KIND === 'class_diagram') { each(DATA.classes, named(DATA.classes, 'classId') ?? [], 'node', box(outer, words)); lines(DATA.relationships, '.relation'); }
             if (KIND === 'er_diagram') { each(DATA.entities, named(DATA.entities, 'entity') ?? [], 'node', box(outer, '.name :is(span,p,div)')); lines(DATA.relationships, '.relationshipLine', 2); }
             if (KIND === 'state_diagram') lines(DATA.transitions, '.transition');
-            if (KIND === 'mindmap') { const all = [], walk = (n) => { all.push(n); n.children?.forEach(walk); }; if (DATA.root) walk(DATA.root); each(all, [...art.querySelectorAll('.mindmap-node')], 'node', box('rect,circle,path', words)); }
+            if (KIND === 'mindmap') { const all = [], walk = (n) => { all.push(n); n.children?.forEach(walk); }; if (DATA.root) walk(DATA.root); const own = [...art.querySelectorAll('.mindmap-node')]; each(all, own.length ? own : all.map((_, i) => art.querySelector(`[id*="flowchart-n${i}-"]`)), 'node', box('rect,circle,path', words)); }
         };
 
         // A plan in time. Mermaid reads the dates; the bars are drawn here, so that they fit any width and can be read one by one.
@@ -134,6 +142,8 @@
             }
             // A bar of its own hue with the thin edge every bar has, so the quiet ones still stand on the ground: gray is done, light blue is to come.
             const dark = L.mode === 'dark', tones = { Done: dark ? L.otherPoint : L.other, 'In progress': L.series[0], Planned: V.ramp(dark ? 0.5 : 0.3), Critical: L.series[1] }, states = Object.keys(tones).filter((s) => tasks.some((t) => t.state === s && !t.point)); if (states.length === 1) tones[states[0]] = L.series[0];
+            // On a dark page a bar's edge is dark too, which leaves the gray of a finished one close to the ground: that gray gets a lighter edge.
+            const edges = dark && tones.Done === L.otherPoint ? { [tones.Done]: L.other } : {};
             const tone = (t) => look.style('task', t.i, { color: t.point ? L.ink : tones[t.state] });
             const t0 = Math.min(...tasks.map((t) => t.start)), t1 = Math.max(...tasks.map((t) => t.end), t0 + 36e5), clock = !/[YMDXx]/.test(db.getDateFormat()), hours = tasks.some((t) => [t.start, t.end].some((v) => new Date(v).getHours() || new Date(v).getMinutes()));
             const say = (date, style) => new Intl.DateTimeFormat('en-US', style).format(date), DAY = { month: 'short', day: 'numeric' }, YEAR = { ...DAY, year: 'numeric' }, TIME = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
@@ -172,7 +182,7 @@
             };
             V.figure(main, {
                 label: DATA.title || 'Plan', height: (width, size) => plan(width, size).height,
-                key: states.length > 1 ? states.map((name) => ({ name, group: name, color: tones[name], mark: 'bar' })) : undefined,
+                key: states.length > 1 ? states.map((name) => ({ name, group: name, color: tones[name], edges, mark: 'bar' })) : undefined,
                 data: { columns: ['Part', 'Task', 'Start', 'End', 'Status'], rows: tasks.map((t) => [t.part, t.name, when(t.start, YEAR), t.point ? '' : when(t.end, YEAR), t.state]) },
                 draw: (svg, { width, size }) => {
                     const p = plan(width, size), height = p.height, axis = V.el(svg, 'g', { 'aria-hidden': 'true' }), st = look.style('name', null, { size, color: L.ink }), foot = height - size * 1.5, marks = [], mid = size * 0.35, halo = { 'paint-order': 'stroke', stroke: L.ground, 'stroke-width': 4, 'stroke-linejoin': 'round' };
@@ -193,7 +203,7 @@
                             name.forEach((text, k) => V.write(svg, text, { ...w, x: Math.max(0, Math.min(t.point ? a - 7 : a, width - V.measure(text, size))), y: y + size + k * p.lead, ...halo }));
                         }
                         if (paint.hidden) return;
-                        const r = p.wide ? 9 : 7, el = t.point ? V.el(svg, 'path', { d: `M${a - r} ${c}L${a} ${c - r}L${a + r} ${c}L${a} ${c + r}Z`, fill: paint.color, opacity: paint.opacity, 'data-s': s }) : V.bar(svg, a, top, b, top + tall, paint.color, { look: paint, rx: 3, 'data-s': s });
+                        const r = p.wide ? 9 : 7, el = t.point ? V.el(svg, 'path', { d: `M${a - r} ${c}L${a} ${c - r}L${a + r} ${c}L${a} ${c + r}Z`, fill: paint.color, opacity: paint.opacity, 'data-s': s }) : V.bar(svg, a, top, b, top + tall, paint.color, { look: paint, rx: 3, 'data-s': s, ...(edges[paint.color] && { stroke: edges[paint.color] }) });
                         if (paint.ring) V.el(svg, 'rect', { x: a - (t.point ? r : 0) - 3, y: (t.point ? c - r : top) - 3, width: (t.point ? 2 * r : b - a) + 6, height: (t.point ? 2 * r : tall) + 6, rx: 5, fill: 'none', stroke: paint.ring, 'stroke-width': 2, 'data-s': s });
                         if (p.wide && p.rows[i].put === 'in' && t.said) V.write(svg, t.said, { ...w, x: (a + b) / 2, y: c + mid, 'text-anchor': 'middle', fill: V.inkOn(L.body(paint.color).fill) });
                         marks.push({ box: t.point ? [a - r, c - r, a + r, c + r] : [a, top - 4, b, top + tall + 4], el, s, i, value: span(t), name: states.length > 1 ? `${t.name}, ${t.state.toLowerCase()}` : t.name });
@@ -213,9 +223,13 @@
                 mermaid.initialize(settings(size));
                 if (/^\s*gantt\b/m.test(mermaidCode)) { const read = await mermaid.mermaidAPI.getDiagramFromText(mermaidCode); if (read.type === 'gantt') return gantt(read.db); }
                 arts.push(await render(mermaidCode));
-                // A wide one gets a second drawing for a narrow page: a flowchart from the top down, a sequence with its columns closer.
+                // A wide one gets a second drawing for a narrow page: a flowchart from the top down, a sequence with its columns closer, a
+                // mindmap as a tree that grows to the right.
                 const across = /^(\s*(?:flowchart|graph)\s+)(?:LR|RL)\b/m, step = /^\s*sequenceDiagram\b/m;
-                if (arts[0].viewBox.baseVal.width * 12 > 320 * size && (across.test(mermaidCode) || step.test(mermaidCode))) arts.push(await render(mermaidCode.replace(across, '$1TB'), true));
+                if (arts[0].viewBox.baseVal.width * 12 > 320 * size) {
+                    if (across.test(mermaidCode) || step.test(mermaidCode)) arts.push(await render(mermaidCode.replace(across, '$1TB'), true));
+                    else if (MINDMAP) { const tree = outline((await mermaid.mermaidAPI.getDiagramFromText(mermaidCode)).db.getMindmap?.()); if (tree) arts.push(await render(tree, true)); }
+                }
             } catch (error) {
                 if (!arts.length) return refuse('The diagram syntax could not be rendered.', error);
             }

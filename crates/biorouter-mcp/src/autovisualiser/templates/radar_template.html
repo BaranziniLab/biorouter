@@ -83,16 +83,19 @@
                         }
                     });
                     if (dots.length) V.points(svg, dots);
-                    // The scale, on its rings between two spokes: the gap where most of its values stand clear of the lines. The outer one
-                    // is always printed, on its ring or just outside it, the others only where nothing crosses them.
-                    const gaps = Math.min(n, 24), scales = Array.from({ length: gaps }, (_, j) => Math.floor((j * n) / gaps)).map((k) => [high, ...rings.slice(0, -1).reverse(), low].reduce((put, v) => {
-                        const text = V.format(v, digits), w = V.measure(text, size) / 2, h = size * 0.36, [x0, y0] = at(k + 0.5, v), [sin, cos] = [Math.sin(turn(k + 0.5)), Math.cos(turn(k + 0.5))], off = Math.abs(sin) * w + Math.abs(cos) * h + 4;
-                        const [here, outside] = [0, off].map((by) => {
+                    // The scale, on its rings along one ray: the ray that keeps the most values clear of the lines and of the names, between two
+                    // spokes first, then on one, then beside one. A value that would stand on either is left out. The outer one may also
+                    // stand just outside its ring.
+                    const scaled = (k) => [high, ...rings.slice(0, -1).reverse(), low].reduce((put, v) => {
+                        const text = V.format(v, digits), w = V.measure(text, size) / 2, h = size * 0.36, [x0, y0] = at(k, v), [sin, cos] = [Math.sin(turn(k)), Math.cos(turn(k))], off = Math.abs(sin) * w + Math.abs(cos) * h + 4;
+                        const place = (v === high ? [0, off] : [0]).map((by) => {
                             const x = x0 + by * sin, y = y0 - by * cos, box = [x - w, y - h, x + w, y + h];
-                            return { text, x, y, box, clear: x > w && x < width - w && !put.some((o) => meets(o.box, box, 6)) && !sides.some((side) => crosses(box, side, 5)) && !round.some((m) => meets(m.box, box.map((q, j) => q - (j % 2 ? cy : cx)), 2)) };
-                        }), best = v === high && !here.clear && outside.clear ? outside : here;
-                        return best.clear || v === high ? [...put, best] : put;
-                    }, [])), free = scales.map((put) => put.filter((o) => o.clear).length), best = scales[free.indexOf(Math.max(...free))];
+                            return { text, x, y, box, clear: x > w && x < width - w && y > h && !put.some((o) => meets(o.box, box, 6)) && !round.some((m) => meets(m.box, box.map((q, j) => q - (j % 2 ? cy : cx)), 4)) && !sides.some((side) => crosses(box, side, 5)) };
+                        }).find((q) => q.clear);
+                        return place ? [...put, place] : put;
+                    }, []);
+                    let best = [];
+                    for (const by of [0.5, 0, 0.25, 0.75]) for (let j = 0, gaps = Math.min(n, 24); j < gaps && best.length <= rings.length; j++) { const put = scaled(Math.floor((j * n) / gaps) + by); if (put.length > best.length) best = put; }
                     for (const { text, x, y } of best) V.write(svg, text, { x, y: y + size * 0.35, 'text-anchor': 'middle', 'font-size': size, fill: S.muted, stroke: S.ground, 'stroke-width': 4, 'stroke-linejoin': 'round', 'paint-order': 'stroke' });
                     return marks;
                 },

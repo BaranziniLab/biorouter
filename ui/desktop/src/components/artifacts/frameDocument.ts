@@ -11,7 +11,6 @@ import { withPreviewActivityTracking } from '../../utils/previewActivity';
 import { supportsPreviewGesture } from '../../utils/previewInteraction';
 import { withPreviewSizeReporting, type PreviewScrollPosition } from '../../utils/previewSize';
 import { sandboxFontStyles } from './previewFonts';
-import fieldItalic from '../../../public/fonts/files/schibsted-grotesk-latin-wght-italic.woff2?url&inline';
 import { renderedHtmlId, renderedHtmlInstall } from './renderedHtmlReview';
 
 /**
@@ -136,9 +135,6 @@ const NESTED_FRAME_CSS = 'iframe{color-scheme:normal!important}';
 // scrolls inside it there, and no row around it makes up for its 8px rim, so it
 // gets the margin a stored figure has.
 const FIGURE_PANEL_CSS = 'html.fig-hosted body{overflow:visible!important;padding:24px!important}';
-// Gene and species names are italic in a figure. Without its own face the
-// browser slants the upright one, which is a different letter shape and width.
-const FIGURE_ITALIC_CSS = `@font-face{font-family:"Schibsted Grotesk";font-style:italic;font-weight:400 700;src:url("${fieldItalic}") format("woff2")}`;
 
 // A plain wheel over a frame in the chat scrolls the chat: no stored map or
 // custom view may take it. Ctrl or Cmd with the wheel still reaches the page.
@@ -164,7 +160,6 @@ function hostStyle(html: string, host: ReturnType<typeof checkedHost>, hideTitle
   let css = '';
   if (runtime === 'figure') {
     css += sandboxFontStyles(host.family, html);
-    if (host.family !== 'alma-mater') css += FIGURE_ITALIC_CSS;
     if (host.place === 'panel') css += FIGURE_PANEL_CSS;
     if (hosted && hideTitle) css += HIDDEN_TITLE_CSS;
   } else if (runtime === 'legacy' && hosted) {

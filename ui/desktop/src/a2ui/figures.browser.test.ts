@@ -163,7 +163,7 @@ const pageOf = (
     runtime = RUNTIME,
   }: { kind?: string; look?: unknown; runtime?: string } = {}
 ) =>
-  `<!doctype html><html><head>${hostScript(host)}<script>${figureScript(kind, words, look, runtime)}</script></head><body><main></main><script>${script}</script></body></html>`;
+  `<!doctype html><html><head><meta charset="utf-8">${hostScript(host)}<script>${figureScript(kind, words, look, runtime)}</script></head><body><main></main><script>${script}</script></body></html>`;
 
 const launchChromium = async (): Promise<Browser | null> => {
   for (const options of [{}, { channel: 'chromium' }, { channel: 'chrome' }] as const) {
@@ -177,8 +177,8 @@ const launchChromium = async (): Promise<Browser | null> => {
   return null;
 };
 
-/** What is wrong with a drawn figure, in words. */
-const faults = (page: Page) =>
+/** What is wrong with a drawing, in words. */
+const drawingFaults = (page: Page) =>
   page.evaluate(() => {
     const found: string[] = [];
     const note = document.querySelector('.fig-note');
@@ -228,6 +228,114 @@ const faults = (page: Page) =>
     if (!body || body.getBoundingClientRect().height < 40) found.push('nothing was drawn');
     return found;
   });
+
+/**
+ * Printed words that overlap, or that the reader cannot see whole: cut by an edge, scrolled out of
+ * sight or shortened. Every word of the figure counts, in SVG and in HTML, by its letters and not
+ * by its line box, and turned words by their turned box.
+ */
+const wordFaults = (page: Page) =>
+  page.evaluate(() => {
+    type Corner = [number, number];
+    type Run = { text: string; node: Element; svg: SVGTextElement | null; box: Corner[] };
+    const runs: Run[] = [];
+    const pen = document.createElement('canvas').getContext('2d')!;
+    const words = document.createTreeWalker(
+      document.querySelector('.fig') ?? document.body,
+      NodeFilter.SHOW_TEXT
+    );
+    const around = (left: number, top: number, right: number, bottom: number): Corner[] => [
+      [left, top],
+      [right, top],
+      [right, bottom],
+      [left, bottom],
+    ];
+    while (words.nextNode()) {
+      const said = words.currentNode as Text;
+      const node = said.parentElement!;
+      const text = said.data.trim();
+      const seen = { opacityProperty: true, visibilityProperty: true };
+      if (!text || !node.checkVisibility(seen)) continue;
+      if (node.closest('details, table, script, style, title, desc')) continue;
+      const css = getComputedStyle(node);
+      pen.font = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+      const ink = pen.measureText(text);
+      const svg = node.closest('text');
+      if (svg) {
+        let at = 0;
+        const all = document.createTreeWalker(svg, NodeFilter.SHOW_TEXT);
+        while (all.nextNode() && all.currentNode !== said) at += (all.currentNode as Text).length;
+        const matrix = svg.getScreenCTM()!;
+        const { x, y } = svg.getStartPositionOfChar(at);
+        const end = svg.getEndPositionOfChar(at + said.length - 1).x;
+        const [up, down] = [y - ink.actualBoundingBoxAscent, y + ink.actualBoundingBoxDescent];
+        const box = around(x, up, end, down).map(([px, py]): Corner => {
+          const point = new DOMPoint(px, py).matrixTransform(matrix);
+          return [point.x, point.y];
+        });
+        runs.push({ text, node, svg, box });
+        continue;
+      }
+      const range = document.createRange();
+      range.selectNodeContents(said);
+      for (const line of range.getClientRects()) {
+        if (line.width < 1) continue;
+        const k = line.height / (ink.fontBoundingBoxAscent + ink.fontBoundingBoxDescent);
+        const base = line.top + ink.fontBoundingBoxAscent * k;
+        const [up, down] = [ink.actualBoundingBoxAscent * k, ink.actualBoundingBoxDescent * k];
+        const box = around(line.left, base - up, line.right, base + down);
+        runs.push({ text, node, svg, box });
+      }
+    }
+
+    /** How deep two boxes run into each other: a side of one of them keeps them apart, or none. */
+    const depth = (a: Corner[], b: Corner[]) => {
+      const sides = [a, b].flatMap((box) =>
+        [0, 1].map((i) => [box[i + 1][0] - box[i][0], box[i + 1][1] - box[i][1]])
+      );
+      return Math.min(
+        ...sides.map(([dx, dy]) => {
+          const long = Math.hypot(dx, dy) || 1;
+          const along = (box: Corner[]) => box.map(([x, y]) => (x * dx + y * dy) / long);
+          const [p, q] = [along(a), along(b)];
+          return (
+            Math.min(Math.max(...p), Math.max(...q)) - Math.max(Math.min(...p), Math.min(...q))
+          );
+        })
+      );
+    };
+    /** A word and its subscript, or the words of one paragraph. */
+    const together = (a: Run, b: Run) =>
+      a.svg ? a.svg === b.svg && Math.abs(a.box[3][1] - b.box[3][1]) < 8 : a.node === b.node;
+
+    const found: string[] = [];
+    runs.forEach((run, i) => {
+      for (const other of runs.slice(i + 1))
+        if (!together(run, other) && depth(run.box, other.box) > 1)
+          found.push(`"${run.text}" overlaps "${other.text}"`);
+      if (run.text.endsWith('…')) found.push(`"${run.text}" is shortened`);
+      const [xs, ys] = [run.box.map(([x]) => x), run.box.map(([, y]) => y)];
+      const past = (edge: { left: number; top: number; right: number; bottom: number }) =>
+        Math.max(
+          edge.left - Math.min(...xs),
+          Math.max(...xs) - edge.right,
+          edge.top - Math.min(...ys),
+          Math.max(...ys) - edge.bottom
+        );
+      const { clientWidth, scrollHeight } = document.documentElement;
+      let cut = past({ left: 0, top: -scrollY, right: clientWidth, bottom: scrollHeight });
+      for (let up = run.svg ?? run.node; up && up !== document.body; up = up.parentElement!) {
+        const { overflow, display } = getComputedStyle(up);
+        if (overflow === 'visible' || display === 'inline' || up === run.svg) continue;
+        cut = Math.max(cut, past(up.getBoundingClientRect()));
+      }
+      if (cut > 1) found.push(`"${run.text}" is cut by ${Math.round(cut)}px`);
+    });
+    return found;
+  });
+
+/** What is wrong with a drawn figure, in words. */
+const faults = async (page: Page) => [...(await drawingFaults(page)), ...(await wordFaults(page))];
 
 /** Where the frame checks pretend to live. Nothing is ever asked of the network. */
 const HOST = 'http://figure.test/';
@@ -747,10 +855,14 @@ describe.skipIf(!browser)('the script every figure shares', () => {
         BioRouterViz.write(axis, 'Low dose', { x: 30, y: 40, 'font-size': 14 });
         BioRouterViz.write(axis, 'n = 3', { x: 200, y: 40, 'font-size': 11 });
         BioRouterViz.write(svg, 'Cut off', { x: 700, y: 80, 'font-size': 14 });
+        BioRouterViz.write(svg, 'Nonsense', { x: 300, y: 120, 'font-size': 14 });
+        BioRouterViz.write(svg, 'Missense', { x: 330, y: 126, 'font-size': 14, transform: 'rotate(-30 330 126)' });
+        BioRouterViz.write(svg, 'A name that was too l…', { x: 300, y: 200, 'font-size': 14 });
         return [];
       } });
       document.querySelector('main').append(
-        Object.assign(document.createElement('div'), { style: 'width: 900px; height: 4px' }));`)
+        Object.assign(document.createElement('div'), { style: 'width: 900px; height: 4px' }),
+        Object.assign(document.createElement('div'), { textContent: 'Scrolledaway', style: 'width: 40px; overflow: auto' }));`)
     );
     await settle(page);
     const found = (await faults(page)).join('\n');
@@ -759,6 +871,13 @@ describe.skipIf(!browser)('the script every figure shares', () => {
     expect(found).toContain('"n = 3" is 11px');
     expect(found).toContain('axis text in 14px and 11px');
     expect(found).toContain('scrolls sideways');
+    expect(found).toContain('"Placebo" overlaps "Low dose"');
+    expect(found).toContain('"Nonsense" overlaps "Missense"');
+    expect(found).toMatch(/"Cut off" is cut by/);
+    expect(found).toMatch(/"Scrolledaway" is cut by/);
+    expect(found).toContain('"A name that was too l…" is shortened');
+    // Only what is wrong: nothing is said of a name that stands clear.
+    expect(found).not.toMatch(/"n = 3" (?:overlaps|is cut|is shortened)/);
   });
 
   it('gives a custom view every color and the font by name', async () => {
@@ -770,6 +889,395 @@ describe.skipIf(!browser)('the script every figure shares', () => {
       ].filter((name) => !document.documentElement.style.getPropertyValue(`--fig-${name}`))
     );
     expect(missing).toEqual([]);
+  });
+});
+
+/** How far two hex colors stand apart, as WCAG counts it. */
+const contrast = (one: string, other: string) => {
+  const light = (hex: string) => {
+    const [r, g, b] = [1, 3, 5]
+      .map((at) => parseInt(hex.slice(at, at + 2), 16) / 255)
+      .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [dim, bright] = [light(one), light(other)].sort((a, b) => a - b);
+  return (bright + 0.05) / (dim + 0.05);
+};
+const exampleOf = (kind: string) => EXAMPLES.find((example) => example.kind === kind)!;
+const PLACES = (['light', 'dark'] as const).flatMap((mode) =>
+  (['parchment', 'alma-mater'] as const).flatMap((family) =>
+    (['chat', 'panel'] as const).map((place) => ({ mode, family, place }))
+  )
+);
+
+describe.skipIf(!browser)('names and edges a reader can make out', () => {
+  let page: Page;
+  let show: Show;
+  beforeAll(async () => {
+    [page, show] = await stage();
+  }, 120_000);
+  afterAll(async () => {
+    await page?.close();
+  }, 120_000);
+  const draw = async (html: string, width = 760) => {
+    await page.setViewportSize({ width, height: 900 });
+    await show(html);
+    await settle(page);
+  };
+
+  it('draws every line of a name that wraps beside its point', async () => {
+    await draw(
+      pageOf(`const V = BioRouterViz;
+        V.figure(document.querySelector('main'), { draw(svg, s) {
+          const a = V.axes(svg, { ...s, x: { domain: [0, 10], title: 'Dose (mg)' }, y: { domain: [0, 10], title: 'Response' } });
+          const marks = V.points(svg, [{ x: a.x(4), y: a.y(5), name: 'Oxygen dependent proline hydroxylation', color: V.style.series[0] }]);
+          V.nameMarks(svg, marks, marks, { size: s.size, plot: a.plot, width: 160 });
+          return marks;
+        } });`)
+    );
+    const name = await page.evaluate(() => {
+      const text = [...document.querySelectorAll('.fig-plot text')].find((t) =>
+        t.textContent!.startsWith('Oxygen')
+      )!;
+      const lines = [...text.querySelectorAll('tspan')].map((t) => t.getBoundingClientRect());
+      return {
+        said: text.textContent,
+        inside: document.querySelectorAll('text text').length,
+        wide: lines.map(({ width }) => width > 20),
+        below: lines.slice(1).every(({ top }, i) => top > lines[i].top + 10),
+        aligned: new Set(lines.map(({ left }) => Math.round(left))).size,
+      };
+    });
+    expect(name.said!.replace(/\s/g, '')).toBe('Oxygendependentprolinehydroxylation');
+    expect(name.inside).toBe(0);
+    expect(name.wide.length).toBeGreaterThan(1);
+    expect(name).toMatchObject({ wide: name.wide.map(() => true), below: true, aligned: 1 });
+    expect(await faults(page)).toEqual([]);
+  });
+
+  it('names its lines in a key once the page is too narrow to name them at their ends', async () => {
+    const survival = exampleOf('kaplan_meier');
+    const named = () =>
+      page.evaluate(() => ({
+        key: [...document.querySelectorAll('.fig-key button')].map((b) => b.textContent),
+        ends: document.querySelectorAll('.fig-names button').length,
+        held: document.querySelector('[aria-pressed="true"]') !== null,
+      }));
+    await draw(documentOf(survival, { place: 'chat', scale: 1.15 }));
+    expect(await named()).toEqual({ key: [], ends: 2, held: false });
+    await page.setViewportSize({ width: 360, height: 900 });
+    await settle(page);
+    const narrow = await named();
+    expect(narrow.ends).toBe(0);
+    expect(narrow.key).toHaveLength(2);
+    expect(narrow.key.join()).not.toContain('…');
+    await page.locator('.fig-key button').first().click();
+    await page.setViewportSize({ width: 760, height: 900 });
+    await settle(page);
+    // Back at the line ends, with the one that was pressed still held.
+    expect(await named()).toEqual({ key: [], ends: 2, held: true });
+  });
+
+  it('keeps the values of a radar off its shapes and its names', async () => {
+    const radar = exampleOf('radar');
+    const set = (label: string, data: number[]) => ({ label, data });
+    const full = {
+      labels: ['Sensitivity', 'Specificity', 'PPV', 'NPV', 'F1'],
+      datasets: [set('Model A', [100, 95, 98, 100, 97]), set('Model B', [40, 100, 70, 20, 55])],
+    };
+    // Twelve names leave the outer ring no free gap.
+    const crowded = {
+      labels: ['Sensitivity', 'Specificity', 'PPV', 'NPV', 'AUC', 'F1 score', 'Recall', 'Accuracy'],
+      datasets: [
+        set('Model A', [60, 94.6, 31.2, 49.4, 97.6, 39.3, 39.6, 97.6, 49.1, 31.5, 94.7, 59.7]),
+        set('Model B', [95, 5.5, 93.2, 9, 88, 15.8, 79.7, 25.4, 69.1, 36.9, 56.9, 49.4]),
+        set('Model C', [96, 92.3, 84.7, 80.1, 82.8, 90.3, 95.7, 94, 86.8, 80.7, 81.3, 88]),
+      ],
+    };
+    crowded.labels.push('Balanced accuracy', 'Kappa', 'Brier score', 'Calibration slope');
+    for (const data of [radar.page, full, crowded])
+      for (const [width, scale] of [
+        [320, 1],
+        [360, 1],
+        [400, 1],
+        [460, 1.15],
+        [500, 1.15],
+        [534, 1.15],
+        [1100, 1],
+      ]) {
+        await draw(documentOf({ ...radar, data, page: data }, { place: 'chat', scale }), width);
+        const near = await page.evaluate(() => {
+          const svg = document.querySelector('.fig-plot > svg')!;
+          const edge = [...svg.querySelectorAll<SVGPathElement>('path[data-s]')].flatMap((path) => {
+            const matrix = path.getScreenCTM()!;
+            return Array.from({ length: Math.ceil(path.getTotalLength()) }, (_, i) =>
+              path.getPointAtLength(i).matrixTransform(matrix)
+            );
+          });
+          // The letters of a line, not the line they stand in.
+          const letters = [...svg.querySelectorAll('text')].map((text) => {
+            const { left, right, top, bottom } = text.getBoundingClientRect();
+            const trim = (bottom - top) * 0.22;
+            const said = text.textContent!;
+            return { said, left, right, top: top + trim, bottom: bottom - trim };
+          });
+          const values = letters.filter(({ said }) => /^[\d.,−-]+$/.test(said));
+          const names = letters.filter((one) => !values.includes(one));
+          const found = values.flatMap((v) => [
+            ...(edge.some((p) => p.x > v.left && p.x < v.right && p.y > v.top && p.y < v.bottom)
+              ? [`${v.said} stands on the data`]
+              : []),
+            ...names
+              .filter((n) => v.left < n.right + 3 && n.left < v.right + 3)
+              .filter((n) => v.top < n.bottom + 2 && n.top < v.bottom + 2)
+              .map((n) => `${v.said} meets ${n.said}`),
+          ]);
+          return { printed: values.length, found };
+        });
+        const at = `${crowded === data ? 'crowded ' : ''}${width}px at ${scale}`;
+        expect(near.found, at).toEqual([]);
+        expect(near.printed, at).toBeGreaterThan(0);
+        expect(await faults(page), at).toEqual([]);
+      }
+  });
+
+  it.each(['treemap', 'sunburst'])('writes every name in a %s in one ink', async (kind) => {
+    for (const host of PLACES) {
+      await draw(documentOf(exampleOf(kind), host));
+      const names = await page.evaluate(() =>
+        [...document.querySelectorAll('.fig-plot > svg text')].map((text) => {
+          const { left, right, top, bottom } = text.getBoundingClientRect();
+          const under = document
+            .elementsFromPoint((left + right) / 2, (top + bottom) / 2)
+            .find((node) => node.tagName === 'path' && node.getAttribute('fill') !== 'none')!;
+          return [text.getAttribute('fill')!, under.getAttribute('fill')!];
+        })
+      );
+      const at = JSON.stringify(host);
+      expect(names.length, at).toBeGreaterThan(3);
+      expect(new Set(names.map(([ink]) => ink)).size, at).toBe(1);
+      for (const [ink, region] of names)
+        expect(contrast(ink, region), `${ink} on ${region}, ${at}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('keeps the names of a flow diagram off its flows and bars', async () => {
+    const link = (source: string, target: string, value: number) => ({ source, target, value });
+    // Long names, three columns a flow passes on its way, and columns of two to four.
+    const long = {
+      links: [
+        link('Referred by a general practitioner', 'Seen in clinic', 90),
+        link('Referred by a general practitioner', 'Died before the visit', 6),
+        link('Walk in', 'Seen in clinic', 40),
+        link('Walk in', 'Admitted the same day', 12),
+        link('Seen in clinic', 'Imaging', 80),
+        link('Seen in clinic', 'Discharged', 50),
+        link('Seen in clinic', 'Lost to follow-up', 8),
+        link('Imaging', 'Surgery', 45),
+        link('Imaging', 'Watchful waiting', 35),
+        link('Admitted the same day', 'Surgery', 12),
+        link('Surgery', 'Alive at five years', 40),
+        link('Surgery', 'Lost to follow-up', 17),
+        link('Watchful waiting', 'Alive at five years', 20),
+        link('Watchful waiting', 'Lost to follow-up', 15),
+      ],
+      nodes: [] as { name: string }[],
+    };
+    long.nodes = [...new Set(long.links.flatMap((l) => [l.source, l.target]))].map((name) => ({
+      name,
+    }));
+    const sankey = exampleOf('sankey');
+    for (const data of [sankey.page, long])
+      // 534px is half the width of a report.
+      for (const width of [360, 534, 760, 1100])
+        for (const scale of [1, 1.15]) {
+          await draw(documentOf({ ...sankey, data, page: data }, { place: 'chat', scale }), width);
+          const on = await page.evaluate(() => {
+            const svg = document.querySelector('.fig-plot > svg')!;
+            const shapes = [...svg.querySelectorAll<SVGGeometryElement>('path, rect')].filter(
+              (shape) => shape.getAttribute('fill') !== 'none'
+            );
+            return [...svg.querySelectorAll('text')]
+              .filter((text) => {
+                const size = parseFloat(getComputedStyle(text).fontSize);
+                const { left, right, top, bottom } = text.getBoundingClientRect();
+                // The letters, not the line they stand in.
+                const [up, down] = [top + size * 0.25, bottom - size * 0.25];
+                return shapes.some((shape) => {
+                  const matrix = shape.getScreenCTM()!.inverse();
+                  for (let x = left + 1; x < right; x += 3)
+                    for (let y = up; y <= down; y += 3)
+                      if (shape.isPointInFill(new DOMPoint(x, y).matrixTransform(matrix)))
+                        return true;
+                  return false;
+                });
+              })
+              .map((text) => text.textContent);
+          });
+          expect(on, `${width}px at ${scale}`).toEqual([]);
+          expect(await faults(page), `${width}px at ${scale}`).toEqual([]);
+        }
+  }, 120_000);
+
+  it('draws a finished task with an edge that stands out from the page', async () => {
+    for (const host of PLACES) {
+      await draw(documentOf(exampleOf('gantt'), host));
+      const edges = await page.evaluate(() => {
+        const ground = document.documentElement.style.getPropertyValue('--fig-ground');
+        const key = [...document.querySelectorAll('.fig-key > *')];
+        const done = key.findIndex((item) => item.textContent!.trim() === 'Done');
+        const bars = document.querySelectorAll(`.fig-plot > svg [data-s="${done}"]:not(text)`);
+        return [key[done].querySelector('rect')!, ...bars].map((bar) => [
+          bar.getAttribute('stroke')!,
+          ground,
+        ]);
+      });
+      expect(edges.length).toBeGreaterThan(1);
+      for (const [edge, ground] of edges)
+        expect(
+          contrast(edge, ground),
+          `${edge} on ${ground}, ${JSON.stringify(host)}`
+        ).toBeGreaterThanOrEqual(3);
+    }
+  });
+});
+
+describe.skipIf(!browser)('the report', () => {
+  const PLACEHOLDER = '<!--AUTOVIS_ASSETS-->';
+  const b64 = (text: string) => Buffer.from(text).toString('base64');
+  const MERMAID = read('templates/assets/mermaid.min.js');
+  /** A flowchart as Rust stores it: its library left out, to be put back by the report. */
+  const diagram = EXAMPLES.find(({ kind }) => kind === 'flowchart')!;
+  const panelOf = (example: Example) =>
+    documentOf(example, {}).replace(library('mermaid.min.js'), () => PLACEHOLDER);
+  const panel = (more: object) => ({
+    title: null,
+    caption: null,
+    notes: null,
+    height: null,
+    width: 'half',
+    index: null,
+    assets: [],
+    error: null,
+    ...more,
+  });
+  const PANELS = [
+    panelOf(diagram),
+    panelOf({ ...diagram, page: 'flowchart LR\n A["<img src=x>"] --> B' }),
+  ];
+  const DATA = {
+    title: 'Two figures and a fault',
+    subtitle: null,
+    summary: 'Both come from *one* library.',
+    footer: null,
+    sections: [
+      {
+        title: null,
+        description: null,
+        panels: [
+          panel({
+            title: 'Quality control',
+            caption: 'Who is asked.',
+            index: 0,
+            assets: ['mermaid'],
+          }),
+          panel({ title: 'Markup', index: 1, assets: ['mermaid'] }),
+          panel({ title: 'Dose', error: 'Give at least one dataset.' }),
+        ],
+      },
+    ],
+  };
+  const reportOf = (host: Host) =>
+    read('templates/dashboard_template.html')
+      .replace('<head>', () => '<head>' + hostScript(host))
+      .replace('{{FIGURE}}', () => figureScript('dashboard', {}))
+      .replace("'{{ASSET_PLACEHOLDER}}'", () => json(PLACEHOLDER))
+      .replace('{{TITLE}}', 'Report')
+      .replace('{{DASHBOARD_DATA}}', () => json(DATA))
+      .replace(
+        '{{ASSET_STORE}}',
+        () =>
+          `<script type="text/plain" data-autovis-asset="mermaid" data-kind="js">${MERMAID}</script>`
+      )
+      .replace('{{PANEL_STORE}}', () =>
+        PANELS.map(
+          (body, i) => `<script type="text/plain" id="autovis-panel-${i}">${b64(body)}</script>`
+        ).join('\n')
+      );
+
+  it('numbers its figures, says which failed and stores a library once', async () => {
+    const html = reportOf({ place: 'panel' });
+    expect(html.split(MERMAID.slice(0, 500))).toHaveLength(2);
+    const [page, show] = await stage(1100);
+    const errors = errorsOf(page);
+    try {
+      await show(html);
+      await page.waitForFunction(
+        () => [...document.querySelectorAll('iframe')].every((f) => f.style.height !== '360px'),
+        null,
+        { timeout: 30_000 }
+      );
+      expect(await page.locator('figcaption').allTextContents()).toEqual([
+        'Figure 1Who is asked.',
+        'Figure 2',
+        'Figure 3',
+      ]);
+      expect(await page.locator('.fig-note').allTextContents()).toEqual([
+        'This figure could not be drawn.Give at least one dataset.',
+      ]);
+      const tops = () =>
+        page.evaluate(() =>
+          [...document.querySelectorAll('figure')].map((f) =>
+            Math.round(f.getBoundingClientRect().top)
+          )
+        );
+      const [first, second, third] = await tops();
+      expect(second).toBe(first);
+      expect(third).toBeGreaterThan(first);
+      await page.setViewportSize({ width: 360, height: 700 });
+      expect((await tops())[1]).toBeGreaterThan(first);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+      expect(errors).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('tells each figure its place, theme, family and size, and a hostile source stays out', async () => {
+    const [page, show] = await stage();
+    try {
+      await show(reportOf({ mode: 'dark', place: 'panel', family: 'alma-mater', scale: 1.15 }));
+      await page.waitForFunction(() => {
+        const frames = [...document.querySelectorAll('iframe')];
+        return frames.every((f) => f.style.height !== '360px');
+      });
+      const frames = page.frames().slice(1);
+      expect(frames).toHaveLength(2);
+      const inside = (frame: Frame) =>
+        frame.evaluate(() => {
+          const w = window as unknown as {
+            BioRouterViz: { style: Record<string, unknown> };
+            __BR_VIZ_IN_REPORT__?: boolean;
+          };
+          const { mode, place, family, scale } = w.BioRouterViz.style;
+          const title = document.querySelector('.fig > h1');
+          return {
+            told: [mode, place, family, scale, w.__BR_VIZ_IN_REPORT__],
+            titled: !!title && getComputedStyle(title).display !== 'none',
+            note: document.querySelector('.fig-note')?.textContent ?? '',
+            images: document.querySelectorAll('img').length,
+          };
+        });
+      const [drawn, refused] = await Promise.all(frames.map(inside));
+      expect(drawn.told).toEqual(['dark', 'panel', 'alma-mater', 1.15, true]);
+      expect(refused.told).toEqual(drawn.told);
+      expect(drawn.titled).toBe(false);
+      expect(drawn.note).toBe('');
+      expect(refused.note).toContain('Diagram markup is unavailable.');
+      expect(refused.images).toBe(0);
+    } finally {
+      await page.close();
+    }
   });
 });
 

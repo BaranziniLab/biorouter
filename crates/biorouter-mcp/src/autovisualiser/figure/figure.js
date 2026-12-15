@@ -72,14 +72,15 @@
     return node;
   };
   const html = (parent, name, className, text) => { const n = document.createElement(name); if (className) n.className = className; if (text != null) n.textContent = text; parent?.append(n); return n; };
+  // Text with its sub and superscripts. Given several lines, each stands under the last at the same x, in one element.
   const write = (parent, text, attrs) => {
     const size = Number(attrs['font-size']), node = el(parent, 'text', { fill: L.ink, ...attrs });
     let drop = 0;
-    for (const p of C.parts(text)) {
-      const want = p.sub ? p.sub * size * (p.sub > 0 ? 0.22 : 0.36) : 0;
-      el(node, 'tspan', { dy: want - drop || null, 'font-size': p.sub ? size * 0.72 : null }).textContent = p.text;
+    [text].flat().forEach((line, k) => C.parts(line).forEach((p, j) => {
+      const want = p.sub ? p.sub * size * (p.sub > 0 ? 0.22 : 0.36) : 0, next = k > 0 && j === 0;
+      el(node, 'tspan', { x: next ? attrs.x : null, dy: want - drop + (next ? size * S.type.lineHeight : 0) || null, 'font-size': p.sub ? size * 0.72 : null }).textContent = p.text;
       drop = want;
-    }
+    }));
     return node;
   };
   const inView = (axis, range) => (!range || axis.names ? axis : { ...axis, domain: range, values: axis.values?.filter((v) => v >= range[0] && v <= range[1]) });
@@ -243,9 +244,8 @@
       if (st.hidden) { picks = []; most = 0; }
     }
     const lines = [...rules, ...links], put = (n, halo) => {
-      const m = n.mark.mark0 ?? n.mark, t = write(svg, n.lines[0], { 'data-s': m.s, x: n.x, y: n.y, 'text-anchor': n.anchor, 'font-size': size, 'font-style': italic ? 'italic' : null, ...(st && st.color !== L.ink && { fill: st.color }), ...(halo && { stroke: L.ground, 'stroke-width': 3, 'stroke-linejoin': 'round', 'paint-order': 'stroke' }) });
-      n.lines.slice(1).forEach((line, k) => write(t, line, { x: n.x, dy: size * S.type.lineHeight, 'font-size': size }));
-      m.word = t;
+      const m = n.mark.mark0 ?? n.mark;
+      m.word = write(svg, n.lines, { 'data-s': m.s, x: n.x, y: n.y, 'text-anchor': n.anchor, 'font-size': size, 'font-style': italic ? 'italic' : null, ...(st && st.color !== L.ink && { fill: st.color }), ...(halo && { stroke: L.ground, 'stroke-width': 3, 'stroke-linejoin': 'round', 'paint-order': 'stroke' }) });
     };
     if (!LK.on) { const placed = C.placeNames(picks, marks, size, plot, { lines, width }); for (const n of placed) put(n); return placed; }
     const taken = [], placed = [];
@@ -323,7 +323,8 @@
     const head = LK.on ? LK.style('title', null, { color: L.ink }) : null, tail = LK.on ? LK.style('caption', null, {}) : null, spot = LK.on ? LK.legend : 'auto';
     const given0 = key;
     if (LK.on && key) key = LK.key(key);
-    if (direct) { const show = ['top', 'bottom', 'right'].includes(spot); endsOff = show || spot === 'none'; if (!show) key = undefined; }
+    let spare, first; // the key of a figure that names its series on the plot, for a page that narrows after the first drawing
+    if (direct) { const show = ['top', 'bottom', 'right'].includes(spot); endsOff = show || spot === 'none'; if (!show) { if (spot === 'auto' && key?.length) spare = key; key = undefined; } }
     if (spot === 'none') key = undefined;
     if (LK.on && !key?.length && given0?.length) label = `${label || title}. ${given0.map((k) => `${k.name}, ${LL.colorName(k.color)}`).join('; ')}.`;
     if (head?.hidden) title = undefined;
@@ -348,18 +349,20 @@
       });
       return node;
     };
-    if (key) {
+    const keyed = () => {
       const list = html(body, 'div', 'fig-key'), live = key.length > 1;
       if (live) { list.setAttribute('role', 'group'); list.setAttribute('aria-label', 'Series. Press one to bring it forward'); }
       key.forEach((k, i) => {
         const b = live ? name(html(list, 'button'), i) : html(list, 'span'), s = el(b, 'svg', { width: 14, height: 14, 'aria-hidden': 'true' });
-        if (k.mark === 'bar') el(s, 'rect', { x: 0.5, y: 0.5, width: 13, height: 13, ...L.body(k.color), ...(k.opacity != null && { opacity: k.opacity }) });
+        if (k.mark === 'bar') el(s, 'rect', { x: 0.5, y: 0.5, width: 13, height: 13, ...L.body(k.color), ...(k.edges?.[k.color] && { stroke: k.edges[k.color] }), ...(k.opacity != null && { opacity: k.opacity }) });
         else if (k.mark === 'line') el(s, 'line', { x1: 0, x2: 14, y1: 7, y2: 7, stroke: L.lineOf(k.color), 'stroke-width': 2.75, 'stroke-dasharray': k.dash });
         else if (k.shape || k.hollow) { const m = { color: k.color, r: 5, look: k }, p = shapePath(k.shape, 7, 7, 5), a = dotAttrs(m, S.marks.pointEdge); p ? el(s, 'path', { d: p, ...a }) : el(s, 'circle', { cx: 7, cy: 7, r: 5, ...a }); }
         else el(s, 'circle', { cx: 7, cy: 7, r: 5, 'stroke-width': S.marks.pointEdge, ...L.dot(k.color) });
         rich(html(b, 'span'), k.name);
       });
-    }
+      return list;
+    };
+    if (key) keyed();
     const box = html(body, 'div', 'fig-plot'), over1 = (c) => html(null, 'div', c), list = body.querySelector('.fig-key');
     if (list && spot === 'bottom') { body.append(list); list.dataset.at = 'bottom'; }
     if (list && spot === 'right') { body.dataset.key = 'right'; body.append(list); }
@@ -530,7 +533,10 @@
       let titleSize = C.titleSize(width) * scale, captionSize = S.type.caption * scale;
       if (LK.on) { const more = LK.text(size) / size; size = Math.round(size * more * 100) / 100; natural = Math.round(LK.height(width, natural)); titleSize = LK.style('title', null, { size: titleSize * more }).size; captionSize = LK.style('caption', null, { size: captionSize * more }).size; list?.style.setProperty('font-size', LK.style('key', null, { size }).size + 'px'); }
       root.style.setProperty('--fig-text', size + 'px'); root.style.setProperty('--fig-title', titleSize + 'px'); root.style.setProperty('--fig-caption', captionSize + 'px'); root.style.setProperty('--fig-scale', scale);
-      if (!key) { names.length = 0; ends.replaceChildren(); }
+      // Where the names at the line ends would now be shortened, the key says them instead.
+      if (spare) { body.querySelector('.fig-key')?.remove(); endsOff = width < (first ??= width) && Math.max(...spare.map((k) => C.widthOf(k.name, size))) > width * 0.4; key = endsOff ? spare : undefined; }
+      if (!key || spare) { names.length = 0; ends.replaceChildren(); }
+      if (spare && key) { const own = keyed(); box.before(own); if (LK.on) own.style.fontSize = LK.style('key', null, { size }).size + 'px'; }
       const fill = (tall) => {
         box.replaceChildren(); needs = 0;
         svg = el(box, 'svg', { width, height: tall, viewBox: `0 0 ${width} ${tall}`, role: 'img', tabindex: 0, 'aria-label': label || title, 'aria-description': 'Arrow keys read the marks. Enter keeps one.' + (select ? ' Shift and an arrow selects a range.' : '') + (select || zoom ? ' Plus and minus zoom, zero goes back.' : '') });
