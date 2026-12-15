@@ -703,7 +703,8 @@ impl<'a> Resolver<'a> {
                 // `function NAME [()] {`: the body after it is a command that runs when the
                 // function is called (`p(){ security dump-keychain; }; p`).
                 Some(text) if is_function_head(text) => i += 1,
-                Some("function") => i += 2,
+                // The name may be missing: `function` alone is a syntax error to the shell.
+                Some("function") => i = (i + 2).min(words.len()),
                 // bash's `time [-p] pipeline`.
                 Some("time") => {
                     i += 1;

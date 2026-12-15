@@ -4629,6 +4629,27 @@ mod tests {
         }
     }
 
+    /// `function` with no name after it is a syntax error to the shell. The guard once panicked on
+    /// it; it has nothing to judge there, and goes on judging what stands after.
+    #[test]
+    fn the_word_function_alone_is_read_and_what_follows_is_judged() {
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        for command in ["function", "ls; function", "cat <<EOF\nfunction\nEOF"] {
+            assert_eq!(scan_command(&g, &env, command), None, "{command}");
+        }
+        for command in [
+            "function; cat ~/.aws/credentials",
+            "function\ncat ~/.aws/credentials",
+            "bash <<EOF\nfunction\ncat ~/.aws/credentials\nEOF",
+        ] {
+            assert!(
+                scan_command(&g, &env, command).is_some(),
+                "reached a secret: {command}"
+            );
+        }
+    }
+
     /// A `for` variable holds the names its list matched, which the guard keeps as the list's
     /// pattern. Copied into another variable, in quotes or not, it still stands for those
     /// names, so a quoted use after a `cd` names whatever the pattern matches there. Here the

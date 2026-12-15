@@ -1360,8 +1360,8 @@ fn configured_tool_name(
 /// The generic scan reads a slash path in any prose argument as a possible
 /// file access, because it cannot tell which tool it is reading: `code` under
 /// Compute is a program, and an external tool may name a path anything. Here
-/// the call has already been routed, so the tool is known. Only two shipped
-/// Platform extensions qualify, and only through [`Self::of`]:
+/// the call has already been routed, so the tool is known. Only three shipped
+/// extensions qualify, and only through [`Self::of`]:
 ///
 /// - Todo, whose text fields are stored in the session's checklist and shown
 ///   back to the model. Its handlers never touch the filesystem.
@@ -1370,6 +1370,12 @@ fn configured_tool_name(
 ///   dispatched back through [`ExtensionManager::dispatch_tool_call`] and
 ///   judged there with its evaluated arguments, which is also the only place a
 ///   path the script assembles at run time can be seen.
+/// - The built-in a2ui server's custom figure, whose `script` is not left out
+///   but read as text, like the `html` and `css` beside it: a protected path, a
+///   `file:` URL or a private reviewer link written in it is still refused. The
+///   server only puts this JavaScript in a sandboxed page with no file access
+///   and no network. Read as the shell command its key suggests, each object
+///   literal is a brace expansion, and an ordinary figure was too complex.
 ///
 /// Every other field of these calls, a field of the wrong JSON type, and every
 /// call to any other extension is scanned as before. The tool itself still
@@ -1388,14 +1394,18 @@ enum FreeTextFields {
     /// `execute_code`'s `code`, and the `description` of each `tool_graph`
     /// node, which only labels the flow for the interface.
     ExecuteCode,
+    /// `render_figure`'s `data.script`, read as text.
+    FigureScript,
+    /// `render_dashboard`: the same of each panel's `figure`, read as text.
+    ReportScripts,
 }
 
 impl FreeTextFields {
     /// The free text of the tool `prefixed_name` names, when the extension it
-    /// resolved to under `key` is the shipped Todo or Code Execution.
+    /// resolved to under `key` is the shipped Todo, Code Execution or a2ui.
     ///
     /// `trusted_bundled` is the entry's own record that it was built by the
-    /// shipped Platform registry (see [`Extension::trusted_bundled`]); a client
+    /// shipped registry (see [`Extension::trusted_bundled`]); a client
     /// injected under the same name and config by `add_client` or
     /// `add_inprocess_server` has no free text. The key, the config's name and
     /// the tool must all agree, so a nested key (`todo__x`) or another
@@ -1407,6 +1417,14 @@ impl FreeTextFields {
         config: &ExtensionConfig,
         prefixed_name: &str,
     ) -> Option<Self> {
+        if let ExtensionConfig::Builtin { name, .. } = config {
+            let renderer = trusted_bundled && name == "a2ui" && key == "a2ui";
+            return match prefixed_name {
+                "a2ui__render_figure" if renderer => Some(Self::FigureScript),
+                "a2ui__render_dashboard" if renderer => Some(Self::ReportScripts),
+                _ => None,
+            };
+        }
         let ExtensionConfig::Platform { name, .. } = config else {
             return None;
         };
@@ -1424,9 +1442,9 @@ impl FreeTextFields {
         }
     }
 
-    /// A copy of `arguments` with these fields' strings emptied: what the scan
-    /// reads. Only a string in the expected place is emptied; anything else is
-    /// left for the scan to judge.
+    /// A copy of `arguments` with these fields' strings emptied, or a figure's
+    /// script put where the scan reads text: what the scan reads. Only a string in
+    /// the expected place is changed; anything else is left for the scan to judge.
     fn withheld_from(self, arguments: &rmcp::model::JsonObject) -> rmcp::model::JsonObject {
         fn empty(value: Option<&mut Value>) {
             if let Some(Value::String(text)) = value {
@@ -1441,6 +1459,20 @@ impl FreeTextFields {
                             empty(entry.get_mut(*key));
                         }
                     }
+                }
+            }
+        }
+        /// The scan goes by the nearest key, and `text` is not one it reads as a
+        /// command. In place, so no other field can be written over.
+        fn script_as_text(data: Option<&mut Value>) {
+            if let Some(script @ Value::String(_)) = data.and_then(|data| data.get_mut("script")) {
+                *script = serde_json::json!({ "text": script.take() });
+            }
+        }
+        fn panel_scripts_as_text(panels: Option<&mut Value>) {
+            for panel in panels.and_then(Value::as_array_mut).into_iter().flatten() {
+                for data in ["/figure/params/data", "/figure/data"] {
+                    script_as_text(panel.pointer_mut(data));
                 }
             }
         }
@@ -1471,13 +1503,21 @@ impl FreeTextFields {
                 empty(scanned.get_mut("code"));
                 empty_in_each(scanned.get_mut("tool_graph"), &["description"]);
             }
+            Self::FigureScript => script_as_text(scanned.get_mut("data")),
+            Self::ReportScripts => {
+                panel_scripts_as_text(scanned.get_mut("panels"));
+                let sections = scanned.get_mut("sections").and_then(Value::as_array_mut);
+                for section in sections.into_iter().flatten() {
+                    panel_scripts_as_text(section.get_mut("panels"));
+                }
+            }
         }
         scanned
     }
 }
 
 /// One call as the dispatch-time secret scan reads it: the call, and the free
-/// text it may leave out ([`FreeTextFields`]).
+/// text it may leave out or read as text ([`FreeTextFields`]).
 #[derive(Clone, Copy)]
 struct ScannedCall<'a> {
     call: &'a CallToolRequestParams,

@@ -25,7 +25,8 @@
 > path, the words after a program refused by what it runs began to be read as the shell splits
 > them, and a glob character in a variable's value began to count where the variable is used
 > without quotes, however the assignment quoted it; see "What happens now" and "Readers refused
-> by what they run".
+> by what they run". Since 2026-12-15 the dispatch scan reads the script of a figure drawn by
+> Biorouter's own A2UI server as text, not as a shell command; see "Free text" below.
 > **Audience:** developers working on tool dispatch, the Developer and Biorouter Copilot
 > extensions or the guardrails, and anyone reviewing what BioRouter promises about secrets.
 
@@ -442,7 +443,7 @@ so a `.biorouterignore` line that names the template in either case still holds
 
 | Place | What it checks |
 |---|---|
-| `ExtensionManager::dispatch_tool_call` (`secret_guard_denial`) | Every tool call's arguments, for every extension. The one choke point every call passes. The free text of the shipped Todo tools and the source of `execute_code` are left out; see "Free text" below. |
+| `ExtensionManager::dispatch_tool_call` (`secret_guard_denial`) | Every tool call's arguments, for every extension. The one choke point every call passes. The free text of the shipped Todo tools and the source of `execute_code` are left out, and the script of an A2UI figure is read as text; see "Free text" below. |
 | Developer server, `validate_shell_command` | `developer__shell`'s command, from the directory it will actually run in. |
 | Developer server, `is_ignored` | `text_editor` and `image_processor` paths, after symlinks are resolved. |
 | `call_tool_withholding_secrets`, inside the dispatched future | Every tool **result** and error, before any model sees it. |
@@ -586,8 +587,8 @@ The scan cannot tell which tool a key belongs to, so a slash path in prose (`tex
 `message`, `code`, any key it does not know) is judged as a possible file access. That has to
 hold for `code`: under Compute or an external runner it is a program that can open the path.
 
-The dispatch boundary does know the tool, and since issue #522 it leaves out the free text of
-two shipped Platform extensions (`FreeTextFields` in
+The dispatch boundary does know the tool, and since issue #522 it treats the free text of three
+shipped extensions on its own terms (`FreeTextFields` in
 [`crates/biorouter/src/agents/extension_manager.rs`](../../crates/biorouter/src/agents/extension_manager.rs)):
 
 - **Todo**: `todo_write`'s `content`, the `items` of `todo_add` and `todo_expand`,
@@ -599,12 +600,23 @@ two shipped Platform extensions (`FreeTextFields` in
   call it makes is dispatched back through `dispatch_tool_call` with its evaluated arguments
   and judged there, which is also the only place a path the script assembles at run time
   (`"configuration/" + ".env"`) can be seen.
+- **A2UI figures**: the `script` of a custom figure, which is `data.script` in `render_figure`
+  and, in `render_dashboard`, the same field of the figure in each panel (`panels` and
+  `sections[].panels`, under `figure.params.data` or `figure.data`). It is not left out: it is
+  read as text, as the `html` and `css` beside it always were, so a protected path, a `file:`
+  URL or a private reviewer link written in it is still refused. What no longer happens is
+  reading it as a shell command because its key contains "script". Each object literal of the
+  JavaScript was a brace expansion, and an ordinary figure was refused because "the command
+  nests shells too deeply". The server puts the script in a sandboxed page that has no file
+  access and no network, and neither it nor anything else runs it as a command. The server's
+  own limit on its size (256 KiB) is unchanged.
 
-Only a string in exactly those places is left out, and only from the copy the scan reads; the
+Only a string in exactly those places is treated so, and only in the copy the scan reads; the
 tool receives the original arguments. Every other field of those calls, a value of the wrong
-JSON type, a client injected under the same name instead of built by the Platform registry,
+JSON type, a client injected under the same name instead of built by the shipped registry,
 a nested key such as `todo__x`, and every other extension, Compute included, is scanned as
-before.
+before. So a `command` beside a figure's script, the `script` of any other tool, and an outside
+server with a tool called `render_figure` are judged as commands.
 
 ### Paths that cannot be known before the command runs
 
@@ -877,6 +889,7 @@ BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-server --lib -- routes::s
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib issue522
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --test developer_guard_execution issue522
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --features local-dictation --lib issue522
+BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib figure_script_
 ```
 
 The H1 tables run every measured spelling — and the families around them — against a throwaway
@@ -893,7 +906,10 @@ each body where the guard does. The `issue522` tests hold the
 templates open through both guard constructors, the resolver and the real Developer tools, keep
 their symlinked, globbed and differently named neighbours refused, and, at the dispatch boundary,
 admit the Todo and `execute_code` free text while every other field, lookalike client and
-Compute's `code` stay refused. `bb_23_` runs the Chrome key helper's
+Compute's `code` stay refused. The `figure_script_` tests draw a custom figure directly, in a
+report and from a script, and keep the rest refused: a protected path, `file:` URL or reviewer
+link in the figure's script, a command beside it, the same field of any other tool or of an
+outside server under the same name, and the developer shell. `bb_23_` runs the Chrome key helper's
 spellings through the dispatch scan, `developer__shell`'s check and the code scan, and keeps a
 search for the helper's name allowed. `an_extensions_helper_app_is_never_started_from_a_shell`
 starts a fake extension's helper app in every spelling above, behind every wrapper and its option
