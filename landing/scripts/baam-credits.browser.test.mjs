@@ -616,7 +616,7 @@ if (!existsSync(PLAYWRIGHT)) {
         text: a.querySelector('.tl-link-label, .credit-name')?.textContent,
         href: a.getAttribute('href'),
         name: a.getAttribute('aria-label') || '',
-        arrow: a.querySelector('.tl-arrow[aria-hidden="true"]')?.textContent,
+        arrow: !!a.querySelector('.tl-arrow--out[aria-hidden="true"]'),
         newTab: a.target === '_blank' && a.relList.contains('noopener'),
       });
       const items = (ul) =>
@@ -810,7 +810,7 @@ if (!existsSync(PLAYWRIGHT)) {
     }
     for (const l of seen.links) if (!/^https?:\/\//i.test(l.href || '')) out.push(`${label}: links "${l.text}" to ${l.href}, not an http(s) URL`);
     for (const link of seen.links) {
-      if (!link.newTab || link.arrow !== '↗' || link.name !== link.text + ' (opens another site) (opens in a new tab)') {
+      if (!link.newTab || !link.arrow || link.name !== link.text + ' (opens another site) (opens in a new tab)') {
         out.push(`${label}: missing or repeated navigation hints for ${link.text} (${link.name})`);
       }
     }

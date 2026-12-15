@@ -75,6 +75,7 @@ Home loads thirteen figures and Download loads five `access-*` figures. Each `da
 - **Shapes.** Use 2px corners for inner details, 4px for controls, 6px for cards and menus, and 10px for frames. Rails are square. Window controls, graph nodes and status dots can be round. Small actions use `--h-control` (32px), primary actions `--h-cta` (40px). Keep the designated touch targets at 44px.
 - **Light and dark.** Follow `prefers-color-scheme`. Define colours as tokens in `site.css` or as local tokens with matching dark values. Use tokens in SVGs and figure scripts too. Each page's theme colours match its backgrounds. Small secondary text uses `--subtle`. Reserve `--faint` for the soft line of large headings and disabled states. Use `--on-coral` on coral and `--on-ink` on ink. Check both schemes for WCAG AA contrast. The tests require 4.5 to 1 for regular text and 3 to 1 for large text, rails and status dots.
 - **Surfaces.** Rest cards and fields on `--fill`, increase to `--fill-strong` on hover, and use `--paper` inside a filled surface. Reserve visible edges for rules, focus, rails, file actions and floating surfaces. Figure frames use a shadow. Preserve visible boundaries in forced colours.
+- **Link arrows.** Draw the arrow after a link with an empty `<span class="tl-arrow" aria-hidden="true"></span>`. It points right, `tl-arrow--out` points up and right for another site and `tl-arrow--up` points up the page. Never type it, or any other character that phones draw as an emoji. `scripts/no-emoji.test.mjs` fails when one comes back.
 - **Composers.** Use `--paper` with a one-pixel `--line-composer` edge that turns coral on focus without moving the contents. The idle Send arrow is muted on a transparent background and the active button uses `--on-coral` on coral. Crew retains its outlined fields and filled idle button. Jupyter's idle arrow sits on paper.
 - **Motion.** Use `--ease` with `--dur-fast`, `--dur-menu`, `--dur-med` or `--dur-slow` (125, 175, 300 or 525ms). Only content below the first screen reveals over 525ms and 8px. Honour reduced motion in scripts and styles.
 - **First paint.** Copy the head script that sets `js` before the stylesheets and clears it on load if `site.js` failed. The menu and docs remain available without scripts. Reserve space for Home's news line and show the first docs section while the requested section loads.
@@ -88,6 +89,7 @@ node landing/scripts/check-consistency.mjs
 node landing/scripts/assemble-docs.mjs --check
 node landing/scripts/build-pages-artifact.mjs --check
 node --test --test-concurrency=1 landing/scripts/look-rules.test.mjs \
+  landing/scripts/no-emoji.test.mjs \
   landing/scripts/fill-rules.browser.test.mjs \
   landing/scripts/layout-stability.browser.test.mjs \
   landing/scripts/access-tiles.browser.test.mjs

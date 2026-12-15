@@ -88,6 +88,11 @@ jobs:
       - name: Check the site stylesheets keep the look rules
         run: node --test landing/scripts/look-rules.test.mjs
 
+      # Phones draw some characters, the old typed link arrow among them, from
+      # their emoji font. None may come back, in a page, a script or CSS content.
+      - name: Check the site has no character a phone draws as an emoji
+        run: node --test landing/scripts/no-emoji.test.mjs
+
       - name: Check the BAAM private set agrees in all three committed copies
         run: node landing/scripts/check-consistency.mjs --check
 
