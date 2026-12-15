@@ -44,19 +44,12 @@ beforeEach(() => {
 
 describe('loadUsage', () => {
   it('reads the month to date once per payload and remembers it for the next mount', async () => {
-    const monthStart = Math.floor(
-      new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime() / 1000
-    );
-
     const read = await loadUsage();
 
     expect(read.summary).toBe(summary);
     expect(getUsageSummary).toHaveBeenCalledTimes(1);
-    expect(getUsageReport).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(getUsageReport).mock.calls.map(([options]) => options?.query)).toEqual([
-      expect.objectContaining({ from: monthStart, group: 'day' }),
-      expect.objectContaining({ from: monthStart, group: 'model' }),
-    ]);
+    // Settings shows the month's totals; the report reads its own rows when it opens.
+    expect(getUsageReport).not.toHaveBeenCalled();
     expect(readUsageSnapshot()?.summary).toBe(summary);
   });
 

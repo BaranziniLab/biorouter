@@ -624,7 +624,7 @@ async fn the_monthly_limit_pauses_a_chat_that_lifted_its_own_limit() -> Result<(
         .iter()
         .find(|n| n.starts_with(MONTH_LIMIT_REACHED_PREFIX))
         .unwrap_or_else(|| panic!("no monthly stop notice: {live:?}"));
-    assert!(stop.contains("Settings > Advanced > Usage"), "{stop}");
+    assert!(stop.contains("Settings > Usage and cost"), "{stop}");
     Ok(())
 }
 

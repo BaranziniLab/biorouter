@@ -12,7 +12,7 @@
     {"id": "app_sdk", "label": "App SDK", "summary": "application guardrails"},
     {"id": "dictation", "label": "Dictation", "summary": "speech input"},
     {"id": "dictionary", "label": "Dictionary", "summary": "agent's terms, learning words"},
-    {"id": "usage", "label": "Usage", "summary": "spending limits"},
+    {"id": "usage", "label": "Usage and cost", "summary": "spending limits"},
     {"id": "privacy", "label": "Privacy", "summary": "privacy tiers, mixing"},
     {"id": "this_chat", "label": "This chat", "summary": "effort, compaction, limit"},
     {"id": "terminal", "label": "Terminal", "summary": "classic CLI"},
@@ -57,7 +57,7 @@
     "general": "Settings > On this Mac",
     "appearance": "Settings > Appearance",
     "browser": "Settings > Advanced > Browser",
-    "usage": "Settings > Advanced > Usage",
+    "usage": "Settings > Usage and cost",
     "about": "Settings > Advanced > About",
     "appDangerZone": "Settings > Reset",
     "externalServer": "Settings > Advanced > Use external server",
@@ -4542,6 +4542,28 @@
       "rule": {"kind": "person"},
       "surfaces": ["desktop", "served", "terminal"],
       "ui": {"section": "about"}
+    },
+    {
+      "id": "elsewhere.usage_report",
+      "area": "elsewhere",
+      "label": "Usage and cost report",
+      "help": "See what was spent by model, provider, chat or day, for any period, and export it.",
+      "words": [
+        "cost report",
+        "usage report",
+        "how much have i spent",
+        "spend",
+        "bill",
+        "audit",
+        "cost history"
+      ],
+      "store": {"kind": "pointer"},
+      "scope": "machine",
+      "effect": "now",
+      "class": "D",
+      "rule": {"kind": "person"},
+      "surfaces": ["desktop", "served", "terminal"],
+      "ui": {"section": "usage"}
     },
     {
       "id": "elsewhere.copilot_setup",

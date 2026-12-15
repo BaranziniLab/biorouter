@@ -72,7 +72,7 @@ pub const MONTH_LIMIT_WARNING_PREFIX: &str = "Near the monthly usage limit: ";
 /// Why a scheduled run was not started at the monthly limit (the scheduler's
 /// `ScheduledRunRefused`, which gives the firing back to `max_runs`).
 pub const SCHEDULED_RUN_MONTH_LIMIT: &str = "Monthly usage limit reached: this scheduled run \
-     was not started. To run it, raise or lift the monthly limit in Settings > Advanced > Usage.";
+     was not started. To run it, raise or lift the monthly limit in Settings > Usage and cost.";
 
 /// Why a subagent was not started: the chat or the month is at its limit.
 pub const SUBAGENT_LIMIT_REFUSAL: &str = "A usage limit is reached, so no subagent was \
@@ -82,18 +82,18 @@ pub const SUBAGENT_LIMIT_REFUSAL: &str = "A usage limit is reached, so no subage
 /// and a chat's `tasks_ask`). A task runs in a chat of its own, so the month is the only limit
 /// in force before it starts.
 pub const CREW_TASK_MONTH_LIMIT: &str = "Monthly usage limit reached: this Crew task was not \
-     started. To run it, raise or lift the monthly limit in Settings > Advanced > Usage.";
+     started. To run it, raise or lift the monthly limit in Settings > Usage and cost.";
 
 /// Why a chat's `tasks_ask` started no task: the asking chat is at its own limit. The task's
 /// spend is still its own task chat's and the month's, never the asking chat's.
 pub const CREW_TASK_ASK_LIMIT_REFUSAL: &str = "A usage limit is reached for this chat, so no \
      Crew task was started. Do not retry: tell the user, who can raise or lift the limit in \
-     Settings > Advanced > Usage.";
+     Settings > Usage and cost.";
 
 /// How a Crew task that a usage limit stopped part way ends, in place of its result.
 pub const CREW_TASK_STOPPED_AT_LIMIT: &str = "A usage limit stopped this Crew task before it \
-     finished, so it posted no result. Its owner can raise or lift the limit in Settings > Advanced \
-     > Usage and ask again.";
+     finished, so it posted no result. Its owner can raise or lift the limit in Settings > Usage \
+     and cost and ask again.";
 
 /// A chat's own limit, as stored. Absence of the key is "inherit".
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -806,7 +806,7 @@ fn next_request_sentence(hit: &LimitHit, limit_text: &str) -> Option<String> {
 ///
 /// The notice is shown wherever a turn runs, the terminal included, and a
 /// limit is changed only in the desktop app (the cost under the composer, or
-/// Settings > Advanced > Usage), so it says where: "in the Biorouter app". It told
+/// Settings > Usage and cost), so it says where: "in the Biorouter app". It told
 /// a terminal user to use a composer they do not have (W1-14).
 pub fn stop_notice(hit: &LimitHit) -> String {
     let (used, limit) = hit.amount.texts();
@@ -816,7 +816,7 @@ pub fn stop_notice(hit: &LimitHit) -> String {
     match (hit.scope, hit.source) {
         (LimitScope::Month, _) => format!(
             "{MONTH_LIMIT_REACHED_PREFIX}{state}{next} To continue, raise or lift it in the \
-             Biorouter app, under Settings > Advanced > Usage. The month resets on the 1st, local time.",
+             Biorouter app, under Settings > Usage and cost. The month resets on the 1st, local time.",
             state = if hit.next_request.is_some() {
                 format!("the monthly limit for {} is {limit}.", hit.month)
             } else {
@@ -826,7 +826,7 @@ pub fn stop_notice(hit: &LimitHit) -> String {
         (LimitScope::Chat, LimitSource::Default) => format!(
             "{CHAT_LIMIT_REACHED_PREFIX}{used} used, of the default per-chat limit of {limit}.\
              {next} To continue, raise or lift the default in the Biorouter app, under \
-             Settings > Advanced > Usage, or set this chat's own limit from the cost at the lower right \
+             Settings > Usage and cost, or set this chat's own limit from the cost at the lower right \
              of the composer."
         ),
         (LimitScope::Chat, _) => format!(
@@ -1691,7 +1691,7 @@ mod tests {
             source: LimitSource::Default,
             ..hit.clone()
         };
-        assert!(stop_notice(&default).contains("Settings > Advanced > Usage"));
+        assert!(stop_notice(&default).contains("Settings > Usage and cost"));
 
         let month = LimitHit {
             scope: LimitScope::Month,
@@ -1709,7 +1709,7 @@ mod tests {
             text.contains("the monthly limit of $250.00 for 2026-11 is used up"),
             "{text}"
         );
-        assert!(text.contains("Settings > Advanced > Usage"), "{text}");
+        assert!(text.contains("Settings > Usage and cost"), "{text}");
 
         assert!(warning_notice(&hit).starts_with(CHAT_LIMIT_WARNING_PREFIX));
         assert!(warning_notice(&month).starts_with(MONTH_LIMIT_WARNING_PREFIX));
@@ -1726,7 +1726,7 @@ mod tests {
 
     /// W1-14: the stop notice is shown in every surface that runs a turn, the
     /// terminal included, and the limit can be changed only in the desktop app
-    /// (the cost under the composer, or Settings > Advanced > Usage). Each notice says
+    /// (the cost under the composer, or Settings > Usage and cost). Each notice says
     /// so, so a terminal user is not sent to a control their surface lacks.
     #[test]
     fn the_stop_notice_says_it_is_set_in_the_app() {
@@ -1753,7 +1753,7 @@ mod tests {
         assert!(
             stop_notice(&default).ends_with(
                 "To continue, raise or lift the default in the Biorouter app, under Settings > \
-                 Advanced > Usage, or set this chat's own limit from the cost at the lower right of \
+                 Usage and cost, or set this chat's own limit from the cost at the lower right of \
                  the composer."
             ),
             "{}",
@@ -1766,8 +1766,8 @@ mod tests {
         };
         assert!(
             stop_notice(&month).ends_with(
-                "To continue, raise or lift it in the Biorouter app, under Settings > Advanced > \
-                 Usage. The month resets on the 1st, local time."
+                "To continue, raise or lift it in the Biorouter app, under Settings > Usage and \
+                 cost. The month resets on the 1st, local time."
             ),
             "{}",
             stop_notice(&month)

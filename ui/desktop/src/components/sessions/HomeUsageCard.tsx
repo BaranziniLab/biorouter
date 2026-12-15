@@ -16,6 +16,7 @@ import {
   formatShare,
   formatTokensCompact,
   modelBreakdown,
+  rangeStart,
   rangeStartSeconds,
   streakFootnote,
   type ModelUsage,
@@ -23,11 +24,17 @@ import {
 } from '../../utils/usageStats';
 import { homeUsageRangeStore } from './homeUsageRange';
 import { distinctModelLabels, modelDisplayName } from '../bottom_menu/modelLabel';
+import { Button } from '../ui/button';
 import { InfoTip } from '../ui/info-tip';
 import { SegmentedControl } from '../ui/segmented-control';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import { StatGrid, type StatItem } from '../usage/StatGrid';
 import { homeUsageCopy as copy } from '../usage/copy';
+import { CostReportDialog } from '../usage/report/CostReportDialog';
+import { costReportCopy } from '../usage/report/copy';
+import { sumRows } from '../usage/report/costReportData';
+import { useShowCosts } from '../usage/useShowCosts';
+import { formatUsd } from '../../utils/formatUsd';
 import '../usage/usage.css';
 import { HeatmapLegend, StreakGlyph, UsageHeatmap, UsageHeatmapLoading } from './UsageHeatmap';
 
@@ -126,14 +133,35 @@ function modelTitle(row: { modelId?: string | null; provider?: string | null }) 
   return row.provider ? `${row.provider}/${row.modelId}` : row.modelId;
 }
 
+/**
+ * The Cost tile: the billing report's dollars for the range, the sum the full report's headline
+ * shows for the same days, `≥ $x` when part of it has no price. `null` when none of the range's
+ * usage has a price (local models only): the tile would say nothing worth a tile.
+ */
+function costItem(rows: readonly UsageReportRow[]): StatItem | null {
+  const totals = sumRows(rows);
+  if (totals.cost == null) return null;
+  return {
+    key: 'cost',
+    label: costReportCopy.homeCost,
+    // `≥ $x` as in the report's table, on the figure's own line: a note under it would make the
+    // tile taller than the streak it replaces and move the heat map.
+    value: totals.costPartial ? costReportCopy.lowerBoundCell(totals.cost) : formatUsd(totals.cost),
+    help: totals.costPartial ? costReportCopy.homeCostHelpPartial : costReportCopy.homeCostHelp,
+    testId: 'home-usage-cost',
+  };
+}
+
 function OverviewTiles({
   activity,
   range,
   report,
+  showCosts,
 }: {
   activity: ActivityWindow;
   range: UsageRange;
   report: ReportState;
+  showCosts: boolean;
 }) {
   const stats = React.useMemo(() => deriveUsageStats(activity, range), [activity, range]);
 
@@ -194,7 +222,9 @@ function OverviewTiles({
       value: formatCount(stats.activeDays),
       suffix: `/${stats.rangeDays}`,
     },
-    {
+    // With costs shown and some of the range priced, its cost takes the streak's place: the
+    // footnote under the heat map already says the streak.
+    (showCosts && report.status === 'ready' ? costItem(report.rows) : null) ?? {
       key: 'streak',
       label: copy.streak,
       value: formatCount(stats.currentStreak),
@@ -319,6 +349,8 @@ export function HomeUsageCard({ window: activity }: { window: ActivityWindow }) 
   const activeTab: UsageTab = modelsAvailable ? tab : 'overview';
 
   const onRangeChange = (next: UsageRange) => homeUsageRangeStore.set(next);
+  const showCosts = useShowCosts();
+  const [reportOpen, setReportOpen] = React.useState(false);
 
   return (
     <section
@@ -341,14 +373,31 @@ export function HomeUsageCard({ window: activity }: { window: ActivityWindow }) 
             </TabsList>
             {modelsAvailable ? <InfoTip label={copy.models} help={copy.modelsHelp} /> : null}
           </div>
-          <SegmentedControl
-            className="br-usage-card-range"
-            aria-label={copy.rangeLabel}
-            options={RANGE_OPTIONS}
-            value={range}
-            onValueChange={onRangeChange}
-            data-testid="home-usage-range"
-          />
+          <div className="br-usage-card-actions">
+            {modelsAvailable ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="br-usage-card-report"
+                onClick={() => setReportOpen(true)}
+                aria-label={
+                  showCosts ? costReportCopy.homeLinkName : costReportCopy.homeLinkNameNoCost
+                }
+                data-testid="home-usage-report"
+              >
+                {showCosts ? costReportCopy.homeLink : costReportCopy.homeLinkNoCost}
+              </Button>
+            ) : null}
+            <SegmentedControl
+              className="br-usage-card-range"
+              aria-label={copy.rangeLabel}
+              options={RANGE_OPTIONS}
+              value={range}
+              onValueChange={onRangeChange}
+              data-testid="home-usage-range"
+            />
+          </div>
         </div>
 
         <div className="br-usage-card-body">
@@ -362,7 +411,12 @@ export function HomeUsageCard({ window: activity }: { window: ActivityWindow }) 
               className="br-usage-panel"
               data-animate={tabSwitched ? '' : undefined}
             >
-              <OverviewTiles activity={activity} range={range} report={report} />
+              <OverviewTiles
+                activity={activity}
+                range={range}
+                report={report}
+                showCosts={showCosts}
+              />
             </TabsPrimitive.Content>
             {modelsAvailable ? (
               <TabsPrimitive.Content
@@ -388,6 +442,15 @@ export function HomeUsageCard({ window: activity }: { window: ActivityWindow }) 
           </div>
         </div>
       </Tabs>
+      {modelsAvailable ? (
+        <CostReportDialog
+          open={reportOpen}
+          onOpenChange={setReportOpen}
+          showCosts={showCosts}
+          initialPeriod={range === '30d' ? 'last_30_days' : 'custom'}
+          initialCustom={{ from: rangeStart(activity.end, range), to: activity.end }}
+        />
+      ) : null}
     </section>
   );
 }

@@ -164,6 +164,14 @@
     "in_top_3": "usage.monthly_limit"
   },
   {
+    "phrase": "full cost audit",
+    "in_top_3": "elsewhere.usage_report"
+  },
+  {
+    "phrase": "how much have I spent",
+    "in_top_3": "elsewhere.usage_report"
+  },
+  {
     "phrase": "quiet",
     "in_top_3": "terminal.tool_output"
   },

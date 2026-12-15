@@ -645,14 +645,25 @@ biorouter dictionary export terms.json
 
 ### usage [options]
 
-Report token and cost usage, per day or per model, month-to-date.
+Report token and cost usage for a range, grouped by day, month, model, provider or chat, with
+the month to date below. The same report as the desktop app's Usage and cost report.
 
 **Options:**
 
 - **`--from <YYYY-MM-DD>`**: Start of the range, local time. Defaults to 30 days ago
 - **`--to <YYYY-MM-DD>`**: End of the range, local time and inclusive. Defaults to today
-- **`--by-model`**: Group by model instead of by day
+- **`--by <day|month|model|provider|chat>`**: How to break the range down. Defaults to `day`
+- **`--by-model`**: The same as `--by model`
 - **`--json`**: Print machine-readable JSON
+- **`--csv`**: Print the rows as comma-separated values, with the columns `group`, `name`, `date`,
+  `model`, `provider`, `chat_id`, the token columns, `turns`, `decision_requests`, `cost_usd`
+  and `cost_note` (`unpriced` or `lower bound`). The desktop report's Export writes the same
+  columns
+
+**By chat.** Each chat's row counts its subagents (the table says how many). Scheduled runs are
+rows of their own. Chats you deleted share one row, `Deleted chats`, because their usage is kept
+without the chat. `--json` names each row's chat under `chat`, with its id for a chat that
+still exists.
 
 **Decision models.** Calls to decision models about a chat (monitors, the `decide` tool, phase
 gates, decision chats, `biorouter decide --session`) count in TOTAL, COST and the monthly limit,
@@ -681,6 +692,8 @@ usage on stderr instead. See
 ```bash
 biorouter usage
 biorouter usage --by-model --from 2026-09-01
+biorouter usage --by chat --from 2026-12-01
+biorouter usage --by provider --from 2026-01-01 --csv > usage.csv
 ```
 
 ### setup-path

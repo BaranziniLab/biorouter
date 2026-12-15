@@ -137,9 +137,27 @@
   align-self: flex-end;
 }
 
+.br-usage-card-actions {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  align-self: center;
+  gap: 8px;
+}
+
 .br-usage-card-range {
   align-self: center;
   flex: none;
+}
+
+/* The quiet way into the full report: a ghost button in muted ink, default ink on hover. */
+.br-usage-card-report {
+  color: var(--text-muted);
+}
+
+.br-usage-card-report:hover,
+.br-usage-card-report:focus-visible {
+  color: var(--text-default);
 }
 
 .br-usage-card-body {

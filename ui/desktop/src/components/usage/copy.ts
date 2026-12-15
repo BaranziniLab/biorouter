@@ -1,8 +1,8 @@
 import type { UsageRange } from '../../utils/usageStats';
 
 /**
- * Every string the usage surfaces show: Home's usage card and Settings > App >
- * Usage (spec 3.9). Tests import these rather than repeating them.
+ * Every string the usage surfaces show: Home's usage card and Settings > Usage
+ * and cost (spec 3.9). The report's own words are in `report/copy.ts`. Tests import these rather than repeating them.
  *
  * Copy rules (spec section 1): sentence case, "chat", no dashes as
  * punctuation; an InfoTip is at most two full sentences.
@@ -14,8 +14,8 @@ const days = (count: number) => (count === 1 ? '1 day' : `${count.toLocaleString
  * The one name for usage saved without a model: the report's and the ledger's `null` model
  * bucket (turns recorded before model attribution, or from a provider that reported no model).
  * Declared once here and read by every surface that lists usage by model: Home's usage card
- * (`homeUsageCopy.notRecorded`), Settings > Advanced > Usage's model table (`modelLabel` in
- * UsagePanel.tsx) and the composer's cost card (`modelLabel` in bottom_menu/ModelBreakdownTable.tsx,
+ * (`homeUsageCopy.notRecorded`), the usage and cost report's model table (`rowName` in
+ * report/costReportData.ts, and `modelLabel` in UsagePanel.tsx) and the composer's cost card (`modelLabel` in bottom_menu/ModelBreakdownTable.tsx,
  * through the re-export in bottom_menu/copy.ts). A second name for the same bucket reads as a second
  * bucket; `copy.test.ts` ties the three to this constant. Row keys keep `UNKNOWN_MODEL_LABEL`
  * (`hooks/useCostTracking.ts`), which no one reads.
@@ -63,67 +63,38 @@ export const homeUsageCopy = {
 } as const;
 
 export const settingsUsageCopy = {
-  sectionTitle: 'Usage',
-  sectionHelp: 'Billed tokens and estimated cost for the current month, grouped by day and model.',
+  sectionTitle: 'Usage and cost',
+  sectionHelp:
+    'What Biorouter used and what it cost, across every chat, including deleted chats and subagents.',
   /** The same help when Settings > App > Show costs is off: it must not mention a price. */
-  sectionHelpNoCost: 'Billed tokens for the current month, grouped by day and model.',
+  sectionHelpNoCost:
+    'What Biorouter used, across every chat, including deleted chats and subagents.',
   rowLabel: 'This month',
   rowHelp: (month: string) =>
-    `Billed tokens, estimated cost and model turns for ${month}, across all chats.`,
+    `Estimated cost, billed tokens and model turns for ${month}, across all chats.`,
   rowHelpNoCost: (month: string) => `Billed tokens and model turns for ${month}, across all chats.`,
-  details: 'Details',
-  /** The Details button's accessible name. */
-  detailsName: 'Open detailed usage report',
-  dialogTitle: (monthLabel: string) => `Usage, ${monthLabel}`,
+  details: 'Open report',
+  /** The button's accessible name. */
+  detailsName: 'Open the usage and cost report',
   loadError: 'Usage data could not be loaded. Check the backend connection and try again.',
-  loadErrorStale: ' Showing the last loaded month-to-date report.',
+  loadErrorStale: ' Showing the last loaded month-to-date figures.',
   /**
    * A `biorouter serve` browser, in place of the report and its limits (SD-8): the daemon gives
    * them only to a request that proves a person asked, which a browser never can, so the section
    * says where they are before anything is read. The cost card's `browserNote` is its sibling.
    */
-  browserNote: "This month's usage and limits are in the Biorouter desktop app.",
+  browserNote: 'Usage and limits are in the Biorouter desktop app.',
   /** The InfoTip beside {@link settingsUsageCopy.browserNote}: why. Names no price. */
   browserNoteWhy:
-    "This month's totals and limits cover every chat, so reading them needs proof that a person is asking, which a browser can't give.",
+    "These totals and limits cover every chat, so reading them needs proof that a person is asking, which a browser can't give.",
   /** The InfoTip's name: "About usage in a browser". */
   browserNoteLabel: 'usage in a browser',
   retry: 'Retry',
   refreshing: 'Refreshing usage…',
-  tokens: 'Tokens',
-  tokensHelp: 'Billed tokens recorded this month, including deleted chats and subagents.',
-  tokensCacheHelp: (read: string, write: string) =>
-    `Billed tokens recorded this month, including deleted chats and subagents. Cache read ${read}, cache write ${write}.`,
-  cost: 'Est. cost',
-  costHelp: 'Based on stored model pricing.',
-  turns: 'Turns',
-  turnsHelp: 'Completed model turns.',
-  conservative: 'Known conservative subtotal',
-  tokenBudget: 'Token budget',
-  dollarBudget: 'Dollar budget',
-  byDay: 'By day',
-  byModel: 'By model',
-  empty: 'No usage this month.',
-  day: 'Day',
-  model: 'Model',
-  tokenFlow: 'Token flow',
-  billed: 'Billed',
-  costColumn: 'Cost',
-  unattributedProvider: 'Unattributed provider',
-  estimates: 'Some totals are estimates.',
-  estimatesLabel: 'these totals',
-  estimatesHelp:
-    'Some token, cache or pricing records were not kept, so those figures are lower bounds.',
-  incompleteNote:
-    'Some historical token details were not recorded. Totals are conservative, and empty cache or cost fields stay hidden.',
-  unpricedNote:
-    'Some historical usage has no stored model or pricing attribution, so its cost cannot be recovered.',
-  cacheExcludedNote:
-    'Some cache cost is unavailable because cache pricing or historical accounting is incomplete.',
 } as const;
 
 /**
- * Settings > Advanced > Usage's Limits group (`settings/usage/UsageLimitsRows.tsx`): the monthly limit
+ * Settings > Usage and cost's Limits group (`settings/usage/UsageLimitsRows.tsx`): the monthly limit
  * and the default limit per chat. Each is "No limit" until a person sets one, in dollars (the
  * default while the current model is priced) or tokens. Show costs off hides the month's dollar
  * spend, never the limit itself. A chat's own limit is set from the cost in its composer

@@ -428,7 +428,7 @@ pub const USAGE_LIMITS_NEED_USER: &str =
     "Biorouter's usage limits are a setting only the person at the keyboard may change, and this \
      request carried no proof it came from them. Nothing was changed. Do not retry; the same \
      call will be refused again. Tell the user the limit was reached and let them raise it from \
-     the chat's cost card or Settings > Advanced > Usage.";
+     the chat's cost card or Settings > Usage and cost.";
 
 /// The refusal for a write or delete of the usage-limits section that carries no user-action
 /// proof, or `None` when the key is another one or the proof is there. Independent of the

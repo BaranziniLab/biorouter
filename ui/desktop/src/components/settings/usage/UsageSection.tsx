@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { UsageReportRow, UsageSummaryResponse } from '../../../api';
+import type { UsageSummaryResponse } from '../../../api';
 import { Button } from '../../ui/button';
 import { InfoTip } from '../../ui/info-tip';
 import { Note } from '../../ui/note';
@@ -19,9 +19,8 @@ import { readUsageSnapshot } from './usageSnapshot';
 const LIMIT_SETTINGS = ['usage.monthly_limit', 'usage.chat_default_limit'] as const;
 
 /**
- * Settings > Advanced > Usage: fetches the month-to-date summary and the matching
- * day- and model-grouped reports, and hands them to the pure
- * {@link UsagePanel}. Fetch failures remain visible and retryable instead of
+ * Settings > Usage and cost: fetches the month-to-date summary and hands it to the pure
+ * {@link UsagePanel}, whose button opens the full report. Fetch failures remain visible and retryable instead of
  * making the entire settings section disappear. The section's explanation is
  * its InfoTip; there is no paragraph under the label.
  *
@@ -77,8 +76,6 @@ function UsageOnBrowser({ showCosts }: { showCosts: boolean }) {
 function UsageReport({ showCosts }: { showCosts: boolean }) {
   const [seed] = useState(readUsageSnapshot);
   const [summary, setSummary] = useState<UsageSummaryResponse | null>(seed?.summary ?? null);
-  const [dayRows, setDayRows] = useState<UsageReportRow[]>(seed?.dayRows ?? []);
-  const [modelRows, setModelRows] = useState<UsageReportRow[]>(seed?.modelRows ?? []);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [retryVersion, setRetryVersion] = useState(0);
@@ -100,8 +97,6 @@ function UsageReport({ showCosts }: { showCosts: boolean }) {
         const read = await loadUsage();
         if (cancelled) return;
         setSummary(read.summary);
-        setDayRows(read.dayRows);
-        setModelRows(read.modelRows);
       } catch (error) {
         if (cancelled) return;
         console.error('Failed to load usage:', error);
@@ -152,12 +147,7 @@ function UsageReport({ showCosts }: { showCosts: boolean }) {
       {loading && !summary ? (
         <Skeleton className="h-10 w-full" data-testid="usage-loading" />
       ) : summary ? (
-        <UsagePanel
-          summary={summary}
-          dayRows={dayRows}
-          modelRows={modelRows}
-          showCosts={showCosts}
-        />
+        <UsagePanel summary={summary} showCosts={showCosts} />
       ) : null}
       {/* Drawn while the first read runs too, its values pending, so the answer moves nothing. */}
       {(summary || loading) && (

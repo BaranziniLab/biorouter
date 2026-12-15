@@ -64,10 +64,6 @@ beforeEach(() => {
 
 describe('UsageSection', () => {
   it('uses one coherent month-to-date period without competing range controls', async () => {
-    const currentTime = new Date();
-    const monthStart = Math.floor(
-      new Date(currentTime.getFullYear(), currentTime.getMonth(), 1).getTime() / 1000
-    );
     render(<UsageSection />);
 
     await screen.findByTestId('usage-panel');
@@ -76,13 +72,8 @@ describe('UsageSection', () => {
     expect(screen.queryByRole('button', { name: '30d' })).toBeNull();
     expect(screen.queryByRole('button', { name: '90d' })).toBeNull();
     expect(getUsageSummary).toHaveBeenCalledTimes(1);
-    expect(getUsageReport).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(getUsageReport).mock.calls[0]?.[0]).toMatchObject({
-      query: { from: monthStart, group: 'day' },
-    });
-    expect(vi.mocked(getUsageReport).mock.calls[1]?.[0]).toMatchObject({
-      query: { from: monthStart, group: 'model' },
-    });
+    // The row needs the month's totals only; the report reads its own rows when it opens.
+    expect(getUsageReport).not.toHaveBeenCalled();
   });
 
   it('is the deep-link target, with its explanation behind an InfoTip', async () => {
@@ -90,11 +81,11 @@ describe('UsageSection', () => {
     await screen.findByTestId('usage-panel');
     const section = container.querySelector(`#${SETTINGS_SECTION_IDS.usage}`);
     expect(section).not.toBeNull();
-    expect(section).toHaveAccessibleName('Usage');
-    expect(screen.getByRole('button', { name: 'About Usage' })).toHaveAccessibleDescription(
-      'Billed tokens and estimated cost for the current month, grouped by day and model.'
-    );
-    expect(screen.queryByText(/grouped by day and model/, { selector: 'p' })).toBeNull();
+    expect(section).toHaveAccessibleName('Usage and cost');
+    expect(
+      screen.getByRole('button', { name: 'About Usage and cost' })
+    ).toHaveAccessibleDescription(copy.sectionHelp);
+    expect(screen.queryByText(copy.sectionHelp, { selector: 'p' })).toBeNull();
   });
 
   it('stays one row, with no dollar figure, when costs are hidden', async () => {
@@ -110,9 +101,9 @@ describe('UsageSection', () => {
     expect(panel.textContent).not.toContain('$');
     expect(panel).toHaveTextContent('0 tokens · 0 turns');
     // The section's InfoTip stops talking about cost too.
-    expect(screen.getByRole('button', { name: 'About Usage' })).toHaveAccessibleDescription(
-      copy.sectionHelpNoCost
-    );
+    expect(
+      screen.getByRole('button', { name: 'About Usage and cost' })
+    ).toHaveAccessibleDescription(copy.sectionHelpNoCost);
     expect(copy.sectionHelpNoCost).not.toMatch(/cost|price|\$/i);
   });
 
@@ -132,7 +123,7 @@ describe('UsageSection', () => {
     const alert = await screen.findByTestId('usage-load-error');
     expect(alert).toHaveAttribute('role', 'alert');
     expect(alert).toHaveTextContent('Usage data could not be loaded');
-    expect(screen.getByRole('heading', { name: 'Usage' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Usage and cost' })).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByTestId('usage-panel');
@@ -230,8 +221,6 @@ describe('UsageSection', () => {
       lastMonth.setMonth(lastMonth.getMonth() - 1);
       rememberUsageSnapshot(lastMonth, {
         summary: summaryBody(99),
-        dayRows: [],
-        modelRows: [],
       });
       vi.mocked(getUsageSummary).mockReturnValue(new Promise(() => {}) as never);
 
@@ -270,7 +259,7 @@ describe('UsageSection', () => {
 });
 
 describe('the Limits group under the month', () => {
-  it('reads the limits from the summary, and a save shows in the budget gauges', async () => {
+  it('reads the limits from the summary, and a save shows in the limit row', async () => {
     const user = userEvent.setup();
     vi.mocked(getUsageSummary).mockResolvedValue({
       data: { ...summaryBody(3), defaultSessionTokenLimit: 250_000 },
@@ -304,6 +293,7 @@ describe('the Limits group under the month', () => {
         monthlyTokenLimit: 5_000_000,
         defaultSessionTokenLimit: 250_000,
         tokenPercent: 0,
+        monthlyUsedTokens: 0,
       },
     } as never);
     await user.type(
@@ -317,12 +307,11 @@ describe('the Limits group under the month', () => {
         body: { monthlyTokenLimit: 5_000_000, monthlyDollarLimit: null },
       })
     );
-    // The month is read again, quietly, for the gauges' percentages.
+    // The month is read again, quietly, so the row says how much of the new limit is used.
     await waitFor(() => expect(getUsageSummary).toHaveBeenCalledTimes(2));
-
-    // The report's token budget gauge reads the same value.
-    await user.click(screen.getByRole('button', { name: copy.detailsName }));
-    expect(await screen.findByTestId('usage-gauge-tokens')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(monthly).toHaveTextContent(settingsLimitsCopy.monthUsedTokens(0, 5_000_000))
+    );
   });
 
   it('reads the month again when a chat changes or removes a limit (L2)', async () => {
@@ -366,7 +355,7 @@ describe('the Limits group under the month', () => {
       ).toHaveAccessibleDescription(copy.browserNoteWhy);
       // Still the deep-link target, under the same heading.
       expect(container.querySelector(`#${SETTINGS_SECTION_IDS.usage}`)).toHaveAccessibleName(
-        'Usage'
+        'Usage and cost'
       );
 
       // Give a request every chance to start: none does.
@@ -387,16 +376,16 @@ describe('the Limits group under the month', () => {
       render(<UsageSection showCosts={false} />);
       expect(screen.getByTestId('usage-browser-note')).toHaveTextContent(copy.browserNote);
       expect(`${copy.browserNote} ${copy.browserNoteWhy}`).not.toMatch(/cost|price|\$/i);
-      expect(screen.getByRole('button', { name: 'About Usage' })).toHaveAccessibleDescription(
-        copy.sectionHelpNoCost
-      );
+      expect(
+        screen.getByRole('button', { name: 'About Usage and cost' })
+      ).toHaveAccessibleDescription(copy.sectionHelpNoCost);
     });
 
     it('is unchanged on the desktop: it reads the month and draws no browser note', async () => {
       render(<UsageSection />);
       await screen.findByTestId('usage-panel');
       expect(getUsageSummary).toHaveBeenCalledTimes(1);
-      expect(getUsageReport).toHaveBeenCalledTimes(2);
+      expect(getUsageReport).not.toHaveBeenCalled();
       expect(screen.queryByTestId('usage-browser-note')).toBeNull();
       expect(screen.getByTestId('usage-limits')).toBeInTheDocument();
     });

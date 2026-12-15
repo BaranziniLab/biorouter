@@ -12,7 +12,7 @@ import {
 } from './usageSnapshot';
 
 const summary = { month: '2026-10' } as unknown as UsageSummaryResponse;
-const data = { summary, dayRows: [], modelRows: [] };
+const data = { summary };
 
 beforeEach(() => forgetUsageSnapshot());
 

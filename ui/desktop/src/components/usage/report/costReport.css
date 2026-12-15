@@ -1,0 +1,321 @@
+/* The usage and cost report (Settings > Usage and cost > Open report, and Home's usage card).
+   Authored here rather than as utilities at the call sites: a newly written Tailwind class can
+   silently fail to generate under `BIOROUTER_NO_HMR` (CLAUDE.md, "Desktop shell geometry").
+   Tokens only, apart from the chart's one blue, which is the report's single series color. */
+
+.br-cost-report {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: 16px;
+  padding-block: 16px 8px;
+  color: var(--text-default);
+}
+
+/* ── Controls: the period on the left, Export on the right ───────────── */
+.br-cost-report__controls {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.br-cost-report__period {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+
+.br-cost-report__period-trigger {
+  min-inline-size: 152px;
+}
+
+.br-cost-report__dates {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.br-cost-report__date {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+  color: var(--text-muted);
+}
+
+.br-cost-report__date input {
+  inline-size: 152px;
+}
+
+/* ── Headline: one line, the cost large, the rest beside it ──────────── */
+.br-cost-report__headline {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 16px;
+  flex-wrap: wrap;
+}
+
+.br-cost-report__total {
+  font-variant-numeric: tabular-nums lining-nums;
+  font-size: var(--text-title);
+  line-height: var(--text-title--line-height);
+  letter-spacing: var(--text-title--letter-spacing);
+  font-weight: 500;
+}
+
+.br-cost-report__qualifier {
+  font-size: var(--text-body);
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--text-muted);
+}
+
+.br-cost-report__facts {
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+}
+
+.br-cost-report__window {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+  color: var(--text-muted);
+}
+
+.br-cost-report__unpriced,
+.br-cost-report__empty {
+  margin: 0;
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+  color: var(--text-muted);
+}
+
+.br-cost-report__unpriced {
+  margin-block-start: -8px;
+}
+
+.br-cost-report__empty {
+  padding-block: 32px;
+  text-align: center;
+}
+
+.br-cost-report__state {
+  display: flex;
+  min-block-size: 280px;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font-size: var(--text-body);
+  color: var(--text-muted);
+}
+
+.br-cost-report__group {
+  display: flex;
+  margin-block-start: 4px;
+}
+
+/* ── The table: hairline rows, figures right-aligned in tabular numbers ── */
+.br-cost-report__table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+  margin-block-start: -8px;
+}
+
+.br-cost-report__table th,
+.br-cost-report__table td {
+  padding: 8px 0 8px 16px;
+  border-block-end: 1px solid var(--border-subtle);
+  text-align: start;
+  vertical-align: top;
+  font-weight: 400;
+}
+
+.br-cost-report__table th:first-child {
+  padding-inline-start: 0;
+}
+
+.br-cost-report__table thead th {
+  padding-block: 6px;
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.br-cost-report__table .br-cost-report__num {
+  font-variant-numeric: tabular-nums lining-nums;
+  text-align: end;
+  white-space: nowrap;
+  inline-size: 1%;
+}
+
+.br-cost-report__table [data-muted] {
+  color: var(--text-muted);
+}
+
+.br-cost-report__name {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.br-cost-report__label,
+.br-cost-report__link {
+  display: block;
+}
+
+.br-cost-report__detail {
+  display: block;
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+  color: var(--text-muted);
+}
+
+.br-cost-report__name[data-muted] .br-cost-report__label {
+  color: var(--text-muted);
+}
+
+.br-cost-report__link {
+  max-inline-size: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  /* Calm at rest: a column of underlined names reads as noise. The underline comes with the
+     pointer or the keyboard, and the cursor says it opens. */
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.br-cost-report__link:hover,
+.br-cost-report__link:focus-visible {
+  text-decoration-color: currentColor;
+}
+
+.br-cost-report__link:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.br-cost-report__more {
+  display: flex;
+  justify-content: center;
+  margin-block-start: -8px;
+}
+
+.br-cost-report__table-pending {
+  min-block-size: 240px;
+}
+
+/* ── The chart (CostChart.tsx) ─────────────────────────────────────────── */
+.br-cost-chart {
+  --cost-bar: #0072b2;
+  position: relative;
+  min-inline-size: 0;
+  block-size: 168px;
+  color: var(--text-default);
+  font-size: var(--text-body);
+  outline: none;
+  touch-action: pan-y;
+}
+
+.dark .br-cost-chart {
+  --cost-bar: #4a9fe0;
+}
+
+.br-cost-chart:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.br-cost-chart svg {
+  display: block;
+  overflow: visible;
+}
+
+.br-cost-chart text {
+  fill: currentColor;
+  font-size: var(--text-body);
+}
+
+/* The y axis's figures line up by their digits; the x axis's dates read as words. */
+.br-cost-chart__ytick text,
+.br-cost-chart__probe,
+.br-cost-chart__readout-value {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.br-cost-chart__probe {
+  visibility: hidden;
+}
+
+.br-cost-chart__axis,
+.br-cost-chart__ytick line,
+.br-cost-chart__xtick line {
+  stroke: currentColor;
+  stroke-width: 1.25px;
+  shape-rendering: crispEdges;
+}
+
+.br-cost-chart__bar {
+  fill: var(--cost-bar);
+}
+
+.br-cost-chart__bar[data-active] {
+  stroke: currentColor;
+  stroke-width: 1.5px;
+}
+
+.br-cost-chart__readout {
+  position: absolute;
+  inset-block-end: calc(100% - var(--readout-y) + 8px);
+  inset-inline-start: var(--readout-x);
+  display: flex;
+  flex-direction: column;
+  padding: 4px 8px;
+  border: 1px solid var(--text-default);
+  border-radius: 4px;
+  background: var(--background-default);
+  color: var(--text-default);
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateX(-50%);
+  line-height: var(--text-body--line-height);
+  z-index: 1;
+}
+
+.br-cost-chart__readout[data-edge='start'] {
+  transform: translateX(-12px);
+}
+
+.br-cost-chart__readout[data-edge='end'] {
+  transform: translateX(calc(-100% + 12px));
+}
+
+.br-cost-chart__readout-value {
+  font-weight: 600;
+}
+
+@media (forced-colors: active) {
+  .br-cost-chart__bar {
+    fill: CanvasText;
+  }
+  .br-cost-chart__readout {
+    border-color: CanvasText;
+  }
+}

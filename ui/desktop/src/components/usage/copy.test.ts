@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { MODEL_NOT_RECORDED, homeUsageCopy } from './copy';
 import { MODEL_NOT_RECORDED as COST_CARD_MODEL_NOT_RECORDED } from '../bottom_menu/copy';
 import { modelLabel as costCardModelLabel } from '../bottom_menu/ModelBreakdownTable';
-import { modelLabel as settingsUsageModelLabel } from '../settings/usage/UsagePanel';
+import { rowName } from './report/costReportData';
 
 /**
- * One bucket, one name. Home's usage card, Settings > Advanced > Usage and the composer's cost card
+ * One bucket, one name. Home's usage card, Settings > Usage and cost and the composer's cost card
  * all list usage saved without a model (the report's and the ledger's `null` model). They once
  * called it "Not recorded", "unknown" and then "Model not recorded", which reads as three
  * buckets. Each surface must say exactly `MODEL_NOT_RECORDED`, declared once in this module.
@@ -21,9 +21,20 @@ describe('the name for usage saved without a model', () => {
     expect(homeUsageCopy.notRecorded).toBe(MODEL_NOT_RECORDED);
   });
 
-  it('is what Settings > Advanced > Usage labels a row with no model', () => {
-    expect(settingsUsageModelLabel({ modelId: null, provider: null })).toBe(MODEL_NOT_RECORDED);
-    expect(settingsUsageModelLabel({ modelId: null, provider: 'zai' })).toBe(MODEL_NOT_RECORDED);
+  it("is what the cost report's By model table names a row with no model", () => {
+    const row = {
+      date: null,
+      modelId: null,
+      provider: 'zai',
+      inputTokens: 10,
+      outputTokens: 5,
+      totalTokens: 15,
+      turns: 1,
+      cost: null,
+      hasUnpriced: true,
+      costExcludesCache: false,
+    };
+    expect(rowName(row, 'model', true).name).toBe(MODEL_NOT_RECORDED);
   });
 
   it("is what the cost card's By model list labels a row with no model", () => {

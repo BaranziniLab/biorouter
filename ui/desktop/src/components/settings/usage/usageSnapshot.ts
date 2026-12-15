@@ -1,7 +1,7 @@
-import type { UsageReportRow, UsageSummaryResponse } from '../../../api';
+import type { UsageSummaryResponse } from '../../../api';
 
 /**
- * The last month-to-date report Settings > Advanced > Usage read, kept for the life of the process.
+ * The last month-to-date summary Settings > Usage and cost read, kept for the life of the process.
  *
  * The App tab unmounts when a person switches to another tab, so every return mounted the Usage
  * row with nothing to draw and showed a 712x40 pulsing skeleton for the 90 to 190 ms the daemon
@@ -9,7 +9,7 @@ import type { UsageReportRow, UsageSummaryResponse } from '../../../api';
  * rest). The section now seeds its state from here, draws the row in its first frame and swaps
  * the daemon's answer in place; the skeleton is only for the first read in a process.
  *
- * It holds the three payloads the section keeps, exactly as it keeps them, and nothing else: no
+ * It holds the summary the section keeps, exactly as it keeps it, and nothing else: no
  * dollar figure is decided here, and `showCosts` is applied by the panel as before. A snapshot
  * belongs to one calendar month (the client's, the same month `from` is built from), because the
  * row is labelled "This month" and last month's figures must never stand in for it.
@@ -18,8 +18,6 @@ export interface UsageSnapshot {
   /** `YYYY-MM` in the client's local calendar, when the read was made. */
   month: string;
   summary: UsageSummaryResponse;
-  dayRows: UsageReportRow[];
-  modelRows: UsageReportRow[];
 }
 
 let snapshot: UsageSnapshot | null = null;
@@ -44,10 +42,7 @@ export function readUsageSnapshot(now: Date = new Date()): UsageSnapshot | null 
 }
 
 /** Remember a completed read, made at `readAt`, as the one the next mount seeds from. */
-export function rememberUsageSnapshot(
-  readAt: Date,
-  data: Pick<UsageSnapshot, 'summary' | 'dayRows' | 'modelRows'>
-): void {
+export function rememberUsageSnapshot(readAt: Date, data: Pick<UsageSnapshot, 'summary'>): void {
   snapshot = { month: usageMonthKey(readAt), ...data };
   if (!listening && typeof window !== 'undefined') {
     listening = true;

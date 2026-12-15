@@ -21,6 +21,7 @@ use axum::{Json, Router};
 use biorouter::agents::usage_limit::{self, MonthlyLimitState};
 use biorouter::config::usage::{LimitChange, UsageLimitsUpdate};
 use biorouter::config::{percent_of, Config, UsageLimits};
+use biorouter::privacy::SessionClassification;
 use biorouter::session::{UsageGroup, UsageReportRow, UsageSummary};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -50,7 +51,7 @@ pub struct UsageReportQuery {
     pub from: Option<i64>,
     /// Inclusive end of the window, unix seconds. Defaults to now.
     pub to: Option<i64>,
-    /// `day` (default), `model`, or `day_model`.
+    /// `day` (default), `month`, `model`, `provider`, `chat`, or `day_model`.
     pub group: Option<UsageGroup>,
 }
 
@@ -71,7 +72,7 @@ pub struct UsageReportResponse {
     params(
         ("from" = Option<i64>, Query, description = "Inclusive window start, unix seconds (default: 30 days ago)"),
         ("to" = Option<i64>, Query, description = "Inclusive window end, unix seconds (default: now)"),
-        ("group" = Option<UsageGroup>, Query, description = "Bucketing: day (default), model, or day_model")
+        ("group" = Option<UsageGroup>, Query, description = "Bucketing: day (default), month, model, provider, chat, or day_model")
     ),
     responses(
         (status = 200, description = "Usage report", body = UsageReportResponse),
@@ -93,11 +94,29 @@ pub async fn get_usage_report(
     let from = query.from.unwrap_or(to - DEFAULT_REPORT_WINDOW_SECS);
     let group = query.group.unwrap_or(UsageGroup::Day);
 
-    let rows = state
-        .session_manager()
-        .get_usage_report(from, to, group)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let rows = if group == UsageGroup::Chat {
+        // A chat's row carries its name, which is content: it is shown exactly
+        // when the chat listing would show this caller the chat. Any other row
+        // keeps its spend in an unnamed one, so the total still holds.
+        let caller = crate::routes::session_reach::http_caller(&headers).await;
+        let crew = caller
+            .excluded_crew_sessions()
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let withhold = move |id: &str, tier: SessionClassification| {
+            crew.contains(id) || !caller.lists_session(tier)
+        };
+        state
+            .session_manager()
+            .get_usage_report_by_chat(from, to, &withhold)
+            .await
+    } else {
+        state
+            .session_manager()
+            .get_usage_report(from, to, group)
+            .await
+    }
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     Ok(Json(UsageReportResponse {
         from,
@@ -673,6 +692,123 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{body}");
     }
 
+    /// `GET /usage/report` answers every grouping to a person and none to a
+    /// caller without the proof, and "By chat" names the person's own chats,
+    /// private ones included, with their subagents' spend inside.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn the_report_groups_by_chat_month_and_provider_for_a_person_only() {
+        use crate::routes::session::diverge_tests::{
+            install_test_user_action_key, TEST_USER_ACTION_KEY,
+        };
+        use axum::body::{to_bytes, Body};
+        use axum::http::Request;
+        use biorouter::session::session_manager::UsageLedgerEntry;
+        use biorouter::session::SessionType;
+        use tower::ServiceExt;
+
+        install_test_user_action_key();
+        let state = AppState::new().await.unwrap();
+        let manager = state.session_manager();
+        let name = format!("Usage by chat {}", uuid::Uuid::new_v4());
+        let chat = manager
+            .create_session(std::env::temp_dir(), name.clone(), SessionType::User)
+            .await
+            .unwrap();
+        let child = manager
+            .create_session(std::env::temp_dir(), "worker".into(), SessionType::SubAgent)
+            .await
+            .unwrap();
+        manager
+            .update(&child.id)
+            .parent_session_id(Some(chat.id.clone()))
+            .apply()
+            .await
+            .unwrap();
+        for (session, tokens) in [(&chat.id, 700), (&child.id, 300)] {
+            let entry = UsageLedgerEntry {
+                event_key: format!("route-test-{}", uuid::Uuid::new_v4()),
+                session_id: session.clone(),
+                schedule_id: None,
+                current_total_tokens: Some(tokens),
+                current_input_tokens: Some(tokens),
+                current_output_tokens: Some(0),
+                billed_total_tokens: Some(i64::from(tokens)),
+                input_tokens: Some(tokens),
+                output_tokens: Some(0),
+                model_id: Some("route-test-model".to_string()),
+                provider: Some("route-test-provider".to_string()),
+                cache_read_tokens: Some(0),
+                cache_creation_tokens: Some(0),
+            };
+            assert!(manager.apply_usage_event(entry).await.unwrap());
+        }
+
+        let get = |group: &'static str, proven: bool| {
+            let state = state.clone();
+            async move {
+                let mut builder = Request::builder()
+                    .method("GET")
+                    .uri(format!("/usage/report?from=0&group={group}"));
+                if proven {
+                    builder = builder.header("X-User-Action", TEST_USER_ACTION_KEY);
+                }
+                let res = routes(state)
+                    .oneshot(builder.body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                let status = res.status();
+                let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+                (status, String::from_utf8_lossy(&bytes).into_owned())
+            }
+        };
+
+        for group in ["chat", "month", "provider", "day", "model"] {
+            let (status, body) = get(group, false).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{group}: {body}");
+            assert!(body.is_empty(), "a refusal says nothing: {body}");
+        }
+
+        let (status, body) = get("chat", true).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["group"], "chat");
+        let rows = json["rows"].as_array().unwrap();
+        let mine = rows
+            .iter()
+            .find(|row| row["chat"]["sessionId"] == chat.id.as_str())
+            .unwrap_or_else(|| panic!("the chat is listed: {body}"));
+        assert_eq!(mine["chat"]["name"], name.as_str());
+        assert_eq!(mine["chat"]["kind"], "chat");
+        assert_eq!(mine["chat"]["subagents"], 1);
+        assert_eq!(mine["chat"]["subagentTotalTokens"], 300);
+        assert_eq!(mine["totalTokens"], 1_000);
+        assert!(
+            rows.iter()
+                .all(|row| row["chat"]["sessionId"] != child.id.as_str()),
+            "the subagent is inside its chat's row, not a row of its own"
+        );
+
+        let (status, body) = get("provider", true).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let provider = json["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["provider"] == "route-test-provider")
+            .unwrap();
+        assert!(provider["modelId"].is_null());
+        assert!(provider["chat"].is_null());
+
+        let (status, body) = get("month", true).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        for row in json["rows"].as_array().unwrap() {
+            assert_eq!(row["date"].as_str().unwrap().len(), 7, "YYYY-MM: {row}");
+        }
+    }
+
     /// Agent settings S2, written before the write was lifted out of the route: the proof is
     /// asked before the body is read, so a caller without it learns nothing about its body,
     /// and each refusal keeps its status and words.
@@ -760,6 +896,7 @@ mod tests {
                     cost_excludes_cache: false,
                     decision_requests: 0,
                     decisions: None,
+                    chat: None,
                 },
                 UsageReportRow {
                     date: Some("2026-07-11".to_string()),
@@ -776,6 +913,7 @@ mod tests {
                     cost_excludes_cache: false,
                     decision_requests: 0,
                     decisions: None,
+                    chat: None,
                 },
             ],
         };
@@ -834,6 +972,7 @@ mod tests {
                 has_unpriced: false,
                 has_unmetered: true,
             }),
+            chat: None,
         };
         let json = serde_json::to_value(&row).unwrap();
         assert_eq!(json["decisionRequests"], 600);
