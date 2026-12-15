@@ -12,6 +12,8 @@ export const COMPOSER_COPY = {
   placeholderEmpty: 'Ask Biorouter anything…',
   /** A chat that already has messages. */
   placeholderFollowUp: 'Ask a follow-up',
+  /** While a question is open: the field is the answer that is not in the list. */
+  placeholderAnswer: 'Or type your answer',
   /** The field's accessible name; the placeholder changes with the chat, the name does not. */
   inputLabel: 'Message',
 
@@ -136,8 +138,13 @@ export const COMPOSER_COPY = {
     saveFailed: 'Failed to save image via Electron.',
   },
 
+  /** The button above the card when the last answer stopped or ended without words. It sends its name. */
+  continueAnswer: 'Continue',
+
   /** Warnings the composer raises when something is kept or refused. */
   toasts: {
+    /** An answer that came after the wait had ended. Its words are in the composer. */
+    agentWentOn: { title: 'The agent went on', message: 'Send this as a message.' },
     queued: {
       title: 'Message still queued',
       busy: 'Biorouter could not send it while the chat was busy. It is still in the queue, ready to send.',

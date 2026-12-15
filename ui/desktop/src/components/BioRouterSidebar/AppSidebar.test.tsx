@@ -445,18 +445,15 @@ describe('AppSidebar in the overlay, by keyboard', () => {
 });
 
 /**
- * SD-8: a control that can never work here says so. New chat's shortcut is the Electron menu's
- * `CmdOrCtrl+T` accelerator (`main.ts`); a page served by `biorouter serve` never receives it, and
- * in a Windows or Linux browser Ctrl+T opens the browser's own tab. The final check pressed both
- * chords on the browser surface and nothing opened, under a row that read "Ctrl+T". The renderer
- * gets no Ctrl+T handler of its own: that chord belongs to the browser.
+ * A hint names a key that works here. In a page `biorouter serve` gives a browser, Ctrl+T opens the
+ * browser's own tab, so New chat has another key there and the row says that one.
  */
 describe('New chat’s shortcut hint', () => {
   afterEach(() => {
     delete document.documentElement.dataset.biorouterSurface;
   });
 
-  it('is not drawn on the browser surface, where no shortcut opens a chat', async () => {
+  it('is the key a browser leaves to the page, never the browser’s own', async () => {
     document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
     render(
       <MemoryRouter initialEntries={['/']}>
@@ -466,8 +463,7 @@ describe('New chat’s shortcut hint', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Toggle sidebar' }));
     const newChat = screen.getByTestId('sidebar-new-chat-button');
-    expect(newChat).toHaveTextContent(/^New chat$/);
-    expect(newChat.querySelector('.br-nav-row-hint')).toBeNull();
+    expect(newChat.querySelector('.br-nav-row-hint')).toHaveTextContent(/^Ctrl\+Shift\+O$/);
     expect(screen.queryByText('Ctrl+T')).toBeNull();
     expect(screen.queryByText('⌘T')).toBeNull();
     expect(screen.getByRole('dialog')).toHaveAttribute('id', 'conversations-column');
@@ -493,6 +489,28 @@ describe('New chat’s shortcut hint', () => {
     expect(hint).not.toBeNull();
     expect(hint).toHaveTextContent(window.electron?.platform === 'darwin' ? '⌘T' : 'Ctrl+T');
     expect(await screen.findByTestId('recent-chat-session-1')).toBeInTheDocument();
+  });
+});
+
+describe('the pages’ keys', () => {
+  it('are numbered in the order the rail draws the pages', () => {
+    vi.stubGlobal('innerWidth', 1400);
+    const { container } = render(
+      <MemoryRouter initialEntries={['/']}>
+        <SidebarHarness />
+      </MemoryRouter>
+    );
+    const rail = container.querySelector('.shell-rail')!;
+    const keys = [...rail.querySelectorAll<HTMLElement>('[data-shortcut]')].map(
+      ({ dataset }) => [dataset.label, dataset.shortcut] as const
+    );
+    const numbered = keys.filter(([, key]) => /\d$/.test(key!));
+    const mac = window.electron?.platform === 'darwin';
+    expect(numbered).toEqual(
+      ['Home', 'Crew', 'History', 'Workflows', 'Scheduler', 'Extensions', 'Skills'].map(
+        (page, index) => [page, mac ? `⌥⌘${index + 1}` : `Alt+${index + 1}`]
+      )
+    );
   });
 });
 

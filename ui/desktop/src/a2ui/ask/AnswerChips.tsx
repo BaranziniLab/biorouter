@@ -13,6 +13,15 @@ import './ask.css';
 /** A press this soon after the answers appeared was meant for something else. */
 export const CHIPS_GUARD_MS = 300;
 
+/**
+ * The digit of a key: the one it types, or its place in the number row, where a French keyboard
+ * types marks and letters until Shift is held.
+ */
+function digitOf({ key, code, shiftKey }: KeyboardEvent): number {
+  if (/^[0-9]$/.test(key)) return Number(key);
+  return shiftKey ? 0 : Number(/^Digit([0-9])$/.exec(code)?.[1] ?? 0);
+}
+
 export interface AnswerChipsHandle {
   /** Focuses the last used answer, or the first (Arrow Up from an empty field). */
   focus(): void;
@@ -64,6 +73,7 @@ export function AnswerChips({
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
     const { key } = event;
+    const answer = digitOf(event);
     const places: Record<string, number> = {
       ArrowRight: (stop + 1) % count,
       ArrowLeft: (stop + count - 1) % count,
@@ -73,9 +83,9 @@ export function AnswerChips({
     if (key in places) {
       event.preventDefault();
       move(places[key]);
-    } else if (/^[1-5]$/.test(key) && Number(key) <= options.length) {
+    } else if (answer >= 1 && answer <= options.length) {
       event.preventDefault();
-      press(Number(key) - 1);
+      press(answer - 1);
     } else if (leave && (key === 'Escape' || key === 'ArrowDown')) {
       event.preventDefault();
       event.stopPropagation();

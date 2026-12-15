@@ -41,7 +41,8 @@ describe('generate-shortcuts.mjs', () => {
     expect(app).toContain('| Tab 1 to 8 | ⌘1 to ⌘8 | Ctrl+1 to Ctrl+8 |  |');
     expect(app).toContain('| Dictate to clipboard | Chosen in Settings | Chosen in Settings |  |');
     expect(app).toContain('### While the terminal has focus');
-    expect(app).not.toContain('Attach files');
+    expect(app).toContain('| Attach files | ⌘U | Ctrl+U |  |');
+    expect(app).not.toContain('Models');
     expect(served).toContain('| New chat | ⇧⌘O | Ctrl+Shift+O |');
     expect(served).not.toContain('New window');
     expect(letters).toContain('| R | Rename |');

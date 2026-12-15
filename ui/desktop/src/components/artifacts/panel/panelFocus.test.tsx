@@ -1,8 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useId } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ThemeProvider } from '../../../contexts/ThemeContext';
+import { AppKeys } from '../../../test/AppKeys';
 import { runCloseActiveTabCommand } from '../../../utils/closeActiveTabCommand';
 import PanelViewer from '../ArtifactViewer';
 import { PREVIEW_COPY } from '../copy';
@@ -13,6 +15,7 @@ import { installPanelDesktop, TEST_PANEL } from './panelTestKit';
 import { requestPanelToggle, usePanelCommands } from './panelToggleRegistry';
 import type { PanelKey } from './panelTypes';
 import { usePanel } from './usePanel';
+import { resetPanelWatchForTests } from './usePanelContent';
 
 /** Where the keyboard is after each thing that shows, changes and hides the panel (panel.md 16). */
 
@@ -41,11 +44,14 @@ async function show(chats = [TEST_PANEL as PanelKey], active = chats[0]) {
   installPanelDesktop();
   await act(async () => {
     render(
-      <ThemeProvider>
-        {chats.map((key) => (
-          <Chat key={key} panelKey={key} active={key === active} />
-        ))}
-      </ThemeProvider>
+      <MemoryRouter initialEntries={['/pair']}>
+        <AppKeys />
+        <ThemeProvider>
+          {chats.map((key) => (
+            <Chat key={key} panelKey={key} active={key === active} />
+          ))}
+        </ThemeProvider>
+      </MemoryRouter>
     );
   });
 }
@@ -61,7 +67,12 @@ const entered = () =>
     expect(screen.getByTestId('artifact-viewer')).toHaveAttribute('data-panel-open', 'true')
   );
 
-afterEach(() => Reflect.deleteProperty(window, 'electron'));
+afterEach(() => {
+  cleanup();
+  // What the panel watches is sent a moment later, which may be after the window has gone.
+  resetPanelWatchForTests();
+  Reflect.deleteProperty(window, 'electron');
+});
 
 describe('showing the panel', () => {
   it.each([
@@ -155,7 +166,7 @@ it('a key pressed in one chat’s panel is not the panel’s of the chat beside 
     open('b.R', key);
   }
   await show([TEST_PANEL, other]);
-  // The second one drawn: the first hears the key before it does.
+  // The second one drawn, and not the pane in use.
   const pressed = screen
     .getByRole('region', { name: other })
     .querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')!;

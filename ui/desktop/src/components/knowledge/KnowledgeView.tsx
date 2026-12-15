@@ -106,19 +106,6 @@ function KnowledgeViewInner() {
     return () => registerGraphRefresh(null);
   }, [refreshGraph, registerGraphRefresh]);
 
-  // ⌘K is "switch base", and always has been — so it opens the PICKER, not the
-  // manager.
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'k' && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        setPickerOpen((v) => !v);
-      }
-    }
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, []);
-
   function openManager(inCreate: boolean) {
     selectorFocus.opened();
     setManagerStartsInCreate(inCreate);

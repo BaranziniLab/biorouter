@@ -64,18 +64,6 @@
   padding: 24px var(--paper-gutter) 64px;
 }
 
-/* A number that changes in place, or stands in a column. Alma Mater's Helvetica has tabular figures
-   of its own; Schibsted's also widen the points and commas, so there the digits come from the
-   digits-only face (styles/figures.css). */
-.br-viewer-count {
-  font-variant-numeric: tabular-nums;
-}
-
-html:not([data-theme='alma-mater']) .br-viewer-count {
-  font-family: 'Schibsted Grotesk Digits', var(--font-body);
-  font-variant-numeric: lining-nums;
-}
-
 /* A picture at a zoom that is neither Fit nor 1:1 takes its size from its own pixels. */
 .br-preview-image[data-fit='zoom'] > img {
   width: calc(var(--image-width) * var(--image-zoom) * 1px);

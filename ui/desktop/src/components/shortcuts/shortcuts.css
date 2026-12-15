@@ -1,0 +1,61 @@
+/* The list of keyboard shortcuts: a name on the left, its key on the right. Authored rules, because
+   a class Tailwind has not seen yet can fail to generate (CLAUDE.md, "Desktop shell geometry"). */
+
+.br-shortcuts {
+  position: relative;
+  container-type: inline-size;
+}
+
+/* The search stays while the list scrolls under it. */
+.br-shortcuts__search {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  padding-block: 12px;
+  background: var(--background-default);
+}
+
+.br-shortcuts__list {
+  padding-block-end: 16px;
+  color: var(--text-default);
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+}
+
+.br-shortcuts__group {
+  padding-block-end: 20px;
+  break-inside: avoid;
+}
+
+/* Two columns when each can hold a name and its key on one line. */
+@container (min-width: 640px) {
+  .br-shortcuts__groups {
+    columns: 2;
+    column-gap: 48px;
+  }
+}
+
+.br-shortcuts__group > h3 {
+  padding-block: 4px;
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+  font-weight: var(--text-label--font-weight);
+}
+
+.br-shortcuts__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding-block: 4px;
+}
+
+.br-shortcuts__row > dd {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.br-shortcuts__note {
+  color: var(--text-muted);
+}

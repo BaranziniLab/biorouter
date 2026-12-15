@@ -23,6 +23,7 @@ import { SUBAGENT_STATUS_GLYPHS } from '../subagent/subagentStatus';
 import { isDecisionProvider } from '../decisions/decisionWire';
 import { useNavigate } from 'react-router-dom';
 import { toastError, toastSuccess } from '../../toasts';
+import { useCommandSlot } from '../../shortcuts/commandSlots';
 import { ContextMenu, ContextMenuTrigger } from '../ui/context-menu';
 import { DropdownMenu, DropdownMenuTrigger } from '../ui/dropdown-menu';
 import { IconAction } from '../ui/row-actions';
@@ -907,6 +908,12 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
   const [rowsReadWithSubagents, setRowsReadWithSubagents] = useState<boolean | null>(null);
 
   const [filter, setFilter] = useState('');
+  const filterInputRef = useRef<HTMLInputElement>(null);
+  // Search chats, from its key or the Go menu on any page: ready to type over what was there.
+  useCommandSlot('search-history', () => {
+    filterInputRef.current?.focus();
+    filterInputRef.current?.select();
+  });
   const debouncedFilter = useDebounce(filter.trim().toLowerCase(), FILTER_DEBOUNCE_MS);
 
   // `showSubagents` is this pane's state, but the session cache behind it is
@@ -1515,6 +1522,7 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
             actions={
               <>
                 <FilterInput
+                  ref={filterInputRef}
                   value={filter}
                   onValueChange={setFilter}
                   label={uiCopy.searchHistory}

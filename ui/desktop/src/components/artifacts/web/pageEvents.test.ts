@@ -23,6 +23,9 @@ import {
 
 vi.mock('../../../toasts', () => ({ toastError: vi.fn() }));
 
+const runAppCommand = vi.hoisted(() => vi.fn<(id: string) => boolean>(() => true));
+vi.mock('../../../shortcuts/useAppCommands', () => ({ runAppCommand }));
+
 function installBrowser() {
   const browser = {
     create: vi.fn(async () => null),
@@ -250,6 +253,30 @@ describe('keys pressed in a page', () => {
     expect(panelStore.get('chat:s1').tabs.some((tab) => tab.id === tabId)).toBe(false);
     // Nothing to do for a page no panel holds.
     expect(() => handleShortcut({ viewId, action: 'close-tab' })).not.toThrow();
+  });
+
+  it('runs the app’s own key from the panel the page is in', () => {
+    installBrowser();
+    const first = openPersonPage('https://a.test/');
+    const second = openPersonPage('https://b.test/');
+    const strip = document.createElement('div');
+    strip.setAttribute('data-br-panel-artifact', 'chat:s1');
+    strip.innerHTML = `<button role="tab" aria-selected="false">a</button>
+      <button role="tab" aria-selected="true">b</button>`;
+    document.body.append(strip);
+    let from: Element | null = null;
+    runAppCommand.mockImplementationOnce(() => {
+      from = document.activeElement;
+      panelStore.activate('chat:s1', first.tabId);
+      return true;
+    });
+    handleShortcut({ viewId: second.viewId, action: 'command', command: 'tab.next' });
+    expect(runAppCommand).toHaveBeenCalledExactlyOnceWith('tab.next');
+    expect(from!.textContent).toBe('b');
+    strip.remove();
+    // A page that is not in front of any panel has no keyboard to speak of.
+    handleShortcut({ viewId: 'gone', action: 'command', command: 'tab.next' });
+    expect(runAppCommand).toHaveBeenCalledOnce();
   });
 
   it('typing in a page the agent opened makes the tab the person’s', () => {

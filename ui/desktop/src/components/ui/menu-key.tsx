@@ -97,14 +97,23 @@ export function handleMenuKey(event: React.KeyboardEvent<HTMLElement>): void {
   else item.click();
 }
 
-/** Throws when two items of one menu have the same key. */
+/** An item's own words, without the letter after them. */
+function labelOf(item: Element): string {
+  const hint = item.querySelector('[data-slot="menu-key"]')?.textContent ?? '';
+  return (item.textContent ?? '').slice(0, -hint.length || undefined).trim();
+}
+
+/**
+ * Throws when two items of one menu have the same key, and when a menu with letters has an item
+ * that says nothing about one. A menu with no letters at all is a list of values, and so is a
+ * radio item wherever it stands.
+ */
 export function checkMenuKeys(menu: Element): void {
   const seen = new Map<string, string>();
   for (const item of ownItems(menu)) {
     const key = item.dataset.menuKey;
     if (!key) continue;
-    const hint = item.querySelector('[data-slot="menu-key"]')?.textContent ?? '';
-    const label = (item.textContent ?? '').slice(0, -hint.length || undefined).trim();
+    const label = labelOf(item);
     const other = seen.get(key);
     if (other !== undefined) {
       throw new Error(
@@ -113,6 +122,16 @@ export function checkMenuKeys(menu: Element): void {
       );
     }
     seen.set(key, label);
+  }
+  if (seen.size === 0) return;
+  const silent = Array.from(
+    menu.querySelectorAll(':is([role="menuitem"], [role="menuitemcheckbox"]):not([data-menu-key])')
+  ).find((item) => item.closest(MENU_ROOT) === menu);
+  if (silent) {
+    throw new Error(
+      `"${labelOf(silent)}" is in a menu with letters and has no \`action\`. ` +
+        'Name one (shortcuts/menuKeys.ts), or say `action={null}` for no key on purpose.'
+    );
   }
 }
 

@@ -26,10 +26,7 @@ export function CornerText({
   'data-testid'?: string;
 }) {
   return (
-    <span
-      className={count ? 'br-corner-pill__text br-viewer-count' : 'br-corner-pill__text'}
-      {...rest}
-    >
+    <span className={count ? 'br-corner-pill__text br-digits' : 'br-corner-pill__text'} {...rest}>
       {children}
     </span>
   );

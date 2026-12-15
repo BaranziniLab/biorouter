@@ -30,16 +30,21 @@ import {
 import { registerCloseActiveTab } from '../components/chatGroups/closeActiveTabRegistry';
 import {
   registerNewTab,
+  registerTabRequests,
   consumePendingNewTab,
-  hasPendingNewTab,
+  consumePendingTab,
+  hasPendingNewChat,
+  peekPendingTab,
   acknowledgeNewTabCommit,
+  type TabRequest,
 } from '../components/chatGroups/newTabRegistry';
 import {
-  isTabCycleEvent,
-  tabCycleOffset,
-  nextTabIndex,
-  isWithinArtifactPanel,
-} from '../utils/tabCycle';
+  forgetClosedTab,
+  rememberClosedTabs,
+  reopenPayload,
+  tabsClosedBy,
+} from '../components/chatGroups/closedTabs';
+import { nextTabIndex, numberedTabIndex } from '../utils/tabCycle';
 import {
   ChatGroupsState,
   ChatGroup,
@@ -110,6 +115,7 @@ function notifyToast(level: string | undefined): (props: { title: string; msg: s
  * deleted from the sidebar or History while Home or another page is in front.
  */
 function forgetDeletedChat(sessionId: string): void {
+  forgetClosedTab(sessionId);
   panelStore.forgetChat(sessionId);
   void window.electron?.embeddedBrowser?.forgetChat?.(sessionId)?.catch(() => undefined);
 }
@@ -143,6 +149,46 @@ export function resetLiveChatTabsForTests() {
   liveTabsByWindow.clear();
 }
 
+/** The tabs this window kept, as the chat page opens with them. */
+function loadTabs(windowId: string): ChatGroupsState {
+  return loadChatGroupsOrInitial(windowId, {
+    keepSessionlessTab: (tabId) =>
+      liveTabsByWindow.get(windowId)?.has(tabId) === true ||
+      holdsUnsentMessage(composerDraftKeyForTab(tabId)),
+  });
+}
+
+/**
+ * Whether the chat page has a tab in that place. Asked from another page, where no provider is
+ * mounted: a number with no tab does nothing, and does not open the chat page either.
+ */
+export function chatPageHasTab(place: number | 'last'): boolean {
+  const tabs = activeGroupOf(loadTabs(getWindowId()))?.tabs ?? [];
+  return numberedTabIndex(tabs.length, place) !== null;
+}
+
+/**
+ * What a tab request does to these tabs, or null when it means nothing here. Places and steps are
+ * those of the pane in use, counted as its strip draws them.
+ */
+function tabRequestAction(state: ChatGroupsState, request: TabRequest): ChatGroupsAction | null {
+  if (request.kind === 'reopen') {
+    return { type: 'openTab', payload: reopenPayload(state, request.tab) };
+  }
+  const group = activeGroupOf(state);
+  if (!group) return null;
+  const { tabs } = group;
+  const index =
+    request.kind === 'select'
+      ? numberedTabIndex(tabs.length, request.place)
+      : nextTabIndex(
+          tabs.length,
+          tabs.findIndex((tab) => tab.tabId === group.activeTabId),
+          request.offset
+        );
+  return index === null ? null : { type: 'activateTab', tabId: tabs[index].tabId };
+}
+
 const ChatGroupsContext = createContext<ChatGroupsContextValue | null>(null);
 
 /** Returns null outside a provider (the ChatContext pattern) — never throws. */
@@ -156,12 +202,8 @@ export function ChatGroupsProvider({ children }: { children: React.ReactNode }) 
 
   // The navigation this provider mounts on. Read for its first state only.
   const mountLocation = useLocation();
-  const [state, dispatch] = useReducer(chatGroupsReducer, windowIdRef.current, (windowId) => {
-    const loaded = loadChatGroupsOrInitial(windowId, {
-      keepSessionlessTab: (tabId) =>
-        liveTabsByWindow.get(windowId)?.has(tabId) === true ||
-        holdsUnsentMessage(composerDraftKeyForTab(tabId)),
-    });
+  const [state, apply] = useReducer(chatGroupsReducer, windowIdRef.current, (windowId) => {
+    const loaded = loadTabs(windowId);
     // An ARRIVAL (sidebar New chat, or a Cmd+T remembered while another route
     // was showing) lands in the FIRST state, so every pane mounts already
     // knowing which one is focused and only that pane's composer takes the
@@ -175,16 +217,28 @@ export function ChatGroupsProvider({ children }: { children: React.ReactNode }) 
     // idempotent — once resumed, the tab with no chat is the one on screen in
     // the focused pane, and resuming again returns it — so they change nothing,
     // and they still consume the Cmd+T. Pure reads only: StrictMode calls this
-    // initializer twice.
+    // initializer twice. A tab asked for by its number, or reopened, is the same.
     const arriving =
-      (mountLocation.state as { newChat?: unknown } | null)?.newChat === true || hasPendingNewTab();
-    return arriving
+      (mountLocation.state as { newChat?: unknown } | null)?.newChat === true ||
+      hasPendingNewChat();
+    const opened = arriving
       ? chatGroupsReducer(loaded, {
           type: 'openTab',
           payload: { sessionId: '', resumeUnsent: true },
         })
       : loaded;
+    const request = peekPendingTab();
+    const action = request && tabRequestAction(opened, request);
+    return action ? chatGroupsReducer(opened, action) : opened;
   });
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  // The reducer is pure, so what an action closes is remembered here, for Reopen closed tab.
+  const dispatch = useCallback((action: ChatGroupsAction) => {
+    rememberClosedTabs(tabsClosedBy(stateRef.current, action));
+    apply(action);
+  }, []);
 
   const running = useRunningChats();
   // `completedAt` must be filtered out, exactly as AppSidebar:139 does: the
@@ -248,33 +302,36 @@ export function ChatGroupsProvider({ children }: { children: React.ReactNode }) 
           userSetName: change.userSetName,
         });
       }),
-    []
+    [dispatch]
   );
 
-  const handleUrlOpen = useCallback((request: UrlOpenRequest) => {
-    dispatch({
-      type: 'openTab',
-      payload: {
-        sessionId: request.sessionId,
-        // Born with the right name when the opener knew it (a Recents click),
-        // rather than showing the placeholder until BaseChat finishes loading.
-        // Undefined for a deep link / fresh chat — the reducer falls back to
-        // DEFAULT_TAB_TITLE and the late rename still corrects it.
-        title: request.title,
-        userSetName: request.userSetName,
-        pendingInitialMessage: request.initialMessage,
-        pendingInitialAttachments: request.initialAttachments,
-        // Where a started chat may go: its own tab, and never a tab holding a
-        // message the person has not sent. Sampled here, at the dispatch,
-        // because the reducer is pure.
-        originTabId: request.originTabId,
-        unsentTabs: unsentComposerTabs(),
-      },
-    });
-  }, []);
+  const handleUrlOpen = useCallback(
+    (request: UrlOpenRequest) => {
+      dispatch({
+        type: 'openTab',
+        payload: {
+          sessionId: request.sessionId,
+          // Born with the right name when the opener knew it (a Recents click),
+          // rather than showing the placeholder until BaseChat finishes loading.
+          // Undefined for a deep link / fresh chat — the reducer falls back to
+          // DEFAULT_TAB_TITLE and the late rename still corrects it.
+          title: request.title,
+          userSetName: request.userSetName,
+          pendingInitialMessage: request.initialMessage,
+          pendingInitialAttachments: request.initialAttachments,
+          // Where a started chat may go: its own tab, and never a tab holding a
+          // message the person has not sent. Sampled here, at the dispatch,
+          // because the reducer is pure.
+          originTabId: request.originTabId,
+          unsentTabs: unsentComposerTabs(),
+        },
+      });
+    },
+    [dispatch]
+  );
 
   // Cmd+W / Ctrl+W. The keystroke arrives as an IPC message from the File menu's
-  // "Close Tab" item, NOT as a renderer keydown — see main.ts. That is deliberate
+  // "Close Tab" item (`applicationMenu.ts`), NOT as a renderer keydown. That is deliberate
   // and it is the only safe arrangement: an Electron menu accelerator is consumed
   // by the menu before the web contents ever sees the key, so a renderer keydown
   // listener could not have won the race against the `role: 'close'` item that
@@ -282,7 +339,8 @@ export function ChatGroupsProvider({ children }: { children: React.ReactNode }) 
   // here, taking every other tab with it.
   //
   // Returning `true` claims the keystroke. Returning false (no tabs left to
-  // close) lets App.tsx fall through to closing the window, which is what a
+  // close) lets `shortcuts/useAppCommands.ts` go on down the ladder in
+  // `utils/closeActiveTabCommand.ts`, which ends in closing the window: what a
   // macOS user expects from Cmd+W on a tabless window.
   const activeTabId = activeGroupOf(state)?.activeTabId ?? null;
   const activeTabIdRef = useRef(activeTabId);
@@ -296,12 +354,12 @@ export function ChatGroupsProvider({ children }: { children: React.ReactNode }) 
         dispatch({ type: 'closeTab', tabId });
         return true;
       }),
-    []
+    [dispatch]
   );
 
-  // Cmd+T / Ctrl+T. Arrives as IPC from the Go menu's "New Chat" item, for the
-  // same reason Cmd+W does — the menu owns the accelerator and the renderer
-  // never sees the keydown.
+  // Cmd+T / Ctrl+T. Arrives as IPC from the File menu's "New Chat" item
+  // (`applicationMenu.ts`), for the same reason Cmd+W does — the menu owns the
+  // accelerator and the renderer never sees the keydown.
   //
   // A new tab is a tab with no session: sessionId '' is what BaseChat renders
   // as its centered empty composer. The reducer's dedupe is gated on a truthy
@@ -311,14 +369,14 @@ export function ChatGroupsProvider({ children }: { children: React.ReactNode }) 
   // inventing a placeholder here would put the naming rule in two places.
   const openNewTab = useCallback(() => {
     dispatch({ type: 'openTab', payload: { sessionId: '' } });
-  }, []);
+  }, [dispatch]);
 
   useEffect(() => registerNewTab(openNewTab), [openNewTab]);
 
   // A Cmd+T that arrived while we were on another route (Settings, the Hub) was
-  // remembered rather than dropped; App.tsx navigated here for us and this is
-  // where the request is cashed in. consumePendingNewTab is consume-once, so
-  // StrictMode's double mount opens one tab, not two.
+  // remembered rather than dropped; `shortcuts/useAppCommands.ts` navigated here
+  // for us and this is where the request is cashed in. consumePendingNewTab is
+  // consume-once, so StrictMode's double mount opens one tab, not two.
   //
   // It is an ARRIVAL, so a tab already holding an unsent new chat is focused
   // rather than joined by a blank one (`OpenTabPayload.resumeUnsent`).
@@ -326,7 +384,20 @@ export function ChatGroupsProvider({ children }: { children: React.ReactNode }) 
     if (consumePendingNewTab()) {
       dispatch({ type: 'openTab', payload: { sessionId: '', resumeUnsent: true } });
     }
-  }, []);
+  }, [dispatch]);
+
+  // A tab's number, the next and the previous tab, and Reopen closed tab. The page's one listener
+  // and the File menu ask for them (`shortcuts/useAppCommands.ts`), here or from another page.
+  useEffect(() => {
+    const take = (request: TabRequest): boolean => {
+      const action = tabRequestAction(stateRef.current, request);
+      if (action) dispatch(action);
+      return action !== null || request.kind !== 'step';
+    };
+    const asked = consumePendingTab();
+    if (asked) take(asked);
+    return registerTabRequests(take);
+  }, [dispatch]);
 
   // A Cmd+T dispatched to THIS mounted provider stays observable in the
   // registry (hasPendingNewTab) until the tab it asked for has actually
@@ -340,44 +411,6 @@ export function ChatGroupsProvider({ children }: { children: React.ReactNode }) 
       leafGroupIds(state.layout).reduce((count, id) => count + state.groups[id].tabs.length, 0)
     );
   }, [state]);
-
-  // Ctrl+Tab / Ctrl+Shift+Tab — cycle the focused group's strip, left to right,
-  // wrapping. Unlike Cmd+T and Cmd+W this really is a DOM keydown: a dump of
-  // the built application menu shows nothing claiming Ctrl+Tab, so the key
-  // reaches the renderer and a listener is the honest mechanism.
-  //
-  // The preview panel cycles its OWN stack on the same key, so focus arbitrates
-  // — see isWithinArtifactPanel, which both sides consult so their answers
-  // cannot disagree. We return early on the panel's keystrokes unconditionally,
-  // rather than only when we have nothing to cycle: both listeners are on
-  // window in the capture phase, and "whoever runs first wins" would make the
-  // behaviour depend on mount order.
-  const stateRef = useRef(state);
-  stateRef.current = state;
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!isTabCycleEvent(event)) return;
-      if (isWithinArtifactPanel(event.target)) return;
-
-      const current = stateRef.current;
-      const group = activeGroupOf(current);
-      if (!group) return;
-
-      const activeIndex = group.tabs.findIndex((t) => t.tabId === group.activeTabId);
-      const next = nextTabIndex(group.tabs.length, activeIndex, tabCycleOffset(event));
-      // Null for 0 or 1 tabs. Do NOT preventDefault in that case — with nothing
-      // to cycle, swallowing the key would only rob Tab of its focus behaviour.
-      if (next === null) return;
-
-      event.preventDefault();
-      event.stopPropagation();
-      dispatch({ type: 'activateTab', tabId: group.tabs[next].tabId });
-    };
-
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, []);
 
   // BR-71 §4.3: the daemon's workspace commands, executed here.
   //
@@ -566,7 +599,7 @@ export function ChatGroupsProvider({ children }: { children: React.ReactNode }) 
       runningSessionIds,
       tabAnnotations,
     }),
-    [state, activeSessionId, runningSessionIds, tabAnnotations]
+    [state, dispatch, activeSessionId, runningSessionIds, tabAnnotations]
   );
 
   useEffect(() => {

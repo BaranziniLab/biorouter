@@ -1,110 +1,11 @@
-import { afterEach, beforeEach, describe, it, expect } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import {
-  isTabCycleEvent,
   numberedTabIndex,
-  tabCycleOffset,
   tabPlaceOf,
   nextTabIndex,
   isWithinArtifactPanel,
   ARTIFACT_PANEL_ATTR,
 } from './tabCycle';
-
-const electron = window.electron;
-const at = (platform: string) =>
-  Object.defineProperty(window, 'electron', {
-    configurable: true,
-    writable: true,
-    value: { ...electron, platform },
-  });
-
-beforeEach(() => void at('darwin'));
-afterEach(() => {
-  Object.defineProperty(window, 'electron', {
-    configurable: true,
-    writable: true,
-    value: electron,
-  });
-});
-
-const evt = (over: Partial<Parameters<typeof isTabCycleEvent>[0]> = {}) => ({
-  key: 'Tab',
-  code: 'Tab',
-  ctrlKey: true,
-  metaKey: false,
-  altKey: false,
-  shiftKey: false,
-  ...over,
-});
-
-describe('isTabCycleEvent — what counts as the gesture', () => {
-  it('accepts Ctrl+Tab', () => {
-    expect(isTabCycleEvent(evt())).toBe(true);
-  });
-
-  it('accepts Ctrl+Shift+Tab (shift picks direction, not whether it fires)', () => {
-    expect(isTabCycleEvent(evt({ shiftKey: true }))).toBe(true);
-  });
-
-  it('ignores plain Tab, so Tab still moves focus normally', () => {
-    // The whole reason the shortcut can live without a text-input guard.
-    expect(isTabCycleEvent(evt({ ctrlKey: false }))).toBe(false);
-  });
-
-  it('ignores Cmd+Tab — the OS owns it and we must never appear to handle it', () => {
-    expect(isTabCycleEvent(evt({ ctrlKey: false, metaKey: true }))).toBe(false);
-    // Even Ctrl+Cmd+Tab is not ours.
-    expect(isTabCycleEvent(evt({ metaKey: true }))).toBe(false);
-  });
-
-  it('ignores Ctrl+Alt+Tab', () => {
-    expect(isTabCycleEvent(evt({ altKey: true }))).toBe(false);
-  });
-
-  it('ignores other Ctrl keys', () => {
-    expect(isTabCycleEvent(evt({ key: 'w', code: 'KeyW' }))).toBe(false);
-  });
-
-  it('goes on while the keys are held', () => {
-    expect(isTabCycleEvent(evt({ repeat: true }))).toBe(true);
-    expect(tabCycleOffset(evt({ repeat: true, shiftKey: true }))).toBe(-1);
-  });
-});
-
-/** The second keys of `tab.next` and `tab.previous`, which hold Shift in both directions on a Mac. */
-const BRACKET_RIGHT = evt({
-  key: '}',
-  code: 'BracketRight',
-  ctrlKey: false,
-  metaKey: true,
-  shiftKey: true,
-});
-const BRACKET_LEFT = { ...BRACKET_RIGHT, key: '{', code: 'BracketLeft' };
-const PAGE_DOWN = evt({ key: 'PageDown', code: 'PageDown' });
-const PAGE_UP = evt({ key: 'PageUp', code: 'PageUp' });
-
-describe('tabCycleOffset — which way', () => {
-  it('forward without Shift', () => {
-    expect(tabCycleOffset(evt())).toBe(1);
-  });
-  it('backward with Shift', () => {
-    expect(tabCycleOffset(evt({ shiftKey: true }))).toBe(-1);
-  });
-  it('⇧⌘] forward and ⇧⌘[ back, on macOS', () => {
-    expect(isTabCycleEvent(BRACKET_RIGHT)).toBe(true);
-    expect(tabCycleOffset(BRACKET_RIGHT)).toBe(1);
-    expect(isTabCycleEvent(BRACKET_LEFT)).toBe(true);
-    expect(tabCycleOffset(BRACKET_LEFT)).toBe(-1);
-    expect(isTabCycleEvent(PAGE_DOWN)).toBe(false);
-  });
-  it('Ctrl+Page Down forward and Ctrl+Page Up back, on Windows and Linux', () => {
-    at('win32');
-    expect(isTabCycleEvent(PAGE_DOWN)).toBe(true);
-    expect(tabCycleOffset(PAGE_DOWN)).toBe(1);
-    expect(isTabCycleEvent(PAGE_UP)).toBe(true);
-    expect(tabCycleOffset(PAGE_UP)).toBe(-1);
-    expect(isTabCycleEvent(BRACKET_RIGHT)).toBe(false);
-  });
-});
 
 describe('numbered tabs', () => {
   it('reads the place from the command', () => {

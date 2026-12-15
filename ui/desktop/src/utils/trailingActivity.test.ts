@@ -172,6 +172,30 @@ describe('deriveTrailingActivity', () => {
     expect(deriveTrailingActivity({ ...live, messages: [confirmation] })).toBeNull();
   });
 
+  it('says a question waits for its answer, with no clock and no words of its own', () => {
+    const question = message('assistant', [
+      {
+        type: 'actionRequired',
+        data: {
+          actionType: 'elicitation',
+          id: 'question-1',
+          message: 'Which reference?',
+          requested_schema: {},
+        },
+      } as unknown as Message['content'][number],
+    ]);
+    const waiting = { ...live, chatState: ChatState.WaitingForUserInput, messages: [question] };
+
+    expect(deriveTrailingActivity(waiting)).toEqual({
+      phase: 'steerQueued',
+      label: transcriptCopy.activity.waitingForAnswer,
+      steerText: undefined,
+      since: undefined,
+    });
+    // Where nothing runs, nothing waits: a saved chat whose last row is a question.
+    expect(deriveTrailingActivity({ ...waiting, isTurnActive: false })).toBeNull();
+  });
+
   it('narrates compaction with its own label', () => {
     const activity = deriveTrailingActivity({
       ...live,

@@ -446,6 +446,20 @@ describe('short answers', () => {
       expect(leave).toHaveBeenCalledTimes(1);
     });
 
+    it('takes the number row by its place, for a French keyboard, which types & there', () => {
+      const { choose, leave } = row();
+      const at = (name: string, code: string, shiftKey = false) =>
+        fireEvent.keyDown(document.activeElement!, { key: name, code, shiftKey });
+      at('é', 'Digit2');
+      at('3', 'Digit3', true);
+      expect(choose.mock.calls).toEqual([['III'], ['All']]);
+      expect(leave).not.toHaveBeenCalled();
+      // On a US keyboard these are marks to type.
+      at('!', 'Digit1', true);
+      expect(choose).toHaveBeenCalledTimes(2);
+      expect(leave).toHaveBeenCalledTimes(1);
+    });
+
     it('goes back to the field with Escape, Down or a letter', () => {
       const { leave, choose } = row();
       expect(key('Escape')).toBe(false);

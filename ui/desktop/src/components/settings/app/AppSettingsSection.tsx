@@ -25,12 +25,14 @@ import ThemeFamilySelector from '../../BioRouterSidebar/ThemeFamilySelector';
 import { isAdvancedSection, SETTINGS_SECTION_IDS } from '../settingsSections';
 import { useTransientFlag } from '../../../hooks/useTransientFlag';
 import { aboutCopy, appearanceCopy, generalCopy } from './copy';
+import { shortcutsCopy } from '../../shortcuts/copy';
 import FeedbackLinks from './FeedbackLinks';
 import ExternalBackendSection from './ExternalBackendSection';
 import BrowserSettingsSection from './BrowserSettingsSection';
 import { setDockIcon, setMenuBarIcon, type MenuBarDockState } from '../../../settings/menuBarDock';
 import { useSettingRevision } from '../../../settings/useSettingValue';
 import { noteWindowSettingChanged } from '../../../settings/windowSettingChanged';
+import { askCommandSlot } from '../../../shortcuts/commandSlots';
 
 const MAIN_ROWS = ['general.menu_bar_icon', 'general.dock_icon', 'general.prevent_sleep'] as const;
 
@@ -243,6 +245,18 @@ export default function AppSettingsSection({ sectionId }: { sectionId?: string }
             </SettingRow>
           )}
           {desktop && <SpellcheckRow />}
+          <SettingRow data-setting-id="elsewhere.keyboard_shortcuts" label={shortcutsCopy.title}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              aria-label={shortcutsCopy.showNamed}
+              aria-haspopup="dialog"
+              onClick={() => askCommandSlot('shortcuts')}
+            >
+              {shortcutsCopy.show}
+            </Button>
+          </SettingRow>
         </div>
       </SettingSection>
 

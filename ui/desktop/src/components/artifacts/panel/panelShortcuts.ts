@@ -1,56 +1,24 @@
 import { useEffect, useRef } from 'react';
-import { firstPress } from '../../../shortcuts/firstPress';
-import { matches, type KeyPress } from '../../../shortcuts/match';
-import { takesText } from '../../../shortcuts/overlays';
 import type { CommandId } from '../../../shortcuts/registry';
 import {
-  isTabCycleEvent,
+  ARTIFACT_PANEL_ATTR,
   isWithinArtifactPanel,
   nextTabIndex,
   numberedTabIndex,
-  tabCycleOffset,
   tabPlaceOf,
 } from '../../../utils/tabCycle';
 import { panelStore } from './panelStore';
 import type { PanelKey } from './panelTypes';
 
 /**
- * The keys of the side panel, while the focus is in it (panel.md 11). Which keys they are is
- * `shortcuts/registry.ts`'s; ⌘W and the panel's own show and hide come through the window's
- * commands (`panelToggleRegistry.ts`). With the focus anywhere else these keys are the chat's.
+ * The side panel's share of the app's shortcuts, while the focus is in it (panel.md 11): its tabs,
+ * back and forward in the tab in front, and its location where the chat has a message box. With
+ * the focus anywhere else these are the chat's, or the page's.
+ *
+ * The panel listens for no key but Escape. The app's one listener and its menu hear the rest, and
+ * ask the panel first (`shortcuts/useAppCommands.ts`). Its own show and hide, and ⌘W, are in
+ * `panelToggleRegistry.ts`.
  */
-
-const NUMBERED = [
-  'tab.1',
-  'tab.2',
-  'tab.3',
-  'tab.4',
-  'tab.5',
-  'tab.6',
-  'tab.7',
-  'tab.8',
-  'tab.last',
-] as const satisfies readonly CommandId[];
-
-export type PanelKeyAction =
-  | { do: 'location' | 'back' | 'forward' }
-  | { do: 'cycle'; offset: 1 | -1 }
-  | { do: 'tab'; place: number | 'last' };
-
-/** What a press in the panel asks for. Null when the key is not the panel's. */
-export function panelKeyAction(event: KeyPress, target: EventTarget | null): PanelKeyAction | null {
-  if (isTabCycleEvent(event)) return { do: 'cycle', offset: tabCycleOffset(event) };
-  // ⌘Left and ⌘Right, which also go back and forward on macOS, move the caret in a field.
-  const line = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
-  if (!(line && target instanceof Element && takesText(target))) {
-    if (matches(event, 'go.back')) return { do: 'back' };
-    if (matches(event, 'go.forward')) return { do: 'forward' };
-  }
-  if (matches(event, 'composer.focus')) return { do: 'location' };
-  const number = NUMBERED.find((id) => matches(event, id));
-  const place = number && tabPlaceOf(number);
-  return place ? { do: 'tab', place } : null;
-}
 
 export interface PanelKeys {
   panelKey: PanelKey;
@@ -63,38 +31,71 @@ export interface PanelKeys {
   foldTree(): boolean;
 }
 
+/** The panels on screen, one for each pane of a split. */
+const panels = new Map<PanelKey, () => PanelKeys>();
+
+/**
+ * Runs a command in this chat's panel. False when there is nothing to do, and the key is left
+ * alone. Null when the command is not the panel's to run.
+ */
+export function runPanelCommandIn(key: PanelKey, id: CommandId): boolean | null {
+  const panel = panels.get(key)?.();
+  if (!panel?.isOpen) return null;
+  const { tabs, activeTabId } = panelStore.get(key);
+  const show = (index: number | null) => {
+    if (index !== null) panelStore.activate(key, tabs[index].id);
+    return index !== null;
+  };
+  const step = (offset: 1 | -1) =>
+    show(
+      nextTabIndex(
+        tabs.length,
+        tabs.findIndex((tab) => tab.id === activeTabId),
+        offset
+      )
+    );
+  switch (id) {
+    case 'tab.next':
+      return step(1);
+    case 'tab.previous':
+      return step(-1);
+    case 'go.back':
+      panel.back();
+      return true;
+    case 'go.forward':
+      panel.forward();
+      return true;
+    // A place that can only be read has nothing to type in. The message box has.
+    case 'composer.focus':
+      return panel.editLocation() || null;
+    default: {
+      const place = tabPlaceOf(id);
+      if (place === null) return null;
+      show(numberedTabIndex(tabs.length, place));
+      return true;
+    }
+  }
+}
+
+/** The same for the panel that holds the focus. Null when none does. */
+export function runPanelCommand(id: CommandId, target: EventTarget | null): boolean | null {
+  if (!(target instanceof Element)) return null;
+  const key = target.closest(`[${ARTIFACT_PANEL_ATTR}]`)?.getAttribute(ARTIFACT_PANEL_ATTR);
+  return key ? runPanelCommandIn(key as PanelKey, id) : null;
+}
+
 export function usePanelShortcuts(keys: PanelKeys): void {
   const now = useRef(keys);
   now.current = keys;
+  const { panelKey } = keys;
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      const { panelKey, isOpen, editLocation, back, forward } = now.current;
-      if (!isOpen || event.defaultPrevented) return;
-      if (!isWithinArtifactPanel(event.target, panelKey)) return;
-      const action = panelKeyAction(firstPress(event), event.target);
-      if (!action) return;
-      if (action.do === 'cycle' || action.do === 'tab') {
-        const { tabs, activeTabId } = panelStore.get(panelKey);
-        const index =
-          action.do === 'tab'
-            ? numberedTabIndex(tabs.length, action.place)
-            : nextTabIndex(
-                tabs.length,
-                tabs.findIndex((tab) => tab.id === activeTabId),
-                action.offset
-              );
-        if (index === null && action.do === 'cycle') return;
-        if (index !== null) panelStore.activate(panelKey, tabs[index].id);
-      } else if (action.do === 'location') {
-        if (!editLocation()) return;
-      } else if (!event.repeat) {
-        // A held key goes one place, not through the whole history.
-        if (action.do === 'back') back();
-        else forward();
-      }
-      event.preventDefault();
-      event.stopPropagation();
+    const read = () => now.current;
+    panels.set(panelKey, read);
+    return () => {
+      if (panels.get(panelKey) === read) panels.delete(panelKey);
     };
+  }, [panelKey]);
+  useEffect(() => {
     /** After everything nearer had its turn: the field, the find bar, a menu, an area. */
     const onEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return;
@@ -102,11 +103,7 @@ export function usePanelShortcuts(keys: PanelKeys): void {
       if (!isOpen || !isWithinArtifactPanel(event.target, panelKey)) return;
       if (foldTree()) event.preventDefault();
     };
-    window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keydown', onEscape);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('keydown', onEscape);
-    };
+    return () => window.removeEventListener('keydown', onEscape);
   }, []);
 }

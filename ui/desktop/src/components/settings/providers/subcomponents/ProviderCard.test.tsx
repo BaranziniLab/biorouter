@@ -211,7 +211,7 @@ describe('ProviderCard keyboard access', () => {
           onConfigure={vi.fn()}
           onLaunch={vi.fn()}
           isOnboarding={false}
-          menu={[{ label: 'Add another account', onSelect: vi.fn() }]}
+          menu={[{ label: 'Add another account', action: 'add-account', onSelect: vi.fn() }]}
         />
       </TooltipProvider>
     );

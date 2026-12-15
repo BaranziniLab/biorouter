@@ -16,6 +16,8 @@ import { isContextMenuKey, openContextMenuFromKeyboard } from '../ui/keyboardCon
 import { getSessionTitlePadding } from '../Layout/TitlebarControls';
 import { tabRevealScrollLeft, useTabStripScrolledEdges } from '../Layout/useTabStripOverflow';
 import { ContextMenu } from '../ui/context-menu';
+import { useSurfaceTriggerHint } from '../ui/surfaceTriggerHint';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip';
 import { ChatTabButton } from './ChatTabButton';
 import { chatTabLayout } from './chatTabLayout';
 import { ChatRowContextMenuContent } from '../chats/ChatRowContextMenu';
@@ -33,6 +35,7 @@ import { ChatTab, ChatTabId, ChatGroupId } from './chatGroupsTypes';
 import { ChatKindIcon } from '../chats/ChatKindIcon';
 import type { ChatKindSource } from '../chats/chatKind';
 import type { SessionClassification, SessionType } from '../../api';
+import { useCommandSlot } from '../../shortcuts/commandSlots';
 import { matches } from '../../shortcuts/match';
 import { type TabLineage, tabKindSource, tabShownTitle, tabTooltip } from './tabIdentity';
 import { useTabDragReorder } from './useTabDragReorder';
@@ -550,6 +553,18 @@ export function ChatTabStrip({
     [tabs]
   );
 
+  // Rename this chat, for the chat in use when its row is not loaded (`RecentChats.tsx`).
+  useCommandSlot(
+    'rename-header',
+    () => {
+      const tab = tabs.find((candidate) => candidate.tabId === activeTabId);
+      if (!tab?.sessionId) return false;
+      startRename(tab.tabId);
+      return true;
+    },
+    groupActive
+  );
+
   const endRename = (tabId: ChatTabId) => {
     focusAfterRenameRef.current = tabId;
     setEditing(null);
@@ -865,6 +880,7 @@ export function TabOverflowMenu({
   titleOf,
 }: TabOverflowMenuProps) {
   const [open, setOpen] = useState(false);
+  const hint = useSurfaceTriggerHint(open);
   const [filter, setFilter] = useState('');
   const filterRef = useRef<HTMLInputElement | null>(null);
   const showFilter = tabs.length >= TAB_MENU_FILTER_MIN;
@@ -944,16 +960,21 @@ export function TabOverflowMenu({
 
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={chatTabStripCopy.overflowTrigger}
-          data-testid="chat-tab-overflow-trigger"
-          className="br-tabstrip__overflow"
-        >
-          <ChevronDown className="h-4 w-4" />
-        </button>
-      </DropdownMenuTrigger>
+      <Tooltip {...hint.tooltip}>
+        <TooltipTrigger asChild {...hint.trigger}>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={chatTabStripCopy.overflowTrigger}
+              data-testid="chat-tab-overflow-trigger"
+              className="br-tabstrip__overflow"
+            >
+              <ChevronDown className="h-4 w-4" />
+            </button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="bottom">{chatTabStripCopy.overflowTrigger}</TooltipContent>
+      </Tooltip>
       <DropdownMenuContent
         align="end"
         data-testid="chat-tab-overflow-menu"

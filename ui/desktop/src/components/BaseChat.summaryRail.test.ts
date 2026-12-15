@@ -200,10 +200,11 @@ describe('BaseChat: the transcript does not re-render for the rail or the previe
     expect(code.match(/<ProgressiveMessageList\b/g) ?? []).toHaveLength(1);
     expect(element.startsWith('<ProgressiveMessageList')).toBe(true);
     // Rendered once: in the transcript slot, unless a new chat's first message
-    // is still on its way there (V2-R8-2).
+    // is still on its way there (V2-R8-2). Its questions read the pane they are in, whose value is
+    // one object per chat, so the list is not drawn again for it.
     expect(code.match(/\btranscriptList\b/g) ?? []).toHaveLength(2);
     expect(code).toMatch(
-      /\{firstSend\.message \? \(\s*<FirstSendTranscript[\s\S]*?\/>\s*\) : \(\s*transcriptList\s*\)\}/
+      /\{firstSend\.message \? \(\s*<FirstSendTranscript[\s\S]*?\/>\s*\) : \(\s*<AskPaneContext\.Provider value=\{askPane\}>\s*\{transcriptList\}\s*<\/AskPaneContext\.Provider>\s*\)\}/
     );
     // Above the early return, so the hook order never changes.
     expect(memoStart).toBeLessThan(code.indexOf('if (sessionLoadError)'));

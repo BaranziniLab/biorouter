@@ -1,9 +1,13 @@
 import type { EmbeddedBrowserOpened, EmbeddedBrowserShortcut } from '../../../browser/types';
 import type { PageAsk } from '../../../preload';
+import type { CommandId } from '../../../shortcuts/registry';
+import { runAppCommand } from '../../../shortcuts/useAppCommands';
 import { toastError } from '../../../toasts';
 import { sendArtifactAnnotation } from '../../../utils/annotationChannel';
 import { sendQuotedText } from '../../../utils/quotedText';
+import { ARTIFACT_PANEL_ATTR } from '../../../utils/tabCycle';
 import { hostTitle } from '../artifactIdentity';
+import { focusPanelSoon } from '../panel/panelFocus';
 import { currentEntry, findEntry } from '../panel/panelHistory';
 import { panelKeys, panelStore } from '../panel/panelStore';
 import { activePanelKey } from '../panel/panelToggleRegistry';
@@ -147,13 +151,29 @@ export function onFocusAddress(key: PanelKey, focus: () => void): () => void {
   };
 }
 
-/** A browser key pressed while the page had the keyboard, which main mapped (panel.md 13.2). */
-export function handleShortcut({ viewId, action }: EmbeddedBrowserShortcut): void {
-  const found = findPage(viewId, true);
+/** A key pressed while the page had the keyboard, which main mapped (panel.md 13.2). */
+export function handleShortcut(pressed: EmbeddedBrowserShortcut): void {
+  const found = findPage(pressed.viewId, true);
   if (!found) return;
-  if (action === 'close-tab') panelStore.closeTab(found.key, found.tab.id);
-  else if (action === 'find') pageHost.openFind(viewId);
+  if (pressed.action === 'command') runFromPage(found.key, pressed.command);
+  else if (pressed.action === 'close-tab') panelStore.closeTab(found.key, found.tab.id);
+  else if (pressed.action === 'find') pageHost.openFind(pressed.viewId);
   else for (const focus of [...(addressFields.get(found.key) ?? [])]) focus();
+}
+
+/**
+ * The app's own key, pressed in the page. The page was in this panel, so the keyboard is in the
+ * panel now, on its tab in front, and the command runs as it would from there.
+ */
+function runFromPage(key: PanelKey, command: CommandId): void {
+  const panel = Array.from(document.querySelectorAll(`[${ARTIFACT_PANEL_ATTR}]`)).find(
+    (one) => one.getAttribute(ARTIFACT_PANEL_ATTR) === key
+  );
+  const front = panel?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+  front?.focus({ preventScroll: true });
+  const before = panelStore.get(key).activeTabId;
+  runAppCommand(command);
+  if (panelStore.get(key).activeTabId !== before) focusPanelSoon(key);
 }
 
 /** Where what a page asks about goes: the composer beside the panel that shows the page. */

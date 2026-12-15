@@ -1,8 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, fireEvent, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ChatTabStrip, ChatTabStripProps } from './ChatTabStrip';
 import { ChatTab } from './chatGroupsTypes';
+import { chatTabStripCopy } from './copy';
 
 function tab(over: Partial<ChatTab> = {}): ChatTab {
   return {
@@ -405,6 +406,24 @@ describe('ChatTabStrip — rung 3: the ▾ overflow menu', () => {
       expect(
         (wrap.style as CSSStyleDeclaration & { WebkitAppRegion?: string }).WebkitAppRegion
       ).toBe('no-drag');
+    } finally {
+      restore();
+    }
+  });
+
+  it('says what the ▾ does on a Tab to it, and not over its own menu', async () => {
+    const restore = stubStripMetrics(300);
+    try {
+      const { getByTestId } = renderStrip({ tabs: manyTabs, activeTabId: 'tab-1' });
+      const trigger = getByTestId('chat-tab-overflow-trigger');
+      fireEvent.keyDown(document.body, { key: 'Tab' });
+      act(() => trigger.focus());
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(
+        chatTabStripCopy.overflowTrigger
+      );
+      fireEvent.pointerDown(trigger);
+      await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+      expect(getByTestId('chat-tab-overflow-menu')).toBeInTheDocument();
     } finally {
       restore();
     }

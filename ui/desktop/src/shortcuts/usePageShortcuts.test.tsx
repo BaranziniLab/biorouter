@@ -1,8 +1,8 @@
 import { fireEvent, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { atKeyboard } from '../test/keyboard';
-import { chordFor, parseChord } from './format';
+import { atKeyboard, eventOf } from '../test/keyboard';
+import { chordFor } from './format';
 import {
   COMMANDS,
   type CommandId,
@@ -16,33 +16,6 @@ const terminal = vi.hoisted(() => ({ focused: false }));
 vi.mock('../utils/terminalFocus', () => ({ isTerminalFocused: () => terminal.focused }));
 
 const SYSTEMS = ['mac', 'windows', 'linux'] as const satisfies readonly ShortcutSystem[];
-const KEYS: Record<string, string> = {
-  Up: 'ArrowUp',
-  Down: 'ArrowDown',
-  Left: 'ArrowLeft',
-  Right: 'ArrowRight',
-  Plus: '+',
-};
-const CODES: Record<string, string> = { ',': 'Comma', '/': 'Slash', '`': 'Backquote' };
-
-/** The event a US keyboard sends for a chord as the registry writes it. */
-function eventOf(chord: string): globalThis.KeyboardEventInit {
-  const { modifiers, key } = parseChord(chord);
-  const letter = /^[A-Z]$/.test(key);
-  const shift = modifiers.includes('Shift');
-  return {
-    key: letter && !shift ? key.toLowerCase() : (KEYS[key] ?? key),
-    code: letter
-      ? `Key${key}`
-      : /^\d$/.test(key)
-        ? `Digit${key}`
-        : (CODES[key] ?? KEYS[key] ?? key),
-    metaKey: modifiers.includes('Cmd'),
-    ctrlKey: modifiers.includes('Ctrl'),
-    altKey: modifiers.includes('Alt'),
-    shiftKey: shift,
-  };
-}
 
 let run = vi.fn();
 let restore = () => {};
@@ -252,6 +225,7 @@ describe('the terminal has focus', () => {
     document.body.addEventListener('keydown', reached);
     for (const [chord, id] of Object.entries(kept)) {
       expect({ chord, ...press(chord) }).toEqual({ chord, ran: [id], taken: true });
+      expect(press(chord, { repeat: true }).taken).toBe(true);
     }
     document.body.removeEventListener('keydown', reached);
     // The terminal sends a key to the shell whether or not it was prevented.

@@ -1,4 +1,4 @@
-import { chordText } from './format';
+import { canonicalChord, chordText } from './format';
 import type { ShortcutSystem } from './registry';
 
 /**
@@ -27,4 +27,33 @@ export function typesCharacters(accelerator: string, system: ShortcutSystem): bo
   const alt = parts.includes('alt') || parts.includes('option');
   const control = parts.some((part) => CONTROL.includes(part));
   return control && alt && /^[a-z0-9]$/.test(parts[parts.length - 1]);
+}
+
+const MODIFIERS: Readonly<Record<string, 'Cmd' | 'Ctrl' | 'Alt' | 'Shift'>> = {
+  cmd: 'Cmd',
+  command: 'Cmd',
+  ctrl: 'Ctrl',
+  control: 'Ctrl',
+  alt: 'Alt',
+  option: 'Alt',
+  shift: 'Shift',
+};
+
+/**
+ * A key combination the person typed, in Electron's words, as the registry writes one, so it is
+ * drawn like every other key. Null for one the registry has no words for, such as the Windows key.
+ */
+export function chordOfAccelerator(accelerator: string, system: ShortcutSystem): string | null {
+  const parts = accelerator.split('+').map((part) => part.trim());
+  const key = parts.pop();
+  if (!key || parts.length === 0) return null;
+  const modifiers = parts.map((part) => {
+    const name = part.toLowerCase();
+    if (name === 'cmdorctrl' || name === 'commandorcontrol') {
+      return system === 'mac' ? 'Cmd' : 'Ctrl';
+    }
+    return MODIFIERS[name];
+  });
+  if (modifiers.some((modifier) => !modifier)) return null;
+  return canonicalChord([...modifiers, key[0].toUpperCase() + key.slice(1)].join('+'));
 }

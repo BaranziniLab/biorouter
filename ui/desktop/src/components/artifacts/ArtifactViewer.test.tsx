@@ -2,7 +2,9 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '../../contexts/ThemeContext';
+import { AppKeys } from '../../test/AppKeys';
 import { AppTooltipLayer } from '../ui/AppTooltipLayer';
 import MarkdownContent from '../MarkdownContent';
 import type { ArtifactSource } from './artifactTypes';
@@ -872,12 +874,15 @@ describe('ArtifactViewer', { timeout: 20_000 }, () => {
   it('cycles tabs with Ctrl+Tab and Ctrl+Shift+Tab', async () => {
     installElectronMock();
     const renderViewer = (title: string) => (
-      <ThemeProvider>
-        <ArtifactViewer
-          artifact={{ kind: 'file', title, path: `/work/${title}` }}
-          onClose={vi.fn()}
-        />
-      </ThemeProvider>
+      <MemoryRouter initialEntries={['/pair']}>
+        <AppKeys />
+        <ThemeProvider>
+          <ArtifactViewer
+            artifact={{ kind: 'file', title, path: `/work/${title}` }}
+            onClose={vi.fn()}
+          />
+        </ThemeProvider>
+      </MemoryRouter>
     );
 
     const { rerender } = render(renderViewer('one.txt'));
@@ -888,11 +893,8 @@ describe('ArtifactViewer', { timeout: 20_000 }, () => {
       'true'
     );
 
-    // Dispatch from INSIDE the panel. Ctrl+Tab is answered by whichever strip
-    // has focus, so the event's target is the whole question — the panel's own
-    // tab is a truthful stand-in for "the user is in the preview". This used to
-    // fire at `window`, which asserted nothing about focus and would keep
-    // passing even if the panel hijacked the key from the composer.
+    // Dispatch from INSIDE the panel. Ctrl+Tab acts on whichever strip has focus,
+    // so the event's target is the whole question.
     // The init type is spelled via the constructor rather than as a bare
     // `KeyboardEventInit`: that name is type-only, so eslint's no-undef (which
     // only knows runtime globals) flags it, while `KeyboardEvent` is a real
@@ -934,19 +936,19 @@ describe('ArtifactViewer', { timeout: 20_000 }, () => {
   });
 
   it('leaves Ctrl+Tab alone when focus is OUTSIDE the panel — the chat strip owns it there', async () => {
-    // The arbitration, from the preview's side. The panel's listener is on
-    // window, so before focus scoping it cycled previews from anywhere the
-    // panel happened to be open — including with the cursor in the composer,
-    // where Ctrl+Tab means "my other chat". The chat strip consults the same
-    // predicate and takes the other branch, so exactly one strip answers.
+    // With the cursor in the composer Ctrl+Tab means "my other chat", and no chat
+    // strip is mounted here, so nothing answers it.
     installElectronMock();
     const renderViewer = (title: string) => (
-      <ThemeProvider>
-        <ArtifactViewer
-          artifact={{ kind: 'file', title, path: `/work/${title}` }}
-          onClose={vi.fn()}
-        />
-      </ThemeProvider>
+      <MemoryRouter initialEntries={['/pair']}>
+        <AppKeys />
+        <ThemeProvider>
+          <ArtifactViewer
+            artifact={{ kind: 'file', title, path: `/work/${title}` }}
+            onClose={vi.fn()}
+          />
+        </ThemeProvider>
+      </MemoryRouter>
     );
 
     const { rerender } = render(renderViewer('one.txt'));
@@ -967,8 +969,7 @@ describe('ArtifactViewer', { timeout: 20_000 }, () => {
     });
     outside.dispatchEvent(event);
 
-    // Unchanged, and — just as important — NOT swallowed: the panel must leave
-    // the key for the chat strip rather than preventDefault-ing it into a hole.
+    // Unchanged, and the key is not swallowed.
     expect(screen.getByRole('tab', { name: 'two.txt' })).toHaveAttribute('aria-selected', 'true');
     expect(event.defaultPrevented).toBe(false);
     outside.remove();
@@ -1235,6 +1236,26 @@ describe('ArtifactViewer — rung 3: the ▾ overflow menu', () => {
           'true'
         );
       });
+    } finally {
+      restore();
+    }
+  });
+
+  it('says what the ▾ does on a Tab to it, and not over its own menu', async () => {
+    installElectronMock();
+    const restore = stubTabListMetrics(900, 300);
+    try {
+      const { rerender } = render(viewer(file('chart-a.html')));
+      rerender(viewer(file('chart-b.html')));
+      rerender(viewer(file('summary.md')));
+
+      const trigger = await screen.findByTestId('artifact-tab-overflow-trigger');
+      fireEvent.keyDown(document.body, { key: 'Tab' });
+      act(() => trigger.focus());
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(PREVIEW_COPY.overflow);
+      fireEvent.pointerDown(trigger);
+      await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+      expect(await screen.findAllByTestId(/^artifact-tab-overflow-item-/)).toHaveLength(3);
     } finally {
       restore();
     }

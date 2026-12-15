@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
 
+import { parseChord } from '../shortcuts/format';
 import type { ShortcutSurface, ShortcutSystem } from '../shortcuts/registry';
 import { BROWSER_SURFACE_MARKER } from '../utils/surface';
 
@@ -30,5 +31,56 @@ export function atKeyboard(
     delete root.biorouterSurface;
     if (electron) Object.defineProperty(window, 'electron', electron);
     else delete (window as { electron?: unknown }).electron;
+  };
+}
+
+const KEYS: Record<string, string> = {
+  Up: 'ArrowUp',
+  Down: 'ArrowDown',
+  Left: 'ArrowLeft',
+  Right: 'ArrowRight',
+  Plus: '+',
+  Space: ' ',
+};
+const CODES: Record<string, string> = {
+  ',': 'Comma',
+  '.': 'Period',
+  '/': 'Slash',
+  '`': 'Backquote',
+  '[': 'BracketLeft',
+  ']': 'BracketRight',
+  '-': 'Minus',
+  '=': 'Equal',
+  Plus: 'Equal',
+  Space: 'Space',
+};
+/** What a US keyboard types for a mark with Shift. */
+const SHIFTED: Record<string, string> = {
+  '[': '{',
+  ']': '}',
+  '=': '+',
+  '-': '_',
+  '/': '?',
+  ',': '<',
+  '.': '>',
+  '`': '~',
+};
+
+/** The event a US keyboard sends for a chord as the registry writes it. */
+export function eventOf(chord: string): globalThis.KeyboardEventInit {
+  const { modifiers, key } = parseChord(chord);
+  const letter = /^[A-Z]$/.test(key);
+  const shift = modifiers.includes('Shift');
+  return {
+    key: letter && !shift ? key.toLowerCase() : (shift && SHIFTED[key]) || (KEYS[key] ?? key),
+    code: letter
+      ? `Key${key}`
+      : /^\d$/.test(key)
+        ? `Digit${key}`
+        : (CODES[key] ?? KEYS[key] ?? key),
+    metaKey: modifiers.includes('Cmd'),
+    ctrlKey: modifiers.includes('Ctrl'),
+    altKey: modifiers.includes('Alt'),
+    shiftKey: shift,
   };
 }

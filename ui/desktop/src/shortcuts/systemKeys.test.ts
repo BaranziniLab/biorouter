@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { clipboardKeyText, typesCharacters } from './systemKeys';
+import { chordOfAccelerator, clipboardKeyText, typesCharacters } from './systemKeys';
 
 describe('the keys that are the system’s', () => {
   it('writes copy and paste as each system does', () => {
@@ -25,4 +25,16 @@ describe('the keys that are the system’s', () => {
     '"%s" types none',
     (typed) => expect(typesCharacters(typed, 'windows')).toBe(false)
   );
+
+  it.each([
+    ['CommandOrControl+Alt+Shift+D', 'Cmd+Alt+Shift+D', 'Ctrl+Alt+Shift+D'],
+    ['shift + ctrl + f9', 'Ctrl+Shift+F9', 'Ctrl+Shift+F9'],
+    ['Option+Space', 'Alt+Space', 'Alt+Space'],
+    ['F8', null, null],
+    ['Super+D', null, null],
+    ['Cmd+', null, null],
+  ])('reads "%s" as the list writes it', (typed, mac, windows) => {
+    expect(chordOfAccelerator(typed, 'mac')).toBe(mac);
+    expect(chordOfAccelerator(typed, 'windows')).toBe(windows);
+  });
 });

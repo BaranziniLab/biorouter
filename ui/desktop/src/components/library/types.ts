@@ -12,7 +12,7 @@ export interface LibraryAction {
   label: string;
   /** What it does, which gives it its letter where a row's menu offers it too
    * (`shortcuts/menuKeys.ts`). `null` for one that is only ever a button. */
-  action?: MenuKeyAction;
+  action: MenuKeyAction;
   onSelect: () => void | Promise<unknown>;
   disabled?: boolean;
   /** An action opening its own review or confirmation must release the detail dialog. */

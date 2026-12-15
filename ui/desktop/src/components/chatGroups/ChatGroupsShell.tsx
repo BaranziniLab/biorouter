@@ -1040,7 +1040,8 @@ export function ChatGroupsShell({ onChatChange }: ChatGroupsShellProps) {
             desktop.closeWindow?.();
             return;
           }
-          dispatchNow({ type: 'closeTab', tabId: draggedTabId });
+          // It went to another window, so Reopen closed tab leaves it alone.
+          dispatchNow({ type: 'closeTab', tabId: draggedTabId, moved: true });
         })
         .catch(() => {
           // An IPC failure is not a reason to lose a chat.

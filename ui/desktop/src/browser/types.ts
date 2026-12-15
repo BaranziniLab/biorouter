@@ -2,6 +2,7 @@
  * The Biorouter Browser's state as the renderer sees it. Types only, so the preload bridge, the
  * main process and the renderer share one definition without the preload importing main code.
  */
+import type { CommandId } from '../shortcuts/registry';
 
 /**
  * A one line note under the browser bar, with at most one action. Notes say what the browser did
@@ -88,11 +89,11 @@ export type EmbeddedBrowserOpened = {
   openedBy: 'person' | 'agent';
 };
 
-/** A browser key pressed while the page had focus, for the panel to act on. */
-export type EmbeddedBrowserShortcut = {
-  viewId: string;
-  action: 'focus-address' | 'find' | 'close-tab';
-};
+/** A key pressed while a page had the keyboard, for the panel to act on. `command` is one of the app's own. */
+export type EmbeddedBrowserShortcut = { viewId: string } & (
+  | { action: 'focus-address' | 'find' | 'close-tab' }
+  | { action: 'command'; command: CommandId }
+);
 
 export type EmbeddedBrowserSuggestion = { url: string; title: string; bookmarked: boolean };
 /** `folder` names an imported bookmark's folder ("Imported from Chrome (Work) / Bookmarks bar"). */

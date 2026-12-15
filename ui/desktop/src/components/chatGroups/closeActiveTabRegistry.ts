@@ -1,8 +1,8 @@
 /**
- * The Cmd+W hand-off between App.tsx and ChatGroupsProvider.
+ * The Cmd+W hand-off between `shortcuts/useAppCommands.ts` and ChatGroupsProvider.
  *
- * Cmd+W has exactly one listener per renderer, and it lives at the app root
- * (App.tsx) because it must answer even on routes that have no tabs at all —
+ * Cmd+W has exactly one answer per renderer, and it lives at the app root
+ * because it must answer even on routes that have no tabs at all —
  * Settings, Extensions, the Hub — where Cmd+W must still close the WINDOW like
  * any other macOS app. ChatGroupsProvider, meanwhile, is mounted only under
  * /pair, so the root cannot simply read the tab state out of context.

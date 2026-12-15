@@ -1702,7 +1702,7 @@ export default function DecisionHistory({
             {copy.showNew(newCalls)}
           </button>
         ) : (
-          <span className="br-dh-count br-viewer-count" data-testid="decision-history-count">
+          <span className="br-dh-count br-digits" data-testid="decision-history-count">
             {state.loaded ? copy.calls(total) : ''}
           </span>
         )}

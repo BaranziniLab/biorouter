@@ -267,16 +267,6 @@
   white-space: nowrap;
 }
 
-/* Digits that line up, and nothing else that moves (figures.css). */
-html:not([data-theme='alma-mater']) :is(.br-listing__size, .br-listing__changed) {
-  font-family: 'Schibsted Grotesk Digits', var(--font-body);
-  font-variant-numeric: lining-nums;
-}
-
-html[data-theme='alma-mater'] :is(.br-listing__size, .br-listing__changed) {
-  font-variant-numeric: tabular-nums;
-}
-
 .br-listing__size {
   width: 72px;
 }

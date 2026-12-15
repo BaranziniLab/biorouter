@@ -1,6 +1,4 @@
-import { shortcutAria, shortcutText } from '../../../shortcuts/format';
-import { shortcutSurface, shortcutSystem } from '../../../shortcuts/platform';
-import { shortcut } from '../../../shortcuts/registry';
+import { keyAria, withKeyHint } from '../../../shortcuts/hint';
 import { cn } from '../../../utils';
 import { PanelRight } from '../../icons/app-icons';
 import { Button } from '../../ui/button';
@@ -22,10 +20,6 @@ export interface PanelHeaderButtonProps {
  */
 export function PanelHeaderButton({ expanded, controls, onToggle }: PanelHeaderButtonProps) {
   const label = expanded ? PREVIEW_COPY.hidePanel : PREVIEW_COPY.showPanel;
-  const command = shortcut('panel.toggle');
-  const system = shortcutSystem();
-  const surface = shortcutSurface();
-  const hint = shortcutText(command, system, surface);
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -40,14 +34,14 @@ export function PanelHeaderButton({ expanded, controls, onToggle }: PanelHeaderB
           aria-label={label}
           aria-expanded={expanded}
           aria-controls={controls}
-          aria-keyshortcuts={shortcutAria(command, system, surface)}
+          aria-keyshortcuts={keyAria('panel.toggle')}
           data-testid="panel-header-button"
           onClick={onToggle}
         >
           <PanelRight />
         </Button>
       </TooltipTrigger>
-      <TooltipContent>{hint ? `${label} (${hint})` : label}</TooltipContent>
+      <TooltipContent>{withKeyHint(label, 'panel.toggle')}</TooltipContent>
     </Tooltip>
   );
 }

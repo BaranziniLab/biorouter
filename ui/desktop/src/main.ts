@@ -13,12 +13,7 @@ import {
 import { crewBrokerDirectory, saveCrewBroker } from './crewBrokerExport';
 import { closeNativeSecretPrompt, promptNativeSecret } from './nativeSecretPrompt';
 import { writeConversationId, writeSelectedText } from './utils/conversationClipboard';
-import type {
-  MenuItemConstructorOptions,
-  OpenDialogOptions,
-  OpenDialogReturnValue,
-  Rectangle,
-} from 'electron';
+import type { BaseWindow, OpenDialogOptions, OpenDialogReturnValue, Rectangle } from 'electron';
 import {
   app,
   App,
@@ -198,6 +193,7 @@ import {
   setupAutoUpdater,
   updateTrayMenu,
   setDictationAnywhereTrayActions,
+  setTrayQuickLauncher,
 } from './utils/autoUpdater';
 import { UPDATES_ENABLED } from './updates';
 import { startMainThreadWatchdog } from './utils/mainThreadWatchdog';
@@ -414,6 +410,12 @@ import { stagedAssetPath } from './utils/registryDownload';
 import { readArtifactDirectoryTree } from './utils/artifactDirectory';
 import { isSignInAccount, signInLaunch } from './utils/accountSignIn';
 import { editMenuItems } from './utils/nativeContextMenu';
+import { ALWAYS_ON_TOP_ITEM, applicationMenuTemplate } from './applicationMenu';
+import { nativeLabel, shortcutAccelerator } from './shortcuts/format';
+import { MENU_KEYS } from './shortcuts/menuKeys';
+import { systemFromPlatform } from './shortcuts/platform';
+import { shortcut, type CommandId } from './shortcuts/registry';
+import { clipboardKeyText } from './shortcuts/systemKeys';
 import {
   diagnosticsArchiveBytes,
   diagnosticsArchiveFilename,
@@ -431,6 +433,9 @@ import {
 // Before anything reads the version: a launch handed `.vite/build/main.js` directly reports
 // Electron's own version, and electron-updater reads it when first used.
 adoptBiorouterVersion(app);
+
+/** The keyboard this computer has, for every key and menu label written here. */
+const SYSTEM = systemFromPlatform(process.platform);
 
 // Updater functions (moved here to keep updates.ts minimal for release replacement)
 function shouldSetupUpdater(): boolean {
@@ -2430,7 +2435,7 @@ const createChat = async (
         case 'replace':
           menu.append(
             new MenuItem({
-              label: entry.label,
+              label: nativeLabel(entry.label, null, SYSTEM),
               click: () => mainWindow.webContents.replaceMisspelling(entry.label),
             })
           );
@@ -2438,7 +2443,7 @@ const createChat = async (
         case 'spelling':
           menu.append(
             new MenuItem({
-              label: entry.label,
+              label: nativeLabel(entry.label, 'S', SYSTEM),
               click: () =>
                 mainWindow.webContents.session.addWordToSpellCheckerDictionary(entry.word),
             })
@@ -2447,7 +2452,7 @@ const createChat = async (
         case 'biorouter':
           menu.append(
             new MenuItem({
-              label: entry.label,
+              label: nativeLabel(entry.label, MENU_KEYS['add-to-dictionary'], SYSTEM),
               click: () => {
                 if (!mainWindow.isDestroyed()) {
                   mainWindow.webContents.send(DICTIONARY_ADD_TERM_CHANNEL, entry.payload);
@@ -2590,20 +2595,6 @@ const createChat = async (
   if (initialMessage) {
     pendingInitialMessages.set(mainWindow.id, initialMessage);
   }
-
-  // Set up local keyboard shortcuts that only work when the window is focused
-  mainWindow.webContents.on('before-input-event', (event, input) => {
-    // ⌘R reloads; ⌘⌥R is "Rename chat" in the renderer (spec 3.4), so it must pass through.
-    if (input.key === 'r' && input.meta && !input.alt) {
-      mainWindow.reload();
-      event.preventDefault();
-    }
-
-    if (input.key === 'i' && input.alt && input.meta) {
-      mainWindow.webContents.openDevTools();
-      event.preventDefault();
-    }
-  });
 
   mainWindow.on('app-command', (e, cmd) => {
     if (cmd === 'browser-backward') {
@@ -3186,16 +3177,6 @@ const showWindow = async () => {
   }
 
   windows.forEach((win) => revealFromMenuBar(win, process.platform));
-};
-
-const buildRecentFilesMenu = () => {
-  const recentDirs = loadRecentDirs();
-  return recentDirs.map((dir) => ({
-    label: dir,
-    click: () => {
-      createChat(app, undefined, dir);
-    },
-  }));
 };
 
 const openDirectoryDialog = async (): Promise<OpenDialogReturnValue> => {
@@ -4188,7 +4169,7 @@ function notifyAnywhere(body: string) {
 
 /** The paste shortcut the dictation notifications name. */
 function anywherePasteKey(): string {
-  return process.platform === 'darwin' ? '⌘V' : 'Ctrl+V';
+  return clipboardKeyText('V', SYSTEM);
 }
 
 /**
@@ -6217,6 +6198,18 @@ ipcMain.on('dictation:busy', (event, busy: unknown) => {
 ipcMain.on(DICTIONARY_OFFERED_CHANNEL, (event, offered: unknown) => {
   if (!isDictationSender(event)) return;
   setDictionaryOffered(event.sender, offered === true);
+  // The policy is this computer's, so one window speaks for the Go menu, which has the same page.
+  if (dictionaryInMenu === (offered === true)) return;
+  dictionaryInMenu = offered === true;
+  buildApplicationMenu();
+});
+
+// Ctrl belongs to the shell. While a terminal has the keyboard on Windows and Linux, the window's
+// menu answers no key, and the page answers the few commands that still work there
+// (`inTerminal` in `shortcuts/registry.ts`). On macOS the menu's keys are on Command and stay on.
+ipcMain.on('terminal-focused', (event, focused: unknown) => {
+  if (SYSTEM === 'mac' || !isDictationSender(event)) return;
+  event.sender.setIgnoreMenuShortcuts(focused === true);
 });
 
 // Handle opening system notifications preferences
@@ -9207,9 +9200,9 @@ const createNewWindow = async (app: App, dir?: string | null) => {
 };
 
 /**
- * **Focus Biorouter Window** (⌘⌥G) and hiding the Dock icon: the chat windows come forward, the
- * newest gets the input focus, and with none open a new one opens. Never a dictation window, which
- * is hidden on purpose and would otherwise be shown, or counted as the open window.
+ * The `window.front` key and hiding the Dock icon: the chat windows come forward, the newest gets
+ * the input focus, and with none open a new one opens. Never a dictation window, which is hidden
+ * on purpose and would otherwise be shown, or counted as the open window.
  */
 const focusWindow = () => {
   const windows = menuBarWindows(BrowserWindow.getAllWindows(), isChatWindow);
@@ -9221,460 +9214,93 @@ const focusWindow = () => {
   }
 };
 
-/**
- * "New Chat" — Cmd+T, the browser's new-tab key.
- *
- * It must be a menu item, not a renderer keydown listener, and this is not a
- * style preference: an Electron menu accelerator is consumed by the menu before
- * the web contents ever sees the key, so a listener in the renderer could never
- * have won. Cmd+T was already claimed here (it sent `set-view ''`, which merely
- * navigated Home), which is exactly the trap `role: 'close'` set for Cmd+W —
- * a key silently owned by the menu, with the renderer helpless.
- *
- * The renderer decides what "new tab" means (chatGroups' newTabRegistry); if it
- * has no tab surface mounted it navigates to /pair and opens one there, so
- * Cmd+T works from Settings exactly as it does in a browser from any page.
- *
- * Prefer the window Electron hands the click over getFocusedWindow(), for the
- * reason the Close Tab item documents: the accelerator fires FOR a window, and
- * getFocusedWindow() returns null often enough (e.g. under an automation
- * driver) that relying on it alone makes the key silently do nothing.
- */
-function newChatTabItem(label: string, accelerator?: string): MenuItemConstructorOptions {
-  return {
-    label,
-    ...(accelerator ? { accelerator } : {}),
-    click(_item, browserWindow) {
-      const target =
-        browserWindow instanceof BrowserWindow ? browserWindow : BrowserWindow.getFocusedWindow();
-      target?.webContents.send('new-chat-tab');
-    },
+/** Whether the Go menu has Dictionary. Policy can turn it off. */
+let dictionaryInMenu = true;
+
+/** A click comes with the window it was made in, and a key with the window it was pressed in. Ask
+ * for the window with focus second: there is often none, under an automation driver for one. */
+const clickedWindow = (window: BaseWindow | undefined) =>
+  window instanceof BrowserWindow ? window : BrowserWindow.getFocusedWindow();
+
+const setAppearanceEverywhere = (appearance: 'light' | 'dark' | 'system') => {
+  // With `useSystemTheme` the page reads the system's preference and ignores `theme`.
+  const change = {
+    theme: appearance === 'dark' ? 'dark' : 'light',
+    useSystemTheme: appearance === 'system',
   };
+  BrowserWindow.getAllWindows().forEach((win) => win.webContents.send('theme-changed', change));
+};
+
+/** What is in the menu, and every key it owns, is in `applicationMenu.ts`. */
+function buildApplicationMenu() {
+  const template = applicationMenuTemplate({
+    platform: process.platform,
+    actions: {
+      send: (window, channel, ...args) => clickedWindow(window)?.webContents.send(channel, ...args),
+      // ⚠ Call the function, do NOT `ipcMain.emit('create-chat-window')`. `ipcMain` is a plain
+      // EventEmitter, so a bare `emit` invokes the listener with `event === undefined`, and that
+      // listener anchors the new window on `event.sender` (#78): no window, and nothing on screen
+      // to say why. A menu click has no renderer sender to anchor on.
+      newWindow: () => void createNewWindow(app),
+      openFolder: () => void openDirectoryDialog(),
+      openRecentFolder: (folder) => void createChat(app, undefined, folder),
+      openQuickLauncher: () => void createLauncher(),
+      setAppearance: setAppearanceEverywhere,
+      openWebsite: (url) => void shell.openExternal(url),
+      checkForUpdates: openUpdateSettings,
+      checkDependencies: (window) => {
+        const target = clickedWindow(window);
+        if (target) void triggerDependencyCheck(target);
+      },
+      checkExtensionAndSkillUpdates: () => void runExtensionAndSkillUpdateCheck(),
+      toggleAlwaysOnTop: (item) => {
+        const win = BrowserWindow.getFocusedWindow();
+        // From this window's real level, not from the item's `checked`: the item is one for every
+        // window, so a check left by another window would pin or release the wrong one.
+        const next = win !== null && !win.isAlwaysOnTop();
+        if (process.platform === 'darwin') win?.setAlwaysOnTop(next, 'floating');
+        else win?.setAlwaysOnTop(next);
+        item.checked = next;
+      },
+    },
+    state: {
+      recentFolders: loadRecentDirs(),
+      alwaysOnTop: BrowserWindow.getFocusedWindow()?.isAlwaysOnTop() ?? false,
+      dictionary: dictionaryInMenu,
+      version: version || biorouterVersion(app),
+    },
+  });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-function buildApplicationMenu() {
-  const isMac = process.platform === 'darwin';
+// The check follows the window in front, so the item always says what it will change.
+app.on('browser-window-focus', (_event, win) => {
+  const item = Menu.getApplicationMenu()?.getMenuItemById(ALWAYS_ON_TOP_ITEM);
+  if (item) item.checked = win.isAlwaysOnTop();
+});
 
-  // Find submenu — inserted into Edit after Select All (roles don't allow inline custom items)
-  const findSubmenu: MenuItemConstructorOptions[] = [
-    {
-      label: 'Find…',
-      accelerator: isMac ? 'Command+F' : 'Control+F',
-      click() {
-        BrowserWindow.getFocusedWindow()?.webContents.send('find-command');
-      },
-    },
-    {
-      label: 'Find Next',
-      accelerator: isMac ? 'Command+G' : 'Control+G',
-      click() {
-        BrowserWindow.getFocusedWindow()?.webContents.send('find-next');
-      },
-    },
-    {
-      label: 'Find Previous',
-      accelerator: isMac ? 'Shift+Command+G' : 'Shift+Control+G',
-      click() {
-        BrowserWindow.getFocusedWindow()?.webContents.send('find-previous');
-      },
-    },
-    ...(isMac
-      ? [
-          {
-            label: 'Use Selection for Find',
-            accelerator: 'Command+E',
-            click() {
-              BrowserWindow.getFocusedWindow()?.webContents.send('use-selection-find');
-            },
-          } as MenuItemConstructorOptions,
-        ]
-      : []),
-  ];
+/** The keys the whole computer gave to Biorouter, for the list of shortcuts: one that another app
+ * has is left out of it. */
+const heldGlobalKeys: Partial<Record<CommandId, string>> = {};
 
-  const template: MenuItemConstructorOptions[] = [
-    // ── Biorouter app menu (macOS only) ──────────────────────────────────
-    ...(isMac
-      ? [
-          {
-            label: 'Biorouter',
-            submenu: [
-              { role: 'about' as const },
-              { type: 'separator' as const },
-              {
-                label: 'Settings',
-                accelerator: 'CmdOrCtrl+,',
-                click() {
-                  BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'settings');
-                },
-              },
-              { type: 'separator' as const },
-              {
-                label: 'Check for Updates…',
-                click: openUpdateSettings,
-              },
-              {
-                label: 'Check for Dependencies…',
-                click(_item, browserWindow) {
-                  const target =
-                    browserWindow instanceof BrowserWindow
-                      ? browserWindow
-                      : BrowserWindow.getFocusedWindow();
-                  if (target) void triggerDependencyCheck(target);
-                },
-              },
-              {
-                label: 'Check for Extension and Skill Updates',
-                click() {
-                  runExtensionAndSkillUpdateCheck();
-                },
-              },
-              { type: 'separator' as const },
-              { role: 'quit' as const, label: 'Quit Biorouter' },
-            ],
-          } as MenuItemConstructorOptions,
-        ]
-      : []),
+ipcMain.handle('shortcuts:global-keys', () => ({
+  ...heldGlobalKeys,
+  ...(anywhereShortcut ? { 'dictate.clipboard': anywhereShortcut } : {}),
+}));
 
-    // ── Go ────────────────────────────────────────────────────────────────
-    {
-      label: 'Go',
-      submenu: [
-        {
-          label: 'Home',
-          accelerator: 'CmdOrCtrl+1',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', '');
-          },
-        },
-        newChatTabItem('New Chat', 'CmdOrCtrl+T'),
-        {
-          label: 'History',
-          accelerator: 'CmdOrCtrl+2',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'sessions');
-          },
-        },
-        { type: 'separator' as const },
-        {
-          label: 'Workflows',
-          accelerator: 'CmdOrCtrl+3',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'workflows');
-          },
-        },
-        {
-          label: 'Scheduler',
-          accelerator: 'CmdOrCtrl+4',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'schedules');
-          },
-        },
-        { type: 'separator' as const },
-        {
-          label: 'Extensions',
-          accelerator: 'CmdOrCtrl+5',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'extensions');
-          },
-        },
-        {
-          label: 'Skills',
-          accelerator: 'CmdOrCtrl+6',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'skills');
-          },
-        },
-      ],
-    },
-
-    // ── File ─────────────────────────────────────────────────────────────
-    {
-      label: 'File',
-      submenu: [
-        // Same item, no accelerator — Go owns the key, File carries the
-        // discoverable duplicate. Both must do the same thing or the menu lies.
-        newChatTabItem('New Chat'),
-        {
-          label: 'New Window',
-          accelerator: isMac ? 'Cmd+N' : 'Ctrl+N',
-          click() {
-            // ⚠ Call the function, do NOT `ipcMain.emit('create-chat-window')`.
-            //
-            // `ipcMain` is a plain EventEmitter, so a bare `emit` invokes the
-            // listener with `event === undefined`. Since #78 that listener
-            // anchors the new window on `event.sender`, so the bare emit threw
-            // a TypeError inside an async listener: an unhandled rejection, no
-            // window, and nothing on screen to say why. Cmd+N did nothing at
-            // all, and the dock menu and titlebar control kept working, which
-            // is presumably why it went unnoticed.
-            //
-            // A menu click has no renderer sender to anchor on by nature, so
-            // the IPC handler is the wrong door for it. This is the same call
-            // the dock menu makes.
-            void createNewWindow(app);
-          },
-        },
-        { type: 'separator' as const },
-        {
-          label: 'Open Directory…',
-          accelerator: 'CmdOrCtrl+O',
-          click: () => openDirectoryDialog(),
-        },
-        ...(() => {
-          const recentFiles = buildRecentFilesMenu();
-          return recentFiles.length > 0
-            ? [{ label: 'Recent Directories', submenu: recentFiles } as MenuItemConstructorOptions]
-            : [];
-        })(),
-        { type: 'separator' as const },
-        // Cmd+W closes the TAB, Shift+Cmd+W closes the window — Safari/Chrome's
-        // split, and now ours, because /pair is a tabbed surface.
-        //
-        // This item must exist. `role: 'close'` silently claims CmdOrCtrl+W as
-        // its default accelerator, and a menu accelerator is consumed before the
-        // renderer sees the keydown — so no amount of renderer-side key handling
-        // could have closed a tab instead. It would have closed the window and
-        // every tab in it. The renderer decides what to do (chatGroups'
-        // closeActiveTabRegistry); if it has no tab to close it calls
-        // 'close-window' itself, so a tabless route still closes on Cmd+W.
-        {
-          label: 'Close Tab',
-          accelerator: 'CmdOrCtrl+W',
-          // Prefer the window Electron hands the click over getFocusedWindow():
-          // the accelerator fires FOR a window, and that window is the honest
-          // target. getFocusedWindow() is only the fallback (and it returns null
-          // often enough — e.g. under an automation driver — that relying on it
-          // alone makes Cmd+W silently do nothing).
-          click(_item, browserWindow) {
-            const target =
-              browserWindow instanceof BrowserWindow
-                ? browserWindow
-                : BrowserWindow.getFocusedWindow();
-            target?.webContents.send('close-active-tab');
-          },
-        },
-        { role: 'close' as const, label: 'Close Window', accelerator: 'Shift+CmdOrCtrl+W' },
-        {
-          label: 'Focus Biorouter Window',
-          accelerator: 'CmdOrCtrl+Alt+G',
-          click() {
-            focusWindow();
-          },
-        },
-      ],
-    },
-
-    // ── Edit (standard roles + Find inserted after build) ─────────────
-    { role: 'editMenu' as const },
-
-    // ── Extensions ───────────────────────────────────────────────────────
-    {
-      label: 'Extensions',
-      submenu: [
-        {
-          label: 'Install Extension (.brxt)',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'extensions');
-          },
-        },
-        {
-          label: 'Browse Extensions',
-          click() {
-            shell.openExternal('http://biorouter.ucsf.edu/baam');
-          },
-        },
-        {
-          label: 'Add Custom Extension…',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'extensions');
-          },
-        },
-        { type: 'separator' as const },
-        {
-          label: 'Check for Extension and Skill Updates',
-          click() {
-            runExtensionAndSkillUpdateCheck();
-          },
-        },
-      ],
-    },
-
-    // ── Providers ────────────────────────────────────────────────────────
-    {
-      label: 'Providers',
-      submenu: [
-        {
-          label: 'Configure Providers…',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'configure-providers');
-          },
-        },
-        {
-          label: 'Switch Model…',
-          click() {
-            // The Models page (models page design PR 2), where the default model is changed.
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'models');
-          },
-        },
-        {
-          label: 'Reset Provider',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'configure-providers');
-          },
-        },
-      ],
-    },
-
-    // ── View (theme toggles + standard Electron view roles) ──────────────
-    {
-      label: 'View',
-      submenu: [
-        {
-          label: 'Light Mode',
-          click() {
-            BrowserWindow.getAllWindows().forEach((w) =>
-              w.webContents.send('theme-changed', { theme: 'light', useSystemTheme: false })
-            );
-          },
-        },
-        {
-          label: 'Dark Mode',
-          click() {
-            BrowserWindow.getAllWindows().forEach((w) =>
-              w.webContents.send('theme-changed', { theme: 'dark', useSystemTheme: false })
-            );
-          },
-        },
-        {
-          label: 'System Mode',
-          click() {
-            // useSystemTheme: true — ThemeContext reads OS preference and ignores the theme field
-            BrowserWindow.getAllWindows().forEach((w) =>
-              w.webContents.send('theme-changed', { theme: 'light', useSystemTheme: true })
-            );
-          },
-        },
-        { type: 'separator' as const },
-        // panel.md 11: ⌥⌘B, beside the renderer's ⌘B for the left column. A menu accelerator
-        // still reaches the window while a page in the panel has focus. The renderer answers it
-        // (`requestPanelToggle`), as Close Tab's `close-active-tab` is answered.
-        {
-          label: 'Show or Hide Side Panel',
-          accelerator: 'CmdOrCtrl+Alt+B',
-          click(_item, browserWindow) {
-            const target =
-              browserWindow instanceof BrowserWindow
-                ? browserWindow
-                : BrowserWindow.getFocusedWindow();
-            target?.webContents.send('toggle-side-panel');
-          },
-        },
-        { type: 'separator' as const },
-        { role: 'reload' as const },
-        { role: 'forceReload' as const },
-        { role: 'toggleDevTools' as const },
-        { type: 'separator' as const },
-        { role: 'resetZoom' as const },
-        { role: 'zoomIn' as const },
-        { role: 'zoomOut' as const },
-        { type: 'separator' as const },
-        { role: 'togglefullscreen' as const },
-      ],
-    },
-
-    // ── Help ─────────────────────────────────────────────────────────────
-    {
-      label: 'Help',
-      submenu: [
-        {
-          label: 'Biorouter Documentation',
-          click() {
-            shell.openExternal('http://biorouter.ucsf.edu/docs');
-          },
-        },
-        { type: 'separator' as const },
-        {
-          label: 'Report a Bug…',
-          click() {
-            shell.openExternal(
-              'https://github.com/BaranziniLab/biorouter/issues/new?template=bug_report.md'
-            );
-          },
-        },
-        {
-          label: 'Request a Feature…',
-          click() {
-            shell.openExternal(
-              'https://github.com/BaranziniLab/biorouter/issues/new?template=feature_request.md'
-            );
-          },
-        },
-        { type: 'separator' as const },
-        { label: `v${version || biorouterVersion(app)}`, enabled: false },
-      ],
-    },
-
-    // ── Window (standard roles; Always on Top added after build) ─────────
-    { role: 'windowMenu' as const },
-  ];
-
-  const menu = Menu.buildFromTemplate(template);
-
-  // Insert Find submenu into Edit after Select All
-  // (role: 'editMenu' expands to system defaults; custom items can't be inlined)
-  const editMenu = menu.items.find((item) => item.label === 'Edit');
-  if (editMenu?.submenu) {
-    const selectAllIndex = editMenu.submenu.items.findIndex((item) => item.label === 'Select All');
-    if (selectAllIndex >= 0) {
-      editMenu.submenu.insert(
-        selectAllIndex + 1,
-        new MenuItem({ label: 'Find', submenu: Menu.buildFromTemplate(findSubmenu) })
-      );
+/** A key the whole computer gives to Biorouter. A command has one only where the registry says. */
+function registerGlobalKey(id: CommandId, run: () => void) {
+  const accelerator = shortcutAccelerator(shortcut(id), SYSTEM);
+  if (!accelerator) return;
+  try {
+    if (globalShortcut.register(accelerator, run)) {
+      heldGlobalKeys[id] = accelerator;
+      return;
     }
+    log.warn(`[Main] Another app has the key for ${id}: ${accelerator}`);
+  } catch (error) {
+    log.warn(`[Main] Could not register the key for ${id}:`, error);
   }
-
-  // Add Always on Top to Window menu.
-  const windowMenu = menu.items.find((item) => item.label === 'Window');
-  if (windowMenu?.submenu) {
-    const alwaysOnTopItem = new MenuItem({
-      label: 'Always on Top',
-      type: 'checkbox',
-      // NO accelerator. This used to be Cmd+Shift+T — which is the universal
-      // browser "reopen the last closed tab" chord, one keystroke away from this
-      // app's own Cmd+T ("New Chat"). Users hit it by reflex and silently pinned
-      // whatever window was focused (at launch, the first one) above every other
-      // window — their own apps AND their other BioRouter windows — with no way
-      // to tell why clicking elsewhere no longer brought a window forward. The
-      // feature stays reachable from this menu; it no longer has a footgun chord.
-      click(menuItem) {
-        const win = BrowserWindow.getFocusedWindow();
-        if (!win) {
-          // Nothing focused: keep the checkmark honest rather than leaving it
-          // reflecting a window that is no longer there.
-          menuItem.checked = false;
-          return;
-        }
-        // Decide from THIS window's real level, not from the shared menu item's
-        // `checked`. The item is one global object across every window, so a
-        // stale `checked` (set while a DIFFERENT window was focused) would
-        // otherwise pin/un-pin the wrong window — the exact reason a pinned
-        // window could not be released from any other window.
-        const next = !win.isAlwaysOnTop();
-        if (isMac) win.setAlwaysOnTop(next, 'floating');
-        else win.setAlwaysOnTop(next);
-        menuItem.checked = next;
-      },
-    });
-    windowMenu.submenu.append(alwaysOnTopItem);
-
-    // Keep the checkmark tracking whichever window is now focused, so the toggle
-    // always acts on — and always reflects — the window the user is looking at.
-    app.on('browser-window-focus', (_event, win) => {
-      alwaysOnTopItem.checked = win.isAlwaysOnTop();
-    });
-  }
-
-  Menu.setApplicationMenu(menu);
 }
 
 /**
@@ -9975,21 +9601,9 @@ async function appMain() {
     }
   });
 
-  try {
-    globalShortcut.register('CommandOrControl+Alt+Shift+G', () => {
-      createLauncher();
-    });
-  } catch (e) {
-    console.error('Error registering launcher hotkey:', e);
-  }
-
-  try {
-    globalShortcut.register('CommandOrControl+Alt+G', () => {
-      focusWindow();
-    });
-  } catch (e) {
-    console.error('Error registering focus window hotkey:', e);
-  }
+  registerGlobalKey('launcher.open', () => void createLauncher());
+  registerGlobalKey('window.front', focusWindow);
+  setTrayQuickLauncher(() => void createLauncher());
 
   // `lastDictation` and `copyLast` are **Copy last dictation** (F10, DD-102): offered while main
   // holds a text, and only its click writes that text to the clipboard.

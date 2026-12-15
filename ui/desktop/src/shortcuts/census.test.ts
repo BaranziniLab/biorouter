@@ -4,8 +4,6 @@ import { join, relative, sep } from 'node:path';
 import ts from 'typescript';
 import { beforeAll, describe, expect, it } from 'vitest';
 
-import { CHORDS_TODO } from './censusTodo/chords';
-import { MENUS_TODO } from './censusTodo/menus';
 import { ACTION_MENUS, MENU_PLUMBING, VALUE_LISTS } from './menuCensus';
 import { MENU_KEYS } from './menuKeys';
 
@@ -14,8 +12,7 @@ import { MENU_KEYS } from './menuKeys';
  * no `action` or with one its menu does not list, and a chord spelled or answered outside
  * `registry.ts`.
  *
- * It reads syntax, not text, so a comment never counts. `censusTodo/` holds the files that are not
- * converted yet.
+ * It reads syntax, not text, so a comment never counts.
  */
 
 const SRC = join(__dirname, '..');
@@ -46,6 +43,7 @@ const CHORD_TEXT =
 /** Keydown listeners that answer no chord, and why each is there. */
 const OTHER_LISTENERS: Readonly<Record<string, string>> = {
   'components/artifacts/AnnotationOverlay.tsx': 'Escape, and the keys held while an area is drawn',
+  'components/artifacts/panel/panelShortcuts.ts': 'Escape folds the tree',
   'components/bottom_menu/BottomMenuAlertPopover.tsx': 'Escape',
   'components/chatGroups/useTabDragReorder.ts': 'Escape drops the tab being dragged',
   'components/crew/channel/ChannelHeader.tsx': 'Tab, to know how focus moved',
@@ -58,6 +56,7 @@ const OTHER_LISTENERS: Readonly<Record<string, string>> = {
   'components/ui/Select.tsx': 'Escape in an open list',
   'components/ui/Tooltip.tsx': 'Tab, to know how focus moved',
   'components/ui/inputTrail.ts': 'any key, to know whether the keyboard is in use',
+  'components/ui/sidebar.tsx': 'Escape closes the column lying over the page',
   'hooks/useEscapeKey.ts': 'Escape',
 };
 
@@ -191,7 +190,7 @@ function readSource(path: string, text: string): Found {
       if (MENU_MODULES.test(from) && names.some((name) => MENU_NAMES.test(name))) found.menu = true;
       if (names.some((name) => PASSED_ON.test(name))) found.menu = true;
       if (/shortcuts\/match$/.test(from)) asksMatch = true;
-      if (/shortcuts\/format$/.test(from)) readsFormat = true;
+      if (/shortcuts\/(format|hint)$/.test(from)) readsFormat = true;
     }
 
     if (ts.isJsxOpeningLikeElement(node)) {
@@ -334,21 +333,19 @@ describe('every menu is listed', () => {
   });
 
   it('lists files that exist', () => {
-    const named = [...actionFiles, ...Object.keys(VALUE_LISTS), ...MENU_PLUMBING, ...MENUS_TODO];
+    const named = [...actionFiles, ...Object.keys(VALUE_LISTS), ...MENU_PLUMBING];
     expect(named.filter((name) => !existsSync(join(SRC, name)))).toEqual([]);
-    expect(MENUS_TODO.filter((name) => !actionFiles.has(name))).toEqual([]);
   });
 
-  it('has an action on every item of a converted menu', () => {
-    const converted = [...actionFiles].filter((name) => !MENUS_TODO.includes(name));
-    const unnamed = converted.flatMap((name) =>
+  it('has an action on every item', () => {
+    const unnamed = [...actionFiles].flatMap((name) =>
       (census.get(name)?.unnamed ?? []).map((item) => `${name}:${item}`)
     );
     expect(unnamed, 'give it an action from shortcuts/menuKeys.ts, or action={null}').toEqual([]);
   });
 
   // `menuKeys.test.ts` finds two items with one key in the lists of menuCensus.ts, so the lists
-  // have to say what the items say. A file not converted yet is held to this too.
+  // have to say what the items say.
   it('lists every action an item names', () => {
     const unlisted = [...census].flatMap(([name, { actions }]) => {
       const listed = new Set<string>(
@@ -378,7 +375,7 @@ describe('a chord is written once, in registry.ts', () => {
     ],
     [
       'aria',
-      'aria-keyshortcuts comes from shortcuts/format.ts',
+      'aria-keyshortcuts comes from shortcuts/format.ts or hint.ts',
       (found: Found) => found.aria,
       ['components/ui/menu-key.tsx'] as string[],
     ],
@@ -403,19 +400,14 @@ describe('a chord is written once, in registry.ts', () => {
   ] as const;
 
   it.each(rules)('%s: %s', (kind, _rule, has, allowed) => {
-    const todo: readonly string[] = CHORDS_TODO[kind];
     const found = filesWhere(has);
     const detail = (name: string) =>
       kind === 'text' ? `${name}:${census.get(name)?.text.join(', ')}` : name;
     expect(
-      found.filter((name) => !todo.includes(name) && !allowed.includes(name)).map(detail),
+      found.filter((name) => !allowed.includes(name)).map(detail),
       'read it from shortcuts/ instead'
     ).toEqual([]);
     // A line nothing needs any more would let the fault come back.
-    expect(
-      todo.filter((name) => !found.includes(name)),
-      'remove these lines from shortcuts/censusTodo/chords.ts'
-    ).toEqual([]);
     expect(
       allowed.filter((name) => !found.includes(name)),
       'remove these lines from census.test.ts'

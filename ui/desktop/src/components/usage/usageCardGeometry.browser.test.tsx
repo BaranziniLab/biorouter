@@ -244,7 +244,13 @@ describe('Home usage card in a real layout engine', () => {
         };
         const figure = document.querySelector('.br-stat-value[data-numeric]')!;
         const model = document.querySelector('.br-stat-value:not([data-numeric])')!;
+        // The same face as a class, for a number anywhere else.
+        const count = document.body.appendChild(document.createElement('span'));
+        count.className = 'br-digits';
         const result = {
+          countOne: width(count, '1'),
+          countEight: width(count, '8'),
+          countDot: width(count, '.'),
           one: width(figure, '1'),
           eight: width(figure, '8'),
           dot: width(figure, '.'),
@@ -253,13 +259,21 @@ describe('Home usage card in a real layout engine', () => {
           nameEight: width(model, '8'),
         };
         document.documentElement.dataset.theme = 'alma-mater';
-        return { ...result, almaFamily: getComputedStyle(figure).fontFamily };
+        const alma = getComputedStyle(count);
+        return {
+          ...result,
+          almaFamily: getComputedStyle(figure).fontFamily,
+          almaCount: [alma.fontFamily.includes('Digits'), alma.fontVariantNumeric],
+        };
       });
       expect(widths.one).toBe(widths.eight);
       expect(widths.dot).toBeLessThan(widths.one);
       expect(widths.comma).toBeLessThan(widths.one);
       expect(widths.nameOne).toBeLessThan(widths.nameEight);
       expect(widths.almaFamily).not.toContain('Schibsted Grotesk Digits');
+      expect(widths.countOne).toBe(widths.countEight);
+      expect(widths.countDot).toBeLessThan(widths.countOne);
+      expect(widths.almaCount).toEqual([false, 'tabular-nums']);
     } finally {
       await tab.close();
     }

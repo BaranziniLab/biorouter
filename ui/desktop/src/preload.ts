@@ -26,6 +26,7 @@ import type {
   EmbeddedBrowserSuggestion,
 } from './browser/types';
 import type { SearchEngine } from './browser/addressBar';
+import type { CommandId } from './shortcuts/registry';
 import { REMOTE_IMAGE_CHANNEL, type RemoteImageResult } from './utils/remoteImage';
 import type {
   BrowserAgentActivity,
@@ -639,6 +640,11 @@ type ElectronAPI = {
    * as the sidebar hides its row.
    */
   setDictionaryOffered?: (offered: boolean) => void;
+  /** Whether a terminal has the keyboard. On Windows and Linux the menu's keys are off while it
+   * does. */
+  setTerminalFocused?: (focused: boolean) => void;
+  /** The keys that work from any app and that the system gave to Biorouter, by command. */
+  globalKeys?: () => Promise<Partial<Record<CommandId, string>>>;
   onMouseBackButtonClicked: (callback: () => void) => () => void;
   offMouseBackButtonClicked: (callback: () => void) => void;
   /** Subscribe to a main-process IPC event. Returns a disposer; call it to
@@ -1332,6 +1338,8 @@ const electronAPI: ElectronAPI = {
   },
   setDictionaryOffered: (offered: boolean) =>
     ipcRenderer.send(DICTIONARY_OFFERED_CHANNEL, offered === true),
+  setTerminalFocused: (focused: boolean) => ipcRenderer.send('terminal-focused', focused === true),
+  globalKeys: () => ipcRenderer.invoke('shortcuts:global-keys'),
   onMouseBackButtonClicked: (callback: () => void) => {
     const wrapper = (_event: Electron.IpcRendererEvent) => callback();
     ipcRenderer.on('mouse-back-button-clicked', wrapper);

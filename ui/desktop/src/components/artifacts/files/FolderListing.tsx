@@ -246,10 +246,10 @@ function ListingRow({
     >
       <Glyph size={16} className="br-listing__glyph" aria-hidden="true" />
       <span className="br-listing__name">{entry.name}</span>
-      <span className="br-listing__size">
+      <span className="br-listing__size br-digits">
         {entry.isDirectory || entry.size === undefined ? '' : fileSize(entry.size)}
       </span>
-      <span className="br-listing__changed">
+      <span className="br-listing__changed br-digits">
         {entry.modifiedAt === undefined ? '' : changedOn(entry.modifiedAt).short}
       </span>
     </button>

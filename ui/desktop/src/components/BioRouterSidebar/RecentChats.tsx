@@ -18,6 +18,8 @@ import { flushSync } from 'react-dom';
 
 import type { SessionSummary } from '../../api';
 import { useDiverge } from '../../hooks/useDiverge';
+import { useCommandSlot } from '../../shortcuts/commandSlots';
+import { matches } from '../../shortcuts/match';
 import { toastError, toastSuccess } from '../../toasts';
 import { deleteConversation } from '../../utils/deleteConversation';
 import { exportConversation } from '../../utils/exportConversation';
@@ -118,10 +120,6 @@ function hoverCardOffset() {
  * (`diverged_from`, `parent_session_id`, `session_type`) and the Crew task
  * folder over the title.
  */
-
-function isMacPlatform(): boolean {
-  return typeof window !== 'undefined' && window.electron?.platform === 'darwin';
-}
 
 export function formatTimeSinceLastWorked(updatedAt: string, now = Date.now()): string {
   const timestamp = Date.parse(updatedAt);
@@ -535,7 +533,7 @@ const RecentChatRow = memo(function RecentChatRow({
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === 'F2' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (matches(event, 'row.rename')) {
       event.preventDefault();
       onStartRename(session.id);
       return;
@@ -777,7 +775,7 @@ function FolderHeader({
               className="w-56"
               onCloseAutoFocus={keepFocusOffAfterPointerClose}
             >
-              <DropdownMenuItem onSelect={() => void copyPath()}>
+              <DropdownMenuItem action="copy-path" onSelect={() => void copyPath()}>
                 {sidebarCopy.folder.copyPath}
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -1448,21 +1446,18 @@ export default function RecentChats({
     scrollRowIntoView(container, row);
   }, [reveal, windowed, shown, renderBudget, setRenderBudget]);
 
-  // ⌘⌥R (Ctrl+Alt+R) renames the chat you are in, when its row is listed.
-  useEffect(() => {
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      const mod = isMacPlatform() ? event.metaKey : event.ctrlKey;
-      if (!mod || !event.altKey || event.shiftKey || event.code !== 'KeyR') return;
-      if (!activeSessionId || !sessions.some((session) => session.id === activeSessionId)) return;
-      event.preventDefault();
-      // A closed sidebar is inert and off screen: an editor mounted in it could
-      // not take focus and would sit there unseen. Open it first.
-      if (!sidebarOpen) setSidebarOpen(true);
-      startRename(activeSessionId);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeSessionId, sessions, startRename, sidebarOpen, setSidebarOpen]);
+  // Rename this chat (`chat.rename`): in its row when the row is loaded, and otherwise in the
+  // chat's own header (`ChatTabStrip`).
+  useCommandSlot('rename-row', () => {
+    if (!activeSessionId || !sessions.some((session) => session.id === activeSessionId)) {
+      return false;
+    }
+    // A closed sidebar is inert and off screen: an editor mounted in it could
+    // not take focus and would sit there unseen. Open it first.
+    if (!sidebarOpen) setSidebarOpen(true);
+    startRename(activeSessionId);
+    return true;
+  });
 
   // Delete, behind one confirmation for the list.
   const [pendingDelete, setPendingDelete] = useState<SessionSummary | null>(null);

@@ -389,7 +389,7 @@ describe('library controls', () => {
         <Location />
         <LibraryPage
           kind="skill"
-          items={[{ ...item, primary: { label: 'Install', onSelect: install } }]}
+          items={[{ ...item, primary: { label: 'Install', action: null, onSelect: install } }]}
           onCreate={vi.fn()}
           addActions={[]}
         />
@@ -829,8 +829,8 @@ describe('a row and its card', () => {
         'On',
         'PublicInstalled from a file, not on the marketplace. Any model can call it. Affiliation: UCSF.',
         'More on what it is.',
-        'Made by ' + line,
-        'Curated by Wanjun Gu, Baranzini Lab, UCSF.',
+        'Made by Adapted from a package by Someone (MIT) and 2 more',
+        'Curated by Wanjun Gu, Baranzini Lab, UCSF',
         'Source someone/package',
         'Version 9.8.7Up to date with BAAM.',
         'License MIT',
@@ -873,11 +873,11 @@ describe('a row and its card', () => {
     }
   });
 
-  it('names an in-house credit once, in the words of the catalog', () => {
+  it('names an in-house credit once, as a value beside its label', () => {
     const { card } = open(
       full({ credit: { line: 'Made by the Baranzini Lab (Wanjun Gu, UCSF).', curator: null } })
     );
-    expect(fact(card, CARD_COPY.madeBy)).toBe('Made by the Baranzini Lab (Wanjun Gu, UCSF).');
+    expect(fact(card, CARD_COPY.madeBy)).toBe('Made by The Baranzini Lab (Wanjun Gu, UCSF)');
     expect(fact(card, CARD_COPY.curatedBy)).toBeNull();
   });
 

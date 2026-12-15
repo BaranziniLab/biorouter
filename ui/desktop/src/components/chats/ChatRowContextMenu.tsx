@@ -62,7 +62,7 @@ export interface ChatRowMenuExtraItem {
   key: string;
   label: string;
   /** What it does, which gives it its letter. `null` is no key on purpose. */
-  action?: MenuKeyAction;
+  action: MenuKeyAction;
   onSelect: () => void;
   disabled?: boolean;
   /**
@@ -81,7 +81,7 @@ export type ChatRowMenuEntry =
       key: string;
       label: string;
       onSelect: () => void;
-      action?: MenuKeyAction;
+      action: MenuKeyAction;
       danger?: boolean;
       disabled?: boolean;
       note?: string;

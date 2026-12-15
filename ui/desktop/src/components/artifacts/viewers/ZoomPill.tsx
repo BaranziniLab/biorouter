@@ -37,7 +37,7 @@ export function ZoomPill({
             zoom.reset();
           }}
         >
-          <span aria-live="polite" className="br-viewer-count">
+          <span aria-live="polite" className="br-digits">
             {zoom.percent}%
           </span>
         </Button>

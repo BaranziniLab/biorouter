@@ -19,7 +19,7 @@ import {
  *
  * "Cmd+W closes the entire app window instead of the focused terminal pane."
  * The keystroke NEVER reaches the DOM: main.ts's File > Close Tab menu item
- * owns CmdOrCtrl+W and delivers IPC, which App.tsx answers with
+ * owns CmdOrCtrl+W and delivers IPC, which useAppCommands.ts answers with
  * runCloseActiveTabCommand. So — exactly as keyboardResubmitGuard.test.tsx
  * establishes for Cmd+T/Cmd+W on chat tabs — the registries are the keyboard's
  * entry point, and driving the command function IS driving the keystroke.

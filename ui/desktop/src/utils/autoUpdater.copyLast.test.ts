@@ -93,8 +93,10 @@ async function trayModule() {
   return mod;
 }
 
-const labels = () => h.template.map((item) => item.label ?? item.type);
-const item = (label: string) => h.template.find((entry) => entry.label === label);
+/** Off the Mac a label carries the mark that underlines its letter. */
+const nameOf = (entry: (typeof h.template)[number]) => entry.label?.replace(/&/g, '');
+const labels = () => h.template.map((item) => nameOf(item) ?? item.type);
+const item = (label: string) => h.template.find((entry) => nameOf(entry) === label);
 
 beforeEach(() => {
   vi.resetModules();

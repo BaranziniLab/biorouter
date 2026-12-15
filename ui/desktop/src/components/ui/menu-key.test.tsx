@@ -14,6 +14,8 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
@@ -124,7 +126,7 @@ describe('pressing a letter', () => {
     const onRename = vi.fn();
     const { user } = await open(
       <>
-        <DropdownMenuItem>Values</DropdownMenuItem>
+        <DropdownMenuItem action={null}>Values</DropdownMenuItem>
         <DropdownMenuItem action="rename" onSelect={onRename}>
           Rename
         </DropdownMenuItem>
@@ -421,11 +423,11 @@ describe('a menu built by hand', () => {
   });
 });
 
-describe('two items with one key', () => {
+describe('the check as a menu opens', () => {
   const error = vi.spyOn(console, 'error');
   afterEach(() => error.mockReset());
 
-  const openTwo = (one: ReactNode) => {
+  const openWith = (one: ReactNode) => {
     error.mockImplementation(() => {});
     render(
       <DropdownMenu open>
@@ -435,9 +437,9 @@ describe('two items with one key', () => {
     );
   };
 
-  it('throw as the menu opens, and say which', () => {
+  it('throws for two items with one key, and says which', () => {
     expect(() =>
-      openTwo(
+      openWith(
         <>
           <DropdownMenuItem action="delete">Delete chat…</DropdownMenuItem>
           <DropdownMenuItem action="delete">Remove from list</DropdownMenuItem>
@@ -448,9 +450,9 @@ describe('two items with one key', () => {
     );
   });
 
-  it('are named without their letter', () => {
+  it('names them without their letter', () => {
     expect(() =>
-      openTwo(
+      openWith(
         <>
           <DropdownMenuItem action="copy">Copy</DropdownMenuItem>
           <DropdownMenuItem action="copy">Copy name</DropdownMenuItem>
@@ -459,9 +461,9 @@ describe('two items with one key', () => {
     ).toThrow(/have the key C: "Copy" and "Copy name"/);
   });
 
-  it('do not clash across a menu and its submenu, or when neither has a key', () => {
+  it('lets a menu and its submenu share a key, and two items have none', () => {
     expect(() =>
-      openTwo(
+      openWith(
         <>
           <DropdownMenuItem action={null}>Fit</DropdownMenuItem>
           <DropdownMenuItem action={null}>1:1</DropdownMenuItem>
@@ -472,6 +474,38 @@ describe('two items with one key', () => {
               <DropdownMenuItem action="copy">Copy details</DropdownMenuItem>
             </DropdownMenuSubContent>
           </DropdownMenuSub>
+        </>
+      )
+    ).not.toThrow();
+  });
+
+  it('throws for an item that says nothing about a key beside one that has a letter', () => {
+    expect(() =>
+      openWith(
+        <>
+          <DropdownMenuItem action="rename">Rename</DropdownMenuItem>
+          <DropdownMenuItem>Open folder</DropdownMenuItem>
+        </>
+      )
+    ).toThrow(/"Open folder" is in a menu with letters and has no `action`/);
+  });
+
+  it('leaves a list of values alone, and the values inside a menu with letters', () => {
+    expect(() =>
+      openWith(
+        <>
+          <DropdownMenuItem>English</DropdownMenuItem>
+          <DropdownMenuItem>Deutsch</DropdownMenuItem>
+        </>
+      )
+    ).not.toThrow();
+    expect(() =>
+      openWith(
+        <>
+          <DropdownMenuItem action="copy">Copy</DropdownMenuItem>
+          <DropdownMenuRadioGroup value="raw">
+            <DropdownMenuRadioItem value="raw">Raw</DropdownMenuRadioItem>
+          </DropdownMenuRadioGroup>
         </>
       )
     ).not.toThrow();

@@ -1,3 +1,4 @@
+import { AskPaneContext, offersContinue, useNewAskPane } from '../a2ui/askPane';
 import { useAnswerDraft } from '../a2ui/composerDraft';
 import React, {
   useCallback,
@@ -111,7 +112,11 @@ import { getInitialWorkingDir } from '../utils/workingDir';
 import { useConfig } from './ConfigContext';
 import { useTerminalDock } from '../contexts/TerminalDockContext';
 import { runInTerminal } from '../utils/terminalRunChannel';
+import { focusMessageBox, focusTerminal } from '../shortcuts/areas';
+import { useCommandSlot } from '../shortcuts/commandSlots';
+import { keyAria, withKeyHint } from '../shortcuts/hint';
 import { isBrowserSurface } from '../utils/surface';
+import { isTerminalFocused } from '../utils/terminalFocus';
 import { SessionNamePill } from './SessionNamePill';
 import { useBoundAffiliation } from './privacy/useBoundAffiliation';
 import { getSessionTitlePadding } from './Layout/TitlebarControls';
@@ -1119,11 +1124,14 @@ export function InAppTerminalHeaderButton({
             open && 'bg-background-fill-strong text-text-default'
           )}
           aria-label={open ? 'Close in-app terminal' : 'Open in-app terminal'}
+          aria-keyshortcuts={keyAria('terminal.toggle')}
         >
           <Terminal />
         </Button>
       </TooltipTrigger>
-      <TooltipContent>{open ? 'Close terminal' : 'Open terminal'}</TooltipContent>
+      <TooltipContent>
+        {withKeyHint(open ? 'Close terminal' : 'Open terminal', 'terminal.toggle')}
+      </TooltipContent>
     </Tooltip>
   );
 }
@@ -1509,6 +1517,7 @@ function BaseChatContent({
     retryTurn,
     submitSystemMessage,
     submitElicitationResponse,
+    answerWaitingQuestion,
     stopStreaming,
     abandonContinuation,
     recoverPendingContinuation,
@@ -2229,6 +2238,23 @@ function BaseChatContent({
     setIsTerminalDockOpen(!isTerminalDockOpen);
   };
 
+  // The terminal's key goes to it before it hides it, and back to the message box after. A dock
+  // takes the focus itself when it opens.
+  useCommandSlot(
+    'terminal',
+    () => {
+      if (!isTerminalDockOpen) {
+        setIsTerminalDockOpen(true);
+      } else if (!isTerminalFocused()) {
+        focusTerminal();
+      } else {
+        setIsTerminalDockOpen(false);
+        focusMessageBox();
+      }
+    },
+    offersInAppTerminal() && isFocusedChatPane(chatGroups, terminalKey, sessionId)
+  );
+
   const handleWorkflowReviewAction = () => {
     setReviewOpen(false);
     if (workflow) {
@@ -2528,6 +2554,18 @@ function BaseChatContent({
       !submissionBlocked &&
       (sessionId ? session?.id === sessionId : !!terminalKey && !session?.id)
   );
+  // The questions of this pane: their answers may stand above the composer, and every answer is sent
+  // from here. None in a chat that can only be read, or whose model cannot ask.
+  const askPane = useNewAskPane(!subagentTabReadOnly && !decisionChat, sessionId, {
+    prompt: onA2UIPrompt,
+    answerWaiting: answerWaitingQuestion,
+    steer: heldSteer,
+    draft: (words) => answerEditor.current?.append(words) ?? false,
+  });
+  const canContinue = useMemo(
+    () => chatState === ChatState.Idle && !turnError && offersContinue(messages),
+    [chatState, messages, turnError]
+  );
   // Where selected words can be asked about: this chat's composer, or nowhere.
   const quoteTarget = onA2UIPrompt ? { sessionId, scope: quoteScope } : undefined;
 
@@ -2820,6 +2858,8 @@ function BaseChatContent({
         <PendingChatModelContext.Provider value={pendingChatModelScope}>
           <ChatInput
             answerEditor={onA2UIPrompt ? answerEditor : undefined}
+            askPane={askPane}
+            canContinue={canContinue}
             quoteScope={quoteScope}
             sessionIncarnation={sessionIncarnation}
             sessionId={sessionId}
@@ -3187,7 +3227,9 @@ function BaseChatContent({
                                 workingDir={sessionWorkingDir}
                               />
                             ) : (
-                              transcriptList
+                              <AskPaneContext.Provider value={askPane}>
+                                {transcriptList}
+                              </AskPaneContext.Provider>
                             )}
                             {/* §6.1b: skeleton cards for tool calls whose args
                                 are still streaming. They sit at the tail of the

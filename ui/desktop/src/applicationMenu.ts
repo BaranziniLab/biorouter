@@ -1,6 +1,7 @@
 import type { BaseWindow, MenuItem, MenuItemConstructorOptions } from 'electron';
 
 import { nativeLabel, shortcutAccelerator } from './shortcuts/format';
+import { NUMBERED_PAGES, OTHER_PAGES } from './shortcuts/pages';
 import { systemFromPlatform } from './shortcuts/platform';
 import { shortcut, type CommandId, type ShortcutSystem } from './shortcuts/registry';
 
@@ -63,23 +64,6 @@ export const ALWAYS_ON_TOP_ITEM = 'always-on-top';
 const SEPARATOR: MenuItemConstructorOptions = { type: 'separator' };
 const ISSUES = 'https://github.com/BaranziniLab/biorouter/issues/new?template=';
 
-/** The pages of the Go menu in the rail's order, with the view `set-view` opens. */
-const NUMBERED_PAGES = [
-  ['page.home', ''],
-  ['page.crew', 'crew'],
-  ['page.history', 'sessions'],
-  ['page.workflows', 'workflows'],
-  ['page.scheduler', 'schedules'],
-  ['page.extensions', 'extensions'],
-  ['page.skills', 'skills'],
-] as const satisfies readonly (readonly [CommandId, string])[];
-const OTHER_PAGES = [
-  ['page.knowledge', 'knowledge'],
-  ['page.dictionary', 'dictionary'],
-  ['page.applications', 'applications'],
-  ['page.models', 'models'],
-] as const satisfies readonly (readonly [CommandId, string])[];
-
 /** A command's item, with its name and its key from the registry. */
 function commandItem(
   id: CommandId,
@@ -129,8 +113,16 @@ export function applicationMenuTemplate({
     click: (_item, window) => actions.send(window, channel, ...args),
   });
   const item = (id: CommandId, does: MenuItemConstructorOptions) => commandItem(id, system, does);
+  /**
+   * Also says whether it was the item's key: macOS gives ⌘T, ⌘W and ⌘K to this menu even while a
+   * terminal has the keyboard, and there they are the terminal's own. The item does what it says.
+   */
+  const tells = (channel: string, ...args: unknown[]): MenuItemConstructorOptions => ({
+    click: (_item, window, event) =>
+      actions.send(window, channel, ...args, event?.triggeredByAccelerator === true),
+  });
   /** The page does what the command says. One message for all of them. */
-  const runs = (id: CommandId) => item(id, sends('run-command', id));
+  const runs = (id: CommandId) => item(id, tells('run-command', id));
   const role = (id: CommandId, name: MenuItemConstructorOptions['role']) =>
     item(id, { role: name });
   const opens = ([id, view]: readonly [CommandId, string]) => item(id, sends('set-view', view));
@@ -159,7 +151,7 @@ export function applicationMenuTemplate({
     ],
   };
 
-  const newChat = sends('new-chat-tab');
+  const newChat = tells('new-chat-tab');
   const fileMenu: MenuItemConstructorOptions = {
     label: 'File',
     submenu: [
@@ -183,7 +175,7 @@ export function applicationMenuTemplate({
       runs('tab.reopen'),
       // Close Tab has to be here. `role: 'close'` takes the same key when it is given none, and
       // would close the window with every tab in it. The page decides what there is to close.
-      item('tab.close', sends('close-active-tab')),
+      item('tab.close', tells('close-active-tab')),
       role('window.close', 'close'),
       SEPARATOR,
       item('launcher.open', { click: () => actions.openQuickLauncher() }),

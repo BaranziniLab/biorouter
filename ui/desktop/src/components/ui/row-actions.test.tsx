@@ -23,7 +23,7 @@ function Row({ items, onRun }: { items: RowActionItem[]; onRun?: () => void }) {
 describe('RowActions', () => {
   it('renders the hover-revealed cluster with a primary action and a named ⋯ button', () => {
     const onRename = vi.fn();
-    render(<Row items={[{ label: 'Rename', onSelect: onRename }]} />);
+    render(<Row items={[{ label: 'Rename', action: 'rename', onSelect: onRename }]} />);
     const cluster = document.querySelector('.br-row-actions');
     expect(cluster).not.toBeNull();
     expect(cluster).toHaveAttribute('data-state', 'closed');
@@ -39,9 +39,9 @@ describe('RowActions', () => {
     render(
       <Row
         items={[
-          { label: 'Rename', onSelect: onRename },
+          { label: 'Rename', action: 'rename', onSelect: onRename },
           { kind: 'separator' },
-          { label: 'Delete', onSelect: () => {}, destructive: true },
+          { label: 'Delete', action: 'delete', onSelect: () => {}, destructive: true },
         ]}
       />
     );
@@ -61,7 +61,7 @@ describe('RowActions', () => {
     const onRowClick = vi.fn();
     render(
       <div onClick={onRowClick}>
-        <Row items={[{ label: 'Rename', onSelect: () => {} }]} onRun={onRun} />
+        <Row items={[{ label: 'Rename', action: 'rename', onSelect: () => {} }]} onRun={onRun} />
       </div>
     );
     await user.click(screen.getByRole('button', { name: 'Run' }));
@@ -70,7 +70,7 @@ describe('RowActions', () => {
   });
 
   it('opens the same items as a context menu on right-click', async () => {
-    render(<Row items={[{ label: 'Rename', onSelect: () => {} }]} />);
+    render(<Row items={[{ label: 'Rename', action: 'rename', onSelect: () => {} }]} />);
     fireEvent.contextMenu(screen.getByTestId('row'));
     expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeInTheDocument();
   });
@@ -91,7 +91,7 @@ describe('RowActions', () => {
   });
 
   it('opens the context menu from Shift+F10 on the focused row', async () => {
-    render(<Row items={[{ label: 'Rename', onSelect: () => {} }]} />);
+    render(<Row items={[{ label: 'Rename', action: 'rename', onSelect: () => {} }]} />);
     const row = screen.getByTestId('row');
     act(() => row.focus());
     fireEvent.keyDown(row, { key: 'F10', shiftKey: true });
@@ -99,7 +99,7 @@ describe('RowActions', () => {
   });
 
   it('opens it from the ContextMenu key too', async () => {
-    render(<Row items={[{ label: 'Rename', onSelect: () => {} }]} />);
+    render(<Row items={[{ label: 'Rename', action: 'rename', onSelect: () => {} }]} />);
     const row = screen.getByTestId('row');
     act(() => row.focus());
     fireEvent.keyDown(row, { key: 'ContextMenu' });

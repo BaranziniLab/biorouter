@@ -2,6 +2,7 @@ import '../bottom_menu/pickers.css';
 import './composer.css';
 import { useEffect, useRef, useState } from 'react';
 import type { SessionClassification } from '../../api/types.gen';
+import { useCommandSlot } from '../../shortcuts/commandSlots';
 import { cn } from '../../utils';
 import { Plus } from '../icons/app-icons';
 import { Button } from '../ui/button';
@@ -114,6 +115,13 @@ export function ComposerPlusMenu({
   onOpenDecisionMonitors,
 }: ComposerPlusMenuProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  // Its key opens the file chooser at once. In a split it is the message box of the pane in use.
+  useCommandSlot('attach-files', () => {
+    const input = fileInputRef.current;
+    if (!input || input.closest('[inert], [data-active-group="false"]')) return false;
+    input.click();
+    return true;
+  });
   const [open, setOpen] = useState(false);
   const [segment, setSegment] = useState<PlusSegment>('add');
   const inputRef = useRef<HTMLInputElement>(null);

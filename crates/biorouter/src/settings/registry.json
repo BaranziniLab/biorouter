@@ -4625,15 +4625,15 @@
       "id": "elsewhere.keyboard_shortcuts",
       "area": "elsewhere",
       "label": "Keyboard shortcuts",
-      "help": "Not settings: Biorouter's shortcuts are fixed.",
-      "words": ["shortcuts", "rebind keys", "keybindings"],
+      "help": "Press ⌘/ or Ctrl+/ for the list. Shortcuts cannot be changed.",
+      "words": ["shortcuts", "rebind keys", "keybindings", "hotkeys", "list of shortcuts"],
       "store": {"kind": "pointer"},
       "scope": "machine",
       "effect": "now",
       "class": "V",
       "rule": {"kind": "person"},
       "surfaces": ["desktop", "served", "terminal"],
-      "place": "These are fixed"
+      "place": "Settings > Chats"
     },
     {
       "id": "elsewhere.reset_data",

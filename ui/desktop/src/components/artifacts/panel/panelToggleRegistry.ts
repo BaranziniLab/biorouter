@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react';
-import { matches } from '../../../shortcuts/match';
 import { isWithinArtifactPanel } from '../../../utils/tabCycle';
 import { panelStore } from './panelStore';
 import type { PanelKey } from './panelTypes';
@@ -8,8 +7,8 @@ import type { PanelKey } from './panelTypes';
  * Show or Hide Side Panel (`panel.toggle` in shortcuts/registry.ts) and Cmd+W inside the panel
  * (panel.md 11).
  *
- * The keys arrive at the app root (App.tsx: the desktop menu's `toggle-side-panel` event, or one
- * keydown listener in `biorouter serve`; Cmd+W through the close ladder), and the panel that
+ * The keys arrive at the app root (`shortcuts/useAppCommands.ts`: from the desktop's menu, or from
+ * the page's one listener in `biorouter serve`; Cmd+W through the close ladder), and the panel that
  * answers is the active chat's. The idiom is `closeActiveTabRegistry.ts`: the host registers while
  * it is the one on screen, the root asks, and a disposer clears only its own handler, so a
  * StrictMode double mount cannot leave the registry empty.
@@ -47,11 +46,6 @@ export function requestClosePanelTab(): boolean {
 /** The panel on screen, if a host is registered. */
 export function activePanelKey(): PanelKey | null {
   return handler?.key ?? null;
-}
-
-/** Whether a key event is the side panel's key on this system. */
-export function isPanelToggleChord(event: KeyboardEvent): boolean {
-  return matches(event, 'panel.toggle');
 }
 
 /**

@@ -153,9 +153,9 @@ describe.each(PLATFORMS)('the application menu on %s', (platform, system) => {
   it('sends to the window the item was chosen in, and says when there was none', () => {
     const { actions, menu } = build(platform);
     choose(commandOf(menu, 'tab.close'));
-    expect(actions.send).toHaveBeenLastCalledWith(FRONT, 'close-active-tab');
+    expect(actions.send).toHaveBeenLastCalledWith(FRONT, 'close-active-tab', false);
     choose(commandOf(menu, 'tab.close'), undefined);
-    expect(actions.send).toHaveBeenLastCalledWith(undefined, 'close-active-tab');
+    expect(actions.send).toHaveBeenLastCalledWith(undefined, 'close-active-tab', false);
   });
 
   it('opens a page with `set-view`, and asks the page for the rest by name', () => {
@@ -170,7 +170,7 @@ describe.each(PLATFORMS)('the application menu on %s', (platform, system) => {
     expect(sent('page.scheduler')).toEqual(['set-view', 'schedules']);
     expect(sent('page.models')).toEqual(['set-view', 'models']);
     expect(sent('settings.open')).toEqual(['set-view', 'settings']);
-    expect(sent('chat.new')).toEqual(['new-chat-tab']);
+    expect(sent('chat.new')).toEqual(['new-chat-tab', false]);
     expect(sent('panel.toggle')).toEqual(['toggle-side-panel']);
     expect(sent('find.open')).toEqual(['find-command']);
     expect(sent('find.next')).toEqual(['find-next']);
@@ -185,12 +185,26 @@ describe.each(PLATFORMS)('the application menu on %s', (platform, system) => {
       'composer.focus',
       'shortcuts.show',
     ] as const) {
-      expect(sent(id)).toEqual(['run-command', id]);
+      expect(sent(id)).toEqual(['run-command', id, false]);
     }
     // The hidden item does what the one on show does.
     actions.send.mockClear();
     choose(flat(menu).find(({ label, visible }) => label === 'New Chat' && visible === false)!);
-    expect(actions.send).toHaveBeenCalledWith(FRONT, 'new-chat-tab');
+    expect(actions.send).toHaveBeenCalledWith(FRONT, 'new-chat-tab', false);
+  });
+
+  // ⌘T, ⌘W and ⌘K are a terminal's own keys while it has the keyboard. The items do what they say.
+  it.each([
+    ['chats.search', ['run-command', 'chats.search']],
+    ['chat.new', ['new-chat-tab']],
+    ['tab.close', ['close-active-tab']],
+  ] as const)('says whether %s was chosen or its key was pressed', (id, sent) => {
+    const { actions, menu } = build(platform);
+    const item = commandOf(menu, id);
+    item.click!(item as unknown as MenuItem, FRONT, { triggeredByAccelerator: true } as never);
+    expect(actions.send).toHaveBeenLastCalledWith(FRONT, ...sent, true);
+    choose(item);
+    expect(actions.send).toHaveBeenLastCalledWith(FRONT, ...sent, false);
   });
 
   it('leaves the work that is main’s to main', () => {

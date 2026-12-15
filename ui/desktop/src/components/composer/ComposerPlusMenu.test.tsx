@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComposerPlusMenu, type ComposerPlusMenuProps } from './ComposerPlusMenu';
 import { COMPOSER_COPY } from './copy';
+import { askCommandSlot } from '../../shortcuts/commandSlots';
 import { menuKeys } from '../../test/menuKeys';
 import { TOOLTIP_DELAY_MS } from '../ui/Tooltip';
 
@@ -326,6 +327,33 @@ describe('ComposerPlusMenu', () => {
     await user.click(screen.getByTestId('composer-plus'));
     await user.click(await screen.findByRole('menuitem', { name: /Commands/ }));
     await waitFor(() => expect(handlers.onInsertTrigger).toHaveBeenLastCalledWith('/'));
+  });
+
+  it('opens the system dialog for its key, in the pane in use', () => {
+    render(
+      <>
+        <div data-active-group="true">
+          <Plus sessionId="chat-1" />
+        </div>
+        <div data-active-group="false">
+          <Plus sessionId="chat-2" />
+        </div>
+      </>
+    );
+    const [inUse, other] = screen
+      .getAllByTestId<HTMLInputElement>('composer-file-input')
+      .map((input) => vi.spyOn(input, 'click'));
+    expect(askCommandSlot('attach-files')).toBe(true);
+    expect([inUse.mock.calls.length, other.mock.calls.length]).toEqual([1, 0]);
+  });
+
+  it('leaves its key alone in a pane too small for its chat', () => {
+    render(
+      <div inert>
+        <Plus sessionId="chat-1" />
+      </div>
+    );
+    expect(askCommandSlot('attach-files')).toBe(false);
   });
 
   it('attaches the files picked in the system dialog, and opens the monitors from the last row', async () => {

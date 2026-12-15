@@ -62,9 +62,6 @@ export const sidebarCopy = {
   update: {
     row: (version?: string | null) => (version ? `Update to ${version}` : 'Update available'),
   },
-  shortcut: {
-    newChat: (isMac: boolean) => (isMac ? '⌘T' : 'Ctrl+T'),
-  },
   documentTitle: {
     separator: ' · ',
     history: 'Chat history',

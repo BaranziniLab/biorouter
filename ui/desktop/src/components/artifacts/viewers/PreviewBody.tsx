@@ -299,7 +299,7 @@ function UnsupportedFile({ file }: { file: Extract<ArtifactFilePreview, { kind: 
       <File className="h-5 w-5 text-text-muted" aria-hidden="true" />
       <div className="text-label text-text-default">{name}</div>
       <div className="flex items-center gap-1 text-supporting text-text-muted">
-        <span className="br-viewer-count">
+        <span className="br-digits">
           {unsupported ? `${unsupported.label} · ` : ''}
           {formatBytes(file.size)}
         </span>

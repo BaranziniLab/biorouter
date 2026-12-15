@@ -28,7 +28,6 @@ import { useHeldChatModel } from '../../settings/models/pendingChatModel';
 import { Button } from '../../ui/button';
 import { InfoTip } from '../../ui/info-tip';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/Tooltip';
-import { useCountFigures } from '../AnnotationOverlay';
 import { hostTitle } from '../artifactIdentity';
 import { PREVIEW_COPY } from '../copy';
 import { panelStore } from '../panel/panelStore';
@@ -329,7 +328,6 @@ function FindRow({
   state: EmbeddedBrowserState | null;
 }) {
   const fieldRef = useRef<HTMLInputElement | null>(null);
-  const countFigures = useCountFigures();
   const browser = window.electron?.embeddedBrowser;
 
   // The person asked for it: into the field, with its text selected. Once for each time they ask.
@@ -371,7 +369,7 @@ function FindRow({
           }}
         />
       </label>
-      <span className="br-page-row__count" style={countFigures} aria-live="polite">
+      <span className="br-page-row__count br-digits" aria-live="polite">
         {matches ? PAGE_NOTICE_COPY.matches(matches.activeMatchOrdinal, matches.matches) : ''}
       </span>
       <div className="br-page-row__actions">

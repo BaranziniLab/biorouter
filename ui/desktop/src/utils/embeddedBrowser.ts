@@ -54,6 +54,10 @@ import {
   type BrowserPreferencesStore,
 } from '../browser/preferences';
 import type { SearchEngine } from '../browser/addressBar';
+import { matches, matchesChord, type KeyPress } from '../shortcuts/match';
+import { ANSWERED_THERE, pageCommand } from '../shortcuts/pageCommand';
+import { systemFromPlatform } from '../shortcuts/platform';
+import { shortcut, type CommandId } from '../shortcuts/registry';
 import type {
   EmbeddedBrowserBookmark,
   EmbeddedBrowserDownload,
@@ -942,12 +946,44 @@ function sendToOwner(entry: Entry, channel: string, payload: unknown): void {
   if (!entry.window.isDestroyed() && !owner.isDestroyed()) owner.send(channel, payload);
 }
 
-function sendShortcut(entry: Entry, action: EmbeddedBrowserShortcut['action']): void {
-  if (action !== 'close-tab' && !entry.window.isDestroyed()) {
-    // The address field and the find field live in the renderer, which must hold focus first.
+type PageShortcut = EmbeddedBrowserShortcut extends infer Sent
+  ? Sent extends { viewId: string }
+    ? Omit<Sent, 'viewId'>
+    : never
+  : never;
+
+function sendShortcut(entry: Entry, shortcut: PageShortcut): void {
+  if (shortcut.action !== 'close-tab' && !entry.window.isDestroyed()) {
+    // What the key acts on lives in the renderer, which must hold focus first.
     entry.window.webContents.focus();
   }
-  sendToOwner(entry, 'embedded-browser:shortcut', { viewId: entry.viewId, action });
+  sendToOwner(entry, 'embedded-browser:shortcut', { viewId: entry.viewId, ...shortcut });
+}
+
+const SYSTEM = systemFromPlatform(process.platform);
+
+/** Electron's report of a key, as the app's own listeners read one. A repeat reads as a press. */
+const keyPressOf = (input: Electron.Input): KeyPress => ({
+  key: input.key,
+  code: input.code,
+  metaKey: input.meta,
+  ctrlKey: input.control,
+  altKey: input.alt,
+  shiftKey: input.shift,
+  isComposing: input.isComposing,
+});
+
+const hasModifier = (press: KeyPress) => press.metaKey || press.ctrlKey || press.altKey;
+
+/**
+ * The app's command for a key pressed in a web page, when the app's page is the one to answer it
+ * (⌃Tab, the numbers, F6). The menu's own keys reach it from here as they are. Two stay with the
+ * web page: F2 edits a cell in a spreadsheet, and ⌘U underlines.
+ */
+export function appCommandOf(press: KeyPress, system = SYSTEM): CommandId | null {
+  const id = pageCommand(press, { system, surface: 'desktop', inTerminal: false, inText: true });
+  if (!id || ANSWERED_THERE.has(id) || id === 'files.attach') return null;
+  return id === 'chat.rename' && !hasModifier(press) ? null : id;
 }
 
 /** A key that writes in a page or submits it; Space and the arrows only scroll one. */
@@ -1476,57 +1512,55 @@ function registerEntry(
   contents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return;
     if (entry.agentInputDepth === 0 && typesIntoPage(input)) takenOver(entry);
-    const mod = process.platform === 'darwin' ? input.meta : input.control;
-    const key = input.key.toLowerCase();
+    const press = keyPressOf(input);
     const take = () => event.preventDefault();
-    if (mod && !input.alt && key === 'l') {
+    // A held key runs once. Its repeats are taken as well, or the page or the menu would have them.
+    // Zooming is the one that goes on.
+    const takeOnce = () => {
       take();
-      sendShortcut(entry, 'focus-address');
-    } else if (mod && !input.alt && key === 'r') {
-      take();
+      return !input.isAutoRepeat;
+    };
+    const pressed = (...ids: CommandId[]) =>
+      ids.some((id) => matches(press, id, SYSTEM, 'desktop'));
+    // The page's own history. `go.back` has other keys, which move the caret in a page's field.
+    const goes = (id: 'go.back' | 'go.forward') => matchesChord(press, shortcut(id).keys[SYSTEM]!);
+    if (pressed('composer.focus')) {
+      if (takeOnce()) sendShortcut(entry, { action: 'focus-address' });
+    } else if (matches({ ...press, shiftKey: false }, 'view.reload', SYSTEM, 'desktop')) {
+      if (!takeOnce()) return;
       entry.record.personNavigation = true;
       if (input.shift) contents.reloadIgnoringCache();
       else contents.reload();
-    } else if (mod && !input.alt && (key === '[' || key === ']')) {
-      take();
+    } else if (goes('go.back')) {
+      if (!takeOnce()) return;
       entry.record.personNavigation = true;
-      if (key === '[' && contents.navigationHistory.canGoBack())
-        contents.navigationHistory.goBack();
-      if (key === ']' && contents.navigationHistory.canGoForward())
-        contents.navigationHistory.goForward();
-    } else if (
-      process.platform !== 'darwin' &&
-      input.alt &&
-      !input.control &&
-      (key === 'arrowleft' || key === 'arrowright')
-    ) {
-      take();
+      if (contents.navigationHistory.canGoBack()) contents.navigationHistory.goBack();
+    } else if (goes('go.forward')) {
+      if (!takeOnce()) return;
       entry.record.personNavigation = true;
-      if (key === 'arrowleft' && contents.navigationHistory.canGoBack())
-        contents.navigationHistory.goBack();
-      if (key === 'arrowright' && contents.navigationHistory.canGoForward())
-        contents.navigationHistory.goForward();
-    } else if (mod && !input.alt && !input.shift && key === 'f' && !managed) {
-      take();
-      sendShortcut(entry, 'find');
-    } else if (mod && !input.alt && !input.shift && key === 'w') {
-      take();
-      sendShortcut(entry, 'close-tab');
-    } else if (mod && !input.alt && (key === '=' || key === '+') && !managed) {
+      if (contents.navigationHistory.canGoForward()) contents.navigationHistory.goForward();
+    } else if (pressed('find.open') && !managed) {
+      if (takeOnce()) sendShortcut(entry, { action: 'find' });
+    } else if (pressed('tab.close')) {
+      if (takeOnce()) sendShortcut(entry, { action: 'close-tab' });
+    } else if (pressed('view.zoomIn') && !managed) {
       take();
       stepZoom(contents, 'in');
       pushState(entry);
-    } else if (mod && !input.alt && key === '-' && !managed) {
+    } else if (pressed('view.zoomOut') && !managed) {
       take();
       stepZoom(contents, 'out');
       pushState(entry);
-    } else if (mod && !input.alt && key === '0' && !managed) {
+    } else if (pressed('view.zoomReset') && !managed) {
       take();
       stepZoom(contents, 'reset');
       pushState(entry);
-    } else if (!mod && !input.alt && key === 'escape' && contents.isLoading()) {
+    } else if (press.key === 'Escape' && !hasModifier(press) && contents.isLoading()) {
       take();
       contents.stop();
+    } else {
+      const command = appCommandOf(press);
+      if (command && takeOnce()) sendShortcut(entry, { action: 'command', command });
     }
   });
 

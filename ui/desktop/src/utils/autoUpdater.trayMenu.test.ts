@@ -128,7 +128,8 @@ async function clickTrayItem(platform: typeof process.platform, label: string) {
   onPlatform(platform);
   const mod = await import('./autoUpdater');
   mod.setTrayRef(fakeTray, (win) => chatIds.has(win.id));
-  const item = h.template.find((entry) => entry.label === label);
+  // Off the Mac a label carries the mark that underlines its letter.
+  const item = h.template.find((entry) => entry.label?.replace(/&/g, '') === label);
   expect(item, `no tray item ${label}`).toBeDefined();
   (item!.click as () => void)();
 }
@@ -249,4 +250,55 @@ describe('the tray menu brings chat windows forward', () => {
     expect(closing.calls).toEqual([]);
     expect(chat.sent).toEqual([['set-view', '']]);
   });
+});
+
+describe('the keys of the tray menu', () => {
+  /** With everything it can hold: an update, dictation in either phase, a text to copy. */
+  async function full(platform: typeof process.platform, phase: 'idle' | 'recording') {
+    onPlatform(platform);
+    const mod = await import('./autoUpdater');
+    mod.setTrayRef(fakeTray, () => true);
+    const launch = vi.fn();
+    mod.setTrayQuickLauncher(launch);
+    const nothing = () => {};
+    mod.setDictationAnywhereTrayActions({
+      state: () => ({ enabled: true, phase, privateAvailable: true, lastDictation: true }),
+      start: nothing,
+      privateStart: nothing,
+      openSettings: nothing,
+      stop: nothing,
+      cancel: nothing,
+      copyLast: nothing,
+    });
+    mod.updateTrayMenu(true);
+    return { launch, items: h.template.filter(({ type }) => type !== 'separator') };
+  }
+
+  it.each(['idle', 'recording'] as const)(
+    'gives every item a letter of its own on Windows and Linux, while dictation is %s',
+    async (phase) => {
+      for (const platform of ['win32', 'linux'] as const) {
+        const { items } = await full(platform, phase);
+        const letters = items.map(({ label }) => /&(\w)/.exec(label!)?.[1].toUpperCase());
+        expect(letters).not.toContain(undefined);
+        expect(new Set(letters).size).toBe(items.length);
+      }
+    }
+  );
+
+  it('draws none on a Mac, whose menus have no letters', async () => {
+    const { items } = await full('darwin', 'idle');
+    expect(items.map(({ label }) => label).join()).not.toContain('&');
+  });
+
+  it.each(['darwin', 'win32', 'linux'] as const)(
+    'offers the quick launcher after New Chat on %s',
+    async (platform) => {
+      const { items, launch } = await full(platform, 'idle');
+      const names = items.map(({ label }) => label!.replace(/&/g, ''));
+      expect(names[names.indexOf('New Chat') + 1]).toBe('Quick Launcher');
+      (items[names.indexOf('Quick Launcher')].click as () => void)();
+      expect(launch).toHaveBeenCalledOnce();
+    }
+  );
 });

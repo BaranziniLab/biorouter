@@ -100,6 +100,7 @@ crates/biorouter/src/providers/coding_agent/mod.rs  docs/  **/*.md  no_living_do
 NAMED_NOT_READ='
 docs/website/pages/<page>.html  crates/biorouter/src/agents/bug_report/mod.rs       tells the model where a docs page lives
 docs/                           crates/biorouter/src/agents/skill_package/tests.rs  a folder inside a test package archive, which it walks, not the docs/ of this repository
+website                         crates/biorouter/src/agents/panel_context.rs        the kind of a side panel tab, not a path
 '
 
 # What --check counts as a walk of a folder: a call that lists a folder's files,

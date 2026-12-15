@@ -1,74 +1,136 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { panelKeyAction } from './panelShortcuts';
+import { fireEvent, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/** The panel's own keys on both kinds of computer (shortcuts.md 1.4, panel.md 11). */
+import type { CommandId } from '../../../shortcuts/registry';
+import { ARTIFACT_PANEL_ATTR } from '../../../utils/tabCycle';
+import { runPanelCommand, runPanelCommandIn, usePanelShortcuts } from './panelShortcuts';
+import { panelStore, resetPanelStoreForTests } from './panelStore';
+import type { PanelKey } from './panelTypes';
 
-const press = (
-  key: string,
-  mods: Partial<Record<'meta' | 'ctrl' | 'alt' | 'shift', boolean>> = {}
-) =>
-  new KeyboardEvent('keydown', {
-    key,
-    code: /^\d$/.test(key) ? `Digit${key}` : /^[a-z]$/i.test(key) ? `Key${key.toUpperCase()}` : key,
-    metaKey: mods.meta ?? false,
-    ctrlKey: mods.ctrl ?? false,
-    altKey: mods.alt ?? false,
-    shiftKey: mods.shift ?? false,
+/** What the app's commands do while the focus is in the side panel (panel.md 11). Which key asks
+ * for which is `shortcuts/pageCommand.ts` and the application menu's. */
+
+const KEY: PanelKey = 'chat:one';
+const back = vi.fn();
+const forward = vi.fn();
+const editLocation = vi.fn(() => true);
+const foldTree = vi.fn(() => true);
+
+let inside: HTMLButtonElement;
+
+function open(isOpen = true, panelKey: PanelKey = KEY) {
+  return renderHook(() =>
+    usePanelShortcuts({ panelKey, isOpen, editLocation, back, forward, foldTree })
+  );
+}
+
+const front = () => {
+  const { tabs, activeTabId } = panelStore.get(KEY);
+  return tabs.findIndex(({ id }) => id === activeTabId);
+};
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  resetPanelStoreForTests();
+  for (const name of ['one.txt', 'two.txt', 'three.txt']) {
+    panelStore.openPlace(KEY, { kind: 'file', path: `/work/${name}` }, name, { newTab: true });
+  }
+  document.body.innerHTML = `<main><button>out</button></main>
+    <aside ${ARTIFACT_PANEL_ATTR}="${KEY}"><button>in</button></aside>`;
+  inside = document.querySelector('aside button')!;
+  vi.clearAllMocks();
+  editLocation.mockReturnValue(true);
+});
+
+afterEach(() => {
+  document.body.replaceChildren();
+  resetPanelStoreForTests();
+});
+
+describe('a command while the focus is in the panel', () => {
+  it('picks the tab by its number, and the last one with 9', () => {
+    open();
+    const run = (id: CommandId) => [runPanelCommand(id, inside), front()];
+    expect(run('tab.1')).toEqual([true, 0]);
+    expect(run('tab.2')).toEqual([true, 1]);
+    expect(run('tab.last')).toEqual([true, 2]);
+    // No fourth tab, so nothing moves, and the chats' fourth is not picked instead.
+    expect(run('tab.4')).toEqual([true, 2]);
   });
 
-const on = (platform: 'darwin' | 'linux') =>
-  Object.defineProperty(window, 'electron', { configurable: true, value: { platform } });
-
-const button = document.createElement('button');
-const input = document.createElement('input');
-
-afterEach(() => Reflect.deleteProperty(window, 'electron'));
-
-describe('on a Mac', () => {
-  beforeEach(() => on('darwin'));
-
-  it.each([
-    ['⌘L', press('l', { meta: true }), { do: 'location' }],
-    ['⌘1', press('1', { meta: true }), { do: 'tab', place: 1 }],
-    ['⌘8', press('8', { meta: true }), { do: 'tab', place: 8 }],
-    ['⌘9', press('9', { meta: true }), { do: 'tab', place: 'last' }],
-    ['⌃Tab', press('Tab', { ctrl: true }), { do: 'cycle', offset: 1 }],
-    ['⌃⇧Tab', press('Tab', { ctrl: true, shift: true }), { do: 'cycle', offset: -1 }],
-    ['⌘[', press('[', { meta: true }), { do: 'back' }],
-    ['⌘]', press(']', { meta: true }), { do: 'forward' }],
-  ])('%s', (_name, event, action) => {
-    expect(panelKeyAction(event, button)).toEqual(action);
+  it('goes round the tabs both ways', () => {
+    open();
+    runPanelCommand('tab.1', inside);
+    runPanelCommand('tab.previous', inside);
+    expect(front()).toBe(2);
+    runPanelCommand('tab.next', inside);
+    expect(front()).toBe(0);
   });
 
-  it('leaves every other key to the window', () => {
-    for (const event of [
-      press('l'),
-      press('l', { ctrl: true }),
-      press('1'),
-      press('w', { meta: true }),
-      press('Tab'),
-    ]) {
-      expect(panelKeyAction(event, button)).toBeNull();
+  it('goes back and forward in the tab in front, not in the app', () => {
+    open();
+    expect(runPanelCommand('go.back', inside)).toBe(true);
+    expect(runPanelCommand('go.forward', inside)).toBe(true);
+    expect(back).toHaveBeenCalledOnce();
+    expect(forward).toHaveBeenCalledOnce();
+  });
+
+  it('edits the location, and leaves the key to the message box where there is none', () => {
+    open();
+    expect(runPanelCommand('composer.focus', inside)).toBe(true);
+    editLocation.mockReturnValue(false);
+    expect(runPanelCommand('composer.focus', inside)).toBeNull();
+  });
+
+  it('leaves every other command to the app', () => {
+    open();
+    for (const id of ['chat.new', 'tab.close', 'chats.search', 'page.home'] as const) {
+      expect(runPanelCommand(id, inside)).toBeNull();
     }
-  });
-
-  it('⌘Left and ⌘Right move the caret in a field, and go nowhere there', () => {
-    const left = press('ArrowLeft', { meta: true });
-    expect(panelKeyAction(left, button)).toEqual({ do: 'back' });
-    expect(panelKeyAction(left, input)).toBeNull();
-    expect(panelKeyAction(press('[', { meta: true }), input)).toEqual({ do: 'back' });
   });
 });
 
-describe('on Windows and Linux', () => {
-  beforeEach(() => on('linux'));
+describe('it is not the panel’s', () => {
+  it('while the focus is anywhere else', () => {
+    open();
+    const outside = document.querySelector('main button');
+    for (const target of [outside, document.body, null, window]) {
+      expect(runPanelCommand('tab.1', target)).toBeNull();
+    }
+    // A key pressed in a web page the panel shows comes with the panel's name instead.
+    expect(runPanelCommandIn(KEY, 'tab.1')).toBe(true);
+    expect(front()).toBe(0);
+  });
 
-  it.each([
-    ['Ctrl+L', press('l', { ctrl: true }), { do: 'location' }],
-    ['Ctrl+1', press('1', { ctrl: true }), { do: 'tab', place: 1 }],
-    ['Alt+Left', press('ArrowLeft', { alt: true }), { do: 'back' }],
-    ['Alt+Right', press('ArrowRight', { alt: true }), { do: 'forward' }],
-  ])('%s', (_name, event, action) => {
-    expect(panelKeyAction(event, button)).toEqual(action);
+  it('when that panel is closed, gone, or another chat’s', () => {
+    const closed = open(false);
+    expect(runPanelCommand('tab.1', inside)).toBeNull();
+    closed.unmount();
+    const other = open(true, 'chat:two');
+    expect(runPanelCommand('tab.1', inside)).toBeNull();
+    other.unmount();
+    const { unmount } = open();
+    expect(runPanelCommand('tab.1', inside)).toBe(true);
+    unmount();
+    expect(runPanelCommand('tab.1', inside)).toBeNull();
+  });
+});
+
+describe('Escape', () => {
+  it('folds the tree lying over the content, after everything nearer', () => {
+    open();
+    expect(fireEvent.keyDown(inside, { key: 'Escape' })).toBe(false);
+    expect(foldTree).toHaveBeenCalledOnce();
+    inside.addEventListener('keydown', (event) => event.preventDefault());
+    fireEvent.keyDown(inside, { key: 'Escape' });
+    expect(foldTree).toHaveBeenCalledOnce();
+  });
+
+  it('is let through with no tree, and outside the panel', () => {
+    open();
+    foldTree.mockReturnValueOnce(false);
+    expect(fireEvent.keyDown(inside, { key: 'Escape' })).toBe(true);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(foldTree).toHaveBeenCalledOnce();
   });
 });

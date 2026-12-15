@@ -2,6 +2,9 @@ import { app, Menu, MenuItem, type BrowserWindow, type WebContents } from 'elect
 import { randomBytes } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { nativeLabel } from '../shortcuts/format';
+import { MENU_KEYS } from '../shortcuts/menuKeys';
+import { systemFromPlatform } from '../shortcuts/platform';
 import { editMenuItems, type EditMenuItem } from '../utils/nativeContextMenu';
 
 /**
@@ -48,9 +51,6 @@ export type PageMenuItem =
 /** At most this much selected text goes to the composer. */
 export const ASK_TEXT_MAX_CHARS = 16_000;
 
-const ASK_LABEL = 'Ask about it';
-const COPY_LABEL = 'Copy';
-
 function isPasswordField(params: PageMenuParams): boolean {
   return params.formControlType === 'input-password' || params.inputFieldType === 'password';
 }
@@ -60,21 +60,26 @@ function isImage(params: PageMenuParams): boolean {
 }
 
 /** What the menu holds for this pointer, or nothing (no menu at all). */
-export function pageMenuItems(params: PageMenuParams): PageMenuItem[] {
+export function pageMenuItems(
+  params: PageMenuParams,
+  system = systemFromPlatform(process.platform)
+): PageMenuItem[] {
   if (isPasswordField(params)) return [];
   if (params.isEditable) {
-    return editMenuItems(params).map((item) => ({ kind: 'edit', item }));
+    return editMenuItems(params, system).map((item) => ({ kind: 'edit', item }));
   }
+  const ask = nativeLabel('Ask about it', MENU_KEYS.ask, system);
+  const copy = nativeLabel('Copy', MENU_KEYS.copy, system);
   if (params.selectionText && params.selectionText.trim()) {
     return [
-      { kind: 'choice', label: ASK_LABEL, choice: 'ask-text' },
-      { kind: 'choice', label: COPY_LABEL, choice: 'copy-text' },
+      { kind: 'choice', label: ask, choice: 'ask-text' },
+      { kind: 'choice', label: copy, choice: 'copy-text' },
     ];
   }
   if (isImage(params)) {
     return [
-      { kind: 'choice', label: ASK_LABEL, choice: 'ask-image' },
-      { kind: 'choice', label: COPY_LABEL, choice: 'copy-image' },
+      { kind: 'choice', label: ask, choice: 'ask-image' },
+      { kind: 'choice', label: copy, choice: 'copy-image' },
     ];
   }
   return [];

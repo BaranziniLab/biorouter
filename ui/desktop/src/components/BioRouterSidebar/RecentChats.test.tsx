@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatKindOf } from '../chats/chatKind';
 import type { SessionSummary } from '../../api';
+import { askCommandSlot } from '../../shortcuts/commandSlots';
 import { SidebarProvider } from '../ui/sidebar';
 import RecentChats, { chatHoverDetail, formatTimeSinceLastWorked } from './RecentChats';
 import { sidebarCopy } from './copy';
@@ -573,7 +574,7 @@ describe('the hover card goes with its row', () => {
     focusWithTab(screen.getByTestId('recent-chat-session-0'));
     await screen.findAllByTestId('recent-chat-summary-session-0');
 
-    fireEvent.keyDown(window, { key: 'b', metaKey: true });
+    act(() => void askCommandSlot('conversations'));
     expect(screen.queryAllByTestId('recent-chat-summary-session-0')).toEqual([]);
   });
 });
@@ -670,7 +671,7 @@ describe('chats from other apps', () => {
       activeSessionId: 'session-10',
       acpSessions: [{ ...acpSessions[0], privacy_tier: 'private', name: 'app:review' }],
     });
-    fireEvent.keyDown(window, { code: 'KeyR', altKey: true, metaKey: true, ctrlKey: true });
+    act(() => void askCommandSlot('rename-row'));
     const editor = await screen.findByRole('textbox');
     expect(editor).toHaveValue('app:review');
     fireEvent.keyDown(editor, { key: 'Escape' });

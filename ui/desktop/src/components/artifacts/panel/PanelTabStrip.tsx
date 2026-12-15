@@ -37,6 +37,7 @@ import {
 } from '../../ui/dropdown-menu';
 import { isContextMenuKey, openContextMenuFromKeyboard } from '../../ui/keyboardContextMenu';
 import { PREVIEW_COPY } from '../copy';
+import { PreviewTip } from './panelControls';
 
 /** A tab as the strip draws it. */
 export type StripTab = {
@@ -489,16 +490,18 @@ function AllTabsMenu({
 
   return (
     <DropdownMenu open={open} onOpenChange={onOpenChange}>
-      <DropdownMenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={PREVIEW_COPY.overflow}
-          data-testid="artifact-tab-overflow-trigger"
-          className="br-tabstrip__overflow"
-        >
-          <ChevronDown className="h-4 w-4" aria-hidden="true" />
-        </button>
-      </DropdownMenuTrigger>
+      <PreviewTip content={PREVIEW_COPY.overflow} surfaceOpen={open}>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={PREVIEW_COPY.overflow}
+            data-testid="artifact-tab-overflow-trigger"
+            className="br-tabstrip__overflow"
+          >
+            <ChevronDown className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </DropdownMenuTrigger>
+      </PreviewTip>
       <DropdownMenuContent
         align="end"
         className="br-tabstrip__menu max-h-[60vh] w-56 overflow-y-auto"

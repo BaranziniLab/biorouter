@@ -7,6 +7,7 @@ import type {
   EmbeddedBrowserState,
   EmbeddedBrowserSuggestion,
 } from '../../../browser/types';
+import type { CommandId } from '../../../shortcuts/registry';
 import PanelViewer from '../ArtifactViewer';
 import type { ArtifactSource } from '../artifactTypes';
 import { resetPageHostForTests } from '../web/pageHost';
@@ -141,6 +142,7 @@ export function installPanelDesktop({
     configurable: true,
     value: {
       platform: 'darwin',
+      on: vi.fn(() => () => {}),
       readArtifactFile: vi.fn(async (path: string) => ({
         kind: 'text',
         title: path.split('/').pop(),
@@ -157,8 +159,14 @@ export function installPanelDesktop({
   return {
     browser,
     panelFiles,
-    key: (viewId: string, action: EmbeddedBrowserShortcut['action']) =>
-      act(async () => shortcut?.({ viewId, action })),
+    key: (viewId: string, action: 'focus-address' | 'find' | 'close-tab' | CommandId) =>
+      act(async () =>
+        shortcut?.(
+          action === 'focus-address' || action === 'find' || action === 'close-tab'
+            ? { viewId, action }
+            : { viewId, action: 'command', command: action }
+        )
+      ),
     report: (viewId: string, state: EmbeddedBrowserState) =>
       act(async () => {
         for (const push of pushes) push({ viewId, state });

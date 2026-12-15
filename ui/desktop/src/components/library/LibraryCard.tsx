@@ -73,9 +73,13 @@ function tierSentence({ tierHelp = '', affiliation }: LibraryItem) {
     .join(' ');
 }
 
-/** A credit under its label: the catalog's words, less the ones the label says. */
+/**
+ * A credit under its label: the catalog's words, less the ones the label says. What is left is a
+ * value and not a sentence, so it starts with a capital and ends without a full stop.
+ */
 function under(label: RegExp, line?: string | null) {
-  return line?.replace(label, '');
+  const value = line?.replace(label, '').replace(/\.$/, '');
+  return value && value.charAt(0).toUpperCase() + value.slice(1);
 }
 
 /** "owner/repository" for GitHub, the host for anywhere else. */

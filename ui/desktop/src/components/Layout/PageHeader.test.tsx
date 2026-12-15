@@ -355,9 +355,9 @@ describe('PageHeaderMenu', () => {
     render(
       <PageHeaderMenu
         items={[
-          { label: 'Edit', onSelect: onEdit },
+          { label: 'Edit', action: 'edit', onSelect: onEdit },
           { kind: 'separator' },
-          { label: 'Delete', onSelect: () => {}, destructive: true },
+          { label: 'Delete', action: 'delete', onSelect: () => {}, destructive: true },
         ]}
       />
     );

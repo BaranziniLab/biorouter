@@ -72,7 +72,7 @@ export type RowActionItem =
       disabled?: boolean;
       /** What it does, which gives it its letter, the same in both menus
        * (`shortcuts/menuKeys.ts`). `null` is no key on purpose. */
-      action?: MenuKeyAction;
+      action: MenuKeyAction;
       testId?: string;
     }
   | { kind: 'separator' }

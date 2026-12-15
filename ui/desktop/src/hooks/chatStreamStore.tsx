@@ -703,6 +703,9 @@ export interface StopConfirmedView {
   turnId: string;
 }
 
+/** How an answer to a waiting question landed: the agent has it, or it had gone on without it. */
+export type WaitingAnswerOutcome = 'taken' | 'gone';
+
 /** A tool call announced before its arguments finished streaming (§6.1b). */
 export interface PendingToolCallView {
   id: string;
@@ -4663,6 +4666,29 @@ class ChatStreamController {
       response.data.status !== 'delivered'
     ) {
       throw new Error('This information request is no longer waiting. Refresh the session.');
+    }
+  };
+
+  /**
+   * Answers a question the agent waits for, or passes it with `null`. The one place that knows how
+   * the daemon is told. `gone` means the wait had ended, so the words must be sent another way; any
+   * other failure throws and the question can be answered again.
+   */
+  answerWaitingQuestion = async (
+    questionId: string,
+    answer: Record<string, unknown> | null
+  ): Promise<WaitingAnswerOutcome> => {
+    try {
+      await this.submitElicitationResponse(questionId, answer);
+      return 'taken';
+    } catch (failure) {
+      // The client throws the body of a refusal, and a 409 says which one it is.
+      const status =
+        typeof failure === 'object' && failure !== null && 'status' in failure
+          ? failure.status
+          : undefined;
+      if (status === 'unknown' || status === 'recorded_not_delivered') return 'gone';
+      throw failure;
     }
   };
 

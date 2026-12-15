@@ -6,7 +6,6 @@ import { TooltipProvider } from '../../ui/Tooltip';
 import { PanelHeaderButton } from './PanelHeaderButton';
 import { panelStore, resetPanelStoreForTests } from './panelStore';
 import {
-  isPanelToggleChord,
   requestClosePanelTab,
   requestPanelToggle,
   resetPanelCommands,
@@ -90,20 +89,6 @@ describe('PanelHeaderButton', () => {
     window.electron = { ...window.electron, platform } as typeof window.electron;
   };
 
-  it('answers the registry’s key for this system, and no other', () => {
-    const chord = (init: ConstructorParameters<typeof KeyboardEvent>[1]) =>
-      isPanelToggleChord(new KeyboardEvent('keydown', { key: 'b', code: 'KeyB', ...init }));
-    on('darwin');
-    // Option types its own mark on a Mac keyboard, so the key's place decides there.
-    expect(chord({ key: '∫', altKey: true, metaKey: true })).toBe(true);
-    expect(chord({ metaKey: true })).toBe(false);
-    expect(chord({ altKey: true, metaKey: true, shiftKey: true })).toBe(false);
-    expect(chord({ key: 'B', ctrlKey: true, shiftKey: true })).toBe(false);
-    on('win32');
-    expect(chord({ key: 'B', ctrlKey: true, shiftKey: true })).toBe(true);
-    expect(chord({ ctrlKey: true, altKey: true })).toBe(false);
-  });
-
   it('says the registry’s key in its hint and to a screen reader', async () => {
     const pointer = userEvent.setup();
     on('darwin');
@@ -111,13 +96,13 @@ describe('PanelHeaderButton', () => {
     const button = () => screen.getByRole('button', { name: 'Show side panel' });
     expect(button()).toHaveAttribute('aria-keyshortcuts', 'Meta+Alt+B');
     await pointer.hover(button());
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Show side panel (⌥⌘B)');
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Show side panel · ⌥⌘B');
     unmount();
     on('linux');
     render(<Host />);
     expect(button()).toHaveAttribute('aria-keyshortcuts', 'Control+Shift+B');
     await pointer.hover(button());
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Show side panel (Ctrl+Shift+B)');
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Show side panel · Ctrl+Shift+B');
   });
 
   it('Cmd+W closes the panel tab in front only while focus is in the panel', () => {

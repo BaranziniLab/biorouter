@@ -198,7 +198,8 @@ describe('the composer working edge', () => {
     it('is set on the composer card in ChatInput', () => {
       expect(COMPOSER_CARD).toContain("'biorouter-composer-card'");
       expect(CHAT_INPUT).toMatch(/className=\{composerCardClassName\(/);
-      expect(CHAT_INPUT).toMatch(/data-working=\{isWorking \? 'true' : undefined\}/);
+      // Not while the agent waits for the person's answer: nothing is being worked on.
+      expect(CHAT_INPUT).toMatch(/data-working=\{isWorking && !waitingAsk \? 'true' : undefined\}/);
     });
 
     it('is absent from the DOM when idle, rather than "false"', () => {

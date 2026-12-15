@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SessionSummary } from '../../api';
+import { askCommandSlot } from '../../shortcuts/commandSlots';
 import {
   laterActivity,
   RENAME_FAILED_TOAST_TITLE,
@@ -274,10 +275,15 @@ describe('the editor on an unusual row', () => {
   });
 });
 
-describe('⌘⌥R renames the chat you are in', () => {
-  afterEach(() => {
-    Object.assign(window, { electron: undefined });
-  });
+describe('Rename this chat', () => {
+  /** What its key asks for, once (`shortcuts/useAppCommands.ts`). */
+  const renameThisChat = () => {
+    let done = false;
+    act(() => {
+      done = askCommandSlot('rename-row');
+    });
+    return done;
+  };
 
   const renderActive = (defaultOpen = true, sessions: SessionSummary[] = [SESSION]) =>
     render(
@@ -300,41 +306,25 @@ describe('⌘⌥R renames the chat you are in', () => {
       </SidebarProvider>
     );
 
-  it('opens the editor on the active row with ⌘⌥R on macOS', async () => {
-    Object.assign(window, { electron: { platform: 'darwin' } });
+  it('opens the editor on the row of the chat in use', async () => {
     renderActive();
-    // `code`, not `key`: Option changes the character the key types.
-    fireEvent.keyDown(window, { key: '®', code: 'KeyR', metaKey: true, altKey: true });
+    expect(renameThisChat()).toBe(true);
     expect(await screen.findByRole('textbox')).toHaveValue('Cohort pull');
   });
 
-  it('uses Ctrl+Alt+R elsewhere, and ignores a plain ⌘R and a Shift chord', async () => {
-    Object.assign(window, { electron: { platform: 'linux' } });
-    renderActive();
-    fireEvent.keyDown(window, { code: 'KeyR', metaKey: true, altKey: true });
-    fireEvent.keyDown(window, { code: 'KeyR', ctrlKey: true });
-    fireEvent.keyDown(window, { code: 'KeyR', ctrlKey: true, altKey: true, shiftKey: true });
-    expect(screen.queryByRole('textbox')).toBeNull();
-
-    fireEvent.keyDown(window, { code: 'KeyR', ctrlKey: true, altKey: true });
-    expect(await screen.findByRole('textbox')).toBeInTheDocument();
-  });
-
-  it('does nothing when the active chat is not in the list', () => {
-    Object.assign(window, { electron: { platform: 'darwin' } });
+  it('leaves it to the chat’s own header when its row is not in the list', () => {
     renderActive(true, [{ ...SESSION, id: 'other' }]);
-    fireEvent.keyDown(window, { code: 'KeyR', metaKey: true, altKey: true });
+    expect(renameThisChat()).toBe(false);
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
   it('opens a closed sidebar first, so the editor is not left inert and unseen', async () => {
-    Object.assign(window, { electron: { platform: 'darwin' } });
     renderActive(false);
     expect(document.querySelector('[data-slot="sidebar"]')).toHaveAttribute(
       'data-state',
       'collapsed'
     );
-    fireEvent.keyDown(window, { code: 'KeyR', metaKey: true, altKey: true });
+    renameThisChat();
     const editor = await screen.findByRole('textbox');
     expect(document.querySelector('[data-slot="sidebar"]')).toHaveAttribute(
       'data-state',

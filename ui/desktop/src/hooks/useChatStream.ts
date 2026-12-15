@@ -9,6 +9,7 @@ import {
   type PendingToolCallView,
   type PinnedModelView,
   type StopConfirmedView,
+  type WaitingAnswerOutcome,
 } from './chatStreamStore';
 import type { ContinuationRecoveryAction } from '../utils/continuationLease';
 import type { ChatTurnErrorData } from '../types/turnError';
@@ -44,6 +45,11 @@ interface UseChatStreamReturn {
     elicitationId: string,
     userData: Record<string, unknown> | null
   ) => Promise<void>;
+  /** Answers a question the agent waits for, or passes it with `null`. */
+  answerWaitingQuestion: (
+    questionId: string,
+    answer: Record<string, unknown> | null
+  ) => Promise<WaitingAnswerOutcome>;
   setWorkflowUserParams: (values: Record<string, string>) => Promise<void>;
   /** Resolves true once the server confirms the cancelled turn released its slot. */
   stopStreaming: (continuationPending?: boolean) => Promise<boolean>;
@@ -135,6 +141,7 @@ export function useChatStream({
     retryTurn: controller.retryTurn,
     submitSystemMessage: controller.submitSystemMessage,
     submitElicitationResponse: controller.submitElicitationResponse,
+    answerWaitingQuestion: controller.answerWaitingQuestion,
     stopStreaming: controller.stopStreaming,
     abandonContinuation: controller.abandonContinuation,
     recoverPendingContinuation: controller.recoverPendingContinuation,

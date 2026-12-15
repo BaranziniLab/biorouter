@@ -23,6 +23,18 @@
     box-shadow var(--dur-fast) var(--ease-out);
 }
 
+/* ── The answers to a question, above the card ──────────────────────────── */
+
+/* With the composer's own 4px gap this stands 8px above the card. While something is typed the row
+   is gone to the eye, the pointer and Tab, and keeps its place: nothing moves with the first letter. */
+.br-composer-answers {
+  margin-bottom: 4px;
+}
+
+.br-composer-answers[inert] {
+  visibility: hidden;
+}
+
 /* ── The queue, at the top of the card ───────────────────────────────────── */
 
 .br-queue {

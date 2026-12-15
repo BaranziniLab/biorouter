@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { askCommandSlot } from '../../shortcuts/commandSlots';
 import {
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MAX_WIDTH,
@@ -433,10 +434,8 @@ const panel = () => {
 };
 const sidebarState = () =>
   document.querySelector('[data-slot="sidebar"]')?.getAttribute('data-state');
-const toggleWithShortcut = () =>
-  act(() => {
-    fireEvent.keyDown(window, { key: 'b', metaKey: true });
-  });
+/** What ⌘B and the View menu ask for (`shortcuts/useAppCommands.ts`). */
+const toggleWithShortcut = () => act(() => void askCommandSlot('conversations'));
 
 /**
  * T-20. The collapsed off-canvas panel is only TRANSLATED off-screen, so its

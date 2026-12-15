@@ -60,7 +60,7 @@ interface ShortcutEntry {
   inTerminal: 'shell' | 'app' | TerminalCommandId;
   /** In the app's list of shortcuts, on a system where it has a key. */
   listed: boolean;
-  /** False leaves it out of the docs as well: nothing answers the key yet, or it has none. */
+  /** False leaves it out of the docs as well: it has no key. */
   documented?: false;
   /** Commands with one `range` are one row: "Tab 1 to 8". */
   range?: string;
@@ -255,7 +255,8 @@ const ENTRIES = [
     label: 'Rename this chat',
     group: 'chats',
     owner: 'page',
-    // Ctrl+Alt+R is an AltGr key, and F2 is the Windows key for it.
+    // Ctrl+Alt+R is an AltGr key, and F2 is the Windows key for it. ⌥⌘R in a page on a Mac is the
+    // browser's: Safari reloads past its cache and Firefox opens its reader view.
     keys: split('Cmd+Alt+R', 'F2'),
     served: { mac: 'F2', other: 'F2' },
     inTerminal: 'shell',
@@ -419,7 +420,7 @@ const ENTRIES = [
   // Message box.
   {
     id: 'message.send',
-    label: 'Send, or queue while an answer is running',
+    label: 'Send, or queue during an answer',
     group: 'message',
     owner: 'page',
     keys: split('Enter', 'Enter'),
@@ -470,6 +471,8 @@ const ENTRIES = [
     label: 'Model and effort',
     group: 'message',
     owner: 'page',
+    // A known limit: Linux input methods older than IBus 1.5.25 use Ctrl+Shift+E for emoji, and
+    // there the button opens the menu.
     keys: same('Shift+E'),
     served: null,
     inTerminal: 'app',
@@ -483,9 +486,7 @@ const ENTRIES = [
     keys: same('U'),
     served: null,
     inTerminal: 'shell',
-    // Nothing answers the key until the `+` popover's file chooser does.
-    listed: false,
-    documented: false,
+    listed: true,
   },
   {
     id: 'composer.earlier',

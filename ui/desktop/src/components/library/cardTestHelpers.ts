@@ -6,10 +6,14 @@ export function fact(card: HTMLElement, label: string): string | null {
   return term?.parentElement?.textContent ?? null;
 }
 
-/** How the card must read a credit line: every word of it, and "Made by" said once. */
+/**
+ * How the card must read a credit line: every word of it, "Made by" said once, and the value after
+ * the label with a capital first letter and no full stop at its end.
+ */
 export function madeBy(line: string): string {
-  return line.startsWith('Made by ') ? line : CARD_COPY.madeBy + ' ' + line;
+  const value = line.startsWith('Made by ') ? line.slice('Made by '.length) : line;
+  return `${CARD_COPY.madeBy} ${value[0].toUpperCase()}${value.slice(1).replace(/\.$/, '')}`;
 }
 
 /** The curator BAAM names, as the card reads it. */
-export const CURATOR = CARD_COPY.curatedBy + ' Wanjun Gu, Baranzini Lab, UCSF.';
+export const CURATOR = CARD_COPY.curatedBy + ' Wanjun Gu, Baranzini Lab, UCSF';

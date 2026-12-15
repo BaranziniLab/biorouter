@@ -1,52 +1,13 @@
 /**
- * Ctrl+Tab — the browser tab-cycling rule, shared by the two tab strips.
+ * The tab keys, shared by the chat strip and the side panel's: which tab is next, which one a
+ * number means, and which strip answers. The keys themselves are `tab.next`, `tab.previous` and
+ * `tab.1` to `tab.last` in `shortcuts/registry.ts`, and `shortcuts/useAppCommands.ts` hears them.
  *
- * Both the chat strip (chatGroups) and the artifact/preview strip cycle on
- * Ctrl+Tab, and they must agree on three things or the app develops a split
- * personality: what counts as the gesture, which tab is next, and — the hard
- * one — WHICH STRIP ANSWERS. That last question is why this module exists
- * rather than each strip rolling its own predicate.
- *
- * ## Why Ctrl+Tab and not Cmd+Tab, even on macOS
- *
- * Cmd+Tab is the macOS application switcher. It is claimed by the window
- * server before any application sees it and cannot be intercepted — Safari and
- * Chrome both use Ctrl+Tab on macOS for exactly this reason. So Ctrl+Tab is not
- * a Windows convention we are leaking onto the Mac; it IS the Mac convention.
- *
- * ## Why this is a DOM listener when Cmd+W had to be a menu item
- *
- * An Electron menu accelerator is consumed before the renderer sees the
- * keydown, which is what forced Cmd+W (and Cmd+T) through the menu + IPC. A
- * live dump of the built application menu shows no item claiming Ctrl+Tab —
- * so, unlike those two, Ctrl+Tab genuinely reaches the DOM and a keydown
- * listener is the honest mechanism. Verified by driving the real app, not
- * assumed: jsdom cannot prove a menu did not eat a key.
+ * They are ⌃Tab on macOS too: ⌘Tab is the system's, and Safari and Chrome use ⌃Tab. They work
+ * while you type, because ⌃Tab means nothing in a text field and the composer is where the
+ * keyboard mostly is.
  */
-import { firstPress } from '../shortcuts/firstPress';
-import { matches, type KeyPress } from '../shortcuts/match';
 import type { CommandId } from '../shortcuts/registry';
-
-/**
- * The gesture: Ctrl+Tab, or Ctrl+Shift+Tab to go back. ⇧⌘] and ⇧⌘[ on macOS and Ctrl+Page Down and
- * Ctrl+Page Up elsewhere do the same (`tab.next`, `tab.previous` in `shortcuts/registry.ts`).
- *
- * There is deliberately NO text-input guard. Tab alone edits/moves focus, but Ctrl+Tab has no
- * editing meaning in any text field, and a browser switches tabs on Ctrl+Tab whether or not you
- * are typing in a box. Guarding on "focus is in a textarea" would make the shortcut dead exactly
- * where the user spends all their time — inside the composer.
- *
- * Holding the keys goes on along the strip, as it does in a browser.
- */
-export function isTabCycleEvent(event: KeyPress): boolean {
-  const press = firstPress(event);
-  return matches(press, 'tab.next') || matches(press, 'tab.previous');
-}
-
-/** Which way. Not read from Shift, which ⇧⌘] holds to go forward. */
-export function tabCycleOffset(event: KeyPress): 1 | -1 {
-  return matches(firstPress(event), 'tab.previous') ? -1 : 1;
-}
 
 /** The place a number key asks for, counted from 1, or `'last'` for ⌘9. Null for any other key. */
 export function tabPlaceOf(id: CommandId): number | 'last' | null {
@@ -93,22 +54,11 @@ export function nextTabIndex(length: number, activeIndex: number, offset: 1 | -1
 export const ARTIFACT_PANEL_ATTR = 'data-br-panel-artifact';
 
 /**
- * Is the event aimed at the preview panel? With `key`, at that chat's panel: in a split each pane
- * has one, and the attribute's value says whose it is.
+ * Is the event aimed at the side panel? With `key`, at that chat's panel: in a split each pane has
+ * one, and the attribute's value says whose it is.
  *
- * This is the SOLE arbiter, and both strips consult it, so their answers cannot
- * disagree regardless of which window listener happens to run first. The chat
- * strip returns early when this is true; the preview strip returns early when
- * it is false. Order-independence matters because both listen on window in the
- * capture phase, and capture order is registration order — i.e. mount order,
- * i.e. not something either strip should be relying on.
- *
- * Known limitation, and it is inherent rather than an oversight: an artifact
- * renders inside a sandboxed iframe, and a keydown inside a cross-document
- * iframe never reaches this document at all. With focus INSIDE a preview's
- * iframe body, Ctrl+Tab does nothing — no listener here ever runs. Clicking the
- * panel's chrome (its tab strip, its toolbar) puts focus back in this document
- * and the shortcut works again.
+ * A key pressed inside a figure's sandboxed frame never reaches this document, so with the focus
+ * there the tab keys do nothing. A click on the panel's own controls brings them back.
  */
 export function isWithinArtifactPanel(target: EventTarget | null, key?: string): boolean {
   if (!(target instanceof Element)) return false;

@@ -211,7 +211,7 @@ const mockElectron = {
     BIOROUTER_WORKING_DIR: '/test/dir',
   }),
   logInfo: vi.fn(),
-  on: vi.fn(),
+  on: vi.fn(() => () => {}),
   off: vi.fn(),
   reactReady: vi.fn(),
   getAllowedExtensions: vi.fn().mockResolvedValue([]),

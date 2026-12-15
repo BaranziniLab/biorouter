@@ -2,9 +2,9 @@
  * Focus-aware Cmd+T / Cmd+W: does the browser-tab reflex mean a CHAT tab or a
  * TERMINAL pane?
  *
- * Cmd+T and Cmd+W are Electron menu accelerators delivered as IPC (see App.tsx,
- * newTabRegistry and closeActiveTabRegistry — the menu owns the keys, so the
- * renderer never sees the keydown). By default they act on chat tabs. But when
+ * `shortcuts/useAppCommands.ts` runs both, whether the application menu or the
+ * page heard the key (newTabRegistry and closeActiveTabRegistry hold the chats'
+ * side). By default they act on chat tabs. But when
  * the user is typing in the in-app terminal, the browser-tab reflex should act
  * on terminal PANES instead — Cmd+T adds one, Cmd+W closes the focused one —
  * and only fall back to the chat tab when the chat is what's focused.
@@ -14,11 +14,11 @@
  *      dock? (A hidden dock is display:none and cannot hold focus, so this is
  *      true only for a terminal you can actually see and type in.)
  *   2. the new-terminal-pane registry — every VISIBLE dock registers its "add a
- *      pane" handler while it is open. App.tsx asks it first, and only reaches
+ *      pane" handler while it is open. Cmd+T asks it first, and only reaches
  *      for a chat tab when focus is not in a terminal or no terminal is open.
  *   3. the close-terminal-pane registry — the exact mirror for Cmd+W (issue
  *      #21: Cmd+W used to skip the terminal entirely and close the chat tab, or
- *      the whole window). App.tsx asks it before the chat-tab ladder, so Cmd+W
+ *      the whole window). It is asked before the chat-tab ladder, so Cmd+W
  *      in a terminal closes panes first, then (once the dock is gone) chat
  *      tabs, then the window — the same ladder every terminal emulator and
  *      browser walks.

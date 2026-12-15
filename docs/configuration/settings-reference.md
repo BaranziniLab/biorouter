@@ -401,7 +401,7 @@ Area `elsewhere`: owned by other tools.
 | `elsewhere.notifications` | **Notifications**. The computer's notification settings for Biorouter. Settings > Advanced > Notifications. |  |  |  | V | only the person |
 | `elsewhere.privacy_notice` | **First-run privacy notice**. The privacy notice shown at first run. Settings > Privacy. |  |  |  | X | only the person |
 | `elsewhere.window_zoom` | **Window zoom**. Not a setting: View > Actual Size, Zoom In or Zoom Out. |  |  |  | V | only the person |
-| `elsewhere.keyboard_shortcuts` | **Keyboard shortcuts**. Not settings: Biorouter's shortcuts are fixed. |  |  |  | V | only the person |
+| `elsewhere.keyboard_shortcuts` | **Keyboard shortcuts**. Press ⌘/ or Ctrl+/ for the list. Shortcuts cannot be changed. |  |  |  | V | only the person |
 | `elsewhere.reset_data` | **Reset data**. Delete applications, knowledge, skills, schedules, workflows or history. Settings > Reset. |  |  |  | D | only the person |
 | `elsewhere.reset_provider` | **Reset provider and model**. Forget the configured provider and model. Settings > Reset. |  |  |  | D | only the person |
 | `elsewhere.chrome_import` | **Import from Chrome**. Bring Chrome's cookies and sign-ins into the Biorouter Browser. Settings > Advanced > Browser. |  |  |  | X | only the person |

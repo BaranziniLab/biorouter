@@ -31,6 +31,8 @@ import { isPrivateDraft, privateDraftNeedsAsking } from '../../../dictation/priv
 import { Alert } from '../../../alerts';
 import BottomMenuAlertPopover from '../../../bottom_menu/BottomMenuAlertPopover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../ui/Tooltip';
+import { useCommandSlot } from '../../../../shortcuts/commandSlots';
+import { keyAria, keyHint } from '../../../../shortcuts/hint';
 import { useSurfaceTriggerHint } from '../../../ui/surfaceTriggerHint';
 import { PrivacyBadge } from '../../../ui/PrivacyBadge';
 import { AffiliationBadge } from '../../../ui/AffiliationBadge';
@@ -292,7 +294,10 @@ export default function ModelsBottomBar({
   // opens, because the card grows with the draft.
   const chipRef = useRef<HTMLButtonElement>(null);
   const [menuSideOffset, setMenuSideOffset] = useState(MENU_CLEARANCE_GAP);
+  /** Asked for by its key: the keyboard starts on the effort, not on the menu's first row. */
+  const startOnEffortRef = useRef(false);
   const setMenuOpen = (next: boolean) => {
+    if (!next) startOnEffortRef.current = false;
     if (next) {
       const card = menuClearOf?.current?.getBoundingClientRect();
       const chip = chipRef.current?.getBoundingClientRect();
@@ -304,6 +309,14 @@ export default function ModelsBottomBar({
     }
     setMenuOpenState(next);
   };
+  // In a split it is the menu of the pane in use.
+  useCommandSlot('model', () => {
+    const chip = chipRef.current;
+    if (!chip || chip.closest('[inert], [data-active-group="false"]')) return false;
+    startOnEffortRef.current = true;
+    setMenuOpen(true);
+    return true;
+  });
   const [providerDefaultModel, setProviderDefaultModel] = useState<string | null>(null);
   /**
    * V2-R8-1. What the catalog said about each provider, KEYED BY THE PROVIDER
@@ -662,6 +675,7 @@ export default function ModelsBottomBar({
   // DR-17 and §14.2, kept VISIBLE as one line (principle 2): the chat's tier,
   // then the standing disclosure the daemon serves for a non-private model.
   const showPrivacyBlock = Boolean(privacyLine || disclosureLine);
+  const modelKey = keyHint('model.open');
 
   return (
     <div className="relative flex min-w-0 items-center" ref={dropdownRef}>
@@ -682,6 +696,7 @@ export default function ModelsBottomBar({
                 shownDisplayName !== displayModel && MODEL_COPY.fullIdTooltip(displayModel),
               ])}
               ref={chipRef}
+              aria-keyshortcuts={keyAria('model.open')}
               data-testid="model-chip"
               data-kind="model"
               className="br-picker-chip"
@@ -719,6 +734,7 @@ export default function ModelsBottomBar({
             {MODEL_COPY.fullIdTooltip(fullModelLabel)}
             {modelTierWords && ` · ${modelTierWords}`}
             {affiliationWords && ` · ${affiliationWords.label}`}
+            {modelKey && ` · ${modelKey}`}
             {/* On its own line: the chat's tier is a different subject from the
                 model's, and a `·` would make it read as one. */}
             {privacyLine && <span className="mt-1 block">{privacyLine}</span>}
@@ -736,6 +752,18 @@ export default function ModelsBottomBar({
           // The composer popovers' one width (`--composer-popover-width`), shared with the `+`.
           className="br-model-menu"
           aria-describedby={notes ? notesId : undefined}
+          // The menu takes the focus as it opens. From the key it goes straight on to the effort.
+          onFocus={(event) => {
+            if (event.target !== event.currentTarget || !startOnEffortRef.current) return;
+            startOnEffortRef.current = false;
+            const chosen = effortControlRef.current?.querySelector<HTMLElement>(
+              '[role="radio"][aria-checked="true"]'
+            );
+            if (!chosen) return;
+            // Else the menu passes the focus on to its first row.
+            event.preventDefault();
+            chosen.focus();
+          }}
           // The menu's arrow keys visit rows only, and Tab leaves the menu; this adds the selected
           // effort segment and the InfoTips (the two About glyphs, the affiliation badge).
           onKeyDownCapture={(event) => moveFocusAcrossMenuStops(event, effortControlRef.current)}

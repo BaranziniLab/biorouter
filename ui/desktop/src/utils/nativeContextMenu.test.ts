@@ -25,12 +25,19 @@ describe('the edit items of the window context menu', () => {
     expect(roles({})).toEqual([]);
   });
 
-  it('carry the labels and shortcuts a person knows', () => {
-    expect(editMenuItems({ selectionText: 'dose', isEditable: true })).toEqual([
-      { label: 'Cut', accelerator: 'CmdOrCtrl+X', role: 'cut' },
-      { label: 'Copy', accelerator: 'CmdOrCtrl+C', role: 'copy' },
-      { label: 'Paste', accelerator: 'CmdOrCtrl+V', role: 'paste' },
-    ]);
+  it('carry the labels a person knows, and the letters of Windows and Linux there', () => {
+    const labels = (system: 'mac' | 'windows' | 'linux') =>
+      editMenuItems({ selectionText: 'dose', isEditable: true }, system).map(({ label }) => label);
+    expect(labels('mac')).toEqual(['Cut', 'Copy', 'Paste']);
+    expect(labels('windows')).toEqual(['Cu&t', '&Copy', '&Paste']);
+    expect(labels('linux')).toEqual(['Cu&t', '&Copy', '&Paste']);
+  });
+
+  // The role brings the key, and the Edit menu owns it.
+  it('name no key of their own', () => {
+    for (const item of editMenuItems({ selectionText: 'dose', isEditable: true })) {
+      expect(Object.keys(item).sort()).toEqual(['label', 'role']);
+    }
   });
 
   it('are what main appends after the spelling items, with no edit item of its own', () => {

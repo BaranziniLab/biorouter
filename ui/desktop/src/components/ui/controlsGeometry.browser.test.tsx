@@ -243,6 +243,9 @@ const launchChromium = async (): Promise<Browser | null> => {
   return null;
 };
 
+/** The async switch's knob at one moment: its transitions, its place in the track, the flag. */
+type Knob = { running: number; x: number; still: boolean };
+
 const EPSILON = 0.5;
 const near = (actual: number, expected: number, what: string) =>
   expect(Math.abs(actual - expected), `${what}: ${actual} vs ${expected}`).toBeLessThanOrEqual(
@@ -355,47 +358,59 @@ describe('the shared controls in a real layout engine (spec 5.7)', () => {
     if (!browser) return ctx.skip();
     const tab = await open();
     try {
-      const sample = () =>
-        tab.evaluate(
-          () =>
-            new Promise<{ running: number; x: number; still: boolean }>((done) =>
-              requestAnimationFrame(() => {
-                const track = document.getElementById('async')!;
-                const thumb = track.querySelector('.br-switch-thumb')!;
-                done({
-                  running: thumb.getAnimations().length,
-                  x: thumb.getBoundingClientRect().left - track.getBoundingClientRect().left,
-                  still: track.hasAttribute('data-motion-still'),
-                });
-              })
-            )
-        );
-
-      // The stored value arrives: on → off, with a layout read in the same commit.
-      await tab.evaluate(() =>
-        (window as unknown as { setAsyncSwitch: (v: boolean) => void }).setAsyncSwitch(false)
-      );
-      const arrived = await sample();
-      expect(arrived.still, 'the commit that shows it carries the flag').toBe(true);
-      expect(arrived.running, 'no transition runs on the knob').toBe(0);
-      near(arrived.x, 3, 'the knob is already at rest');
-      await tab.waitForTimeout(100);
-      const released = await sample();
-      expect(released.still, 'the flag is released').toBe(false);
-      expect(released.running, 'releasing it starts nothing').toBe(0);
-
-      // The person's toggle: the knob slides.
-      const toggled = await tab.evaluate(
+      // The stored value arrives: on → off, with a layout read in the same commit. The page reads
+      // the knob in the task that changed it and then on every frame until the flag is gone, and
+      // for one more: a second call from here could land any number of frames late.
+      const { commit, held, after, slides } = await tab.evaluate(
         () =>
-          new Promise<number>((done) => {
+          new Promise<{ commit: Knob; held: Knob[]; after: Knob[]; slides: number }>((done) => {
             const track = document.getElementById('async')!;
-            track.click();
-            requestAnimationFrame(() =>
-              done(track.querySelector('.br-switch-thumb')!.getAnimations().length)
-            );
+            const thumb = track.querySelector('.br-switch-thumb')!;
+            const read = () => ({
+              running: thumb.getAnimations().length,
+              x: thumb.getBoundingClientRect().left - track.getBoundingClientRect().left,
+              still: track.hasAttribute('data-motion-still'),
+            });
+            let slides = 0;
+            thumb.addEventListener('transitionrun', () => slides++);
+            (window as unknown as { setAsyncSwitch: (v: boolean) => void }).setAsyncSwitch(false);
+            const commit = read();
+            const held: Knob[] = [];
+            const after: Knob[] = [];
+            const started = performance.now();
+            requestAnimationFrame(function frame() {
+              const knob = read();
+              (knob.still ? held : after).push(knob);
+              if (after.length < 2 && performance.now() - started < 5000) {
+                requestAnimationFrame(frame);
+              } else done({ commit, held, after, slides });
+            });
           })
       );
-      expect(toggled, 'a toggle animates').toBeGreaterThan(0);
+      expect(commit.still, 'the commit that shows it carries the flag').toBe(true);
+      expect(held.length, 'a frame is drawn with the flag').toBeGreaterThan(0);
+      expect(after.length, 'the flag is released').toBe(2);
+      for (const knob of [commit, ...held, ...after]) {
+        expect(knob.running, 'no transition runs on the knob, held or released').toBe(0);
+        near(knob.x, 3, 'the knob is already at rest');
+      }
+      expect(slides, 'no transition ever started').toBe(0);
+
+      // The person's toggle: the knob slides.
+      const toggled = await tab.evaluate(async () => {
+        const track = document.getElementById('async')!;
+        const thumb = track.querySelector('.br-switch-thumb')!;
+        const ran = new Promise<boolean>((done) => {
+          thumb.addEventListener('transitionrun', () => done(true), { once: true });
+          setTimeout(() => done(false), 5000);
+        });
+        track.click();
+        // React commits a click in a microtask, so this reads that commit, whatever the frame rate.
+        await null;
+        return { running: thumb.getAnimations().length, ran: await ran };
+      });
+      expect(toggled.running, 'a toggle animates').toBeGreaterThan(0);
+      expect(toggled.ran, 'and says so').toBe(true);
     } finally {
       await tab.close();
     }

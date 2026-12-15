@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ModelsBottomBar, { joinSentences } from './ModelsBottomBar';
 import { __resetDisclosureStoreForTests } from '../../../privacy/disclosureCopy';
 import { MODEL_COPY } from '../../../bottom_menu/copy';
+import { askCommandSlot } from '../../../../shortcuts/commandSlots';
 import {
   getReasoningEffort,
   REASONING_EFFORT_HELP,
@@ -383,5 +384,37 @@ describe('the model and effort chip', () => {
     renderChip();
     await openMenu();
     expect(await screen.findByTestId('chat-privacy-line')).toHaveTextContent(/^Private chat/);
+  });
+});
+
+describe('the key for the model and the effort', () => {
+  it('opens the menu with the keyboard on the effort in use, and a click starts at the top', async () => {
+    setReasoningEffort(SCOPE, 'deep');
+    renderChip();
+    await screen.findByTestId('model-chip');
+    act(() => void expect(askCommandSlot('model')).toBe(true));
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Deep/ })).toHaveFocus());
+
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await openMenu();
+    await screen.findByRole('menu');
+    expect(screen.getByRole('radio', { name: /Deep/ })).not.toHaveFocus();
+  });
+
+  it('is for the pane in use, and never for one set aside', async () => {
+    const chip = (props: Record<string, unknown>) => (
+      <div {...props}>
+        <ModelsBottomBar sessionId="s1" privacyTier="private" setView={vi.fn()} hideAlertPopover />
+      </div>
+    );
+    const { rerender } = render(chip({ 'data-active-group': 'false' }));
+    await screen.findByTestId('model-chip');
+    expect(askCommandSlot('model')).toBe(false);
+    rerender(chip({ inert: true }));
+    expect(askCommandSlot('model')).toBe(false);
+    rerender(chip({ 'data-active-group': 'true' }));
+    act(() => void expect(askCommandSlot('model')).toBe(true));
+    expect(await screen.findByRole('menu')).toBeInTheDocument();
   });
 });

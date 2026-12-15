@@ -8,16 +8,19 @@ export type CloseCommandOutcome = 'terminal-pane' | 'panel-tab' | 'chat-tab' | '
 /**
  * The Cmd+W ladder, in one place (issue #21).
  *
- * Cmd+W arrives as IPC from the File menu's "Close Tab" item (main.ts — the
- * menu owns the accelerator, the renderer never sees the keydown), and App.tsx
- * answers it with this function. The rungs, in order:
+ * Cmd+W arrives as IPC from the File menu's "Close Tab" item
+ * (`applicationMenu.ts`; the menu owns the key), or from the page while a terminal
+ * has the keyboard, and `shortcuts/useAppCommands.ts` answers both with this
+ * function. The rungs, in order:
  *
- *   1. focus is in the visible in-app terminal → close the focused terminal
+ *   1. the KEY was pressed with focus in the visible in-app terminal → close the focused terminal
  *      PANE (registerCloseTerminalPane). Closing the last pane destroys the
  *      dock, focus falls back to the chat, and the NEXT Cmd+W hits rung 2 —
  *      the same ladder every terminal emulator and browser walks. Before this
  *      rung existed, a muscle-memory Cmd+W in the terminal closed the chat tab
  *      (taking its terminal with it) or, with no tab active, the whole window.
+ *      The item chosen with the mouse (`byKey` false) skips this rung: it says
+ *      Close Tab, and choosing it leaves the focus where it was.
  *   1b. focus is in the open side panel → close the panel's tab in front
  *      (panelToggleRegistry, panel.md 11). Closing its last tab hides the
  *      panel, and the next Cmd+W reaches the chat tab.
@@ -40,8 +43,11 @@ export type CloseCommandOutcome = 'terminal-pane' | 'panel-tab' | 'chat-tab' | '
  * DOM, so registry-level tests are the only honest gate (see
  * closeActiveTabCommand.test.tsx and keyboardResubmitGuard.test.tsx).
  */
-export function runCloseActiveTabCommand(closeWindow: () => void): CloseCommandOutcome {
-  if (isTerminalFocused() && requestCloseTerminalPane()) return 'terminal-pane';
+export function runCloseActiveTabCommand(
+  closeWindow: () => void,
+  byKey = true
+): CloseCommandOutcome {
+  if (byKey && isTerminalFocused() && requestCloseTerminalPane()) return 'terminal-pane';
   if (requestClosePanelTab()) return 'panel-tab';
   if (closeActiveTab()) return 'chat-tab';
   if (requestCloseTerminalPane()) return 'terminal-pane';

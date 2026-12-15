@@ -1,13 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-} from 'react';
-import { useThemeFamily } from '../../contexts/ThemeContext';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ARTIFACT_PANEL_ATTR } from '../../utils/tabCycle';
 
 export type SelectedRegion = { x: number; y: number; width: number; height: number };
@@ -40,20 +31,6 @@ const ARROWS: Readonly<Record<string, readonly [number, number]>> = {
   ArrowUp: [0, -1],
   ArrowDown: [0, 1],
 };
-
-/**
- * A count that holds still as it changes. Schibsted's own tabular figures also widen its points
- * and commas ("5 . 5"), so only the digits take the digits-only face, as in styles/figures.css.
- * Alma Mater's Helvetica has no such flaw.
- */
-export function useCountFigures(): CSSProperties {
-  return useThemeFamily() === 'alma-mater'
-    ? { fontVariantNumeric: 'tabular-nums' }
-    : {
-        fontFamily: "'Schibsted Grotesk Digits', var(--font-body)",
-        fontVariantNumeric: 'lining-nums',
-      };
-}
 
 /**
  * Drag a rectangle over the panel to select an area.
@@ -98,7 +75,6 @@ export default function AnnotationOverlay({
   const keepsRegion = chosen !== undefined;
   const rootRef = useRef<HTMLDivElement | null>(null);
   const promptId = useId();
-  const countFigures = useCountFigures();
   const [drag, setDrag] = useState<Drag | null>(null);
   /** The rectangle the arrow keys drew. */
   const [keyed, setKeyed] = useState<SelectedRegion | null>(null);
@@ -377,8 +353,8 @@ export default function AnnotationOverlay({
         // under the pointer, and flipped near the edges so it cannot be clipped.
         <div
           data-testid="annotation-dimensions"
-          className="pointer-events-none absolute rounded-element bg-black/80 px-1.5 py-0.5 text-supporting text-white"
-          style={{ left: cursor.x + 12, top: cursor.y + 12, ...countFigures }}
+          className="br-digits pointer-events-none absolute rounded-element bg-black/80 px-1.5 py-0.5 text-supporting text-white"
+          style={{ left: cursor.x + 12, top: cursor.y + 12 }}
         >
           {Math.round(drag.width)} × {Math.round(drag.height)}
         </div>

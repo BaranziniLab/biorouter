@@ -28,19 +28,11 @@ import { ChatType } from './types/chat';
 import Hub from './components/Hub';
 import { PairRouteState } from './components/Pair';
 import { ChatGroupsProvider, useChatGroups } from './contexts/ChatGroupsContext';
-import { requestNewTab } from './components/chatGroups/newTabRegistry';
 import { startPanelCommands } from './components/chatGroups/panelCommands';
 import { useEmptyPairRedirect } from './components/chatGroups/useEmptyPairRedirect';
 import { useNewChatTabRequests } from './components/chatGroups/useNewChatTabRequests';
 import { useSavedTabTitleSync } from './components/chatGroups/useSavedTabTitleSync';
-import { runCloseActiveTabCommand } from './utils/closeActiveTabCommand';
-import {
-  isPanelToggleChord,
-  requestPanelToggle,
-} from './components/artifacts/panel/panelToggleRegistry';
 import { startPageEvents } from './components/artifacts/web/pageEvents';
-import { isBrowserSurface } from './utils/surface';
-import { isTerminalFocused, requestNewTerminalPane } from './utils/terminalFocus';
 import { TerminalDockProvider } from './contexts/TerminalDockContext';
 import ChatGroupsShell from './components/chatGroups/ChatGroupsShell';
 import SettingsView, { SettingsViewOptions } from './components/settings/SettingsView';
@@ -68,6 +60,7 @@ import DictionaryView from './components/dictionary/DictionaryView';
 import ModelsView from './components/models/ModelsView';
 import { settingsPageRedirect } from './components/settings/settingsSections';
 import DictionaryTermDoor from './components/dictionary/DictionaryTermDoor';
+import { ShortcutsDialog } from './components/shortcuts/ShortcutsDialog';
 import { KnowledgeProvider, knowledgeScopeFor } from './components/knowledge/KnowledgeContext';
 import ApplicationsView from './components/applications/ApplicationsView';
 import NotFoundView from './components/NotFoundView';
@@ -77,6 +70,7 @@ import ConfigureProvidersRoute from './components/settings/providers/ConfigurePr
 
 import { useNavigation } from './hooks/useNavigation';
 import { useWorkspaceChannel } from './hooks/useWorkspaceChannel';
+import { useAppCommands } from './shortcuts/useAppCommands';
 import { errorMessage } from './utils/conversionUtils';
 import { startChatFailureNotice } from './utils/startChatFailure';
 import { dismissScreenToasts, toastError } from './toasts';
@@ -498,6 +492,10 @@ export function AppInner() {
 
   const { addExtension } = useConfig();
 
+  // Every shortcut of the app, and the application menu's items. The keys themselves are in
+  // `shortcuts/registry.ts`.
+  const { openPage } = useAppCommands();
+
   useEffect(() => {
     console.log('Sending reactReady signal to Electron');
     try {
@@ -536,25 +534,6 @@ export function AppInner() {
     };
     return window.electron.on('open-shared-session', handleOpenSharedSession);
   }, [navigate]);
-
-  useEffect(() => {
-    console.log('Setting up keyboard shortcuts');
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const isMac = window.electron.platform === 'darwin';
-      if ((isMac ? event.metaKey : event.ctrlKey) && event.key === 'n') {
-        event.preventDefault();
-        try {
-          window.electron.createChatWindow(undefined, getInitialWorkingDir());
-        } catch (error) {
-          console.error('Error creating new window:', error);
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, []);
 
   // Prevent default drag and drop behavior globally to avoid opening files in new windows
   // but allow our React components to handle drops in designated areas
@@ -632,53 +611,14 @@ export function AppInner() {
       } else if (section && newView === 'models') {
         navigate(`/models?section=${encodeURIComponent(section)}`);
       } else {
-        navigate(`/${newView}`);
+        openPage(`/${newView}`);
       }
     };
 
     const remove = window.electron.on('set-view', handleSetView);
     window.electron.dictationAnywhereSettingsReady?.();
     return remove;
-  }, [navigate]);
-
-  // Cmd+W (Ctrl+W off mac). Sent by the File menu's "Close Tab" item — see
-  // main.ts, where the accelerator had to be taken off `role: 'close'` so it
-  // stops closing the whole window.
-  //
-  // This listener lives at the ROOT, not in ChatGroupsProvider, because it must
-  // answer everywhere: the provider is mounted only under /pair, and Cmd+W on
-  // Settings must still close the window like any other macOS app. The ladder —
-  // focused terminal pane, then chat tab, then window — lives in
-  // runCloseActiveTabCommand so the registry-driven tests gate the exact code
-  // this handler runs (the keystroke never reaches the DOM; the menu owns it).
-  //
-  // No text-input guard: Cmd+W has no native editing behaviour to steal, and the
-  // key never reaches the DOM anyway — the menu consumes it.
-  useEffect(
-    () =>
-      window.electron.on('close-active-tab', () => {
-        runCloseActiveTabCommand(() => window.electron.closeWindow());
-      }),
-    []
-  );
-
-  // Show or Hide Side Panel: Option+Cmd+B, Ctrl+Shift+B (`panel.toggle`). On the desktop the View
-  // menu owns the accelerator and sends `toggle-side-panel`, so the key never reaches the page; a
-  // served browser has no menu, and one keydown listener answers there. The chat on screen
-  // answers through panelToggleRegistry.
-  useEffect(() => {
-    if (isBrowserSurface()) {
-      const onKey = (event: KeyboardEvent) => {
-        if (event.repeat || !isPanelToggleChord(event)) return;
-        if (requestPanelToggle()) event.preventDefault();
-      };
-      window.addEventListener('keydown', onKey);
-      return () => window.removeEventListener('keydown', onKey);
-    }
-    return window.electron.on('toggle-side-panel', () => {
-      requestPanelToggle();
-    });
-  }, []);
+  }, [navigate, openPage]);
 
   // The Biorouter Browser's page events reach every chat's panel, on screen or not.
   useEffect(() => startPageEvents(), []);
@@ -686,42 +626,6 @@ export function AppInner() {
   // What a chat's model asks of the side panel is answered here, whatever page is in front.
   useEffect(() => startPanelCommands(), []);
   useWorkspaceChannel();
-
-  // Cmd+T / Ctrl+T — a new tab. Sent by the Go menu's "New Chat" item; like
-  // Cmd+W it can only be a menu item, because the menu already owned the key and
-  // would have eaten any renderer listener.
-  //
-  // What "new tab" MEANS is focus-aware: when the cursor is in the in-app
-  // terminal, Cmd+T adds a new terminal PANE (the reflex a terminal user has);
-  // otherwise it opens a new CHAT tab. isTerminalFocused only sees the visible
-  // dock (a hidden one is display:none and cannot hold focus), and
-  // requestNewTerminalPane returns false when no terminal is open — either way
-  // we fall through to the chat path, so a chat-focused Cmd+T is unchanged.
-  //
-  // The chat path keeps the same root-level reasoning as Cmd+W: the tab surface
-  // is mounted only under /pair, so off that route requestNewTab() finds no
-  // handler. It then REMEMBERS the request and we navigate — the mounting
-  // provider consumes it and opens the tab. Cmd+T on Settings therefore lands
-  // you on a fresh chat, as the key does in a browser from any page.
-  useEffect(
-    () =>
-      window.electron.on('new-chat-tab', () => {
-        if (isTerminalFocused() && requestNewTerminalPane()) return;
-        if (requestNewTab()) return;
-        navigate('/pair');
-      }),
-    [navigate]
-  );
-
-  useEffect(() => {
-    const handleFocusInput = (_event: IpcRendererEvent, ..._args: unknown[]) => {
-      const inputField = document.querySelector('input[type="text"], textarea') as HTMLInputElement;
-      if (inputField) {
-        inputField.focus();
-      }
-    };
-    return window.electron.on('focus-input', handleFocusInput);
-  }, []);
 
   // Handle initial message from launcher. The session id must ride the query
   // string (the ChatGroups URL-sync inbox reads nothing else) and the
@@ -836,6 +740,7 @@ export function AppInner() {
       {/* The context menu's **Add to Biorouter dictionary…** (DD-68): renders nothing until
           the menu sends a word, and nothing on a browser, which has no Electron menu. */}
       <DictionaryTermDoor />
+      <ShortcutsDialog />
       <div className="relative w-screen h-screen overflow-hidden bg-background-canvas flex flex-col">
         <div className="titlebar-drag-region" />
         <ChatStreamProvider>
