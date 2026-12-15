@@ -107,7 +107,7 @@
 </table></div>
 <p>Output is free, and an answer is about one token per question. Screening 600 notes of about 2,000 tokens each costs about $0.012 on joey-1 and $0.12 on mammoth-1. Notes that long do not fit <code>tev1:0.8b</code>; see <a href="#decisions-get">Get a decision model</a>.</p>
 <ul>
-  <li>Decision calls count in the chat's cost under the composer, in Home, and in <strong>Settings → Advanced → Usage</strong>, on their own line, Decision models.</li>
+  <li>Decision calls count in the chat's cost under the composer, in Home, and in <strong>Settings → Usage and cost</strong>, on their own line, Decision models.</li>
   <li>They count toward usage limits, but a limit never stops them, because a check cut off part way would leave a monitor's verdict unknown.</li>
   <li>A remote decision may take 10 seconds (<code class="code-token">BIOROUTER_DECISION_TIMEOUT</code>). The first call to a local model gets at least 30 seconds, because it includes loading the model.</li>
 </ul>

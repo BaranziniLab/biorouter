@@ -106,9 +106,14 @@ export const KEEP = [
 // On the list but written by the deploy, never committed.
 export const GENERATED = ['sitemap.xml'];
 
-// Published whenever the deploy produced it: the Baseten feed is fresh, carried
-// forward from the live site, or absent when neither was possible.
-export const WHEN_PRESENT = ['provider-catalogs/baseten.json'];
+// Published whenever the tree holds it. The Baseten feed is written by the
+// deploy: fresh, carried forward from the live site, or absent when neither
+// was possible. icons.json is committed, written by write-icons.mjs from the
+// mirror in catalog/icons/; the app reads it as its market map and the BAAM
+// page draws each listing's icon from it. It is here, not in KEEP and
+// REQUIRED, only until its first copy lands; then it moves to both, as
+// registry.json and credits.json are.
+export const WHEN_PRESENT = ['provider-catalogs/baseten.json', 'icons.json'];
 
 // Files a deploy must never go without. A list that loses one fails.
 export const REQUIRED = [

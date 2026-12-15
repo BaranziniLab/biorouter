@@ -251,6 +251,15 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node landing/scripts/check-catalog.mjs --released-private
 
+      # Every listing's own icon (docs/extensions/package-icons.md): the mirror
+      # in landing/catalog/icons/ passes the icon check, and landing/icons.json,
+      # which the app and the BAAM page read, and the tiles in baam.html are what
+      # write-icons.mjs writes from it.
+      - name: The marketplace icons match their mirror
+        working-directory: ${{ github.workspace }}
+        if: ${{ !cancelled() }}
+        run: node landing/scripts/write-icons.mjs --check
+
       # docs.html's agents table is the one privacy surface with no generator.
       # Its checker runs in the Pages deploy — which is AFTER merge, i.e. too
       # late to stop the drift landing. These two steps are the pre-merge half:

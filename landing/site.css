@@ -56,6 +56,10 @@
   --mark-plate: #faf8f3;
   --mark-plate-b: #052049;
   --mark-plate-r: #b85a32;
+  /* gptr's mark on its BAAM card: the logo's red and blue at one lightness,
+     at least 3:1 on the tile in both schemes */
+  --gptr-red: #c5645f;
+  --gptr-blue: #5a7eb4;
 
   /* Provider tabs: Local, Institutional, Public (the ProviderCatalog dots) */
   --local: #1f7a3d;
@@ -190,6 +194,8 @@
     --mark-plate: #faf8f3;
     --mark-plate-b: #052049;
     --mark-plate-r: #b85a32;
+    --gptr-red: #c5645f;
+    --gptr-blue: #5a7eb4;
 
     /* Provider tabs and status: the app's dark status hues. */
     --local: #7ac87c;        /* --text-success */

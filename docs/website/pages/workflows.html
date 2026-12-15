@@ -172,7 +172,7 @@ biorouter schedule cron-help    # cron examples</code></pre>
 <p>A run that fails before its first message, for example because a skill the workflow needs is missing, leaves no chat behind.</p>
 <p>A run that a usage limit stops part way counts as failed: <strong>Last run</strong> does not move, and the run does not count against a schedule set to run a fixed number of times. A run that finishes its work and only then reaches a limit counts as a success. Some runs are refused before anything starts. The reason shows as the schedule's last error, and no chat is left behind:</p>
 <ul>
-  <li>A run that comes due while the month is at the monthly limit set in <strong>Settings → Advanced → Usage</strong>. This run does not count against a fixed number of runs either.</li>
+  <li>A run that comes due while the month is at the monthly limit set in <strong>Settings → Usage and cost</strong>. This run does not count against a fixed number of runs either.</li>
   <li>A run whose workflow names a decision model that would make its chat public. A schedule cannot do that yet, so run such a workflow from the desktop app.</li>
   <li>A run that names a public decision model when its chat starts private, because the chat that created the schedule is private.</li>
 </ul>

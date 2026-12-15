@@ -35,7 +35,7 @@ const NOT_THE_WEBSITE = [
 ];
 
 /** The site's files linked into a temporary landing/, plus files that are not the website. */
-function fixture({ sitemap = true, baseten = true } = {}) {
+function fixture({ sitemap = true, baseten = true, icons = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'pages-artifact-'));
   const landing = join(dir, 'landing');
   const path = (rel) => join(landing, rel);
@@ -54,6 +54,7 @@ function fixture({ sitemap = true, baseten = true } = {}) {
   for (const rel of NOT_THE_WEBSITE) write(rel, 'not the website\n');
   if (sitemap) write('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<urlset/>\n');
   if (baseten) write('provider-catalogs/baseten.json', '{}\n');
+  if (icons) write('icons.json', '{"version":1,"source":"https://biorouter.ucsf.edu/baam","icons":{}}\n');
   // What git would list: everything except what the deploy writes.
   const tracked = () => walk(landing).filter((rel) => !GENERATED.includes(rel) && !WHEN_PRESENT.includes(rel));
   const out = join(dir, 'site');
@@ -114,7 +115,7 @@ test('the contract: what a deploy may never go without', () => {
   }
   for (const page of PAGES) assert.ok(REQUIRED.includes(page.file), `${page.file} is not required`);
   for (const rel of SITE_VERIFICATION_FILES.keys()) assert.ok(REQUIRED.includes(rel), `${rel} is not required`);
-  assert.deepEqual(WHEN_PRESENT, ['provider-catalogs/baseten.json']);
+  assert.deepEqual(WHEN_PRESENT, ['provider-catalogs/baseten.json', 'icons.json']);
   assert.deepEqual(GENERATED, ['sitemap.xml']);
   for (const rel of NOT_THE_WEBSITE) assert.ok(excludedReason(rel), `${rel} is not excluded`);
   // Each rule on its own, so removing one is caught even where another would also exclude the file.
@@ -210,10 +211,46 @@ test('an artifact that drops the Baseten feed the deploy produced fails', () => 
   const f = fixture();
   try {
     // The list without the feed stages a site without it ...
-    const { problems } = f.stage({ whenPresent: [] });
+    const { problems } = f.stage({ whenPresent: WHEN_PRESENT.filter((rel) => rel !== 'provider-catalogs/baseten.json') });
     assert.deepEqual(problems, []);
     // ... which the artifact check, holding the real list, refuses.
     assertProblem(checkArtifact(f.out, { landing: f.landing }), 'provider-catalogs/baseten.json', 'the artifact lacks it');
+  } finally {
+    f.done();
+  }
+});
+
+// ── icons.json: published whenever the tree holds it ─────────────────────────
+
+test('icons.json is published when the tree holds it, and the site deploys without it until then', () => {
+  const f = fixture();
+  try {
+    const { files, problems } = f.stage();
+    assert.deepEqual(problems, []);
+    assert.ok(files.includes('icons.json'));
+    assert.equal(readFileSync(join(f.out, 'icons.json'), 'utf8'), f.read('icons.json'));
+  } finally {
+    f.done();
+  }
+  const g = fixture({ icons: false });
+  try {
+    const { files, problems } = g.stage();
+    assert.deepEqual(problems, []);
+    assert.ok(!files.includes('icons.json'));
+  } finally {
+    g.done();
+  }
+});
+
+test('the BAAM page fetches icons.json, so a list without it fails, and an artifact that drops it fails', () => {
+  const f = fixture();
+  try {
+    assertProblem(f.list({ whenPresent: ['provider-catalogs/baseten.json'] }), 'baam.js names icons.json');
+    rmSync(f.out, { recursive: true, force: true });
+    const { problems } = f.stage();
+    assert.deepEqual(problems, []);
+    rmSync(join(f.out, 'icons.json'));
+    assertProblem(checkArtifact(f.out, { landing: f.landing }), 'icons.json', 'the artifact lacks it');
   } finally {
     f.done();
   }

@@ -346,15 +346,152 @@
     const dl = card.querySelector('.skill-dl-btn');
     const kind = dl && BIO_KIND[slugOf(dl.getAttribute('href'))];
     const tile = card.querySelector('.icon-tile');
-    if (!kind || !tile) return;
+    // A tile write-icons.mjs drew holds the skill's own icon: keep it.
+    if (!kind || !tile || tile.hasAttribute('data-pi')) return;
     tile.innerHTML = `<svg class="glyph" viewBox="0 0 16 16" aria-hidden="true">${BIO_GLYPHS[kind]}</svg>`;
   }
+  /* gptr draws its own logo without the word, as the app's library does
+     ('gptr' in ui/desktop/src/components/library/glyphs.tsx). */
+  const BRAND_GLYPHS = {
+    'gptr': '<path d="M8 .6 14.41 4.3v7.4L8 15.4 1.59 11.7V4.3Z"/><path d="M3.75 5.5 6.25 8l-2.5 2.5"/><rect class="gptr-bar" x="7.5" y="8" width="1.5" height="3"/><rect class="gptr-block" x="10" y="5" width="3" height="6"/>'
+  };
   const GLYPH_DEFAULT = '<rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/><path d="M8 5.25v5.5M5.25 8h5.5"/>';
   function detailsFor(id) { return (window.BAAM_DETAILS || {})[id] || null; }
   function glyphFor(id) {
     const d = detailsFor(id);
-    const paths = (d && GLYPHS[d.domain]) || GLYPH_DEFAULT;
+    const paths = BRAND_GLYPHS[id] || (d && GLYPHS[d.domain]) || GLYPH_DEFAULT;
     return `<svg class="glyph" viewBox="0 0 16 16" aria-hidden="true">${paths}</svg>`;
+  }
+
+  /* ── Item icons: each listing's own drawing ──
+     Every skill, extension and workflow carries its own icon.svg, drawn by its
+     maker (docs/extensions/package-icons.md). scripts/write-icons.mjs checks
+     the mirror in catalog/icons/ and writes icons.json, keyed
+     "<kind>:<registry id>", and draws the same icons into baam.html's static
+     tiles with their colours as data-pi and data-pi-accents. Here a tile is
+     drawn from icons.json, else coloured from those attributes, else left
+     with the drawings above, which stay as the fallback for a listing with no
+     icon of its own. An entry is drawn only after the renderer's two checks
+     (WIRE_PATH and WIRE_COLOR in scripts/lib/icon-check.mjs), with
+     createElementNS and setAttribute: no icon text ever reaches innerHTML. */
+  const ICONS_VERSION = 1;
+  const ICON_PATH = /^[MLCQAZ0-9 .\-]{1,2000}$/;
+  const ICON_COLOR = /^#[0-9a-f]{6}$/;
+  const ICON_MARKS = 10;
+  const ICON_ACCENTS = 2;
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  let ICONS = null;
+  let iconsReady = Promise.resolve(null);
+
+  /* An icon as icons.json gives it, or null when any part fails a check. */
+  function readIconEntry(value) {
+    if (!isRecord(value) || Object.keys(value).some(k => k !== 'color' && k !== 'accents' && k !== 'marks')) return null;
+    const accents = value.accents === undefined ? [] : value.accents;
+    if (typeof value.color !== 'string' || !ICON_COLOR.test(value.color)) return null;
+    if (!Array.isArray(accents) || accents.length > ICON_ACCENTS) return null;
+    if (!accents.every(a => typeof a === 'string' && ICON_COLOR.test(a))) return null;
+    const marks = value.marks;
+    if (!Array.isArray(marks) || marks.length < 1 || marks.length > ICON_MARKS) return null;
+    for (const m of marks) {
+      if (!isRecord(m) || Object.keys(m).some(k => k !== 'd' && k !== 'stroke' && k !== 'fill')) return null;
+      if (typeof m.d !== 'string' || !ICON_PATH.test(m.d)) return null;
+      if (m.stroke !== undefined && m.stroke !== 0) return null;
+      if (m.fill !== undefined && !(m.fill === 0 || (Number.isInteger(m.fill) && m.fill >= 1 && m.fill <= accents.length))) return null;
+      if (m.stroke === undefined && m.fill === undefined) return null;
+    }
+    return { color: value.color, accents, marks };
+  }
+
+  function loadIcons() {
+    let request;
+    try {
+      request = fetch('icons.json', { cache: 'no-store' });
+    } catch (e) {
+      return Promise.resolve(null);
+    }
+    return request
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => (isRecord(data) && data.version === ICONS_VERSION && isRecord(data.icons) ? data.icons : null))
+      .catch(() => null)
+      .then(icons => {
+        ICONS = icons;
+        if (icons) paintTiles(document);
+        return icons;
+      });
+  }
+
+  function iconFor(key) {
+    if (!ICONS || !key || !Object.prototype.hasOwnProperty.call(ICONS, key)) return null;
+    return readIconEntry(ICONS[key]);
+  }
+
+  /* The key icons.json files a card under: its kind and its registry id. */
+  function iconKeyOf(card) {
+    if (card.classList.contains('ext-card')) {
+      const id = extIdOf(card);
+      return id ? 'extension:' + id : '';
+    }
+    if (card.classList.contains('skill-card')) {
+      const id = skillIdOf(card);
+      return id ? 'skill:' + id : '';
+    }
+    if (card.classList.contains('wf-card')) {
+      const a = card.querySelector('.skill-dl-btn[download]');
+      const name = a ? fileOf(a.getAttribute('download')) : '';
+      return /\.ya?ml$/i.test(name) ? 'workflow:' + name.replace(/\.ya?ml$/i, '') : '';
+    }
+    return '';
+  }
+
+  /* The tile's colour mixes (baam.css) read these three. */
+  function setIconColours(tile, color, accents) {
+    tile.style.setProperty('--pi', color);
+    for (let i = 1; i <= ICON_ACCENTS; i++) {
+      if (accents[i - 1]) tile.style.setProperty('--pi-a' + i, accents[i - 1]);
+      else tile.style.removeProperty('--pi-a' + i);
+    }
+    tile.classList.add('pi');
+  }
+
+  function drawIcon(tile, icon) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('aria-hidden', 'true');
+    icon.marks.forEach(m => {
+      const path = document.createElementNS(SVG_NS, 'path');
+      const cls = [];
+      if (m.fill !== undefined) cls.push('pi-f' + m.fill);
+      if (m.stroke === undefined) cls.push('pi-n');
+      if (cls.length) path.setAttribute('class', cls.join(' '));
+      path.setAttribute('d', m.d);
+      svg.appendChild(path);
+    });
+    tile.replaceChildren(svg);
+    tile.setAttribute('aria-hidden', 'true');
+    setIconColours(tile, icon.color, icon.accents);
+  }
+
+  /* The colours write-icons.mjs put on a static tile, or null. */
+  function staticColours(tile) {
+    const color = tile.getAttribute('data-pi');
+    if (!color || !ICON_COLOR.test(color)) return null;
+    const accents = (tile.getAttribute('data-pi-accents') || '').split(' ').filter(Boolean);
+    if (accents.length > ICON_ACCENTS || !accents.every(a => ICON_COLOR.test(a))) return null;
+    return { color, accents };
+  }
+
+  function paintTiles(scope) {
+    (scope || document).querySelectorAll('.ext-card, .skill-card, .wf-card').forEach(card => {
+      const tile = card.querySelector('.icon-tile');
+      if (!tile) return;
+      const icon = iconFor(iconKeyOf(card));
+      if (icon) {
+        drawIcon(tile, icon);
+        return;
+      }
+      const own = staticColours(tile);
+      if (own) setIconColours(tile, own.color, own.accents);
+    });
   }
   function toggleButton(name) {
     const b = document.createElement('button');
@@ -511,6 +648,7 @@
     const staticGrid = document.getElementById('extensions-grid');
     if (staticGrid) staticGrid.innerHTML = '';
     fillCardCredits(document.getElementById('extensions-section'));
+    paintTiles(document.getElementById('extensions-section'));
 
     buildExtChips(extensions);
     updateCounts();
@@ -669,6 +807,9 @@
       // null, the line harvested from the static card stands in, and the shelf
       // renders all the same.
       await creditsReady;
+      // So is icons.json, which never rejects either: each card is drawn with
+      // its own icon at once, rather than with a fallback that then changes.
+      await iconsReady;
       renderExtensions(registry.extensions, registry.institutions || {});
       if (activeShelf === 'extensions') runFilter();
     } catch (e) { /* keep the static no-JS fallback rows */ }
@@ -1454,9 +1595,12 @@
 
   /* ── Init ──────────────────────────────────────────────────── */
   (function init() {
-    // Started first, so it is in flight beside registry.json.
+    // Started first, so they are in flight beside registry.json.
     creditsReady = loadCredits();
+    iconsReady = loadIcons();
     initSkills();
+    // The static tiles' own colours, before icons.json answers.
+    paintTiles(document);
     document.querySelectorAll('.show-more-btn, .show-all-btn').forEach(btn => baamTables?.more(btn));
     document.querySelectorAll('.sub-link, .no-results a, .wf-card .detail-links a').forEach(a => baamTables?.link(a));
     initRows(document.getElementById('main'));
