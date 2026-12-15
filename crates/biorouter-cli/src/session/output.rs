@@ -943,14 +943,29 @@ pub(super) fn legacy_title(content: &rmcp::model::Content) -> Option<String> {
     {
         return None;
     }
-    let (uri, mime_type) = match &content.as_resource()?.resource {
+    let resource = &content.as_resource()?.resource;
+    let (uri, mime_type) = match resource {
         ResourceContents::TextResourceContents { uri, mime_type, .. }
         | ResourceContents::BlobResourceContents { uri, mime_type, .. } => (uri, mime_type),
     };
     if !is_html_mime(mime_type.as_deref()?) {
         return None;
     }
-    Some(sanitize_artifact_title(&title_from_ui_uri(uri)?))
+    Some(sanitize_artifact_title(&figure_title(
+        resource,
+        title_from_ui_uri(uri)?,
+    )))
+}
+
+/// A figure says its own title; its address only says its kind.
+fn figure_title(resource: &ResourceContents, from_uri: String) -> String {
+    let (ResourceContents::TextResourceContents { meta, .. }
+    | ResourceContents::BlobResourceContents { meta, .. }) = resource;
+    meta.as_ref()
+        .and_then(|meta| meta.0.get(biorouter_mcp::a2ui::tools::ARTIFACT_META))
+        .and_then(|figure| figure.get("title")?.as_str())
+        .filter(|title| !title.trim().is_empty())
+        .map_or(from_uri, str::to_owned)
 }
 
 /// Extract an [`ArtifactNote`] from a `ui://` resource or browser-safe resource
@@ -1031,8 +1046,10 @@ pub fn artifact_note_from_content(content: &rmcp::model::Content) -> Option<Arti
         return None;
     }
 
-    let title =
-        sanitize_artifact_title(&title_from_ui_uri(&uri).unwrap_or_else(|| "Artifact".to_string()));
+    let title = sanitize_artifact_title(&figure_title(
+        &resource.resource,
+        title_from_ui_uri(&uri).unwrap_or_else(|| "Artifact".to_string()),
+    ));
     let saved_path = html.and_then(|h| save_artifact_html(&uri, &h));
     let browser_url = saved_path
         .as_ref()
@@ -3006,6 +3023,34 @@ mod tests {
             );
         }
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_figure_is_listed_under_its_own_title() {
+        let mut content = embedded_html("ui://boxplot/chart", "text/html", "<p>plot</p>");
+        assert_eq!(legacy_title(&content).as_deref(), Some("Boxplot Chart"));
+        for (title, shown) in [
+            (
+                serde_json::json!("Expression by stage"),
+                "Expression by stage",
+            ),
+            (serde_json::json!("Red \u{1b}[31mtitle"), "Red [31mtitle"),
+            (serde_json::json!("  "), "Boxplot Chart"),
+            (serde_json::json!(3), "Boxplot Chart"),
+        ] {
+            if let rmcp::model::RawContent::Resource(embedded) = &mut content.raw {
+                let (ResourceContents::TextResourceContents { meta, .. }
+                | ResourceContents::BlobResourceContents { meta, .. }) = &mut embedded.resource;
+                *meta = serde_json::from_value(serde_json::json!({
+                    "biorouter/artifact": { "id": "fig-7k2m9q", "kind": "boxplot", "title": title }
+                }))
+                .unwrap();
+            }
+            assert_eq!(legacy_title(&content).as_deref(), Some(shown));
+            let note = artifact_note_from_content(&content).expect("artifact note");
+            assert_eq!(note.title, shown);
+            std::fs::remove_file(note.saved_path.unwrap()).unwrap();
+        }
     }
 
     #[test]

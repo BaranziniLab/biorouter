@@ -33,6 +33,12 @@ import { useEmptyPairRedirect } from './components/chatGroups/useEmptyPairRedire
 import { useNewChatTabRequests } from './components/chatGroups/useNewChatTabRequests';
 import { useSavedTabTitleSync } from './components/chatGroups/useSavedTabTitleSync';
 import { runCloseActiveTabCommand } from './utils/closeActiveTabCommand';
+import {
+  isPanelToggleChord,
+  requestPanelToggle,
+} from './components/artifacts/panel/panelToggleRegistry';
+import { startPageEvents } from './components/artifacts/web/pageEvents';
+import { isBrowserSurface } from './utils/surface';
 import { isTerminalFocused, requestNewTerminalPane } from './utils/terminalFocus';
 import { TerminalDockProvider } from './contexts/TerminalDockContext';
 import ChatGroupsShell from './components/chatGroups/ChatGroupsShell';
@@ -653,6 +659,27 @@ export function AppInner() {
       }),
     []
   );
+
+  // Show or Hide Side Panel: Option+Cmd+B, Ctrl+Alt+B (panel.md 11). On the desktop the View
+  // menu owns the accelerator and sends `toggle-side-panel`, so the key never reaches the page; a
+  // served browser has no menu, and one keydown listener answers there. The chat on screen
+  // answers through panelToggleRegistry.
+  useEffect(() => {
+    if (isBrowserSurface()) {
+      const onKey = (event: KeyboardEvent) => {
+        if (event.repeat || !isPanelToggleChord(event)) return;
+        if (requestPanelToggle()) event.preventDefault();
+      };
+      window.addEventListener('keydown', onKey);
+      return () => window.removeEventListener('keydown', onKey);
+    }
+    return window.electron.on('toggle-side-panel', () => {
+      requestPanelToggle();
+    });
+  }, []);
+
+  // The Biorouter Browser's page events reach every chat's panel, on screen or not.
+  useEffect(() => startPageEvents(), []);
 
   // Cmd+T / Ctrl+T — a new tab. Sent by the Go menu's "New Chat" item; like
   // Cmd+W it can only be a menu item, because the menu already owned the key and

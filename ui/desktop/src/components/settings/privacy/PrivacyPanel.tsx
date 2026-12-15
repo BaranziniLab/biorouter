@@ -5,7 +5,7 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Note } from '../../ui/note';
 import { useConfig } from '../../ConfigContext';
-import { disclosureTitle, useDisclosure } from '../../privacy/disclosureCopy';
+import { disclosureTitle, useDisclosure, type DisclosureCopy } from '../../privacy/disclosureCopy';
 import { DisclosureProse } from '../../privacy/DisclosureProse';
 import { privacyTiersOffCopy } from '../../privacy/privacyTiersOffCopy';
 import { RecordedIn } from '../../privacy/RecordedIn';
@@ -19,7 +19,7 @@ import {
   privacyTiersRecordFromConfig,
   type PrivacyTiersRecord,
 } from './privacyTiers';
-import { privacyOffStripCopy, privacyRowCopy } from './copy';
+import { currentModelRowCopy, privacyOffStripCopy, privacyRowCopy } from './copy';
 import { SETTINGS_SECTION_IDS } from '../settingsSections';
 import { modelDisplayName } from '../../bottom_menu/modelLabel';
 
@@ -163,13 +163,13 @@ export default function PrivacyPanel() {
       aria-labelledby={`${SETTINGS_SECTION_IDS.privacy}-title`}
       className="biorouter-settings-section"
       data-privacy-panel
+      // A deep link washes the switch it names, not the model row above it (SettingsView).
+      data-deep-link-row="privacy.tiers"
       aria-busy={enabled === null || undefined}
     >
-      {/* No description paragraph under the heading. Its two visible siblings on
-          this tab (Workspace, Appearance) are heading-only, and inventing
-          privacy prose here is exactly the drift the one-definition rule exists
-          to prevent — the served disclosure below is where this panel's
-          statement of scope comes from. */}
+      {/* No description paragraph under the heading, and none between the rows: this section is two
+          one-line rows like every other (owner, 2026-12-14). Its statement of scope is the served
+          disclosure, behind the first row's help mark. */}
       {/* The header takes the shared section-header geometry (`br-setting-section-header`: the
           12px inset every other section's caps label has), so PRIVACY lines up with GENERAL
           and the rest instead of standing 12px to their left. The boxes below keep the
@@ -183,121 +183,80 @@ export default function PrivacyPanel() {
         </h2>
       </div>
 
-      <div className="space-y-3">
-        {off && (
-          // H3: the headline, the HOW and the path are the composer note's own
-          // (`privacyTiersOffCopy`) — its one control lands here, and the two
-          // must not tell the user different stories. The consequence stays
-          // this panel's, which says more than the composer has room for. The
-          // state (headline, how, where it is recorded) is the visible line; the
-          // consequence is one click away under "What this means" (owner,
-          // 2026-11-13), and the statement below still says, in bold, that the
-          // three things are not being stopped.
-          <Note
-            tone={offCopy.tone}
-            role="status"
-            testId="privacy-enforcement-off-strip"
-            className="min-w-0"
-            detailsLabel={privacyOffStripCopy.whatThisMeans}
-            details={
-              <p>
-                Nothing on this machine is separating private chats, extensions or knowledge bases
-                from public models, and Biorouter is not recording which chats touch private
-                material. Every badge in the app reads <em>enforcement off</em> while this is the
-                case. Turning them back on restores them for what is already marked private.
-              </p>
-            }
-          >
-            <strong className="font-semibold">{offCopy.headline}</strong>{' '}
-            {offCopy.how && <>{offCopy.how} </>}
-            <RecordedIn path={offCopy.path} />
-          </Note>
-        )}
-
-        {/*
-        Issue #56, DR-17 requirement 3 — the permanent statement of what a
-        non-private model can reach.
-
-        ⚠ Three things about this block are load-bearing.
-
-        1. It is ABOVE the switch. A user who reads only the first thing on the
-           screen has to meet the limit before the control.
-        2. It renders in BOTH toggle positions. DR-15 turns off gates, the
-           ratchet and refusals; it does not turn off the truth, and with
-           enforcement off the exposure is larger, not smaller.
-        3. Every word comes from the daemon. There is no fallback string — if
-           the copy cannot be fetched this renders nothing, because inventing
-           prose here is the drift the one-definition rule exists to prevent.
-      */}
-        {disclosure && (
-          // ⚠ `unclamped`, and this is the ONLY caller of it in the app. A Note
-          // folds past eight lines behind "Show more"; hiding half of a mandated
-          // disclosure behind a control defeats requirement 3 outright, which is
-          // why the opt-out exists and why nothing else may reach for it.
-          <Note
-            tone="neutral"
-            unclamped
-            testId="non-private-model-statement"
-            className="space-y-2 text-text-default"
-          >
-            {/* The subject the prose refers to.
-              `disclosure.long` opens "It is not HIPAA-compliant, …" and the
-              modal binds that "It" with the served heading above it. This pane
-              reused the paragraphs WITHOUT the heading, so the first words of
-              Settings → Privacy were a pronoun with no antecedent anywhere on
-              the page.
-
-              The heading is the served template, not a sentence written here —
-              the one-definition rule holds. Only the substitution differs: the
-              modal names the provider it is about to open, and this pane is
-              about the whole class, so the class is what fills the slot. */}
-            {/* W2-PRV-14: the settings copy is about the CLASS. The dialog's
-                copy says "this model" and "this chat", and on this panel,
-                shown whatever is bound, a person on a private model read that
-                as their own. The bound model's tier is stated beside it. The
-                dialog's copy is the fallback for a daemon that predates it. */}
-            <p className="text-label text-text-default">
-              {disclosure.settingsTitle ?? disclosureTitle(disclosure, 'A non-private model')}
+      {off && (
+        // H3: the headline, the HOW and the path are the composer note's own
+        // (`privacyTiersOffCopy`) — its one control lands here, and the two
+        // must not tell the user different stories. The consequence stays
+        // this panel's, which says more than the composer has room for. The
+        // state (headline, how, where it is recorded) is the visible line; the
+        // consequence is one click away under "What this means" (owner,
+        // 2026-11-13). A state, so it stays on the page while the help folds.
+        <Note
+          tone={offCopy.tone}
+          role="status"
+          testId="privacy-enforcement-off-strip"
+          className="mb-2 min-w-0"
+          detailsLabel={privacyOffStripCopy.whatThisMeans}
+          details={
+            <p>
+              Nothing on this machine is separating private chats, extensions or knowledge bases
+              from public models, and Biorouter is not recording which chats touch private material.
+              Every badge in the app reads <em>enforcement off</em> while this is the case. Turning
+              them back on restores them for what is already marked private.
             </p>
-            <CurrentModelTier />
-            <DisclosureProse
-              text={disclosure.settings ?? disclosure.long}
-              paragraphClassName="min-w-0 [overflow-wrap:anywhere]"
-            />
-            {off && (
-              // The served copy names three things Biorouter "does stop". With
-              // the master switch off it stops none of them, so reprinting that
-              // paragraph unqualified would be a false statement on the very
-              // screen the user turned it off from. What turning them back on
-              // restores is said once, in the strip's "What this means" above.
-              <p className="min-w-0 text-text-muted">
-                <strong className="font-semibold">
-                  Those three are not being stopped right now. Privacy tiers are off on this
-                  machine.
-                </strong>
-              </p>
-            )}
-          </Note>
-        )}
-      </div>
+          }
+        >
+          <strong className="font-semibold">{offCopy.headline}</strong>{' '}
+          {offCopy.how && <>{offCopy.how} </>}
+          <RecordedIn path={offCopy.path} />
+        </Note>
+      )}
 
-      {/* `mt-2`: the switch row sits 8px under the disclosure box above it, the gap a header has
-          over its first row, rather than touching it. */}
-      <div className="biorouter-settings-list mt-2">
+      <div className="biorouter-settings-list">
+        {/*
+          Issue #56, DR-17 requirement 3: the permanent statement of what a
+          non-private model can reach.
+
+          ⚠ Three things about this row are load-bearing.
+
+          1. It is ABOVE the switch. A user who reads only the first thing on the
+             screen has to meet the limit before the control.
+          2. It renders in BOTH toggle positions. DR-15 turns off gates, the
+             ratchet and refusals; it does not turn off the truth, and with
+             enforcement off the exposure is larger, not smaller.
+          3. Every word of the statement comes from the daemon. There is no
+             fallback string: if the copy cannot be fetched the row has no help
+             mark, because inventing prose here is the drift the one-definition
+             rule exists to prevent.
+
+          The statement itself is the row's help (InfoTip's `card`). At rest it was a
+          110-word box, and the owner asked for it behind the question mark like
+          every other explanation (2026-12-14). What must be seen without asking is
+          the row's value: the model's name and which side of the line it is on. The
+          words stay in the page for a screen reader, and this panel is not their only
+          carrier (the list is in `ui/info-tip.tsx`, beside the rule it bends).
+        */}
+        <SettingRow
+          data-setting-exempt="what is in force, not a control: the model is changed on the Models page"
+          data-testid="privacy-current-model"
+          label={currentModelRowCopy.label}
+          value={<CurrentModel />}
+          helpCard={
+            disclosure ? <NonPrivateModelStatement copy={disclosure} off={off} /> : undefined
+          }
+        />
         {/* ⚠ The help is two clauses, not three, and the third is the reason. It used to end
             "and can't reach your knowledge bases through the shell", which is false: the general
             filesystem read-deny did not ship, and the served disclosure above says so. A panel
-            contradicting the disclosure it renders is worse than either statement alone.
+            contradicting the disclosure it carries is worse than either statement alone.
             The switch also hears this explanation through `aria-describedby`. */}
         {/* While the daemon has not answered, the row is already here with its switch held at its
             place and not painted (`StoredSwitch`). The panel used to stand in a 64px skeleton for
-            the whole section and swap it for about 250px of header, statement and row when the
-            answer came, which moved every row below it on each open of the App tab (vision round 2,
-            V4-R2-1). The header and the served statement do not wait on the switch: the statement
-            renders in both positions, and only the strip, the "not being stopped" line and the
-            switch's value depend on the answer. */}
+            the whole section and swap it for the header and rows when the answer came, which moved
+            every row below it on each open of Settings (vision round 2, V4-R2-1). The header and the
+            model row do not wait on the switch: only the strip, the statement's "not being stopped"
+            line and the switch's value depend on the answer. */}
         <SettingRow
-          helpDisplay="inline"
           data-setting-id="privacy.tiers"
           label={privacyRowCopy.label}
           help={privacyRowCopy.help}
@@ -441,23 +400,70 @@ export default function PrivacyPanel() {
 }
 
 /**
- * W2-PRV-14 — which side of the line the bound model is on, beside the
- * statement about non-private models, so nobody has to guess whether it is
- * about them. Renders nothing outside the model context or while the tier is
- * unresolved: an unresolved tier is never stated as public.
+ * The served statement, whole: its title, its paragraphs and, while enforcement is off, the one
+ * line that keeps the last of them true.
  */
-function CurrentModelTier() {
-  const modelContext = useOptionalModelAndProvider();
-  if (!modelContext?.currentModel) return null;
-  return <CurrentModelTierLine model={modelContext.currentModel} />;
+function NonPrivateModelStatement({ copy, off }: { copy: DisclosureCopy; off: boolean }) {
+  return (
+    <>
+      {/* The subject the prose refers to.
+          `copy.long` opens "It is not HIPAA-compliant, …" and the modal binds that
+          "It" with the served heading above it. The heading is the served
+          template, not a sentence written here, so the one-definition rule holds.
+          Only the substitution differs: the modal names the provider it is about
+          to open, and this panel is about the whole class, so the class is what
+          fills the slot. */}
+      {/* W2-PRV-14: the settings copy is about the CLASS. The dialog's copy says
+          "this model" and "this chat", and on this panel, shown whatever is bound,
+          a person on a private model read that as their own. The bound model's
+          tier is the row's own value. The dialog's copy is the fallback for a
+          daemon that predates it. */}
+      <p className="text-label text-text-default">
+        {copy.settingsTitle ?? disclosureTitle(copy, 'A non-private model')}
+      </p>
+      <DisclosureProse text={copy.settings ?? copy.long} />
+      {off && (
+        // The served copy names three things Biorouter "does stop". With the
+        // master switch off it stops none of them, so reprinting that paragraph
+        // unqualified would be a false statement on the very screen the user
+        // turned it off from. It stays beside "those three" rather than on the
+        // page, where the strip already says the tiers are off.
+        <p>
+          <strong className="font-semibold">
+            Those three are not being stopped right now. Privacy tiers are off on this machine.
+          </strong>
+        </p>
+      )}
+    </>
+  );
 }
 
-function CurrentModelTierLine({ model }: { model: string }) {
+/**
+ * W2-PRV-14: the model in force and which side of the line it is on, beside the statement about
+ * non-private models, so nobody has to guess whether it is about them. The tier is a word in the
+ * page's own ink, for Public as for Private: a fact to read at a glance, not an alarm. Only the
+ * name gives way to a narrow row, never the tier.
+ */
+function CurrentModel() {
+  const modelContext = useOptionalModelAndProvider();
+  if (!modelContext) return null;
+  if (modelContext.currentModel) return <CurrentModelTier model={modelContext.currentModel} />;
+  // No model is "not known" until the configuration has been read, and only then "not set".
+  return modelContext.modelConfigStatus === 'ready' ? <>{currentModelRowCopy.none}</> : null;
+}
+
+function CurrentModelTier({ model }: { model: string }) {
   const tier = useBoundProviderTier();
-  if (tier !== 'private' && tier !== 'public') return null;
+  const name = modelDisplayName(model);
+  // An unresolved tier is left out: it is never stated as public, or as anything else.
+  if (tier !== 'private' && tier !== 'public') return <>{name}</>;
   return (
-    <p data-testid="privacy-current-model-tier" className="min-w-0 text-text-muted">
-      Your current model, {modelDisplayName(model)}, is {tier}.
-    </p>
+    <span className="flex min-w-0">
+      <span className="min-w-0 truncate">{name}</span>
+      <span className="shrink-0 whitespace-pre">
+        {' · '}
+        <span className="text-text-default">{currentModelRowCopy.tier[tier]}</span>
+      </span>
+    </span>
   );
 }

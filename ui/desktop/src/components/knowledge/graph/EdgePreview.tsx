@@ -177,7 +177,7 @@ export function EdgePreview({ edge, model, nodeById, mode, onSelectNode, onClose
       role="dialog"
       aria-label={`Link ${label(edge.from)} ${predicate} ${label(edge.to)}`}
       data-testid="knowledge-edge-preview"
-      className="absolute top-12 right-4 z-[var(--z-dropdown)] flex max-h-[calc(100%-5rem)] w-[min(360px,calc(100%-2rem))] flex-col overflow-hidden rounded-container border border-border-subtle bg-background-default shadow-popover"
+      className="br-graph-preview absolute top-12 right-4 z-[var(--z-dropdown)] flex max-h-[calc(100%-5rem)] w-[min(360px,calc(100%-2rem))] flex-col overflow-hidden rounded-container border border-border-subtle bg-background-default shadow-popover"
     >
       {/* 1. Head: Crew's pane header (spec 3.12), one 44px line. A negative
           edge says so in the title's ink; how the edge came about leads the

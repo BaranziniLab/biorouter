@@ -84,12 +84,14 @@
     border-color var(--dur-fast) var(--ease-out);
 }
 
-/* The compact shell leaves its first band free above the destination list. */
+/* The compact shell leaves its first band free above the destination list. The band is placed in
+   the column's scroller, which starts one gutter in from the edge the reserve is measured from. */
 @media (width < 815px) {
   .crew-sidebar-band {
     position: absolute;
     inset-block-start: 0;
-    inset-inline: var(--biorouter-titlebar-control-reserve, 112px) 8px;
+    inset-inline: calc(var(--biorouter-titlebar-control-reserve, 112px) - var(--shell-gutter, 0px))
+      max(0px, 8px - var(--shell-gutter, 0px));
   }
 }
 
@@ -196,6 +198,7 @@
   align-items: center;
   gap: 4px;
   min-width: 0;
+  position: relative;
   overflow: hidden;
   font-size: var(--text-supporting);
   line-height: var(--text-supporting--line-height);
@@ -220,6 +223,7 @@
   min-width: 0;
   max-width: 100%;
   height: 24px;
+  position: relative;
   overflow: hidden;
   border-radius: var(--radius-inner);
   background-color: var(--background-muted);
@@ -259,6 +263,7 @@
 .crew-sidebar-scroll {
   flex: 1 1 auto;
   min-height: 0;
+  position: relative;
   overflow-x: hidden;
   overflow-y: auto;
   margin-top: 12px;

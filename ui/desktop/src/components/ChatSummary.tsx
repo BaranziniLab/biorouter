@@ -12,6 +12,7 @@ import { Button } from './ui/button';
 import { InfoTip } from './ui/info-tip';
 import { Progress } from './ui/progress';
 import { summaryCopy } from './summary/copy';
+import { QuotableBox, type TranscriptQuoteTarget } from './TranscriptSelectionMenu';
 import { SummarySubagents, type SummarySubagentsData } from './summary/SummarySubagents';
 import { SummaryDecisions, type SummaryDecisionsData } from './summary/SummaryDecisions';
 import { SummarySectionHeading, useSectionToggle } from './summary/SummarySectionHeading';
@@ -158,6 +159,8 @@ export interface ChatSummaryProps {
    * summary reads as the subagent's conversation, not its parent's.
    */
   subagentChat?: boolean;
+  /** The chat whose composer takes a quotation of the summary; absent, Copy alone. */
+  quoteTarget?: TranscriptQuoteTarget;
   onWorkflow: () => void;
   onDiagnostics: () => void;
 }
@@ -186,6 +189,7 @@ export function ChatSummary({
   privacyTier = null,
   decisionChat = false,
   subagentChat = false,
+  quoteTarget,
   onWorkflow,
   onDiagnostics,
 }: ChatSummaryProps) {
@@ -259,8 +263,10 @@ export function ChatSummary({
           a region, not a control, so it opts out of D-15's focus fill with
           `.biorouter-focus-region` (authored in main.css), which also draws
           the inset accent edge that is its only focus indicator. */}
-      <div
+      <QuotableBox
         ref={bodyRef}
+        quoteTarget={quoteTarget}
+        quoteTitle={summaryCopy.title}
         className="br-summary__body biorouter-focus-region"
         tabIndex={0}
         data-summary-body=""
@@ -415,7 +421,7 @@ export function ChatSummary({
             </dl>
           ) : null}
         </section>
-      </div>
+      </QuotableBox>
       <div className="br-summary__footer">
         {!decisionChat && (
           <Button

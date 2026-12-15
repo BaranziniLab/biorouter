@@ -118,6 +118,48 @@ describe('SettingRow', () => {
     expect(onChange).toHaveBeenCalledTimes(2);
   });
 
+  // React bubbles a portaled child's click to the row, so a press on the open words flipped the
+  // switch they explain. The press keeps the tip; it is not the row's own click.
+  it('does not toggle the switch from a click on the open tip', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(
+      <SettingRow label="Spellcheck" help="Checks spelling.">
+        <Switch checked={false} onCheckedChange={onChange} />
+      </SettingRow>
+    );
+    await user.click(screen.getByRole('button', { name: 'About Spellcheck' }));
+    await user.click(document.querySelector('[data-slot="info-tip-content"]')!);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-slot="info-tip-content"]')).not.toBeNull();
+  });
+
+  it('takes help in paragraphs behind the same glyph, and the control still hears it', async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingRow
+        label="Privacy"
+        helpCard={
+          <>
+            <p>First paragraph.</p>
+            <p>
+              Second, with <strong>weight</strong>.
+            </p>
+          </>
+        }
+      >
+        <Switch checked={false} onCheckedChange={() => {}} />
+      </SettingRow>
+    );
+    expect(screen.getByRole('switch', { name: 'Privacy' })).toHaveAccessibleDescription(
+      'First paragraph. Second, with weight.'
+    );
+    await user.click(screen.getByRole('button', { name: 'About Privacy' }));
+    const card = document.querySelector('[data-slot="info-tip-content"]')!;
+    expect(card.querySelectorAll('p')).toHaveLength(2);
+    expect(card.querySelector('strong')).toHaveTextContent('weight');
+  });
+
   it('carries the shared row class', () => {
     render(
       <SettingRow label="A" data-testid="row">

@@ -211,6 +211,7 @@ export function ShellRail({
       ref={rail}
       className="shell-rail"
       data-mode={mode}
+      data-window-buttons={mac && desktop ? '' : undefined}
       aria-label="Main"
       onPointerOver={(event) => {
         const button = buttonFor(event.target);

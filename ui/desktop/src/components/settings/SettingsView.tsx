@@ -124,7 +124,8 @@ export default function SettingsView({
   };
 
   // Scroll a deep-linked section into view and highlight its first row (the control the link
-  // names: Approval mode, Open links in, Privacy tiers, Version). Sections such as Privacy
+  // names: Approval mode, Open links in, Version), or the row a section names itself because
+  // another stands above it (Privacy tiers). Sections such as Privacy
   // and Usage load asynchronously, so the element is looked for on each frame for a short while.
   // A section that holds no row (a card, a list of its own) is washed whole.
   useEffect(() => {
@@ -138,7 +139,9 @@ export default function SettingsView({
           behavior: prefersReducedMotion() ? 'auto' : 'smooth',
           block: 'start',
         });
-        highlightRow(section.querySelector<HTMLElement>('.biorouter-settings-row') ?? section);
+        const named = section.dataset.deepLinkRow;
+        const row = named ? `[data-setting-id='${named}']` : '.biorouter-settings-row';
+        highlightRow(section.querySelector<HTMLElement>(row) ?? section);
         keepInView(section);
         setPendingSection(undefined);
         return;

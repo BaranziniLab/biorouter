@@ -7,6 +7,7 @@ import {
   SETTINGS_SECTIONS,
   SETTINGS_SECTION_IDS,
   SETTINGS_TABS,
+  isAdvancedSection,
   modelsPageRedirect,
   resolveModelsPageSection,
   resolveSettingsDeepLink,
@@ -62,6 +63,11 @@ describe('settings deep links', () => {
       sectionId: 'settings-memory',
     });
     expect(resolveSettingsDeepLink('usage')).toEqual({ tab: 'app', sectionId: 'settings-usage' });
+  });
+
+  it('keeps Usage and cost out of Advanced, so a link to it never has to open the disclosure', () => {
+    expect(isAdvancedSection(SETTINGS_SECTION_IDS.usage)).toBe(false);
+    expect(isAdvancedSection(SETTINGS_SECTION_IDS.about)).toBe(true);
   });
 
   /**

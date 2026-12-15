@@ -2,20 +2,38 @@ nav.shell-rail {
   --shell-hover: color-mix(in oklab, var(--text-default) 9%, transparent);
   --shell-active: color-mix(in oklab, var(--text-default) 14%, transparent);
   --shell-press: color-mix(in oklab, var(--text-default) 18%, transparent);
+  --rail-drop: 0px;
   --rail-square: 40px;
+  --rail-mark: 46px;
   --rail-primary: 98px;
   --rail-components: 290px;
   --rail-bottom: 12px;
   --rail-pitch: calc(var(--rail-square) + 4px);
   position: absolute;
   inset-inline-start: var(--shell-gutter);
-  inset-block: var(--shell-gutter);
+  inset-block: calc(var(--shell-gutter) + var(--rail-drop)) var(--shell-gutter);
   width: var(--shell-rail-w);
   border-radius: var(--shape-frame, 10px);
   background: var(--shell-card);
   box-shadow: var(--shell-card-ring);
   z-index: var(--z-dropdown);
   user-select: none;
+}
+/* macOS draws its window buttons on the canvas above the card (utils/windowButtons.ts), which
+   starts level with the bottom of the 44px bands beside it. Offsets measured from the top give
+   the drop back, so every target keeps its place in the window and heightMode() still holds. */
+.shell-rail[data-window-buttons] {
+  --rail-drop: var(--chrome-height);
+  --rail-mark: 50px;
+}
+/* That strip moves the window, as the bands do. The conversations column starts at its end. */
+.shell-rail[data-window-buttons]::before {
+  content: '';
+  position: absolute;
+  inset-inline: calc(-1 * var(--shell-gutter));
+  bottom: 100%;
+  height: calc(var(--shell-gutter) + var(--rail-drop));
+  -webkit-app-region: drag;
 }
 .shell-rail:not([data-mode='normal']) {
   --rail-square: 36px;
@@ -25,15 +43,19 @@ nav.shell-rail {
 .shell-rail .shell-mark {
   position: absolute;
   inset-inline-start: 12px;
-  top: 46px;
+  top: calc(var(--rail-mark) - var(--rail-drop));
   width: 40px;
   height: 40px;
   pointer-events: none;
 }
+/* A development build's dot: 8px in the card's top corner, 6px from both edges, so it stays clear
+   of the mark under it wherever the card starts. */
 .shell-rail [data-testid='environment-badge'] {
   position: absolute;
   inset-inline-end: 6px;
-  top: 44px;
+  top: 6px;
+  width: 8px;
+  height: 8px;
   -webkit-app-region: no-drag;
 }
 .shell-rail .shell-btn,
@@ -58,10 +80,10 @@ nav.shell-rail {
     transform var(--dur-fast-min) var(--ease-out);
 }
 .shell-rail .shell-btn[data-group='primary'] {
-  top: calc(var(--rail-primary) + var(--rail-index) * var(--rail-pitch));
+  top: calc(var(--rail-primary) - var(--rail-drop) + var(--rail-index) * var(--rail-pitch));
 }
 .shell-rail .shell-btn[data-group='components'] {
-  top: calc(var(--rail-components) + var(--rail-index) * var(--rail-pitch));
+  top: calc(var(--rail-components) - var(--rail-drop) + var(--rail-index) * var(--rail-pitch));
 }
 .shell-rail .shell-btn[data-group='settings'] {
   bottom: calc(var(--rail-bottom) + var(--rail-pitch));

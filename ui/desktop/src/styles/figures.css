@@ -23,7 +23,12 @@ html:not([data-theme='alma-mater'])
     .br-picker-chip__count,
     .br-footline__item[data-card],
     .br-footer-card__value:not([data-path]),
-    .br-model-breakdown td.tabular-nums
+    .br-model-breakdown td.tabular-nums,
+    .br-cost-report__num,
+    .br-cost-report__total,
+    .br-cost-chart__ytick text,
+    .br-cost-chart__probe,
+    .br-cost-chart__readout-value
   ) {
   font-family: 'Schibsted Grotesk Digits', var(--font-body);
   font-variant-numeric: lining-nums;

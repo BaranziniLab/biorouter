@@ -2583,6 +2583,7 @@ mod tests {
             name: format!("chat {id}"),
             user_set_name: false,
             acp: None,
+            origin: None,
             session_type: SessionType::User,
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),

@@ -9,7 +9,7 @@
 export const EXTENSIONS_COPY = {
   title: 'Extensions',
   /** The band's InfoTip: what the page is for. The shortcut lives in the filter's tooltip. */
-  info: 'Extensions add tools, prompts and resources. Enabled ones apply to every new chat.',
+  info: 'Extensions add tools, prompts and resources. What you turn on or off here applies to every new chat; to change one chat, use + in its composer.',
 
   /** The band filter's name and the start of its tooltip ("Search extensions and the marketplace · ⌘F"). */
   filterLabel: 'Search extensions and the marketplace',

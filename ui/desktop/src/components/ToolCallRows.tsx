@@ -126,13 +126,21 @@ export function ToolCallRows({
     <>
       {segments.map((segment) =>
         segment.type === 'single' ? (
-          <div className="biorouter-message-tool" key={segment.item.id}>
+          <div
+            className="biorouter-message-tool"
+            data-quote-title="Tool call"
+            key={segment.item.id}
+          >
             {renderCall(segment.item)}
           </div>
         ) : (
           // Keyed on the run's first call, so a run that grows while it is
           // open stays open.
-          <div className="biorouter-message-tool" key={`explored-${segment.items[0].id}`}>
+          <div
+            className="biorouter-message-tool"
+            data-quote-title="Tool call"
+            key={`explored-${segment.items[0].id}`}
+          >
             <ExploredRow kinds={segment.kinds} running={segment.running}>
               {segment.items.map((toolRequest) => (
                 <div key={toolRequest.id} className="min-w-0">

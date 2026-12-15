@@ -258,6 +258,7 @@
 
 .br-dh__detail {
   min-height: 0;
+  position: relative;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 4px 8px 16px;
@@ -648,6 +649,7 @@
 .br-dh-context {
   min-width: 0;
   max-height: 320px;
+  position: relative;
   overflow: auto;
   padding: 8px;
   border-radius: var(--radius-element);
@@ -713,6 +715,7 @@
   display: block;
   min-width: 0;
   height: var(--text-secondary--line-height);
+  position: relative;
   overflow: hidden;
   white-space: normal;
 }

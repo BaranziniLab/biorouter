@@ -10,16 +10,20 @@ import { catalogCopy, providerRowLine } from '../copy';
 import '../providers.css';
 
 /**
- * Whether a one-line element is cut off: its text is wider than its box. Measured after layout and
- * again whenever the box resizes, so a description that fits in a wide window and is cut in a
- * narrow one gains and loses its Tab stop with the window.
+ * Whether a clamped text is cut off: it holds more lines than its box shows, or a word wider than
+ * it. Measured after layout and again whenever the box resizes, so a description that fits in a
+ * wide window and is cut in a narrow one gains and loses its Tab stop with the window.
  */
 function useIsTruncated(ref: RefObject<HTMLElement | null>, text: string): boolean {
   const [truncated, setTruncated] = useState(false);
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    const measure = () => setTruncated(element.scrollWidth > element.clientWidth + 1);
+    const measure = () =>
+      setTruncated(
+        element.scrollHeight > element.clientHeight + 1 ||
+          element.scrollWidth > element.clientWidth + 1
+      );
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
@@ -56,9 +60,11 @@ type ProviderCardProps = {
    */
   line?: React.ReactNode;
   /**
-   * The Models page only: the row's status chip and its Check action, always shown (not revealed
-   * on hover like the Configure action), between the name and the action cell. A press inside
-   * it never reaches the row's own click.
+   * The Models page only: a set-up row's status chip and its Check action, always shown (not
+   * revealed on hover like the Configure action). They are the row's last columns, after the action
+   * cell, so the chips line up down the page whatever a row's actions are. A press inside the slot
+   * never reaches the row's own click. A row that is not set up has none: its one resting control is
+   * **Set up**, as on every other surface.
    */
   pageSlot?: React.ReactNode;
   /** Drop the resting "Configured" word: the page slot's status chip says more than it. */
@@ -77,8 +83,9 @@ type ProviderCardProps = {
 };
 
 /**
- * One row of the provider catalog: the shared settings row, a name over a one-line description
- * on the left, "Configured" as a success dot and a word, and one action on the right.
+ * One row of the provider catalog: the shared settings row, a name over a short description on the
+ * left, and on the right what a person needs at rest: "Configured" as a success dot and a word, or
+ * **Set up** on a row that is not.
  *
  * ⚠ **One row definition, two behaviours.** An expandable row and a
  * click-to-configure row are the same header markup: the same name and one-line
@@ -86,12 +93,18 @@ type ProviderCardProps = {
  * same list and any divergence reads as two different kinds of thing. Only what the click
  * *does* differs. There is no initial tile: a Codex-style row is text.
  *
- * ⚠ **A row's actions are revealed the same way on every surface** (principle 6, checklist 8):
- * "Configured" at rest in the cell the action takes over on hover or focus, always shown without
- * a hover pointer. First run used to keep its button permanently on screen, which made it the one
- * list in the app with always-visible row actions on a hover-capable display (V4-29). Its rows now
- * act on a click, as the Settings ones do, so the button is a shortcut for the mouse and the
- * keyboard path (opacity only, so it stays in the tab order) and never the only way in.
+ * ⚠ **A row's actions are drawn the same way on every surface** (principle 6, checklist 8). A set-up
+ * row rests on "Configured" (the Models page: its chip and Check), and Configure and the `⋯` menu
+ * come on hover or focus, always shown without a hover pointer. A row that is not set up has one
+ * useful action, so it is on show at rest, as a quiet word where the status would be. The row acts
+ * on a click too, so a hidden button is a shortcut for the mouse and the keyboard path (opacity
+ * only, so it stays in the tab order) and never the only way in.
+ *
+ * ⚠ **What a hover reveals takes no room at rest** (`.br-provider-actions-slot`, `providers.css`).
+ * The hidden buttons used to hold about 130px of every row, which cut names and descriptions with
+ * that much empty space beside them. They are laid over the row's end instead, on the row's own
+ * fill, so the text has the width it can see and a hover moves nothing. A description wraps to a
+ * second line before it is cut.
  *
  * ⚠ **The disclosure chevron follows the name** ("Claude Code ⌄", as Codex draws a group), not
  * the row's left edge, so every title in the list starts on the same x (V4-26).
@@ -124,7 +137,7 @@ export const ProviderCard = function ProviderCard({
 }: ProviderCardProps) {
   const providerMetadata: ProviderMetadata | null = provider?.metadata || null;
   const metadata = useMemo(() => providerMetadata, [providerMetadata]);
-  const descriptionRef = useRef<HTMLParagraphElement>(null);
+  const descriptionRef = useRef<HTMLSpanElement>(null);
   const descriptionId = useId();
   const fullDescriptionId = useId();
   const descriptionTruncated = useIsTruncated(
@@ -170,13 +183,16 @@ export const ProviderCard = function ProviderCard({
               surface, which hugged the glyphs; the negative margins keep the layout. */}
           <TooltipTrigger asChild>
             <p
-              ref={descriptionRef}
               id={descriptionId}
               tabIndex={descriptionTruncated ? 0 : undefined}
               data-testid={`provider-description-${slug}`}
-              className="-mx-1.5 -my-1 cursor-default truncate rounded-element px-1.5 py-1 text-supporting text-text-muted biorouter-focus-surface"
+              className="br-provider-description rounded-element text-supporting text-text-muted biorouter-focus-surface"
             >
-              {summary ?? providerRowLine(metadata.description)}
+              {/* The clamp is on its own box: on the padded one, a third line showed its top in
+                  the padding. */}
+              <span ref={descriptionRef} className="br-provider-description__text">
+                {summary ?? providerRowLine(metadata.description)}
+              </span>
             </p>
           </TooltipTrigger>
           {/* What is cut off, and only that: the line's own text, in the tooltip's one face (no
@@ -230,10 +246,11 @@ export const ProviderCard = function ProviderCard({
     ) : null;
 
   /**
-   * The configured status and the action button, in one cell: Crew's `meta` recipe
-   * (`.br-row-actions-slot`). "Configured" shows at rest on the right edge and the action takes its
-   * place while the row is hovered or holds focus, so the edge never moves and the button stays in
-   * the tab order (opacity only).
+   * The configured status and the revealed actions, in one cell: Crew's `meta` recipe
+   * (`.br-row-actions-slot`). "Configured" shows at rest on the right edge and the actions take its
+   * place while the row is hovered or holds focus, so the edge never moves and the buttons stay in
+   * the tab order (opacity only). With no status in it (the Models page, whose chip follows, and a
+   * row that is not set up, whose **Set up** does) the cell is empty and takes no width.
    *
    * ⚠ `.br-row-actions` is the shared reveal: opacity only, on the row's hover AND focus-within,
    * and always shown without a hover pointer. Hover alone left a keyboard user tabbing onto a
@@ -266,31 +283,42 @@ export const ProviderCard = function ProviderCard({
       ? fullDescriptionId
       : descriptionId
     : undefined;
-  const action = (
-    <div data-testid={`provider-actions-${slug}`} className="br-row-actions flex items-center">
-      <DefaultCardButtons
-        provider={provider}
-        onConfigure={onConfigure}
-        onLaunch={onLaunch}
-        isOnboardingPage={isOnboarding}
-        describedBy={fullDescriptionRef}
-      />
-      {menu && menu.length > 0 ? (
-        <ProviderRowMenu items={menu} label={catalogCopy.rowMenu(displayName)} slug={slug} />
-      ) : null}
-    </div>
+  // A row that is not set up says so with its action, at rest, so nothing about it is hidden but
+  // the account menu. Where the Models page has a chip for the row, the chip says what it is.
+  const needsSetUp = !provider.is_configured && !panelHoldsTheAction && !pageSlot;
+  const rowAction = (
+    <DefaultCardButtons
+      provider={provider}
+      onConfigure={onConfigure}
+      onLaunch={onLaunch}
+      isOnboardingPage={isOnboarding}
+      describedBy={fullDescriptionRef}
+      setUp={needsSetUp}
+    />
   );
+  const rowMenu =
+    menu && menu.length > 0 ? (
+      <ProviderRowMenu items={menu} label={catalogCopy.rowMenu(displayName)} slug={slug} />
+    ) : null;
   const actions = panelHoldsTheAction ? (
     configured
   ) : (
-    <div
-      className="br-row-actions-slot"
-      data-slot="row-actions-slot"
-      data-has-meta={configured ? 'true' : undefined}
-    >
-      {configured}
-      {action}
-    </div>
+    <>
+      {needsSetUp && !rowMenu ? null : (
+        <div
+          className="br-row-actions-slot br-provider-actions-slot"
+          data-slot="row-actions-slot"
+          data-has-meta={configured ? 'true' : undefined}
+        >
+          {configured}
+          <div data-testid={`provider-actions-${slug}`} className="br-row-actions">
+            {needsSetUp ? null : rowAction}
+            {rowMenu}
+          </div>
+        </div>
+      )}
+      {needsSetUp ? rowAction : null}
+    </>
   );
 
   if (expandable) {
@@ -323,8 +351,8 @@ export const ProviderCard = function ProviderCard({
             </button>
           )}
           {fullDescription}
-          {slot}
           {actions}
+          {slot}
         </div>
         {expanded && (
           <div className="br-provider-panel" data-testid={`provider-row-panel-${slug}`}>
@@ -349,8 +377,8 @@ export const ProviderCard = function ProviderCard({
     >
       {identity}
       {fullDescription}
-      {slot}
       {actions}
+      {slot}
     </div>
   );
 };

@@ -6,6 +6,7 @@ import { MainPanelLayout } from '../Layout/MainPanelLayout';
 import { PageHeader } from '../Layout/PageHeader';
 import ArtifactViewer from '../artifacts/ArtifactViewer';
 import { useArtifactPanel } from '../artifacts/useArtifactPanel';
+import { useReplayPanelKey } from '../artifacts/panel/usePanel';
 import { useIsMobile } from '../../hooks/use-mobile';
 import { ReadableContent } from '../Layout/ReadableContent';
 import { SHARED_CHAT, SHARED_CHAT_INFO, billedTokens, messageCount, ranIn } from './copy';
@@ -33,8 +34,13 @@ const SharedSessionView: React.FC<SharedSessionViewProps> = ({
   // The same panel the live chat and the saved-session page mount. A shared
   // transcript is the one that leaves the machine, and it gets the identical
   // figure surface.
-  const artifactPanel = useArtifactPanel({ isMobile: useIsMobile(), allowWindowResize: false });
-  const { splitPaneRef, artifact: presentedArtifact, openArtifact } = artifactPanel;
+  const panelKey = useReplayPanelKey(`view:shared:${session?.share_token ?? 'loading'}`);
+  const artifactPanel = useArtifactPanel({
+    panelKey,
+    isMobile: useIsMobile(),
+    allowWindowResize: false,
+  });
+  const { splitPaneRef, presented, openArtifact } = artifactPanel;
 
   const loaded = !isLoading && session !== null;
   const title = session?.description || SHARED_CHAT;
@@ -94,7 +100,7 @@ const SharedSessionView: React.FC<SharedSessionViewProps> = ({
 
         {/* Read-only: no `onRenderError`, so no repair listener, and nothing
             auto-opens. */}
-        {presentedArtifact && <ArtifactViewer {...artifactPanel.viewerProps} />}
+        {presented && <ArtifactViewer {...artifactPanel.viewerProps} />}
       </div>
     </MainPanelLayout>
   );

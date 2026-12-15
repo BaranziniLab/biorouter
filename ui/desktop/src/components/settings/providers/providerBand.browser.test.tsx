@@ -60,6 +60,7 @@ const STUBS: Record<string, string> = {
       read: async () => '',
       upsert: async () => {},
     });
+    export const usePrivacyTiersEnabled = () => true;
   `,
   ProviderCatalog: `
     import { createPortal } from 'react-dom';

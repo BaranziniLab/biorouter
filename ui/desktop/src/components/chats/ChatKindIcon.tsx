@@ -2,7 +2,14 @@ import type { Ref } from 'react';
 import { cn } from '../../utils';
 import { usePrivacyTiersEnabled } from '../ConfigContext';
 import type { SessionClassification } from '../../api/types.gen';
-import { chatIconFor, chatKindOf, chatPrivacyMark, type ChatKindSource } from './chatKind';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip';
+import {
+  chatIconFor,
+  chatKindHint,
+  chatKindOf,
+  chatPrivacyMark,
+  type ChatKindSource,
+} from './chatKind';
 
 interface ChatKindIconProps {
   ref?: Ref<SVGSVGElement>;
@@ -18,6 +25,12 @@ interface ChatKindIconProps {
   testId?: string;
   /** The active chat uses default ink for the glyph and its lock. */
   isActive?: boolean;
+  /**
+   * Explain the glyph on hover, for a row with no tooltip of its own. A row that
+   * has one (a sidebar row, a tab) puts `useChatKindHint` in it instead, so two
+   * never open at once.
+   */
+  explained?: boolean;
 }
 
 /**
@@ -56,12 +69,15 @@ export function ChatKindIcon({
   className,
   testId,
   isActive = false,
+  explained = false,
 }: ChatKindIconProps) {
   const mark = chatPrivacyMark(tier, usePrivacyTiersEnabled());
   const kind = chatKindOf(session);
   const { Icon, label } = chatIconFor(kind, mark);
 
-  return (
+  const hint = explained ? chatKindHint(kind, mark) : null;
+
+  const glyph = (
     <Icon
       ref={ref}
       data-testid={testId ?? 'chat-kind-icon'}
@@ -84,5 +100,14 @@ export function ChatKindIcon({
         className
       )}
     />
+  );
+  if (!hint) return glyph;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{glyph}</TooltipTrigger>
+      <TooltipContent side="bottom" align="start">
+        {hint}
+      </TooltipContent>
+    </Tooltip>
   );
 }

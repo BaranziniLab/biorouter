@@ -7,7 +7,7 @@
  */
 
 /* The lock badged glyph after a private term: private is a shape, not a tint, so it
-   takes the row's muted ink and the badge its own accent (`.br-icon-lock-badge`). */
+   takes the row's muted ink, badge included (`.br-icon-lock-badge`). */
 .br-dictionary-private-glyph {
   width: 16px;
   height: 16px;

@@ -96,7 +96,7 @@ export interface ComposerFooterProps {
    * with no cost to show (`CostTracker`).
    */
   usageLimit?: SessionUsageLimitController;
-  /** Opens Settings > Advanced > Usage (the monthly and default limits). */
+  /** Opens Settings > Usage and cost (the monthly and default limits). */
   onOpenUsageSettings?: () => void;
   /**
    * The model chip, last on the right. Shown on Home and in every chat; a

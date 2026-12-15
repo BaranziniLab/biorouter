@@ -31,7 +31,7 @@ const SURFACES = [
   'components/knowledge/IngestPanel/IngestPanel.tsx',
   'components/sessions/HomeUsageCard.tsx',
   'components/bottom_menu/ModelBreakdownTable.tsx', // cost card
-  'components/settings/usage/UsagePanel.tsx',
+  'components/usage/report/costReportData.ts', // the usage and cost report
   'utils/sessionSubagents.ts', // agents rail, peek card, History badges
   'components/settings/privacy/PrivacyPanel.tsx',
   'components/privacy/pinnedModel.ts',

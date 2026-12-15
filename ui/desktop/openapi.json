@@ -14253,6 +14253,9 @@
           },
           "404": {
             "description": "No such package"
+          },
+          "409": {
+            "description": "A folder Biorouter does not delete: one link of a links bundle, or a plugin folder outside Biorouter's own skills root (body = plain text)"
           }
         },
         "security": [
@@ -15048,7 +15051,7 @@
           {
             "name": "group",
             "in": "query",
-            "description": "Bucketing: day (default), model, or day_model",
+            "description": "Bucketing: day (default), month, model, provider, chat, or day_model",
             "required": false,
             "schema": {
               "allOf": [
@@ -17056,6 +17059,10 @@
             "type": "boolean",
             "description": "Shipped with Biorouter, so the interface offers no Delete for it.\n\n⚠ **The bundle needs its own answer**, because `CatalogSkill.builtin`\ngates the Delete on a *skill* row and a bundle row is a different\ncontrol over a different directory.\n\n⚠ **This is defence in depth, not the live fix, and saying otherwise\ninvites someone to delete the real one.** Today the only shipped bundle\nis a Context, and `pickerBundles` strips Contexts before `SkillsView`\nrenders a row at all, so this flag cannot fire on it. What actually\nclosed the \"delete succeeds, toast confirms, next startup rewrites it\"\nregression on every surface is `skill_package::refuse_shipped`, which\n`biorouter skill remove` bypassed entirely while the interface gate held.\nThis field earns its place for the case the filter does not cover: a\nbundle that is seeded but not a Context, should one ever ship."
           },
+          "choice": {
+            "type": "string",
+            "description": "The exact text a switch for the whole bundle saves: the bare id, or\n`<id>/` for a links bundle, whose members keep their bare names."
+          },
           "credit": {
             "type": "string",
             "description": "The credit line its members' front matter agrees on. Absent when they\ndiffer, as in a bundle with components written for Biorouter: the\ninterface then uses the BAAM catalog's line for the bundle's id.",
@@ -17069,6 +17076,11 @@
           "curatedBy": {
             "type": "string",
             "description": "The curator line its members agree on.",
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "description": "The plugin manifest's description, else the description of the member\nnamed after the bundle or of the package's entry point. Safe for a\nmodel.",
             "nullable": true
           },
           "directory": {
@@ -17105,6 +17117,9 @@
             ],
             "nullable": true
           },
+          "removal": {
+            "$ref": "#/components/schemas/Removal"
+          },
           "skills": {
             "type": "array",
             "items": {
@@ -17120,6 +17135,14 @@
           },
           "state": {
             "$ref": "#/components/schemas/SkillState"
+          },
+          "summary": {
+            "type": "string",
+            "description": "The first sentence of the bundle folder's `README.md`, read only when\nthere is no description. For the person's screen only: no model path\nreads it.",
+            "nullable": true
+          },
+          "switchState": {
+            "$ref": "#/components/schemas/SwitchState"
           }
         }
       },
@@ -17413,6 +17436,10 @@
             },
             "description": "Choices saved under this old name that now decide `replacement`: what\nthe interface's one-line \"moved\" notice reports."
           },
+          "choice": {
+            "type": "string",
+            "description": "The exact text a switch for this skill saves, in `add`, `remove` and\n`disabled[]`. The bare name, except a member named after its bundle\nfolder, which saves `<bundle>/<name>` (`skill_bundles`)."
+          },
           "credit": {
             "type": "string",
             "description": "`metadata.credit`: the credit line, in the BAAM page's words.",
@@ -17453,9 +17480,17 @@
             ],
             "nullable": true
           },
+          "removal": {
+            "$ref": "#/components/schemas/Removal"
+          },
           "replacement": {
             "type": "string",
             "description": "The installed skill or bundle the stub resolves to here. While it is\nset, `state` is that replacement's, so the two rows move together, and\nevery write naming this skill is saved under the replacement.",
+            "nullable": true
+          },
+          "slash": {
+            "type": "string",
+            "description": "The command that loads this skill in a chat: `/name`, or\n`/<bundle>:<name>` when a command or workflow holds the name. Null when\nthe name cannot be typed.",
             "nullable": true
           },
           "slug": {
@@ -30528,6 +30563,15 @@
           "full"
         ]
       },
+      "Removal": {
+        "type": "string",
+        "description": "What Remove would delete for one catalog row.",
+        "enum": [
+          "folder",
+          "link",
+          "none"
+        ]
+      },
       "RemoveExtensionRequest": {
         "type": "object",
         "required": [
@@ -32069,6 +32113,18 @@
           "name": {
             "type": "string"
           },
+          "origin": {
+            "allOf": [
+              {
+                "type": "string",
+                "description": "Where a chat came from: `workflow` when it carries a saved workflow, as a\nscheduled run of one does too.",
+                "enum": [
+                  "workflow"
+                ]
+              }
+            ],
+            "nullable": true
+          },
           "output_tokens": {
             "type": "integer",
             "format": "int32",
@@ -32470,14 +32526,14 @@
             "items": {
               "type": "string"
             },
-            "description": "Skill (or bundle) names to enable for this conversation, even where the\nmachine-wide preference has them off."
+            "description": "The `choice` of each skill or bundle to enable for this conversation,\neven where the machine-wide preference has it off. A bundle's switch\nalso clears its members' own entries."
           },
           "remove": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Skill (or bundle) names to disable for this conversation, even where the\nmachine-wide preference has them on."
+            "description": "The `choice` of each skill or bundle to disable for this conversation,\neven where the machine-wide preference has it on. A links bundle also\nsaves each member's own choice, so they stay off if the group goes."
           },
           "sessionId": {
             "type": "string"
@@ -32592,6 +32648,18 @@
           },
           "name": {
             "type": "string"
+          },
+          "origin": {
+            "allOf": [
+              {
+                "type": "string",
+                "description": "Where a chat came from: `workflow` when it carries a saved workflow, as a\nscheduled run of one does too.",
+                "enum": [
+                  "workflow"
+                ]
+              }
+            ],
+            "nullable": true
           },
           "parent_session_id": {
             "type": "string",
@@ -35216,6 +35284,15 @@
           "propertyName": "type"
         }
       },
+      "SwitchState": {
+        "type": "string",
+        "description": "A bundle's switch, worked out from its members (old-name stubs do not\ncount).",
+        "enum": [
+          "on",
+          "off",
+          "some"
+        ]
+      },
       "SystemInfo": {
         "type": "object",
         "required": [
@@ -36425,13 +36502,27 @@
         },
         "additionalProperties": false
       },
+      "UsageChatKind": {
+        "type": "string",
+        "description": "What one \"By chat\" row stands for.",
+        "enum": [
+          "chat",
+          "scheduled",
+          "subagent",
+          "deleted",
+          "withheld"
+        ]
+      },
       "UsageGroup": {
         "type": "string",
         "description": "How `get_usage_report` buckets the per-turn ledger.",
         "enum": [
           "day",
           "model",
-          "day_model"
+          "day_model",
+          "month",
+          "provider",
+          "chat"
         ]
       },
       "UsageLimitAmounts": {
@@ -36567,6 +36658,45 @@
           }
         }
       },
+      "UsageReportChat": {
+        "type": "object",
+        "description": "The chat a [`UsageGroup::Chat`](super::UsageGroup::Chat) row belongs to.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/UsageChatKind"
+          },
+          "name": {
+            "type": "string",
+            "description": "The chat's name, or `None` when it has none yet (and always for the\ndeleted and withheld rows).",
+            "nullable": true
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "The chat's id, to open it. `None` for the deleted and withheld rows.",
+            "nullable": true
+          },
+          "subagentCost": {
+            "type": "number",
+            "format": "double",
+            "description": "The subagents' priced dollars, already inside the row's own cost.\n`None` when nothing of theirs is priced (or there are none).",
+            "nullable": true
+          },
+          "subagentTotalTokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The subagents' billed tokens, already inside the row's own totals.\n`None` when one of their requests reported no billed total.",
+            "nullable": true
+          },
+          "subagents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Subagents whose usage is counted in this row."
+          }
+        }
+      },
       "UsageReportResponse": {
         "type": "object",
         "required": [
@@ -36616,6 +36746,14 @@
             "type": "integer",
             "format": "int64",
             "description": "Prompt-cache read/creation tokens in the bucket. `None` preserves\nhistorical incompleteness; it must not be presented as a measured zero.",
+            "nullable": true
+          },
+          "chat": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UsageReportChat"
+              }
+            ],
             "nullable": true
           },
           "cost": {

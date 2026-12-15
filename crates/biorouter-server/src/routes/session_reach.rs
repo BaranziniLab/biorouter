@@ -2637,7 +2637,7 @@ mod tests {
                 skills_rs,
                 "pub async fn set_session_skills(",
                 "session_reach(",
-                "session_skills::apply(",
+                "session_skills::apply_clearing(",
                 "the per-chat skill write",
             ),
             (

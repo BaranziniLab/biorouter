@@ -261,7 +261,12 @@ function SidebarProvider({
   // Adds a keyboard shortcut to toggle the sidebar.
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === SIDEBAR_KEYBOARD_SHORTCUT && (event.metaKey || event.ctrlKey)) {
+      // Alt with the same key is the side panel's chord (Option+Cmd+B, Ctrl+Alt+B).
+      if (
+        event.key === SIDEBAR_KEYBOARD_SHORTCUT &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey
+      ) {
         event.preventDefault();
         // The panel acts on this in the layout effect of the render the toggle causes, which
         // React flushes before any timer; a toggle that changed nothing (the mobile sheet, a

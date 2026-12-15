@@ -120,7 +120,7 @@ describe("a History row says its kind once, in the glyph's name (V1-R2-10)", () 
     // The glyph carries it, in its accessible name and as the row's kind.
     const glyph = row.querySelector('[data-chat-kind]');
     expect(glyph?.getAttribute('data-chat-kind')).toBe('subagent');
-    expect(glyph?.getAttribute('aria-label')).toMatch(/sub-agent/i);
+    expect(glyph?.getAttribute('aria-label')).toMatch(/^Subagent\b/);
   });
 
   it('shows an app chat by the app name, not the machine string', async () => {

@@ -1,8 +1,9 @@
+import { requestClosePanelTab } from '../components/artifacts/panel/panelToggleRegistry';
 import { closeActiveTab } from '../components/chatGroups/closeActiveTabRegistry';
 import { isTerminalFocused, requestCloseTerminalPane } from './terminalFocus';
 
 /** Which rung of the Cmd+W ladder consumed the keystroke. */
-export type CloseCommandOutcome = 'terminal-pane' | 'chat-tab' | 'window';
+export type CloseCommandOutcome = 'terminal-pane' | 'panel-tab' | 'chat-tab' | 'window';
 
 /**
  * The Cmd+W ladder, in one place (issue #21).
@@ -17,6 +18,9 @@ export type CloseCommandOutcome = 'terminal-pane' | 'chat-tab' | 'window';
  *      the same ladder every terminal emulator and browser walks. Before this
  *      rung existed, a muscle-memory Cmd+W in the terminal closed the chat tab
  *      (taking its terminal with it) or, with no tab active, the whole window.
+ *   1b. focus is in the open side panel → close the panel's tab in front
+ *      (panelToggleRegistry, panel.md 11). Closing its last tab hides the
+ *      panel, and the next Cmd+W reaches the chat tab.
  *   2. a chat tab is active → close it (closeActiveTabRegistry; the provider
  *      is mounted only under /pair, so this claims nothing elsewhere).
  *   3. no chat tab claimed it, but a VISIBLE terminal pane still exists →
@@ -38,6 +42,7 @@ export type CloseCommandOutcome = 'terminal-pane' | 'chat-tab' | 'window';
  */
 export function runCloseActiveTabCommand(closeWindow: () => void): CloseCommandOutcome {
   if (isTerminalFocused() && requestCloseTerminalPane()) return 'terminal-pane';
+  if (requestClosePanelTab()) return 'panel-tab';
   if (closeActiveTab()) return 'chat-tab';
   if (requestCloseTerminalPane()) return 'terminal-pane';
   closeWindow();

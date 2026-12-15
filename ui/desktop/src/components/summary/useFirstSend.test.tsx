@@ -341,17 +341,21 @@ describe('a new chat’s first send (V2-R8-2)', () => {
     const markup = () => {
       const clone = row().cloneNode(true) as HTMLElement;
       clone.querySelector('button[aria-label^="Edit message:"]')?.remove();
+      // A row names its message for a quotation's source, and the store's id is its own.
+      clone.removeAttribute('data-message-id');
       return clone.outerHTML.replace(/ id="_r_\w+_"/g, '');
     };
     const provisional = markup();
+    const provisionalId = row().dataset.messageId;
     expect(row()).toHaveAttribute('data-role', 'user');
     expect(editButton()).toBeNull();
     await playFrames(1200);
-    // The store's row: the same markup (the list keys rows by id, not into the
-    // DOM), and no entrance, since its list mounted with it.
+    // The store's row: the same markup under the stored id, and no entrance,
+    // since its list mounted with it.
     expect(row().textContent).toContain(SEND);
     expect(editButton()).not.toBeNull();
     expect(markup()).toBe(provisional);
+    expect(row().dataset.messageId).not.toBe(provisionalId);
     expect(row()).not.toHaveClass('br-enter');
     expect(view.container.querySelectorAll('[data-testid="message-container"]')).toHaveLength(1);
   });

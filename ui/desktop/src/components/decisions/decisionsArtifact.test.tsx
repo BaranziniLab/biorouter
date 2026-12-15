@@ -12,7 +12,50 @@ vi.mock('../../utils/sessionDecisions', async (original) => ({
 import { ThemeProvider } from '../../contexts/ThemeContext';
 import { decisionHistoryArtifact } from '../../utils/sessionDecisions';
 import { ENTITY_ICONS } from '../icons/entity-icons';
-import ArtifactViewer, { iconForArtifact } from '../artifacts/ArtifactViewer';
+import PanelViewer, { iconForArtifact } from '../artifacts/ArtifactViewer';
+import {
+  useLayoutEffect as useShimLayoutEffect,
+  useState as useShimState,
+  type ComponentProps as ShimProps,
+} from 'react';
+import { beforeEach as beforeEachShim } from 'vitest';
+import type { ArtifactSource as ShimSource } from '../artifacts/artifactTypes';
+import { resetPanelStoreForTests } from '../artifacts/panel/panelStore';
+import { openSourceInPanel } from '../artifacts/panel/usePanel';
+import { resetPageHostForTests } from '../artifacts/web/pageHost';
+
+/**
+ * The chat whose side panel this test draws: a new chat for each test, so a viewer an earlier
+ * test left mounted (one that timed out) draws its own chat and not this one.
+ */
+let TEST_PANEL: `chat:${string}` = 'chat:viewer-test-0';
+let testPanelSerial = 0;
+
+/**
+ * The panel as a chat shows it: `artifact` opened in the chat's panel the way BaseChat opens a
+ * card from the transcript, and the viewer drawing that panel's tabs from the store.
+ */
+function ArtifactViewer({
+  artifact,
+  onOpenArtifact: _onOpenArtifact,
+  ...props
+}: Omit<ShimProps<typeof PanelViewer>, 'panelKey'> & {
+  artifact: ShimSource | null;
+  onOpenArtifact?: (artifact: ShimSource) => void;
+}) {
+  // The chat this viewer mounted with stays its chat.
+  const [panelKey] = useShimState(() => TEST_PANEL);
+  useShimLayoutEffect(() => {
+    if (artifact) openSourceInPanel(panelKey, artifact);
+  }, [artifact, panelKey]);
+  return <PanelViewer panelKey={panelKey} {...props} />;
+}
+
+beforeEachShim(() => {
+  resetPanelStoreForTests();
+  resetPageHostForTests();
+  TEST_PANEL = `chat:viewer-test-${++testPanelSerial}`;
+});
 
 /**
  * The decision history is a tab of the artifact side panel (kind `decisions`):

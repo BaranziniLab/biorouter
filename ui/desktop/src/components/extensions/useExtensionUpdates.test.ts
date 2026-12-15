@@ -75,4 +75,39 @@ describe('installed extension state after updater notices', () => {
     expect(result.current.inventory).toEqual([held]);
     expect(mocks.toastError).not.toHaveBeenCalled();
   });
+
+  it('is ready once the first read settles, read or failed, and stays ready', async () => {
+    const { result, read, emit } = setup([row]);
+    expect(result.current.ready).toBe(false);
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    expect(result.current.inventory).toEqual([row]);
+    read.mockReturnValueOnce(new Promise(() => {}));
+    act(() => emit({ type: 'update-held', heldId: 'review' }));
+    expect(result.current.ready).toBe(true);
+
+    vi.stubGlobal('electron', {
+      extensionUpdateInventory: vi.fn().mockRejectedValue(new Error('unreadable')),
+    });
+    const failed = renderHook(useExtensionUpdates);
+    expect(failed.result.current.ready).toBe(false);
+    await waitFor(() => expect(failed.result.current.ready).toBe(true));
+    expect(failed.result.current.status).toBe('Could not read installed extension versions.');
+  });
+
+  it('is not ready on a read that a newer one replaced', async () => {
+    const { result, read, emit } = setup([row]);
+    let finish!: (rows: ExtensionUpdateRow[]) => void;
+    read.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    act(() => emit({ type: 'update-held', heldId: 'review' }));
+    await act(async () => {});
+    expect(result.current.ready).toBe(false);
+    await act(async () => finish([held]));
+    expect(result.current.ready).toBe(true);
+    expect(result.current.inventory).toEqual([held]);
+  });
+
+  it('is ready at once where there is no inventory to read', () => {
+    vi.stubGlobal('electron', {});
+    expect(renderHook(useExtensionUpdates).result.current.ready).toBe(true);
+  });
 });

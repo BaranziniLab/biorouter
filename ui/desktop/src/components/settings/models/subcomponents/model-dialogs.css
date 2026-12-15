@@ -36,5 +36,6 @@
   max-block-size: 288px;
   flex-direction: column;
   margin-inline-start: -4px;
+  position: relative;
   overflow-y: auto;
 }

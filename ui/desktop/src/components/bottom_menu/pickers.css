@@ -130,6 +130,7 @@
   max-width: calc(100vw - 32px);
   max-height: min(480px, var(--radix-popover-content-available-height, 70vh));
   padding: 0;
+  position: relative;
   overflow: hidden;
 }
 
@@ -176,6 +177,7 @@
   flex: 1 1 auto;
   min-height: 0;
   max-height: 320px;
+  position: relative;
   overflow-y: auto;
 }
 
@@ -243,6 +245,31 @@
   flex: none;
   display: inline-flex;
   pointer-events: none;
+}
+
+/*
+ * A bundle (`PickerBundle`): its row keeps the recipe, with a gap before the switch where the
+ * button that opens its members sits, and the members start one step in.
+ */
+.br-picker-bundle__line {
+  position: relative;
+}
+
+.br-picker-bundle__line > .br-picker-row {
+  gap: 36px;
+}
+
+.br-picker-bundle__open {
+  position: absolute;
+  inset-block: 0;
+  /* Past the row's own inset and the switch: 8 + 36 + 4. */
+  inset-inline-end: 48px;
+  display: flex;
+  align-items: center;
+}
+
+.br-picker-bundle__members > .br-picker-row {
+  padding-inline-start: 24px;
 }
 
 /*
@@ -522,6 +549,7 @@ button.br-footline__item:focus-visible {
   gap: 12px;
   width: min(320px, calc(100vw - 16px));
   max-height: min(480px, var(--radix-popover-content-available-height, 70vh));
+  position: relative;
   overflow-y: auto;
   padding: 12px;
 }

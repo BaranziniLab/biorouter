@@ -1,7 +1,16 @@
+import { createRef } from 'react';
+import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { toastWarning } from '../../toasts';
-import { FALLBACK_REGISTRY } from '../baam/registry';
+import bundledCredits from '../baam/credits.fallback.json';
+import { readCreditsDocument, registryCredit } from '../baam/credits';
+import { FALLBACK_REGISTRY, type BaamRegistry } from '../baam/registry';
 import type { FixedExtensionEntry } from '../ConfigContext';
+import { CARD_COPY } from '../library/copy';
+import { CURATOR, fact, madeBy } from '../library/cardTestHelpers';
+import { LibraryCard } from '../library/LibraryCard';
+import { LibraryRow } from '../library/LibraryRow';
+import type { LibraryItem } from '../library';
 import type { ExtensionUpdateRow } from '../../utils/extensionUpdater';
 import { bundleListing, extensionItemId, extensionLibrary } from './extensionLibrary';
 
@@ -31,7 +40,12 @@ const row: ExtensionUpdateRow = {
   updateVersion: '1.5.0',
 };
 
-function makeItems(entries: FixedExtensionEntry[], inventory: ExtensionUpdateRow[]) {
+function makeItems(
+  entries: FixedExtensionEntry[],
+  inventory: ExtensionUpdateRow[],
+  listings: BaamRegistry = registry,
+  credits: Parameters<typeof extensionLibrary>[0]['credits'] = null
+) {
   const onRemove = vi.fn();
   const run = vi.fn();
   const install = vi.fn();
@@ -39,19 +53,29 @@ function makeItems(entries: FixedExtensionEntry[], inventory: ExtensionUpdateRow
     {
       extensions: entries,
       defaultProvider: null,
-      credits: null,
+      credits,
       dialogs: <></>,
       onConfigure: vi.fn(),
       onRemove,
       onToggle: vi.fn(),
     },
-    { inventory, status: '', busy: false, refresh: vi.fn(), run },
-    registry,
+    { inventory, ready: true, status: '', busy: false, refresh: vi.fn(), run },
+    listings,
     install,
     new Map()
   );
   return { ...result, onRemove, run, install };
 }
+
+const control = (item: LibraryItem) => ({ kind: 'extension' as const, item, run: vi.fn() });
+const rowFor = (item: LibraryItem) => (
+  <ul>
+    <LibraryRow {...control(item)} query="" selected={false} open={vi.fn()} />
+  </ul>
+);
+const cardFor = (item: LibraryItem) => (
+  <LibraryCard {...control(item)} panel={createRef()} close={vi.fn()} onTag={vi.fn()} />
+);
 
 describe('extension library', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -72,6 +96,105 @@ describe('extension library', () => {
     if (remove && remove.kind !== 'separator' && remove.kind !== 'label') remove.onSelect();
     expect(onRemove).toHaveBeenCalledWith(extension);
     expect(extensionItemId({ ...extension, removalId: 'gptr' })).not.toEqual(owned.id);
+  });
+
+  it('marks a private row alone, and says on its chip where the tier comes from and whose it is', () => {
+    const theirs = FALLBACK_REGISTRY.extensions.find((item) => item.id === 'cdw')!;
+    const { items } = makeItems([extension], [row], {
+      ...registry,
+      extensions: [listing, theirs],
+    });
+    const [owned, open, closed] = items;
+    // An institution is not a thing to act on, so it costs no line of the row.
+    expect(items.map((item) => item.notice)).toEqual([undefined, undefined, undefined]);
+    for (const item of [owned, open]) {
+      const { unmount } = render(rowFor(item));
+      expect(screen.queryByTestId('privacy-badge')).toBeNull();
+      expect(document.body).not.toHaveTextContent(/Public|Affiliation|1\.4\.0|1\.5\.0/);
+      unmount();
+    }
+    render(rowFor(closed));
+    const chip = screen.getByTestId('privacy-badge');
+    const help = 'Private: published on the Biorouter marketplace. Affiliation: UCSF.';
+    expect(chip).toHaveAccessibleDescription(help);
+    // One mark: the chip itself takes the keyboard, with no glyph beside it.
+    expect([...document.querySelectorAll('.br-library-badges :is(button, [tabindex])')]).toEqual([
+      chip,
+    ]);
+    // A screen reader on the row hears its tier, with its description.
+    expect(screen.getByRole('button', { name: theirs.name })).toHaveAccessibleDescription(
+      new RegExp('^' + theirs.description.slice(0, 40) + '.* Private\\s*' + help + '$')
+    );
+  });
+
+  it('gives every listing its tier, whose it is, its credit, version and source in its card', () => {
+    const credits = readCreditsDocument(bundledCredits)!;
+    const { items } = makeItems([], [], FALLBACK_REGISTRY, credits);
+    expect(items).toHaveLength(FALLBACK_REGISTRY.extensions.length);
+    for (const [i, entry] of FALLBACK_REGISTRY.extensions.entries()) {
+      const credit = registryCredit(credits, 'extensions', entry.id)!;
+      const { unmount } = render(rowFor(items[i]));
+      expect(document.body, entry.id).not.toHaveTextContent(credit.line);
+      expect(document.body, entry.id).not.toHaveTextContent(/Curated|Made by/);
+      expect(screen.queryAllByTestId('privacy-badge'), entry.id).toHaveLength(
+        items[i].tier === 'private' ? 1 : 0
+      );
+      unmount();
+
+      const opened = render(cardFor(items[i]));
+      const card = screen.getByRole('dialog', { name: entry.name });
+      expect(fact(card, CARD_COPY.madeBy), entry.id).toBe(madeBy(credit.line));
+      expect(fact(card, CARD_COPY.curatedBy), entry.id).toBe(CURATOR);
+      expect(fact(card, CARD_COPY.version)).toBe(
+        CARD_COPY.version + ' ' + entry.version.replace('v', '')
+      );
+      expect(fact(card, CARD_COPY.license)).toBe(CARD_COPY.license + ' ' + entry.license);
+      expect(fact(card, 'Publisher')).toBe('Publisher ' + entry.organization);
+      expect(fact(card, CARD_COPY.source)).toBe(
+        CARD_COPY.source + ' ' + entry.github.split('/').slice(3, 5).join('/')
+      );
+      expect(fact(card, CARD_COPY.tags)).toBe(CARD_COPY.tags + ' ' + entry.tags.join(', '));
+      const tier = card.querySelector('.br-library-tier');
+      const isPrivate = items[i].tier === 'private';
+      expect(tier, entry.id).toHaveTextContent(
+        (isPrivate ? 'Private' : 'Public') +
+          'Published on the Biorouter marketplace.' +
+          (entry.affiliation?.length ? ' Affiliation: UCSF.' : '')
+      );
+      opened.unmount();
+    }
+    expect(items.filter((item) => item.affiliation).length).toBeGreaterThan(0);
+  });
+
+  it('gives an installed copy its own version, and how it updates, in its card', () => {
+    const credits = readCreditsDocument(bundledCredits)!;
+    const credit = registryCredit(credits, 'extensions', listing.id)!;
+    vi.stubGlobal('electron', { applyExtensionUpdates: vi.fn() });
+    const version = (inventory: ExtensionUpdateRow) => {
+      const [owned] = makeItems([extension], [inventory], registry, credits).items;
+      const { unmount } = render(cardFor(owned));
+      const card = screen.getByRole('dialog', { name: listing.name });
+      expect(fact(card, CARD_COPY.madeBy)).toBe(madeBy(credit.line));
+      expect(fact(card, CARD_COPY.license)).toBe(CARD_COPY.license + ' ' + listing.license);
+      expect(fact(card, 'Name')).toBe('Name gptr');
+      expect(fact(card, 'Type')).toBe('Type stdio');
+      const text = fact(card, CARD_COPY.version);
+      unmount();
+      return text;
+    };
+    expect(version(row)).toBe('Version 1.4.01.5.0 is available.');
+    expect(version({ ...row, updateVersion: undefined })).toBe(
+      'Version 1.4.0Updates in the background.'
+    );
+    vi.stubGlobal('electron', {});
+    expect(version({ ...row, updateVersion: undefined })).toBe('Version 1.4.0');
+  });
+
+  it('lists the tools a configured extension is held to', () => {
+    const [held] = makeItems([{ ...extension, available_tools: ['r', 'inspect'] }], []).items;
+    render(cardFor(held));
+    const list = screen.getByRole('heading', { name: 'Available tools' }).nextElementSibling!;
+    expect([...list.children].map((entry) => entry.textContent)).toEqual(['r', 'inspect']);
   });
 
   it('never infers an installation from a matching name or unrelated launch', () => {

@@ -340,6 +340,11 @@ describe('Single-page Settings', () => {
     );
     expect(document.getElementById('settings-advanced-body')).toHaveAttribute('inert');
     expect(screen.queryByRole('button', { name: generalCopy.openNotificationsMac })).toBeNull();
+    // Usage and cost sits after Chats, outside the closed disclosure.
+    const usage = screen.getByTestId('usage-section');
+    expect(document.getElementById('settings-advanced-body')).not.toContainElement(usage);
+    const chats = document.getElementById('settings-chats')!;
+    expect(chats.compareDocumentPosition(usage) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('keeps the Advanced disclosure in this session across visits', async () => {

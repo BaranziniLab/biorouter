@@ -7,6 +7,8 @@ import { refreshSkillCatalog } from '../../api';
 export function useExtensionUpdates() {
   const { getExtensions, extensionsList } = useConfig();
   const [inventory, setInventory] = useState<ExtensionUpdateRow[]>([]);
+  // True once the first read settles, failed or not; at once where there is none to make.
+  const [ready, setReady] = useState(() => !window.electron?.extensionUpdateInventory);
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const running = useRef<'checking' | 'applying' | null>(null);
@@ -22,6 +24,8 @@ export function useExtensionUpdates() {
         setInventory([]);
         setStatus('Could not read installed extension versions.');
       }
+    } finally {
+      if (request === generation.current) setReady(true);
     }
   }, []);
 
@@ -108,5 +112,5 @@ export function useExtensionUpdates() {
     }
   }
 
-  return { inventory, status, busy, refresh, run };
+  return { inventory, ready, status, busy, refresh, run };
 }

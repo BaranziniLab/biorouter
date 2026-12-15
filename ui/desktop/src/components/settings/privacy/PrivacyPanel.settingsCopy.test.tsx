@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PrivacyPanel from './PrivacyPanel';
 import { __resetDisclosureStoreForTests } from '../../privacy/disclosureCopy';
@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   model: { currentModel: 'gpt-5.5-2026-04-24', currentProvider: 'versa_azure' } as {
     currentModel: string | null;
     currentProvider: string | null;
+    modelConfigStatus?: 'loading' | 'ready';
   } | null,
 }));
 
@@ -50,13 +51,25 @@ beforeEach(() => {
   ]);
 });
 
+/** The statement as the model row's help mark announces it, open or not. */
+const findStatement = async () => {
+  const mark = await screen.findByRole('button', { name: 'About Current model' });
+  return document.getElementById(mark.getAttribute('aria-describedby')!)!;
+};
+/** The row's one line, as a person reads it: the label and the value, never the folded words. */
+const modelRow = () => {
+  const row = screen.getByTestId('privacy-current-model').cloneNode(true) as HTMLElement;
+  row.querySelectorAll('.sr-only').forEach((node) => node.remove());
+  return row;
+};
+
 // W2-PRV-14: the panel led with the dialog's copy ("Anything a chat on this
 // model can reach", "switch this chat"), and a person on a private model read
 // "this model" as their own.
 describe('PrivacyPanel’s statement about non-private models', () => {
   it('leads with the served class-level copy, not the dialog’s', async () => {
     render(<PrivacyPanel />);
-    const statement = await screen.findByTestId('non-private-model-statement');
+    const statement = await findStatement();
     expect(statement).toHaveTextContent('SETTINGS-TITLE-MARKER');
     expect(statement).toHaveTextContent('SETTINGS-COPY-MARKER');
     expect(statement).not.toHaveTextContent('DIALOG-COPY-MARKER');
@@ -67,24 +80,37 @@ describe('PrivacyPanel’s statement about non-private models', () => {
 
   it('says which side of the line the current model is on', async () => {
     render(<PrivacyPanel />);
-    expect(await screen.findByTestId('privacy-current-model-tier')).toHaveTextContent(
-      'Your current model, GPT-5.5, is private.'
-    );
+    await waitFor(() => expect(modelRow().textContent).toBe('Current modelGPT-5.5 · Private'));
   });
 
   it('says public for a public model, and nothing while the tier is unresolved', async () => {
     mocks.model = { currentModel: 'claude-fable-5-1', currentProvider: 'claude_code' };
     const { unmount } = render(<PrivacyPanel />);
-    expect(await screen.findByTestId('privacy-current-model-tier')).toHaveTextContent(
-      'Your current model, Claude Fable 5.1, is public.'
+    await waitFor(() =>
+      expect(modelRow().textContent).toBe('Current modelClaude Fable 5.1 · Public')
     );
+    // Public is a fact at a glance, in the page's own ink: not a warning, and not muted away.
+    const tier = within(screen.getByTestId('privacy-current-model')).getByText('Public');
+    expect(tier).toHaveClass('text-text-default');
+    expect(tier).toBeVisible();
     unmount();
 
     mocks.getProviders.mockRejectedValue(new Error('catalog down'));
     render(<PrivacyPanel />);
-    await screen.findByTestId('non-private-model-statement');
+    await findStatement();
     await waitFor(() => expect(mocks.getProviders).toHaveBeenCalled());
-    expect(screen.queryByTestId('privacy-current-model-tier')).toBeNull();
+    // The name alone: an unresolved tier is never stated as public, or as private.
+    expect(modelRow().textContent).toBe('Current modelClaude Fable 5.1');
+  });
+
+  it('says no model is set only once the configuration has been read', async () => {
+    mocks.model = { currentModel: null, currentProvider: null, modelConfigStatus: 'loading' };
+    const { rerender } = render(<PrivacyPanel />);
+    await findStatement();
+    expect(modelRow().textContent).toBe('Current model');
+    mocks.model = { currentModel: null, currentProvider: null, modelConfigStatus: 'ready' };
+    rerender(<PrivacyPanel />);
+    expect(modelRow().textContent).toBe('Current modelNot set');
   });
 
   it('falls back to the dialog’s copy from a daemon that serves no settings copy', async () => {
@@ -92,7 +118,7 @@ describe('PrivacyPanel’s statement about non-private models', () => {
       data: { ...served, settings: undefined, settings_title: undefined },
     });
     render(<PrivacyPanel />);
-    const statement = await screen.findByTestId('non-private-model-statement');
+    const statement = await findStatement();
     expect(statement).toHaveTextContent('DIALOG-COPY-MARKER');
     expect(statement).toHaveTextContent('A non-private model is not hosted by your institution.');
   });

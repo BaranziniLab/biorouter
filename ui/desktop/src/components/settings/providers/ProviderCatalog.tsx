@@ -1,4 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { ProviderCard } from './subcomponents/ProviderCard';
 import ProviderConfigurationModal from './modal/ProviderConfiguationModal';
@@ -35,6 +43,7 @@ import { useConfig } from '../../ConfigContext';
 import { userActionHeaders } from '../../../utils/userAction';
 import { Note } from '../../ui/note';
 import { Button } from '../../ui/button';
+import { ShowAll } from '../../ui/show-all';
 import { Skeleton } from '../../ui/skeleton';
 import { llamaServerStore } from '../models/llamaServerStore';
 import { catalogCopy, customProviderCopy, providerPageCopy, providerRowSummary } from './copy';
@@ -52,6 +61,7 @@ import {
   type OrderedProviderSection,
   type ProviderGroupKey,
 } from './providerOrdering';
+import { useProviderFolds } from './useProviderFolds';
 import { NonPrivateModelDisclosureNote } from '../../privacy/NonPrivateModelDisclosureNote';
 import { readDisclosureAcknowledgement } from '../../privacy/disclosureCopy';
 import { HostManagedModelNote } from '../../privacy/HostManagedModelNote';
@@ -102,7 +112,7 @@ export type ProviderCatalogMode = 'settings' | 'onboarding' | 'page';
 export interface ProviderRowDecoration {
   /** Under the row's line: where the saved key is sent (`ProviderLine`). */
   line?: React.ReactNode;
-  /** The status chip and the Check action, always shown. */
+  /** The status chip and the Check action, always shown. None for a row that is not set up. */
   slot?: React.ReactNode;
   /** Drawn under the row, as its sibling: the inline "Check anyway" confirmation. */
   below?: React.ReactNode;
@@ -171,6 +181,11 @@ interface ProviderCatalogProps {
    * `undefined` means "not read yet"; `null`/`''` means "nothing configured".
    */
   configuredProvider?: string | null;
+  /**
+   * The other providers Biorouter starts on (the worker's and Crew tasks', `useProvidersInUse`).
+   * With {@link configuredProvider} they lead their sections and are never folded away.
+   */
+  alsoInUse?: readonly string[];
   /** A route hint (`?tab=public`), which outranks every computed default. */
   initialTab?: string | null;
   /**
@@ -339,23 +354,7 @@ export function defaultCatalogTab({
   return groups.find((group) => group.providers.length > 0)?.key ?? chosen;
 }
 
-const AddCustomProviderRow = React.memo(function AddCustomProviderRow({
-  onClick,
-}: {
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      data-testid="add-custom-provider-card"
-      onClick={onClick}
-      className="biorouter-settings-row br-setting-row w-full cursor-pointer text-left"
-    >
-      <Plus className="size-4 shrink-0 text-text-muted" aria-hidden />
-      <span className="text-label text-text-muted">{catalogCopy.addCustom}</span>
-    </button>
-  );
-});
+const NONE: readonly string[] = [];
 
 /**
  * A Claude Code or Codex account row's line: its state, and the same-account warning when another
@@ -378,6 +377,7 @@ export default function ProviderCatalog({
   onStartTesting,
   onCommercialSuccess,
   configuredProvider,
+  alsoInUse = NONE,
   initialTab,
   chatSessionId = null,
   chatPrivacyTier,
@@ -731,6 +731,29 @@ export default function ProviderCatalog({
     [engage]
   );
 
+  const inUse = useMemo(
+    () => new Set(configuredProvider ? [configuredProvider, ...alsoInUse] : alsoInUse),
+    [alsoInUse, configuredProvider]
+  );
+  const folds = useProviderFolds({
+    groups,
+    inUse,
+    ready: !settling,
+    holdsRow: (provider) =>
+      openRows.has(provider.name) ||
+      renamingRow === provider.name ||
+      (isPage && Boolean(decorateRow?.(provider)?.below)),
+  });
+  const sectionsId = useId();
+  // Folding takes away the rows above the control that was pressed, so the short section is brought
+  // back into view rather than left above it.
+  const refolded = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!refolded.current) return;
+    document.getElementById(refolded.current)?.scrollIntoView({ block: 'nearest' });
+    refolded.current = null;
+  });
+
   const openModal = useCallback(
     (provider: ProviderDetails) => setConfiguringProvider(provider),
     []
@@ -853,17 +876,19 @@ export default function ProviderCatalog({
     [refreshAfterSetupChange, onProviderSaved]
   );
 
-  // The Models page band's "Add custom provider…" opens the same dialog the list's last row does.
-  const seenCustomRequest = useRef(addCustomProviderRequest);
-  useEffect(() => {
-    if (addCustomProviderRequest === seenCustomRequest.current) return;
-    seenCustomRequest.current = addCustomProviderRequest;
-    if (addCustomProviderRequest <= 0) return;
+  const addCustomProvider = useCallback(() => {
     customDialogGenerationRef.current += 1;
     setCustomDialogFor('new');
     setEditingProvider(null);
     setShowCustomProviderModal(true);
-  }, [addCustomProviderRequest]);
+  }, []);
+  // The Models page band's "Add custom provider…" opens the same dialog the API list's does.
+  const seenCustomRequest = useRef(addCustomProviderRequest);
+  useEffect(() => {
+    if (addCustomProviderRequest === seenCustomRequest.current) return;
+    seenCustomRequest.current = addCustomProviderRequest;
+    if (addCustomProviderRequest > 0) addCustomProvider();
+  }, [addCustomProvider, addCustomProviderRequest]);
 
   const handleSetView = useCallback(
     (view: View) => {
@@ -921,8 +946,9 @@ export default function ProviderCatalog({
       ...(isOnboarding && group.key === 'commercial' && section.key === 'api'
         ? [KEY_BOX_PANEL]
         : []),
-      ...section.providers
-        .filter((provider) => openRows.has(provider.name) && opensInPlace(provider))
+      ...folds
+        .sectionRows(`${group.key}/${section.key}`, section.providers)
+        .rows.filter((provider) => openRows.has(provider.name) && opensInPlace(provider))
         .map((provider) => provider.name),
     ]);
 
@@ -1121,8 +1147,9 @@ export default function ProviderCatalog({
     const agentPill = agent ? pillFor(agent.auth) : null;
     const showAgentPill =
       agentPill !== null && !(provider.is_configured && agentPill.tone === 'success');
-    // The Models page's chip, Check and address. Its chip says Signed out for an agent, so the
-    // agent's own pill would be the same news twice.
+    // The Models page's chip, Check and address. Its chip says Signed out for an agent, and a row
+    // that is not set up says so with its action, so the agent's own pill would be the same news
+    // twice.
     const decoration = isPage ? (decorateRow?.(provider) ?? null) : null;
 
     return (
@@ -1140,7 +1167,7 @@ export default function ProviderCatalog({
           expanded={expandable && openRows.has(provider.name)}
           onToggle={() => toggleRow(provider.name)}
           statusSlot={
-            showAgentPill && !decoration?.slot ? (
+            showAgentPill && !decoration ? (
               <StatusPill tone={agentPill.tone}>{agentPill.label}</StatusPill>
             ) : undefined
           }
@@ -1205,6 +1232,15 @@ export default function ProviderCatalog({
 
   const renderSection = (group: OrderedProviderGroup, section: OrderedProviderSection) => {
     const isApiSection = group.key === 'commercial' && section.key === 'api';
+    const foldKey = `${group.key}/${section.key}`;
+    const {
+      rows: drawn,
+      total,
+      foldable,
+      expanded,
+    } = folds.sectionRows(foldKey, section.providers);
+    const sectionId = `${sectionsId}-${foldKey}`;
+    const listId = `${sectionId}-rows`;
     // A tab is one view: the panel the person turned to last holds its one coral button.
     const primaryPanel = viewPrimaryOwner(engaged, viewPrimaryPanels(group));
 
@@ -1239,22 +1275,44 @@ export default function ProviderCatalog({
             </ViewPrimaryParticipant>
           </div>
         )}
-        {section.providers.map((provider) => renderRow(provider, primaryPanel))}
-        {isApiSection && (
-          <AddCustomProviderRow
-            onClick={() => {
-              customDialogGenerationRef.current += 1;
-              setCustomDialogFor('new');
-              setEditingProvider(null);
-              setShowCustomProviderModal(true);
-            }}
-          />
+        <div id={listId} className="br-provider-rows">
+          {drawn.map((provider) => renderRow(provider, primaryPanel))}
+        </div>
+        {(foldable || isApiSection) && (
+          <div className="br-provider-list-end">
+            {foldable && (
+              <ShowAll
+                total={total}
+                noun={catalogCopy.providers}
+                expanded={expanded}
+                controls={listId}
+                testId={`catalog-show-all-${section.key}`}
+                onExpandedChange={(open) => {
+                  if (!open) refolded.current = sectionId;
+                  folds.setExpanded(foldKey, section.providers, open);
+                }}
+              />
+            )}
+            {isApiSection && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="br-provider-add"
+                data-testid="add-custom-provider-card"
+                onClick={addCustomProvider}
+              >
+                <Plus aria-hidden />
+                {catalogCopy.addCustom}
+              </Button>
+            )}
+          </div>
         )}
       </>
     );
 
     return (
-      <div key={section.key} data-testid={`catalog-section-${section.key}`}>
+      <div key={section.key} id={sectionId} data-testid={`catalog-section-${section.key}`}>
         {section.label ? (
           <SettingSection title={section.label} help={section.help}>
             {rows}
@@ -1353,7 +1411,7 @@ export default function ProviderCatalog({
   const tabsList = (
     <TabsList
       aria-label={catalogCopy.tabsLabel}
-      className={tabsHost === undefined ? 'mb-4' : 'br-provider-band-tabs border-b-0'}
+      className={tabsHost === undefined ? 'br-provider-tabs' : 'br-provider-band-tabs border-b-0'}
     >
       {groups.map((group) => (
         <TabsTrigger

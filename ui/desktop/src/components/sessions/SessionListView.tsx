@@ -597,7 +597,12 @@ const HistoryRow = React.memo(function HistoryRow({
         >
           {/* The glyph says what the chat is and whether it is private; the
               same resolver every chat row in the app draws from. */}
-          <ChatKindIcon session={session} tier={session.privacy_tier} className="h-4 w-4" />
+          <ChatKindIcon
+            session={session}
+            tier={session.privacy_tier}
+            className="h-4 w-4"
+            explained
+          />
 
           <button
             type="button"

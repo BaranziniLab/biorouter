@@ -9,6 +9,10 @@ import {
   registerCloseActiveTab,
   resetCloseActiveTabRegistry,
 } from '../components/chatGroups/closeActiveTabRegistry';
+import {
+  registerPanelCommands,
+  resetPanelCommands,
+} from '../components/artifacts/panel/panelToggleRegistry';
 
 /**
  * REGRESSION GATE — issue #21, the Cmd+W half.
@@ -50,6 +54,7 @@ describe('runCloseActiveTabCommand — the Cmd+W ladder (issue #21)', () => {
     resetCloseTerminalPaneRegistry();
     resetNewTerminalPaneRegistry();
     resetCloseActiveTabRegistry();
+    resetPanelCommands();
   });
 
   afterEach(() => {
@@ -230,5 +235,43 @@ describe('runCloseActiveTabCommand — the Cmd+W ladder (issue #21)', () => {
     expect(closeWindow).not.toHaveBeenCalled();
     expect(runCloseActiveTabCommand(closeWindow)).toBe('window');
     expect(closeWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it('focus in the side panel: closes the panel tab in front before the chat tab', () => {
+    // The chat on screen registers its panel; the panel answers only for focus inside it.
+    let panelTabs = 1;
+    registerPanelCommands({
+      key: 'chat:s1',
+      toggle: () => {},
+      closeFocusedTab: () => {
+        if (panelTabs === 0) return false;
+        panelTabs -= 1;
+        return true;
+      },
+    });
+    let tabs = 1;
+    registerCloseActiveTab(() => {
+      if (tabs === 0) return false;
+      tabs -= 1;
+      return true;
+    });
+
+    expect(runCloseActiveTabCommand(closeWindow)).toBe('panel-tab');
+    // The panel's last tab is gone and the panel is hidden: the chat tab is next.
+    expect(runCloseActiveTabCommand(closeWindow)).toBe('chat-tab');
+    expect(runCloseActiveTabCommand(closeWindow)).toBe('window');
+    expect(closeWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it('a focused terminal outranks the side panel', () => {
+    focusInsideTerminal();
+    registerCloseTerminalPane(
+      () => true,
+      () => document.querySelector('[data-testid="in-app-terminal-dock"]') as HTMLElement
+    );
+    const closeFocusedTab = vi.fn(() => true);
+    registerPanelCommands({ key: 'chat:s1', toggle: () => {}, closeFocusedTab });
+    expect(runCloseActiveTabCommand(closeWindow)).toBe('terminal-pane');
+    expect(closeFocusedTab).not.toHaveBeenCalled();
   });
 });

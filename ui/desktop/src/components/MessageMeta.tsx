@@ -46,7 +46,8 @@ export function MessageActions({
  * An action that stays in the flow under a message because it is about the
  * message's content, not an action on it: "Show more" on a long message, "Send
  * again" on a steer nobody read. A 12px label with a 16px glyph, muted at rest
- * and full ink on hover; nothing moves.
+ * and full ink on hover; nothing moves. Its label is not part of the message, so
+ * a selection across it leaves it out.
  */
 interface MessageMetaActionProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   icon: React.ReactNode;
@@ -59,7 +60,7 @@ export function MessageMetaAction({ icon, children, className, ...props }: Messa
       type="button"
       {...props}
       className={cn(
-        'flex items-center gap-1 rounded-inner text-supporting text-text-muted',
+        'flex items-center gap-1 rounded-inner text-supporting text-text-muted select-none',
         'transition-colors hover:text-text-default hover:cursor-pointer',
         'disabled:cursor-default disabled:opacity-50 disabled:hover:text-text-muted',
         '[&_svg]:size-4 [&_svg]:shrink-0',

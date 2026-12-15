@@ -106,7 +106,7 @@ export const SETTINGS_AREAS = [
   },
   {
     id: 'usage',
-    label: 'Usage',
+    label: 'Usage and cost',
   },
   {
     id: 'privacy',
@@ -152,7 +152,7 @@ export const SETTINGS_SECTION_PATHS: Readonly<Record<string, string>> = {
   general: 'Settings > On this Mac',
   appearance: 'Settings > Appearance',
   browser: 'Settings > Advanced > Browser',
-  usage: 'Settings > Advanced > Usage',
+  usage: 'Settings > Usage and cost',
   about: 'Settings > Advanced > About',
   appDangerZone: 'Settings > Reset',
   externalServer: 'Settings > Advanced > Use external server',
@@ -420,6 +420,7 @@ export const SETTING_IDS = [
   'elsewhere.monitors',
   'elsewhere.working_folder',
   'elsewhere.updates',
+  'elsewhere.usage_report',
   'elsewhere.copilot_setup',
   'elsewhere.notifications',
   'elsewhere.privacy_notice',
@@ -3205,6 +3206,16 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     },
     surfaces: ['desktop', 'served', 'terminal'],
     section: 'about',
+  },
+  'elsewhere.usage_report': {
+    area: 'elsewhere',
+    label: 'Usage and cost report',
+    class: 'D',
+    store: {
+      kind: 'pointer',
+    },
+    surfaces: ['desktop', 'served', 'terminal'],
+    section: 'usage',
   },
   'elsewhere.copilot_setup': {
     area: 'elsewhere',

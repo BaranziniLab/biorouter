@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 /**
@@ -35,7 +35,7 @@ describe('ChatKindIcon — a tier nobody has read is not Public', () => {
     expect(glyph).not.toHaveAttribute('data-privacy', 'public');
     expect(glyph).toHaveAttribute('data-privacy', 'unknown');
     expect(glyph).toHaveAttribute('data-chat-kind', 'subagent');
-    expect(glyph.getAttribute('aria-label')).toBe('Sub-agent, privacy not yet known');
+    expect(glyph.getAttribute('aria-label')).toBe('Subagent, privacy not yet known');
     // Not the private ink either: unknown claims nothing in either direction.
     expect(glyph.getAttribute('class') ?? '').not.toContain('text-text-accent');
   });
@@ -59,7 +59,7 @@ describe('ChatKindIcon — a tier nobody has read is not Public', () => {
     render(<ChatKindIcon session={SUBAGENT} tier="public" />);
     const glyph = screen.getByTestId('chat-kind-icon');
     expect(glyph).toHaveAttribute('data-privacy', 'public');
-    expect(glyph.getAttribute('aria-label')).toBe('Sub-agent');
+    expect(glyph.getAttribute('aria-label')).toBe('Subagent');
   });
 
   it('still marks a private chat private', () => {
@@ -67,10 +67,10 @@ describe('ChatKindIcon — a tier nobody has read is not Public', () => {
     render(<ChatKindIcon session={SUBAGENT} tier="private" />);
     const glyph = screen.getByTestId('chat-kind-icon');
     expect(glyph).toHaveAttribute('data-privacy', 'private');
-    expect(glyph.getAttribute('aria-label')).toBe('Sub-agent, private');
+    expect(glyph.getAttribute('aria-label')).toBe('Subagent, private');
     // Private is a SHAPE (the lock badge), never a coral body: an all-private
-    // list used to be a wall of coral glyphs. Only the badge wears the accent,
-    // and that ink is authored CSS (asserted at the source below).
+    // list used to be a wall of coral glyphs. The badge takes the same ink, by
+    // authored CSS (asserted at the source below).
     expect(glyph.querySelector('.br-icon-lock-badge')).not.toBeNull();
     expect(glyph.getAttribute('class') ?? '').not.toContain('text-text-accent');
   });
@@ -125,12 +125,47 @@ describe('ChatKindIcon — a tier nobody has read is not Public', () => {
       const { unmount } = render(<ChatKindIcon session={SUBAGENT} tier={tier} />);
       const glyph = screen.getByTestId('chat-kind-icon');
       expect(glyph).toHaveAttribute('data-privacy', 'off');
-      expect(glyph.getAttribute('aria-label')).toBe('Sub-agent');
+      expect(glyph.getAttribute('aria-label')).toBe('Subagent');
       expect(glyph.querySelector('.br-icon-lock-badge')).toBeNull();
       expect(glyph.getAttribute('class') ?? '').not.toContain('text-text-accent');
       unmount();
     }
     tiersEnabled = true;
+  });
+});
+
+describe('a glyph explains itself on hover where its row has no tooltip', () => {
+  const hover = async (session: object, tier?: 'public' | 'private', explained = true) => {
+    vi.useFakeTimers();
+    try {
+      const view = render(<ChatKindIcon session={session} tier={tier} explained={explained} />);
+      fireEvent.pointerMove(screen.getByTestId('chat-kind-icon'), { pointerType: 'mouse' });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      const text = screen.queryByRole('tooltip')?.textContent ?? null;
+      view.unmount();
+      return text;
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it('says the kind and the privacy in the words of its accessible name', async () => {
+    tiersEnabled = true;
+    expect(await hover({ name: 'Nightly', session_type: 'scheduled' }, 'private')).toBe(
+      'Scheduled run, private'
+    );
+    expect(await hover({ name: 'x', acp: { client: 'Explorer' } }, 'public')).toBe(
+      'Chat from another app'
+    );
+    expect(await hover(PLAIN, 'private')).toBe('Private chat');
+  });
+
+  it('opens nothing on an ordinary public chat, or where the row explains it', async () => {
+    tiersEnabled = true;
+    expect(await hover(PLAIN, 'public')).toBeNull();
+    expect(await hover(SUBAGENT, 'private', false)).toBeNull();
   });
 });
 

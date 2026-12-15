@@ -776,6 +776,10 @@ describe('the ghost fallback matches the app', () => {
     );
     expect(html).toContain('stroke-width="1.25"');
     expect(html).toContain('<path vector-effect="non-scaling-stroke"');
-    expect(html).toContain('M3 8a3.5 3.5 0 0 1 3.5-3.5h11A3.5 3.5 0 0 1 21 8v5.5');
+    const source = readFileSync(join(__dirname, 'components/icons/app-icons.tsx'), 'utf8');
+    const bubble = source.match(/const BUBBLE =\s*'([^']+)'/)?.[1];
+    expect(bubble, 'no BUBBLE in app-icons.tsx').toBeTruthy();
+    expect(html).toContain(`d="${bubble}"`);
+    expect(source).toContain("export const ChatBubble = glyph('chat', <path d={BUBBLE} />);");
   });
 });

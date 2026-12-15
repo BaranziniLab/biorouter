@@ -19,6 +19,7 @@
   gap: 16px;
   min-height: 100%;
   padding: 24px 16px;
+  position: relative;
   overflow-y: auto;
 }
 
@@ -286,6 +287,7 @@
   max-height: calc(10lh + 16px);
   margin: 0;
   padding: 8px;
+  position: relative;
   overflow: auto;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-element);
@@ -319,6 +321,7 @@
    wrapping mid-flag (T-42). The copy field's own rule wraps every value so a
    long token never pushes Copy out; here the box scrolls instead. */
 .crew-onboard-command[data-slot='copy-field'][data-multiline='true'] > :first-child {
+  position: relative;
   overflow-x: auto;
   overflow-wrap: normal;
   white-space: pre;
@@ -348,6 +351,7 @@
   min-width: 0;
   max-width: 100%;
   height: 20px;
+  position: relative;
   overflow: hidden;
   border-radius: var(--radius-inner);
   background-color: var(--background-muted);
@@ -537,6 +541,7 @@
    difference — the accommodation `onboarding/codingAgentControls.tsx` makes. */
 .crew-onboard-terminal {
   height: 240px;
+  position: relative;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-element);

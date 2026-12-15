@@ -48,6 +48,20 @@ import { asTranscriptNotice, isTurnStoppedNotice } from './conversation/turnStop
 const rowKey = (message: Message, index: number) => message.id ?? `msg-${index}-${message.created}`;
 
 /**
+ * Who a quotation of this row names. A message another chat or Biorouter itself
+ * wrote is neither the person's nor the agent's, so it names the conversation.
+ */
+function quoteTitle({ content, metadata }: Message, isUser: boolean): string | undefined {
+  if (metadata.provenance) return undefined;
+  if (!isUser) return 'Agent response';
+  const typed =
+    !metadata.decisionId &&
+    !metadata.decisionSummary &&
+    content.every(({ type }) => type === 'text' || type === 'image');
+  return typed ? 'Your message' : undefined;
+}
+
+/**
  * The transcript's viewport: the scroll area's own, else the nearest scroll
  * container. ⚠ Radix's viewport is `overflow-y: hidden` in the first commit (its
  * scrollbar turns `scroll` on in an effect), and a hidden box still scrolls, so
@@ -447,6 +461,7 @@ export default function ProgressiveMessageList({
               data-role="assistant"
               data-gap={gap}
               data-motion-still={motionStill}
+              data-message-id={message.id ?? undefined}
               data-testid="message-container"
             >
               {decisionMarker ? (
@@ -475,16 +490,14 @@ export default function ProgressiveMessageList({
             // The answer under this row floats its actions into it.
             data-actions-below={underActions[index] ? '' : undefined}
             data-motion-still={motionStill}
+            // Where a quotation of this row comes from (`TranscriptSelectionMenu`).
+            data-message-id={message.id ?? undefined}
+            data-quote-title={quoteTitle(message, isUser)}
             data-testid="message-container"
           >
             {isUser ? (
               !isToolResponseOnly(message) && (
                 <UserMessage
-                  quoteTarget={
-                    liveChat && onA2UIPrompt
-                      ? { sessionId: chat.sessionId, scope: quoteScope }
-                      : undefined
-                  }
                   sessionIncarnation={sessionIncarnation}
                   message={message}
                   onMessageUpdate={recoveryIds.has(message.id) ? undefined : onMessageUpdate}

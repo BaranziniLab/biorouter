@@ -2916,9 +2916,9 @@ enum Command {
         command: SchedulerCommand,
     },
 
-    /// Report token + cost usage per day or per model, with a month-to-date
-    /// summary against the configured monthly budget.
-    #[command(about = "Report token and cost usage (per day / per model, month-to-date)")]
+    /// Report what was spent: tokens and cost by day, month, model, provider or
+    /// chat, with a month-to-date summary against the configured monthly limit.
+    #[command(about = "Report token and cost usage by day, month, model, provider or chat")]
     Usage {
         /// Start of the range, `YYYY-MM-DD` (local). Defaults to 30 days ago.
         #[arg(long, value_name = "YYYY-MM-DD")]
@@ -2928,13 +2928,27 @@ enum Command {
         #[arg(long, value_name = "YYYY-MM-DD")]
         to: Option<String>,
 
-        /// Break the range down per model instead of per day.
-        #[arg(long = "by-model", help = "Group usage by model instead of by day")]
+        /// How to break the range down.
+        #[arg(
+            long,
+            value_enum,
+            value_name = "GROUP",
+            conflicts_with = "by_model",
+            help = "Group usage by day (default), month, model, provider or chat"
+        )]
+        by: Option<crate::commands::usage::UsageBy>,
+
+        /// Break the range down per model instead of per day (same as `--by model`).
+        #[arg(long = "by-model", help = "Group usage by model (same as --by model)")]
         by_model: bool,
 
         /// Emit machine-readable JSON instead of a table.
         #[arg(long, help = "Print machine-readable JSON")]
         json: bool,
+
+        /// Emit the report's rows as comma-separated values instead of a table.
+        #[arg(long, conflicts_with = "json", help = "Print the rows as CSV")]
+        csv: bool,
     },
 
     /// Check system prerequisites (git, uv, node, …) and the CLI install
@@ -4848,9 +4862,18 @@ async fn dispatch(command: Option<Command>) -> anyhow::Result<()> {
         Some(Command::Usage {
             from,
             to,
+            by,
             by_model,
             json,
-        }) => crate::commands::usage::handle_usage(from, to, by_model, json).await,
+            csv,
+        }) => {
+            let by = by.unwrap_or(if by_model {
+                crate::commands::usage::UsageBy::Model
+            } else {
+                crate::commands::usage::UsageBy::Day
+            });
+            crate::commands::usage::handle_usage(from, to, by, json, csv).await
+        }
         Some(Command::Doctor {
             format,
             no_update,

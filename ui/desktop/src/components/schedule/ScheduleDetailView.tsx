@@ -36,6 +36,7 @@ import { MainPanelLayout } from '../Layout/MainPanelLayout';
 import { ReadableContent } from '../Layout/ReadableContent';
 import { PageHeader, PageHeaderAction, PageHeaderMenu } from '../Layout/PageHeader';
 import { ChatKindIcon } from '../chats/ChatKindIcon';
+import { useChatKindHint } from '../chats/useChatKindHint';
 import { formatToLocalDateWithTimezone } from '../../utils/date';
 import { homeFolder, tildePath } from '../../utils/folderPath';
 import { billedSessionTokenEstimate, formatBilledTokenEstimate } from '../../utils/billedTokens';
@@ -158,6 +159,8 @@ function RunRow({
   const when = formatRunTime(session.createdAt);
   const ownName = isGenericRunName(session.name) ? null : session.name;
   const title = ownName ?? when ?? session.name;
+  const kindSource = { name: session.name, session_type: 'scheduled' };
+  const kindHint = useChatKindHint(kindSource, tier);
   const meta: React.ReactNode[] = [];
   if (ownName && when) meta.push(<span key="when">{when}</span>);
   if (session.messageCount !== undefined) {
@@ -178,12 +181,10 @@ function RunRow({
         onClick={onOpen}
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-inner text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus"
         aria-label={copy.openRun(title || session.id)}
+        // The label hides the glyph's own name from a screen reader.
+        aria-description={kindHint ?? undefined}
       >
-        <ChatKindIcon
-          session={{ name: session.name, session_type: 'scheduled' }}
-          tier={tier}
-          className="h-4 w-4 shrink-0"
-        />
+        <ChatKindIcon session={kindSource} tier={tier} className="h-4 w-4 shrink-0" explained />
         <span className="min-w-0 flex-1">
           <span className="block min-w-0 truncate text-label tabular-nums">
             {title || <span className="font-mono text-code">{session.id}</span>}

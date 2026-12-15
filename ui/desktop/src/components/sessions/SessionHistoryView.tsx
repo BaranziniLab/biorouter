@@ -7,13 +7,14 @@ import { Spinner } from '../ui/spinner';
 import { toastError } from '../../toasts';
 import { MainPanelLayout } from '../Layout/MainPanelLayout';
 import { PageHeader, PageHeaderAction } from '../Layout/PageHeader';
-import { ScrollArea } from '../ui/scroll-area';
+import { TranscriptScrollArea } from '../TranscriptSelectionMenu';
 import { formatChatTimestamp } from '../../utils/dateUtils';
 import { createSharedSession } from '../../sharedSessions';
 import { billedSessionTokenEstimate, formatBilledTokenEstimate } from '../../utils/billedTokens';
 import ProgressiveMessageList from '../ProgressiveMessageList';
 import ArtifactViewer from '../artifacts/ArtifactViewer';
 import { useArtifactPanel } from '../artifacts/useArtifactPanel';
+import { useReplayPanelKey } from '../artifacts/panel/usePanel';
 import type { ArtifactSource } from '../artifacts/artifactTypes';
 import { useIsMobile } from '../../hooks/use-mobile';
 import { SearchView } from '../conversation/SearchView';
@@ -136,7 +137,7 @@ const SessionMessages: React.FC<{
   return (
     // `data-preview-transcript`: the box rung 2 measures as this replay's
     // transcript, so the band above it counts as the conversation's chrome.
-    <ScrollArea className="h-full w-full" data-preview-transcript="">
+    <TranscriptScrollArea className="h-full w-full" data-preview-transcript="">
       <div className="pb-24 pt-6">
         {isLoading ? (
           <div className="flex justify-center items-center py-12">
@@ -190,7 +191,7 @@ const SessionMessages: React.FC<{
           />
         )}
       </div>
-    </ScrollArea>
+    </TranscriptScrollArea>
   );
 };
 
@@ -227,8 +228,13 @@ const SessionHistoryView: React.FC<SessionHistoryViewProps> = ({
   // displayed exactly as a fresh one is, and there is no second renderer here.
   // `allowWindowResize` is false: opening a page must never resize the user's
   // window, and unlike a chat this surface is not somewhere they are working.
-  const artifactPanel = useArtifactPanel({ isMobile: useIsMobile(), allowWindowResize: false });
-  const { splitPaneRef, artifact: presentedArtifact, openArtifact } = artifactPanel;
+  const panelKey = useReplayPanelKey(`view:history:${session.id}`);
+  const artifactPanel = useArtifactPanel({
+    panelKey,
+    isMobile: useIsMobile(),
+    allowWindowResize: false,
+  });
+  const { splitPaneRef, presented, openArtifact } = artifactPanel;
   useEffect(() => setTier(session.privacy_tier), [session.privacy_tier]);
   // …and follow a declassification made anywhere else — another window's
   // History row, or this chat's own page open twice. The `session` prop is read
@@ -468,7 +474,7 @@ const SessionHistoryView: React.FC<SessionHistoryViewProps> = ({
               broken figure back to, so ArtifactViewer installs no repair
               listener. And nothing auto-opens here; the panel appears when the
               reader clicks a card, never because the page loaded. */}
-          {presentedArtifact && <ArtifactViewer {...artifactPanel.viewerProps} />}
+          {presented && <ArtifactViewer {...artifactPanel.viewerProps} />}
         </div>
       </MainPanelLayout>
 

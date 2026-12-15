@@ -200,16 +200,20 @@ function disclosure(status: DictationStatus): string {
 }
 
 /**
- * The section's notes, at its top: the privacy line (visible text, never an InfoTip), the remote
- * install note and the managed policy note.
+ * The section's notes, at its top: the privacy line (visible text, never an InfoTip; drawn as the
+ * Chat models tabs draw their own "Private because…" line), the remote install note and the
+ * managed policy note.
  */
 function SpeechSectionNotes({ status }: { status: DictationStatus }) {
   return (
     <>
-      <Note tone="neutral" testId="speech-privacy-line" className="mb-2">
+      <p
+        className="br-speech-privacy text-supporting text-text-muted"
+        data-testid="speech-privacy-line"
+      >
         {disclosure(status)}
         <DisclosureDetail place={dictationDaemonPlace(status)} />
-      </Note>
+      </p>
       {dictationDaemonPlace(status).kind === 'external-backend' &&
         status.install.reason === dictationMessage('MSG-INSTALL-AGENT') && (
           <Note tone="warning" role="status" testId="remote-no-key">
@@ -559,7 +563,6 @@ function SpeechModelRowView({
         )}
       </div>
       <div className="br-setting-row-control br-local-model-actions">
-        {slot}
         {items.length > 0 ? (
           <RowActions
             menu={items}
@@ -576,6 +579,7 @@ function SpeechModelRowView({
           />
         ) : null}
         {control}
+        {slot}
       </div>
     </div>
   );

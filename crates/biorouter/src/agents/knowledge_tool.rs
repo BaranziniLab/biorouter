@@ -1040,6 +1040,7 @@ mod tests {
             working_dir: PathBuf::from("."),
             name: "Test".to_string(),
             acp: None,
+            origin: None,
             user_set_name: false,
             session_type,
             created_at: chrono::Utc::now(),

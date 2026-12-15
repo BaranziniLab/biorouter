@@ -41,6 +41,7 @@ vi.mock('./ProviderCatalog', () => ({
     loading,
     holdUntilSettled,
     configuredProvider,
+    alsoInUse = [],
     providers,
   }: {
     mode: string;
@@ -48,6 +49,7 @@ vi.mock('./ProviderCatalog', () => ({
     loading?: boolean;
     holdUntilSettled?: boolean;
     configuredProvider?: string | null;
+    alsoInUse?: readonly string[];
     providers: { name: string }[];
   }) => (
     <div
@@ -56,6 +58,7 @@ vi.mock('./ProviderCatalog', () => ({
       data-providers={providers.map(({ name }) => name).join(',')}
       data-hold={String(Boolean(holdUntilSettled))}
       data-configured={configuredProvider === undefined ? 'unread' : String(configuredProvider)}
+      data-also-in-use={alsoInUse.join(',')}
     >
       {mode}
       {tabsHost ? createPortal(<span data-testid="tabs-marker" />, tabsHost) : null}
@@ -220,7 +223,11 @@ describe('the provider page', () => {
   it('mounts the catalog while the providers load, told that they are loading and to hold its tab', async () => {
     mocks.getProviders.mockReturnValue(new Promise(() => {}));
     let release!: (value: string) => void;
-    mocks.read.mockReturnValue(new Promise((resolve) => (release = resolve)));
+    mocks.read.mockImplementation((key: string) =>
+      key === 'BIOROUTER_PROVIDER'
+        ? new Promise((resolve) => (release = resolve))
+        : Promise.resolve(key === 'BIOROUTER_WORKER_PROVIDER' ? 'openai' : null)
+    );
     renderPage(false);
     const catalog = screen.getByTestId('catalog');
     expect(catalog).toHaveAttribute('data-loading', 'true');
@@ -229,5 +236,7 @@ describe('the provider page', () => {
     expect(catalog).toHaveAttribute('data-configured', 'unread');
     release('versa_azure');
     await waitFor(() => expect(catalog).toHaveAttribute('data-configured', 'versa_azure'));
+    // With it, the other providers in use, which the catalog leads with too.
+    expect(catalog).toHaveAttribute('data-also-in-use', 'openai');
   });
 });

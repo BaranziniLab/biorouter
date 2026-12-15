@@ -11,7 +11,7 @@
  *
  * One string here is not the footer's own: `MODEL_NOT_RECORDED`, re-exported from the usage
  * surfaces' copy (`components/usage/copy.ts`), so the cost card names a row with no model exactly
- * as Home's usage card and Settings > Advanced > Usage do.
+ * as Home's usage card and Settings > Usage and cost do.
  *
  * Not here: the privacy sentences the daemon serves, the locked privacy copy in
  * `components/privacy/**`, and the effort labels and descriptions, which live
@@ -105,8 +105,6 @@ export const SKILLS_COPY = {
   /** The installed list is empty; the shipped Contexts are below it, not counted here. */
   empty: 'No skills installed',
   noMatch: 'No skills found',
-  bundleCount: (n: number) => count(n, 'skill', 'skills'),
-  bundleMembers: (names: string[]) => `Includes ${names.join(', ')}`,
   /**
    * The disclosure after the installed skills (owner, 2026-11-13): the shipped
    * Contexts, switched for this chat, or on Home as Settings → Contexts does.
@@ -294,7 +292,7 @@ export const CONTEXT_CARD_COPY = {
 /**
  * What the cost card's By model list (`modelLabel` in ModelBreakdownTable.tsx) calls the ledger's
  * `null` model bucket. Not declared here: the usage surfaces' copy owns the name, so this card,
- * Home's usage card and Settings > Advanced > Usage never name the bucket differently. It is only what a
+ * Home's usage card and Settings > Usage and cost never name the bucket differently. It is only what a
  * person reads: row keys and the legacy cost map's keys keep `UNKNOWN_MODEL_LABEL`
  * (`hooks/useCostTracking.ts`).
  */
@@ -303,7 +301,7 @@ export { MODEL_NOT_RECORDED } from '../usage/copy';
 /**
  * The tokens the cost card lists for the chat or for one model: the ledger's four disjoint
  * buckets (`ModelUsageRow`), which add up to the billed total the summary's Tokens value and
- * Settings > Advanced > Usage show. A cache bucket is `null` (or absent) where it was not recorded: the
+ * Settings > Usage and cost show. A cache bucket is `null` (or absent) where it was not recorded: the
  * live price's counters never split it out, and history from before cache accounting has none.
  */
 export interface CostCardTokens {
@@ -332,7 +330,7 @@ function joinBuckets(parts: string[]): string {
 }
 
 /**
- * A detail's lines: `lead`, then each cache bucket that holds tokens, in Settings > Advanced > Usage's
+ * A detail's lines: `lead`, then each cache bucket that holds tokens, in Settings > Usage and cost's
  * order (in, out, cache read, cache write). A bucket with none, or not recorded, says nothing.
  * Input, output and one cache bucket fit the card's 294px column on one line (284px at a million
  * input tokens and ten million cache read, 12px Arial), so they stay on one. With both cache
@@ -390,7 +388,7 @@ export const COST_CARD_COPY = {
  * The cost card's Limit section (`UsageLimitSection` in CostTracker.tsx), the footer trigger's
  * limit state, and the composer notice a paused chat shows (`ChatInput`). Amounts come in already
  * formatted (`formatLimitUsd`, `formatLimitTokens` in components/usage/usageLimits.ts). Where the
- * monthly and default limits are set is Settings > Advanced > Usage (`settingsLimitsCopy`).
+ * monthly and default limits are set is Settings > Usage and cost (`settingsLimitsCopy`).
  */
 export const USAGE_LIMIT_COPY = {
   section: 'Limit',

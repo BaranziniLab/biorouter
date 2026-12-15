@@ -741,6 +741,11 @@ export type CatalogBundle = {
      */
     builtin: boolean;
     /**
+     * The exact text a switch for the whole bundle saves: the bare id, or
+     * `<id>/` for a links bundle, whose members keep their bare names.
+     */
+    choice?: string;
+    /**
      * The credit line its members' front matter agrees on. Absent when they
      * differ, as in a bundle with components written for Biorouter: the
      * interface then uses the BAAM catalog's line for the bundle's id.
@@ -754,6 +759,12 @@ export type CatalogBundle = {
      * The curator line its members agree on.
      */
     curatedBy?: string | null;
+    /**
+     * The plugin manifest's description, else the description of the member
+     * named after the bundle or of the package's entry point. Safe for a
+     * model.
+     */
+    description?: string | null;
     directory: string;
     /**
      * The package's own display name when a manifest supplied one, else the
@@ -773,6 +784,7 @@ export type CatalogBundle = {
     name: string;
     origin?: CreditOrigin | null;
     package?: PackageSummary | null;
+    removal?: Removal;
     /**
      * Member skill names, sorted.
      */
@@ -780,6 +792,13 @@ export type CatalogBundle = {
     source: SkillSource;
     sourceRoot: string;
     state: SkillState;
+    /**
+     * The first sentence of the bundle folder's `README.md`, read only when
+     * there is no description. For the person's screen only: no model path
+     * reads it.
+     */
+    summary?: string | null;
+    switchState?: SwitchState;
 };
 
 export type CatalogChangeReason = 'install' | 'uninstall' | 'update' | 'enable' | 'disable' | 'import' | 'settings';
@@ -942,6 +961,12 @@ export type CatalogSkill = {
      */
     carried?: Array<CarriedChoice>;
     /**
+     * The exact text a switch for this skill saves, in `add`, `remove` and
+     * `disabled[]`. The bare name, except a member named after its bundle
+     * folder, which saves `<bundle>/<name>` (`skill_bundles`).
+     */
+    choice?: string;
+    /**
      * `metadata.credit`: the credit line, in the BAAM page's words.
      */
     credit?: string | null;
@@ -971,12 +996,19 @@ export type CatalogSkill = {
      */
     name: string;
     origin?: CreditOrigin | null;
+    removal?: Removal;
     /**
      * The installed skill or bundle the stub resolves to here. While it is
      * set, `state` is that replacement's, so the two rows move together, and
      * every write naming this skill is saved under the replacement.
      */
     replacement?: string | null;
+    /**
+     * The command that loads this skill in a chat: `/name`, or
+     * `/<bundle>:<name>` when a command or workflow holds the name. Null when
+     * the name cannot be typed.
+     */
+    slash?: string | null;
     /**
      * Root-relative logical path, `/`-separated on every platform
      * (`superpowers/brainstorming`). What `biorouter skill list` prints.
@@ -7754,6 +7786,11 @@ export type RedactedThinkingContent = {
  */
 export type RemoteAccess = 'folder' | 'full';
 
+/**
+ * What Remove would delete for one catalog row.
+ */
+export type Removal = 'folder' | 'link' | 'none';
+
 export type RemoveExtensionRequest = {
     name: string;
     session_id: string;
@@ -8525,6 +8562,11 @@ export type Session = {
     message_count: number;
     model_config?: ModelConfig | null;
     name: string;
+    /**
+     * Where a chat came from: `workflow` when it carries a saved workflow, as a
+     * scheduled run of one does too.
+     */
+    origin?: 'workflow' | null;
     output_tokens?: number | null;
     /**
      * Id of the parent session that spawned this one as a subagent (BR-71).
@@ -8729,13 +8771,15 @@ export type SessionOrigin = 'all' | 'regular' | 'acp';
  */
 export type SessionSkillsRequest = {
     /**
-     * Skill (or bundle) names to enable for this conversation, even where the
-     * machine-wide preference has them off.
+     * The `choice` of each skill or bundle to enable for this conversation,
+     * even where the machine-wide preference has it off. A bundle's switch
+     * also clears its members' own entries.
      */
     add?: Array<string>;
     /**
-     * Skill (or bundle) names to disable for this conversation, even where the
-     * machine-wide preference has them on.
+     * The `choice` of each skill or bundle to disable for this conversation,
+     * even where the machine-wide preference has it on. A links bundle also
+     * saves each member's own choice, so they stay off if the group goes.
      */
     remove?: Array<string>;
     sessionId: string;
@@ -8798,6 +8842,11 @@ export type SessionSummary = {
     id: string;
     message_count: number;
     name: string;
+    /**
+     * Where a chat came from: `workflow` when it carries a saved workflow, as a
+     * scheduled run of one does too.
+     */
+    origin?: 'workflow' | null;
     /**
      * BR-71: `sub_agent` rows are grouped under this parent in History.
      */
@@ -10183,6 +10232,12 @@ export type SuccessCheck = {
     type: 'JsonSchema';
 };
 
+/**
+ * A bundle's switch, worked out from its members (old-name stubs do not
+ * count).
+ */
+export type SwitchState = 'on' | 'off' | 'some';
+
 export type SystemInfo = {
     app_version: string;
     architecture: string;
@@ -10661,9 +10716,14 @@ export type UpsertProviderProfile = {
 };
 
 /**
+ * What one "By chat" row stands for.
+ */
+export type UsageChatKind = 'chat' | 'scheduled' | 'subagent' | 'deleted' | 'withheld';
+
+/**
  * How `get_usage_report` buckets the per-turn ledger.
  */
-export type UsageGroup = 'day' | 'model' | 'day_model';
+export type UsageGroup = 'day' | 'model' | 'day_model' | 'month' | 'provider' | 'chat';
 
 /**
  * A pair of limits; `null` is unlimited on that axis.
@@ -10738,6 +10798,36 @@ export type UsageLimitsResponse = {
     monthlyTokenLimit?: number | null;
 };
 
+/**
+ * The chat a [`UsageGroup::Chat`](super::UsageGroup::Chat) row belongs to.
+ */
+export type UsageReportChat = {
+    kind: UsageChatKind;
+    /**
+     * The chat's name, or `None` when it has none yet (and always for the
+     * deleted and withheld rows).
+     */
+    name?: string | null;
+    /**
+     * The chat's id, to open it. `None` for the deleted and withheld rows.
+     */
+    sessionId?: string | null;
+    /**
+     * The subagents' priced dollars, already inside the row's own cost.
+     * `None` when nothing of theirs is priced (or there are none).
+     */
+    subagentCost?: number | null;
+    /**
+     * The subagents' billed tokens, already inside the row's own totals.
+     * `None` when one of their requests reported no billed total.
+     */
+    subagentTotalTokens?: number | null;
+    /**
+     * Subagents whose usage is counted in this row.
+     */
+    subagents?: number;
+};
+
 export type UsageReportResponse = {
     /**
      * Echoed resolved window bounds (unix seconds), so the client can render
@@ -10773,6 +10863,7 @@ export type UsageReportRow = {
      * historical incompleteness; it must not be presented as a measured zero.
      */
     cacheReadTokens?: number | null;
+    chat?: UsageReportChat | null;
     cost?: number | null;
     /**
      * `true` when cache cost is omitted because a contributing model has no
@@ -20743,6 +20834,10 @@ export type RemoveSkillPackageErrors = {
      * No such package
      */
     404: unknown;
+    /**
+     * A folder Biorouter does not delete: one link of a links bundle, or a plugin folder outside Biorouter's own skills root (body = plain text)
+     */
+    409: unknown;
 };
 
 export type RemoveSkillPackageResponses = {
@@ -21318,7 +21413,7 @@ export type GetUsageReportData = {
          */
         to?: number | null;
         /**
-         * Bucketing: day (default), model, or day_model
+         * Bucketing: day (default), month, model, provider, chat, or day_model
          */
         group?: UsageGroup | null;
     };

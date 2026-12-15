@@ -160,6 +160,30 @@ describe('RecentChats', () => {
     expect(summary.querySelector('svg')).toBeNull();
   });
 
+  /**
+   * The row's `aria-label` hides the glyph's own name, so the row says the kind and
+   * privacy itself: to a screen reader as its description, to the eye in the card.
+   */
+  it('puts a marked glyph into words, and leaves an ordinary chat without any', async () => {
+    renderRecentChats({
+      sessions: [
+        { ...makeSession(0), session_type: 'scheduled', privacy_tier: 'private' },
+        { ...makeSession(1), privacy_tier: 'public' },
+      ],
+    });
+    const run = screen.getByTestId('recent-chat-session-0');
+    const plain = screen.getByTestId('recent-chat-session-1');
+    expect(run).toHaveAttribute('aria-description', 'Scheduled run, private');
+    expect(plain).not.toHaveAttribute('aria-description');
+
+    focusWithTab(run);
+    const [kind] = await screen.findAllByTestId('recent-chat-kind-session-0');
+    expect(kind).toHaveTextContent(/^Scheduled run, private$/);
+    focusWithTab(plain);
+    await screen.findAllByTestId('recent-chat-summary-session-1');
+    expect(screen.queryByTestId('recent-chat-kind-session-1')).toBeNull();
+  });
+
   it('preserves a user-chosen title that matches the legacy placeholder', () => {
     const onOpen = vi.fn();
     renderRecentChats({
@@ -611,7 +635,7 @@ describe('a scheduled run says its kind once, in the glyph', () => {
   });
 });
 
-describe('ACP chats', () => {
+describe('chats from other apps', () => {
   const acpSessions = ['SPOKEtest', 'SPOKEdev'].map((project_name, index) => ({
     ...makeSession(index + 10),
     working_dir: '/shared',
@@ -621,7 +645,7 @@ describe('ACP chats', () => {
   it('remembers the section and project disclosures without duplicating or hiding ordinary chats', () => {
     const props = { acpSessions, acpTotal: 153, acpHasMore: true };
     const first = renderRecentChats(props);
-    const section = screen.getByRole('button', { name: 'ACP chats 153' });
+    const section = screen.getByRole('button', { name: 'From other apps 153' });
     expect(section).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByText('Chat 10')).toBeNull();
     expect(screen.getByText('Chat 0')).toBeVisible();
@@ -632,7 +656,7 @@ describe('ACP chats', () => {
     first.unmount();
 
     renderRecentChats(props);
-    expect(screen.getByRole('button', { name: 'ACP chats 153' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'From other apps 153' })).toHaveAttribute(
       'aria-expanded',
       'true'
     );
@@ -676,13 +700,13 @@ describe('ACP chats', () => {
       </SidebarProvider>
     );
     const { rerender } = render(page(1));
-    fireEvent.click(screen.getByRole('button', { name: 'ACP chats 2' }));
-    const more = screen.getByRole('button', { name: 'Show more ACP chats' });
+    fireEvent.click(screen.getByRole('button', { name: 'From other apps 2' }));
+    const more = screen.getByRole('button', { name: 'Show more from other apps' });
     act(() => more.focus());
     fireEvent.click(more);
     rerender(page(2));
     expect(screen.getByTestId('recent-chat-session-11')).toHaveFocus();
-    expect(screen.queryByText('Show more ACP chats')).toBeNull();
+    expect(screen.queryByText('Show more from other apps')).toBeNull();
   });
 
   it('includes ACP groups and rows in keyboard navigation and pages them independently', () => {
@@ -699,7 +723,7 @@ describe('ACP chats', () => {
       onOpen,
     });
     expect(screen.queryByText(sidebarCopy.chats.empty)).toBeNull();
-    const section = screen.getByRole('button', { name: 'ACP chats 10' });
+    const section = screen.getByRole('button', { name: 'From other apps 10' });
     fireEvent.click(section);
     fireEvent.keyDown(section, { key: 'ArrowDown' });
     const project = screen.getByRole('button', { name: /SPOKE Explorer · SPOKEtest/ });
@@ -711,7 +735,7 @@ describe('ACP chats', () => {
     expect(row).toHaveFocus();
     fireEvent.click(row);
     expect(onOpen).toHaveBeenCalledWith('session-10', 'Chat 10', false);
-    fireEvent.click(screen.getByRole('button', { name: 'Show more ACP chats' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show more from other apps' }));
     expect(onLoadMoreAcp).toHaveBeenCalledOnce();
     expect(onLoadMore).not.toHaveBeenCalled();
   });

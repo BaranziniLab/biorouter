@@ -115,7 +115,7 @@ describe('SessionListView paging', () => {
   });
 });
 
-describe('ACP chats in History', () => {
+describe('chats from other apps in History', () => {
   beforeEach(() => {
     window.localStorage.clear();
     const acp = chats(25).map((chat, index) => ({
@@ -145,13 +145,16 @@ describe('ACP chats in History', () => {
 
   it('keeps both pages independent and remembers the section and project choices', async () => {
     const { unmount } = history();
-    const section = await screen.findByRole('button', { name: /ACP chats 25/, expanded: false });
+    const section = await screen.findByRole('button', {
+      name: /From other apps 25/,
+      expanded: false,
+    });
     expect(screen.getByText('ACP Session')).toBeInTheDocument();
     expect(renderedRows()).toBe(FIRST_PAGE);
     fireEvent.click(section);
     expect(screen.getByText('Graph 0')).toBeInTheDocument();
     expect(screen.queryByText('Graph 24')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Show more ACP chats/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Show more from other apps/ }));
     expect(screen.getByText('Graph 24')).toBeInTheDocument();
     expect(renderedRows()).toBe(25 + FIRST_PAGE);
     fireEvent.click(screen.getByRole('button', { name: /Explorer · Test/ }));
@@ -173,7 +176,7 @@ describe('ACP chats in History', () => {
     await screen.findByText('Graph 24');
     expect(renderedRows()).toBe(1);
     fireEvent.change(search, { target: { value: '' } });
-    await screen.findByRole('button', { name: /ACP chats 25/, expanded: false });
+    await screen.findByRole('button', { name: /From other apps 25/, expanded: false });
     await screen.findByText('ACP Session');
     expect(renderedRows()).toBe(FIRST_PAGE);
   });

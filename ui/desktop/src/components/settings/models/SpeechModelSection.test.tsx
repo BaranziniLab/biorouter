@@ -452,7 +452,10 @@ describe('the model rows', () => {
     );
     const view = render(<SpeechModelSection rowSlot={slot} />);
     await screen.findByTestId('speech-privacy-line');
-    expect(within(row(TURBO)).getByTestId(`slot-${TURBO}`)).toBeInTheDocument();
+    const chip = within(row(TURBO)).getByTestId(`slot-${TURBO}`);
+    // Last in the row, as on the chat and decision rows, so the chips share one column.
+    expect(chip.parentElement).toHaveClass('br-local-model-actions');
+    expect(chip.parentElement?.lastElementChild).toBe(chip);
     expect(within(row(SMALL)).queryByTestId(`slot-${SMALL}`)).toBeNull();
     expect(slot).not.toHaveBeenCalledWith(SMALL);
     view.unmount();

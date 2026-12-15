@@ -33,6 +33,7 @@
   display: grid;
   min-width: 0;
   min-height: 0;
+  position: relative;
   overflow: clip;
   grid-template-columns: minmax(0, 1fr) var(--summary-rail-width);
   grid-template-rows: auto auto minmax(0, 1fr) auto;

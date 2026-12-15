@@ -93,7 +93,8 @@ describe('artifact panel paper', () => {
   it('hangs the code gutter by exactly the width CodeBlock gives it', () => {
     const em = parseFloat(PAPER_GUTTER_EM);
     expect(PAPER_GUTTER_EM).toBe(`${em}em`);
-    expect(flat).toContain(`--paper-code-gutter: calc(${em} * 13px);`);
+    // At the panel's code size, so the gutter follows Text size with the code.
+    expect(flat).toContain(`--paper-code-gutter: calc(${em} * var(--panel-code));`);
   });
 
   // The paper block is authored CSS that must sit right after the Prism/Tailwind
@@ -286,6 +287,104 @@ describe('the preview panel stylesheet', () => {
     return match ? match[1] : null;
   }
 
+  // panel.md 15: code 13/21, tables 14/22, prose 15/24, the same in every theme
+  // and scaled by Text size like the app's own type.
+  it.each([
+    ['--panel-code', 13, 21],
+    ['--panel-table', 14, 22],
+    ['--panel-prose', 15, 24],
+  ])('reads %s at its size in every theme and Text size', (token, size, line) => {
+    const declared = (name: string) => {
+      const match = new RegExp(
+        `${name}: calc\\((\\d+)px \\* var\\(--app-font-scale, 1\\)\\);`
+      ).exec(panelFlat);
+      return match ? Number(match[1]) : null;
+    };
+    expect(declared(token)).toBe(size);
+    expect(declared(`${token}--line-height`)).toBe(line);
+    // Declared once, on the root: no theme, mode or surface sets its own.
+    const everywhere = `${panelFlat} ${flat}`;
+    expect(everywhere.split(`${token}:`).length - 1).toBe(1);
+    expect(everywhere.split(`${token}--line-height:`).length - 1).toBe(1);
+  });
+
+  it('sets the panel text at those sizes, and leaves chat’s table alone', () => {
+    expect(ruleBody('.br-paper .biorouter-markdown.prose')).toMatch(
+      /font-size: var\(--panel-prose\); line-height: var\(--panel-prose--line-height\);/
+    );
+    expect(ruleBody('.br-paper .br-md-table')).toMatch(
+      /font-size: var\(--panel-table\); line-height: var\(--panel-table--line-height\);/
+    );
+    for (const selector of ['.br-paper-nb-stream', '.br-paper-nb-error']) {
+      expect(ruleBody(selector), selector).toMatch(
+        /font-size: var\(--panel-code\); line-height: var\(--panel-code--line-height\);/
+      );
+    }
+    // The highlighter carries its size inline, so the two code views say it there.
+    for (const file of [
+      'src/components/artifacts/viewers/CodeBlock.tsx',
+      'src/components/artifacts/NotebookPreview.tsx',
+    ]) {
+      const source = readFileSync(file, 'utf-8');
+      expect(source, file).toContain("fontSize: 'var(--panel-code)'");
+      expect(source, file).toContain("lineHeight: 'var(--panel-code--line-height)'");
+    }
+    // A fence in a document is the chat's renderer, which writes its 12/20
+    // inline, so the panel's size has to outrank an inline style.
+    expect(flat).toContain(
+      '.br-paper .br-md-code-body, .br-paper .br-md-code-body > div, .br-paper .br-md-code-body code { font-size: var(--panel-code) !important; line-height: var(--panel-code--line-height) !important; }'
+    );
+    expect(ruleBody('.br-paper .biorouter-markdown .biorouter-inline-code')).toContain(
+      'font-size: var(--panel-code);'
+    );
+    // Chat's table keeps its own recipe (Crew's parity copy reads it too).
+    expect(flat).toMatch(
+      / \.br-md-table \{ border-collapse: separate;[^}]*font-size: var\(--text-secondary\);/
+    );
+  });
+
+  // Schibsted's tabular figures widen its points and commas too, which set a
+  // decimal as "5 . 5". Only numeric cells take the digits-only face, and only in
+  // the families that use Schibsted; Alma Mater's Helvetica lines up by itself.
+  it('lines up digits in the panel’s tables without spreading their points', () => {
+    expect(ruleBody('.br-paper .br-md-table')).toContain('font-variant-numeric: lining-nums;');
+    expect(flat).toContain(
+      "html:not([data-theme='alma-mater']) .br-paper .br-md-table td:is([data-numeric], [align='right']) { font-family: 'Schibsted Grotesk Digits', var(--font-body); }"
+    );
+    expect(flat).toContain(
+      "html[data-theme='alma-mater'] .br-paper .br-md-table td:is([data-numeric], [align='right']) { font-variant-numeric: tabular-nums; }"
+    );
+    const notebook = readFileSync('src/components/artifacts/NotebookPreview.tsx', 'utf-8');
+    expect(notebook).toContain('font-variant-numeric:lining-nums');
+    expect(notebook).toContain('"Schibsted Grotesk Digits"');
+    // The bar's counts are read once, not compared down a column.
+    for (const file of [
+      'src/components/artifacts/viewers/TextFile.tsx',
+      'src/components/artifacts/viewers/ImageFile.tsx',
+      'src/components/artifacts/DocumentPreview.tsx',
+      'src/components/artifacts/NotebookPreview.tsx',
+    ]) {
+      expect(readFileSync(file, 'utf-8'), file).not.toMatch(
+        /artifact-strip-count"[^>]*tabular-nums/
+      );
+    }
+  });
+
+  // A drag across a Word page or a slide must land in a quote like any paper
+  // text. The app's body is `user-select: none`, so losing this rule is silent.
+  it('lets a person select the text of a Word document and of a deck', () => {
+    expect(panelRule('.artifact-docx-preview, .artifact-pptx-preview')).toContain(
+      'user-select: text;'
+    );
+  });
+
+  // pptx-renderer writes its "Slide 1" line in #666, whatever the theme.
+  it('writes a deck’s slide numbers in the theme’s muted ink', () => {
+    expect(panelRule('.artifact-pptx-preview > div > div + div')).toContain(
+      'color: var(--text-muted) !important;'
+    );
+  });
+
   it('puts every kind on paper, under a band-ground strip', () => {
     expect(panelRule('.br-preview-panel')).toContain('background: var(--background-default);');
     expect(panelRule('.br-preview-body')).toContain('background: var(--background-default);');
@@ -452,7 +551,7 @@ describe('fills before lines in the preview panel', () => {
   });
 
   it('draws the directory filter and the address field as the app’s filled field', () => {
-    const viewer = readFileSync('src/components/artifacts/ArtifactViewer.tsx', 'utf-8');
+    const viewer = readFileSync('src/components/artifacts/files/FileTree.tsx', 'utf-8');
     expect(viewer).toContain('className="br-field br-preview-rail__input border"');
     const page = readFileSync('src/components/artifacts/WebPagePreview.tsx', 'utf-8');
     expect(page).toMatch(/className="br-field h-6 w-full min-w-0 truncate rounded-element border /);

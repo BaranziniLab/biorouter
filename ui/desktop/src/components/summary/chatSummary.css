@@ -29,6 +29,7 @@
 .br-summary__body {
   flex: 1 1 auto;
   min-height: 0;
+  position: relative;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 8px 12px;
@@ -333,6 +334,7 @@
   max-width: calc(100vw - 2rem);
   max-height: var(--radix-popover-content-available-height);
   flex-direction: column;
+  position: relative;
   overflow: hidden;
   padding: 0;
 }

@@ -2911,6 +2911,100 @@ pub(crate) mod diverge_tests {
         }
     }
 
+    /// `GET /sessions` and `GET /sessions/sidebar` both say `origin: "workflow"`
+    /// of a chat that carries a saved workflow, and leave the key out of any
+    /// other. A private workflow chat is still omitted for a caller with the
+    /// secret alone, so the new field tells that caller nothing about it.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn both_listing_routes_say_which_chats_came_from_a_workflow() {
+        install_test_user_action_key();
+        let state = AppState::new().await.unwrap();
+        let manager = state.session_manager();
+        let mut ids = Vec::new();
+        for (name, from_workflow, private) in [
+            ("workflow run", true, false),
+            ("plain chat", false, false),
+            ("private workflow run", true, true),
+        ] {
+            let chat = manager
+                .create_session(
+                    PathBuf::from("/tmp/workflow_origin"),
+                    name.to_string(),
+                    SessionType::User,
+                )
+                .await
+                .unwrap();
+            manager
+                .add_message(&chat.id, &user_msg("hello"))
+                .await
+                .unwrap();
+            let mut update = manager.update(&chat.id);
+            if from_workflow {
+                update = update.workflow(Some(
+                    Workflow::builder()
+                        .title("Weekly cohort refresh")
+                        .description("fixture")
+                        .prompt("refresh")
+                        .build()
+                        .unwrap(),
+                ));
+            }
+            if private {
+                update = update.raise_privacy(SessionClassification::Private, "test: private");
+            }
+            update.apply().await.unwrap();
+            ids.push(chat.id);
+        }
+
+        let mut answers = Vec::new();
+        for path in [
+            "/sessions",
+            "/sessions?limit=50",
+            "/sessions/sidebar?limit=50",
+        ] {
+            for person in [false, true] {
+                let mut request = Request::builder().uri(path);
+                if person {
+                    request = request.header("X-User-Action", TEST_USER_ACTION_KEY);
+                }
+                let response = routes(state.clone())
+                    .oneshot(request.body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                let status = response.status();
+                let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+                answers.push((path, person, status, bytes));
+            }
+        }
+        for id in &ids {
+            let _ = manager.delete_session(id).await;
+        }
+
+        for (path, person, status, bytes) in answers {
+            assert_eq!(status, axum::http::StatusCode::OK, "{path}");
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let row = |id: &str| {
+                body["sessions"]
+                    .as_array()
+                    .expect("sessions array")
+                    .iter()
+                    .find(|row| row["id"] == id)
+            };
+            let run = row(&ids[0]).unwrap_or_else(|| panic!("{path} lost the workflow run"));
+            assert_eq!(run["origin"], "workflow", "{path}: {run}");
+            let plain = row(&ids[1]).unwrap_or_else(|| panic!("{path} lost the plain chat"));
+            assert!(plain.get("origin").is_none(), "{path}: {plain}");
+            match row(&ids[2]) {
+                Some(private) => {
+                    assert!(person, "{path} showed a private chat to a public caller");
+                    assert_eq!(private["origin"], "workflow", "{path}: {private}");
+                }
+                None => assert!(!person, "{path} hid a private chat from its person"),
+            }
+        }
+    }
+
     /// R-28: one sidebar page may carry the renderer's whole list, so a view
     /// that arranges every chat reads it in one request rather than forty. The
     /// limit still clamps, at [`MAX_SIDEBAR_SESSION_LIMIT`]. Read-only against

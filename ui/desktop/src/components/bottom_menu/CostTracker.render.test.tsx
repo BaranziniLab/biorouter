@@ -428,7 +428,7 @@ describe('the cost card', () => {
   it('lists the cache the ledger recorded, so its figures add up to the chat’s billed tokens', async () => {
     const user = userEvent.setup();
     // The owner's chat: the card read "22,788 input · 382 output" beside a Tokens value of 89k,
-    // and Settings > Advanced > Usage listed the other 65,408 as cache read.
+    // and Settings > Usage and cost listed the other 65,408 as cache read.
     const owners: ModelCostRow = {
       provider: 'versa_azure',
       model: 'gpt-5.5-2026-04-24',

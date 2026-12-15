@@ -1,7 +1,6 @@
 import { A2UIAnswer } from '../a2ui/Answer';
 import { assistantAnswer } from '../a2ui/assistantMessage';
 import type { Prompt } from '../a2ui/protocol';
-import { QuotedTextSelection, useTextSelection } from './QuotedTextSelection';
 import { useContext, useMemo, useRef, useState } from 'react';
 import ImagePreview from './ImagePreview';
 import { InlineImage } from './InlineImage';
@@ -257,11 +256,6 @@ export default function BioRouterMessage({
     [messages, messageIndex, toolRequests]
   );
 
-  const quotedSelection = useTextSelection(
-    contentRef,
-    JSON.stringify([sessionId, quoteScope, message.id])
-  );
-
   // A decision chat's reply (its chat's main model is a decision model): one
   // card drawn from its decision-log row, with the reply's own words while the
   // row loads or when it cannot be read.
@@ -386,30 +380,19 @@ export default function BioRouterMessage({
                 )}
               </MessageActions>
             )}
-            <QuotedTextSelection
-              readOnly={!prompt}
-              source={{
-                sessionId,
-                scope: quoteScope,
-                title: 'Agent response',
-                locator: `conversation:${sessionId}/message:${message.id}`,
-              }}
-              selection={quotedSelection}
-            >
-              <div ref={contentRef} className="w-full">
-                {answer ? (
-                  <A2UIAnswer
-                    key={JSON.stringify([sessionId, quoteScope, message.id, messageIndex])}
-                    text={answer.text}
-                    renderText={renderMarkdown}
-                    streaming={isStreaming}
-                    onPrompt={prompt}
-                  />
-                ) : (
-                  renderMarkdown(displayText)
-                )}
-              </div>
-            </QuotedTextSelection>
+            <div ref={contentRef} className="w-full">
+              {answer ? (
+                <A2UIAnswer
+                  key={JSON.stringify([sessionId, quoteScope, message.id, messageIndex])}
+                  text={answer.text}
+                  renderText={renderMarkdown}
+                  streaming={isStreaming}
+                  onPrompt={prompt}
+                />
+              ) : (
+                renderMarkdown(displayText)
+              )}
+            </div>
 
             {imagePaths.length > 0 && (
               <div className="mt-2 flex flex-col gap-2">

@@ -821,9 +821,22 @@ fn register_probe(config: crate::agents::ExtensionConfig) -> RemoveEntry {
 /// an extension on with `manage_extensions`. Without the presets the call
 /// reaches the extension's start (and fails only because the fixture's
 /// command does not exist).
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+///
+/// On the stack production gives an agent turn: a dispatch through the real
+/// Extension Manager runs deeper than a test thread's default stack (it
+/// needed a little over 2 MiB, measured on 2026-12-14).
+#[test]
 #[serial_test::serial(workspace_services)]
-async fn a_preset_child_cannot_turn_on_an_extension_with_the_extension_manager() {
+fn a_preset_child_cannot_turn_on_an_extension_with_the_extension_manager() {
+    crate::execution::runtime::run_on_agent_stack(|| {
+        crate::execution::runtime::build_agent_runtime()
+            .unwrap()
+            .block_on(preset_child_cannot_turn_on_an_extension_with_the_extension_manager())
+    })
+    .unwrap();
+}
+
+async fn preset_child_cannot_turn_on_an_extension_with_the_extension_manager() {
     let _pinned = crate::test_sandbox::pin_sandbox_path_root();
     let name = format!("PresetDoorProbe{}", uuid::Uuid::new_v4().simple());
     let config = crate::agents::ExtensionConfig::stdio(

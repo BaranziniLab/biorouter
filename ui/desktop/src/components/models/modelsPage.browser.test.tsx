@@ -17,10 +17,18 @@
  *   it (hover peeks, click pins);
  * - at the narrowest window the app allows (721px, the sidebar an overlay) nothing on the page is
  *   wider than its column, a long address and its warning line included, at every Text size;
+ * - every row's status chip starts on one edge and every Check ends on one, the provider rows'
+ *   (`ProviderCard`) and the speech models' (`SpeechModelSection`) included, whatever the chip
+ *   says and whatever actions a row has, and a hover or a focus that reveals those actions moves
+ *   nothing on the row, its text included;
+ * - the tab strip, the headings, the rows' text, their controls and the ghost words (Check, Set up,
+ *   Install…) share one left and one right edge;
+ * - a name is never cut and a description wraps to a second line before it is, because what a
+ *   hover reveals takes no room at rest;
  * - Check all's popover opens below the 44px band and never over it, and on a short window it
  *   fits the room below and scrolls.
  *
- * Only `DecisionModelInstall` (which reads the daemon) is a stand-in. Set
+ * Only `DecisionModelInstall` and the dictation status (which read the daemon) are stand-ins. Set
  * `MODELS_PAGE_SHOTS_DIR` to save a screenshot of each width and Text size there.
  */
 import { readFileSync } from 'node:fs';
@@ -66,7 +74,10 @@ const stubDaemon: Plugin = {
  * Two installed decision models, one on its default address and one behind a long proxy address
  * that is not the default, an installed Clef model whose files do not match their pins, a Clef
  * model that is not downloaded and hardly fits (its Download row), and a chat provider row that
- * is not set up; the band holds Check all.
+ * is not set up; the band holds Check all. Over them, the catalog's tab strip and a provider row in
+ * every state, with a `⋯` menu and without one, as the catalog draws them in its `page` mode (two
+ * not set up, which have **Set up** and no slot). Under them, two installed
+ * speech models, the one in use and one whose row also holds **Use**.
  */
 const ENTRY = `
 import * as React from 'react';
@@ -75,6 +86,38 @@ import { AppTooltipProvider } from '../ui/Tooltip';
 import DecisionModelsSection from './DecisionModelsSection';
 import { CheckAllPopover } from './CheckAllPopover';
 import { llamaServerStore } from '../settings/models/llamaServerStore';
+import { ProviderCard } from '../settings/providers/subcomponents/ProviderCard';
+import { resetDictationStoreForTests } from '../dictation/dictationStore';
+import SpeechModelSection from '../settings/models/SpeechModelSection';
+import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
+import { ModelRowSlot } from './ModelRowControls';
+
+const allowed = { allowed: true, reason: null };
+const speech = (id, display_name, bytes) => ({
+  id, display_name, bytes, installed: true, location: 'user', superseded: false,
+  suitability: 'suitable', recommended: false,
+});
+const speechStatus = {
+  engine: { compiled: true, state: 'ready', backend: 'metal', device: 'Apple M4 Max', threads: 8, missing_cpu_features: [], rss_bytes: null },
+  models: [
+    speech('whisper-large-v3-turbo-q5_0', 'Whisper large-v3-turbo (q5_0)', 574041195),
+    speech('whisper-small.en-q8_0', 'Whisper small.en (q8_0)', 264477561),
+  ],
+  active_model: 'whisper-large-v3-turbo-q5_0',
+  language: 'en', install: allowed, install_job: null,
+  policy: {
+    managed: false, enabled: allowed, capture: allowed, install: allowed, external_engine: allowed,
+    dictionary: allowed, agent_writes: allowed, allowed_models: null,
+  },
+  limits: { max_seconds: 600, max_chunk_bytes: 524288, max_streams: 4 },
+  queue: { streams: 0, segments: 0 },
+  account: 'ana', host: 'this-mac', models_dir: '/Users/ana/.local/share/biorouter/dictation/models',
+};
+resetDictationStoreForTests({ status: async () => ({ ok: true, status: 200, data: speechStatus }) });
+const speechRow = (model) => ({
+  id: 'speech/' + model, display_name: model, local: true, state: 'works', tier: 'private',
+  target: { kind: 'speech', model },
+});
 
 const clef = {
   description: '', totalBytes: 1, downloadedBytes: 0, readsImages: true, maxImages: 4,
@@ -151,6 +194,26 @@ const chatRow = {
   target: { kind: 'chat', provider: 'groq', model: null },
 };
 
+const providerRows = [
+  ['anthropic', 'Anthropic', 'works', true],
+  ['openai', 'OpenAI', 'needs_attention', true],
+  ['baseten', 'Baseten', 'limited', true],
+  ['google', 'Google Gemini', 'checking', true],
+  ['zai', 'z.ai', 'not_checked', false],
+  ['venice', 'Venice.ai', 'not_set_up', false],
+  ['sagemaker_tgi', 'Amazon SageMaker TGI, with a name about as long as any provider has', 'not_set_up', true],
+].map(([name, display, state, menu]) => ({
+  menu: menu ? [{ label: 'Add another account', onSelect: () => {} }] : undefined,
+  provider: {
+    name, is_configured: state !== 'not_set_up', provider_type: 'Builtin',
+    metadata: { name, display_name: display, description: display === 'Anthropic' ? 'Claude models' : 'Models from ' + display + ', which hosts them for you, and a sentence more than one line of any row can hold', config_keys: [], known_models: [], default_model: '', model_doc_link: '' },
+  },
+  row: {
+    id: 'chat/' + name, display_name: display, local: false, state, tier: 'public',
+    target: { kind: 'chat', provider: name, model: null },
+  },
+}));
+
 function App() {
   const [confirming, setConfirming] = React.useState(null);
   return (
@@ -163,6 +226,28 @@ function App() {
         <CheckAllPopover rows={[...rows, chatRow]} onCheck={() => {}} />
       </div>
       <div data-testid="column" className="px-6 pb-5">
+        <Tabs defaultValue="local">
+          <TabsList className="br-provider-tabs" aria-label="Provider groups">
+            <TabsTrigger value="local">Local</TabsTrigger>
+            <TabsTrigger value="public">Public</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <div className="biorouter-settings-list br-provider-catalog br-rows-flat">
+          {providerRows.map(({ provider, row, menu }) => (
+            <ProviderCard
+              key={provider.name}
+              provider={provider}
+              onConfigure={() => {}}
+              onLaunch={() => {}}
+              isOnboarding={false}
+              menu={menu}
+              hideConfigured
+              pageSlot={
+                row.state === 'not_set_up' ? undefined : <ModelRowSlot row={row} onCheck={() => {}} />
+              }
+            />
+          ))}
+        </div>
         <DecisionModelsSection
           rows={rows}
           progressFor={() => undefined}
@@ -171,6 +256,9 @@ function App() {
           onConfirm={() => setConfirming(null)}
           onCancelConfirm={() => setConfirming(null)}
           onInstalled={() => {}}
+        />
+        <SpeechModelSection
+          rowSlot={(model) => <ModelRowSlot row={speechRow(model)} onCheck={() => {}} />}
         />
       </div>
     </AppTooltipProvider>
@@ -235,6 +323,7 @@ const launchChromium = async (): Promise<Browser | null> => {
 
 const TEV1 = 'decision/baseten_decision/tev1';
 const LONG = 'decision/baseten_decision/a-decision-model-with-a-rather-long-name-for-its-row';
+const SPEECH = 'speech/whisper-small.en-q8_0';
 const chip = (id: string) => `[data-testid="model-chip-${id}"]`;
 const card = (id: string) => `[data-testid="model-readout-${id}"]`;
 
@@ -268,6 +357,7 @@ describe('the Models page parts in a real layout engine', () => {
         `<script>${page.script}</script></body></html>`
     );
     await tab.waitForSelector(chip(TEV1));
+    await tab.waitForSelector(chip(SPEECH));
     expect(errors, 'the page renders without an error').toEqual([]);
     return tab;
   }
@@ -378,6 +468,174 @@ describe('the Models page parts in a real layout engine', () => {
         expect(reading.spilled, 'no text runs past the column').toEqual([]);
       } finally {
         await tab.close();
+      }
+    });
+  }
+
+  for (const size of FONT_SIZES) {
+    it(`lines up every chip and every Check, and a hover moves nothing, ${size} Text size`, async () => {
+      if (!browser) return;
+      for (const width of [WINDOW_FLOOR, 1000]) {
+        const tab = await load(width, 1200, FONT_SIZE_SCALE[size]);
+        try {
+          const columns = () =>
+            tab.evaluate(() => {
+              const round = (n: number) => Math.round(n * 2) / 2;
+              const rect = (node: Element) => node.getBoundingClientRect();
+              return Array.from(document.querySelectorAll('.br-model-row-slot')).map((slot) => {
+                const [chip, check] = Array.from(slot.children);
+                return {
+                  chip: round(rect(chip).left),
+                  chipEnd: rect(chip).right,
+                  check: check ? round(rect(check).left) : null,
+                  end: check ? round(rect(check).right) : null,
+                };
+              });
+            });
+          // Everything a row shows, by where it is: a hover may change paint and nothing else.
+          const places = (name: string) =>
+            tab.$eval(`[data-testid="provider-card-${name}"]`, (row) =>
+              [row, ...Array.from(row.querySelectorAll('p, button, .br-status-pill'))].map(
+                (node) => {
+                  const { x, y, width, height } = node.getBoundingClientRect();
+                  return [x, y, width, height].map((n) => Math.round(n * 10) / 10).join(' ');
+                }
+              )
+            );
+          const rest = await columns();
+          // Five set-up provider rows, three decision rows and two speech rows; the one being
+          // checked has no Check.
+          expect(rest).toHaveLength(10);
+          expect(rest.filter((row) => row.check !== null)).toHaveLength(9);
+          expect(new Set(rest.map((row) => row.chip)).size, 'one edge for the chips').toBe(1);
+          expect(
+            new Set(rest.flatMap((row) => row.end ?? [])).size,
+            'one edge for the Checks'
+          ).toBe(1);
+          for (const row of rest) {
+            if (row.check !== null) expect(row.chipEnd).toBeLessThanOrEqual(row.check);
+          }
+
+          for (const name of ['openai', 'zai', 'sagemaker_tgi']) {
+            const actions = `[data-testid="provider-card-${name}"] .br-row-actions-slot`;
+            await tab.mouse.move(5, 5);
+            const before = await places(name);
+            await tab.hover(`[data-testid="provider-description-${name}"]`);
+            await tab.waitForFunction((selector) => {
+              const buttons = Array.from(document.querySelectorAll(`${selector} button`));
+              return (
+                buttons.length > 0 &&
+                buttons.every((button) => button.checkVisibility({ opacityProperty: true }))
+              );
+            }, actions);
+            // The row's wash fades in; read the paint once it has.
+            await tab.waitForTimeout(200);
+            expect(await columns(), `a hover on ${name} moves no column`).toEqual(rest);
+            expect(await places(name), `a hover on ${name} moves nothing on it`).toEqual(before);
+            const revealed = await tab.$eval(`${actions} .br-row-actions`, (node) => {
+              const box = node.getBoundingClientRect();
+              const fill = getComputedStyle(node).backgroundColor;
+              const row = getComputedStyle(
+                node.closest('.biorouter-settings-row')!
+              ).backgroundColor;
+              return { right: box.right, width: box.width, fill, row };
+            });
+            expect(revealed.width, 'the actions are drawn').toBeGreaterThan(20);
+            // They cover the text under them, on the row's own paint.
+            expect(revealed.fill, 'the actions stand on the row').toBe(revealed.row);
+            const end =
+              name === 'sagemaker_tgi'
+                ? await tab.$eval(
+                    `[data-testid="provider-set-up-${name}"]`,
+                    (node) => node.getBoundingClientRect().left
+                  )
+                : rest[0].chip;
+            expect(revealed.right, 'the actions stop short of what is at rest').toBeLessThanOrEqual(
+              end
+            );
+          }
+        } finally {
+          await tab.close();
+        }
+      }
+    });
+  }
+
+  for (const size of FONT_SIZES) {
+    it(`ends every word, control and line on one edge, and cuts no name, ${size} Text size`, async () => {
+      if (!browser) return;
+      for (const width of [WINDOW_FLOOR, 1000]) {
+        const tab = await load(width, 1200, FONT_SIZE_SCALE[size]);
+        try {
+          const g = await tab.evaluate(() => {
+            /** Where the words are, not the box that pads them. */
+            const ink = (node: Element) => {
+              const range = document.createRange();
+              range.selectNodeContents(node);
+              return range.getBoundingClientRect();
+            };
+            const all = (selector: string) => Array.from(document.querySelectorAll(selector));
+            const buttons = (...words: string[]) =>
+              all('button').filter((node) => words.includes(node.textContent!.trim()));
+            const strip = document.querySelector('[role="tablist"]')!.getBoundingClientRect();
+            const names = all('[data-testid^="provider-card-"] p:first-child');
+            const texts = all('.br-provider-description__text') as HTMLElement[];
+            const line = parseFloat(getComputedStyle(texts[0]).lineHeight);
+            const note = document.querySelector('[data-testid="speech-privacy-line"]')!;
+            return {
+              strip: [strip.left, strip.right],
+              lefts: [
+                ...names,
+                ...texts,
+                ...all('h2'),
+                ...all('.br-models-row__name'),
+                ...all('[data-testid^="speech-model-whisper"] .br-setting-row-label'),
+                note,
+              ].map((node) => ink(node).left),
+              // Filled controls end on the edge with their box: the folder, language, speed rows.
+              controls: buttons('Rescan', 'Test speed', 'Edit your dictionary').map(
+                (node) => node.getBoundingClientRect().right
+              ),
+              checks: buttons('Check').map((node) => ink(node).right),
+              setUps: buttons('Set up').map((node) => ink(node).right),
+              // One look for the two words of the last column: height, padding, ink and weight.
+              looks: buttons('Check', 'Set up').map((node) => {
+                const style = getComputedStyle(node);
+                return [
+                  node.getBoundingClientRect().height,
+                  style.paddingInline,
+                  style.color,
+                  style.fontSize,
+                  style.fontWeight,
+                ].join(' ');
+              }),
+              install: buttons('Install…').map((node) => ink(node).right),
+              cutNames: names
+                .filter((node) => node.scrollWidth > node.clientWidth)
+                .map((node) => node.textContent),
+              lines: texts.map((node) => Math.round(node.clientHeight / line)),
+            };
+          });
+          const near = (value: number, edge: number, what: string) =>
+            expect(Math.abs(value - edge), `${what}: ${value} against ${edge}`).toBeLessThan(0.5);
+          const [left, right] = g.strip;
+          expect(g.lefts.length).toBeGreaterThan(20);
+          g.lefts.forEach((value) => near(value, left, `${width}px, a left edge`));
+          expect(g.controls).toHaveLength(3);
+          g.controls.forEach((value) => near(value, right, `${width}px, a filled control`));
+          expect(g.checks).toHaveLength(9);
+          expect(g.setUps).toHaveLength(2);
+          expect(new Set(g.looks).size, 'Check and Set up look alike').toBe(1);
+          expect(g.install).toHaveLength(1);
+          for (const value of [...g.checks, ...g.setUps, ...g.install]) {
+            near(value, right, `${width}px, a ghost word's end`);
+          }
+          if (width >= 900) expect(g.cutNames, 'no name is cut').toEqual([]);
+          // A short line stays one line; a long one takes the second, and never a third.
+          expect(new Set(g.lines)).toEqual(new Set([1, 2]));
+        } finally {
+          await tab.close();
+        }
       }
     });
   }

@@ -429,6 +429,7 @@ export const FIGURE_NAMES: Readonly<Record<string, string>> = {
   choropleth: 'choropleth map',
   chord: 'chord diagram',
   class_diagram: 'class diagram',
+  custom: 'custom view',
   dashboard: 'report',
   dendrogram: 'dendrogram',
   donut: 'donut chart',

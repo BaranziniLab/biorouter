@@ -4,7 +4,7 @@ import { InlineImage } from './InlineImage';
 import { extractImagePaths, removeImagePathsFromText } from '../utils/imageUtils';
 import { Message } from '../api';
 import MessageCopyLink from './MessageCopyLink';
-import { UserMessageProse, visibleUserText, type UserQuoteTarget } from './UserMessageProse';
+import { UserMessageProse, visibleUserText } from './UserMessageProse';
 import { MessageActions, MessageMetaAction } from './MessageMeta';
 import { ProvenanceChip } from './ProvenanceChip';
 import { formatMessageTimestamp } from '../utils/timeUtils';
@@ -71,7 +71,6 @@ const openSettingsByRoute = (): void => {
 };
 
 interface UserMessageProps {
-  quoteTarget?: UserQuoteTarget;
   message: Message;
   /**
    * Save an edit. Returning `false` refuses it before anything changed — a chat held for its Crew
@@ -101,7 +100,6 @@ interface UserMessageProps {
 }
 
 export default function UserMessage({
-  quoteTarget,
   message,
   onMessageUpdate,
   onSendAgain,
@@ -825,9 +823,6 @@ export default function UserMessage({
                       the text it is, which is honest: the backend ignored it
                       too. */}
                   <UserMessageProse
-                    message={message}
-                    text={displayText}
-                    target={quoteTarget}
                     contentRef={contentRef}
                     clamped={isClamped}
                     className="min-w-0 text-body leading-[calc(var(--text-body)+8px)] text-text-default whitespace-pre-wrap break-words"

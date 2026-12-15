@@ -406,7 +406,7 @@ where they were until a reload. A refresh keeps the answer it has until a new on
 does a refresh that fails; only a chat's first read settles with no rows. A read that a newer one
 has superseded never lands. The footer's cost card lists every token bucket the ledger recorded
 (input, output, cache read and cache write), so on the ledger its figures add up to the Tokens
-value here and to Settings > Advanced > Usage.
+value here and to Settings > Usage and cost.
 
 A side call made after the turn's last frame moves no live counter: the chat's title is the
 common one (`side:session_name`, which the daemon writes in a task it starts as the turn ends).

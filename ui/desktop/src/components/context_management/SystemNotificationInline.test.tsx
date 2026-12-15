@@ -69,7 +69,7 @@ describe('SystemNotificationInline', () => {
   it('keeps the reason on the row and folds the guidance behind the info icon', () => {
     const reason = 'Monthly usage limit reached: $12.00 of $10.00.';
     const guidance =
-      'To continue, raise or lift it in Settings > Advanced > Usage. The month resets on the 1st, local time.';
+      'To continue, raise or lift it in Settings > Usage and cost. The month resets on the 1st, local time.';
     render(<SystemNotificationInline message={inlineNotice(`${reason} ${guidance}`)} />);
     expect(screen.getByText(reason)).toHaveAttribute('data-usage-limit-notice', 'monthReached');
     expect(screen.getByRole('button', { name: 'About this notice' })).toHaveAccessibleDescription(

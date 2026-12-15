@@ -420,7 +420,7 @@ describe('SessionListView row actions', () => {
         .closest('.biorouter-list-row')
         ?.querySelector('[data-chat-kind]');
       expect(glyph?.getAttribute('data-chat-kind')).toBe('subagent');
-      expect(glyph?.getAttribute('aria-label')).toMatch(/sub-agent/i);
+      expect(glyph?.getAttribute('aria-label')).toMatch(/^Subagent\b/);
       expect(screen.queryByTestId('subagent-badge')).toBeNull();
     });
   });

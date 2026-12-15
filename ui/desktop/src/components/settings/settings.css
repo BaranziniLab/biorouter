@@ -270,7 +270,10 @@
   transition-duration: var(--dur-med-min);
 }
 
+/* `position` holds the folded rows' hidden help text. Without it that text sat in the page below
+   and Settings scrolled 3,238px for 1,446px of content. */
 .br-settings-collapse > div {
+  position: relative;
   min-height: 0;
   overflow: hidden;
   opacity: 0;

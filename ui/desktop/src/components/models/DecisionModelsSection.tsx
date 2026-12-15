@@ -235,6 +235,7 @@ export default function DecisionModelsSection({
           type="button"
           size="sm"
           variant="ghost"
+          className="br-models-section-action"
           aria-expanded={installing}
           aria-label={decisionModelsCopy.installName}
           onClick={() => setInstalling((open) => !open)}
@@ -267,12 +268,6 @@ export default function DecisionModelsSection({
                     <ClefLines entry={localEntry(row)} rowId={row.id} />
                   ) : null}
                 </div>
-                <ModelRowSlot
-                  row={row}
-                  progress={progressFor(row)}
-                  onCheck={onCheck}
-                  confirming={confirming === row.id}
-                />
                 {isLlamaServerRow(row) ? (
                   <RowActions
                     menu={menuFor(row)}
@@ -281,6 +276,12 @@ export default function DecisionModelsSection({
                     data-testid={`model-row-actions-${row.id}`}
                   />
                 ) : null}
+                <ModelRowSlot
+                  row={row}
+                  progress={progressFor(row)}
+                  onCheck={onCheck}
+                  confirming={confirming === row.id}
+                />
               </div>
               {confirming === row.id ? (
                 <CheckConfirm

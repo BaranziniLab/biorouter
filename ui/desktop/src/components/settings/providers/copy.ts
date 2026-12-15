@@ -25,6 +25,8 @@ export const catalogCopy = {
   /** The tab list's name: Local, Institutional, Public. */
   tabsLabel: 'Provider groups',
   addCustom: 'Add custom provider',
+  /** The noun of a folded section's "Show all 24 providers". */
+  providers: 'providers',
   /** The model dialog's title after a provider was just set up. */
   chooseModel: 'Choose model',
   configured: 'Configured',
@@ -36,8 +38,14 @@ export const catalogCopy = {
    * the next tab). Settings never shows it: a Settings row's action is Configure.
    */
   use: 'Use',
+  /**
+   * The action of a row that is not set up. It is the row's resting word, in place of a status
+   * ("Not set up" said the same thing and did nothing), and opens what Configure opens.
+   */
+  setUp: 'Set up',
   /** A row's own name, so repeated buttons are not all "Configure". */
   configureRow: (name: string) => `Configure ${name}`,
+  setUpRow: (name: string) => `Set up ${name}`,
   useRow: (name: string) => `Use ${name}`,
   emptyTab: 'Nothing here yet.',
   /** Shown under the Institutional tab, once. */

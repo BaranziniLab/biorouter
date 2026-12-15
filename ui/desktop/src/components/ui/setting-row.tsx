@@ -19,14 +19,16 @@ import { InfoTip, plainTextOf, useInfoTipId } from './info-tip';
  *
  * Row (`.biorouter-settings-row`, 40px minimum, padding 10px 12px, gap 12px):
  *   - left: a real `<label htmlFor={controlId}>` in `text-label`, truncated, then the InfoTip as
- *     the label's SIBLING (never inside it: a click on the glyph would toggle the control);
+ *     the label's SIBLING (never inside it: a click on the glyph would toggle the control). Its
+ *     words are `help`, or `helpCard` for the rare text that has to keep its paragraphs;
  *   - an optional `status` line under the label in `text-supporting` muted, for transient state
  *     only ("Restart to apply", "Up to date", "Managed by your organization");
  *   - an optional `value` in `text-secondary` muted before the control;
  *   - ONE control at the trailing edge, which the row gives `id`, `aria-labelledby` (the label)
  *     and `aria-describedby` (the help) unless the control already names itself.
  * A click on the row's empty space toggles a switch or checkbox control, the way a click on the
- * label does; clicks on the InfoTip and on any other interactive element are left alone.
+ * label does; clicks on the InfoTip, on its open tip and on any other interactive element are left
+ * alone.
  *
  * Section: a `text-section` heading with an optional InfoTip and an optional action at its end,
  * then the rows in `.biorouter-settings-list`. No paragraph under the header: the explanation is
@@ -44,6 +46,8 @@ export interface SettingRowProps {
   label: React.ReactNode;
   /** Plain-text explanation (two sentences at most). */
   help?: string;
+  /** Help in paragraphs, behind the same glyph (InfoTip's `card`). In place of `help`. */
+  helpCard?: React.ReactNode;
   /** Defaults to an InfoTip. Inline and screen reader-only help still describe the control. */
   helpDisplay?: 'tip' | 'inline' | 'hidden';
   /** A muted current value shown before the control (`mono` for versions and IDs only). */
@@ -77,6 +81,7 @@ function mergeIds(...ids: Array<string | undefined | null | false>): string | un
 export function SettingRow({
   label,
   help,
+  helpCard,
   helpDisplay = 'tip',
   value,
   valueMono = false,
@@ -102,7 +107,7 @@ export function SettingRow({
   const controlProps = (control ? control.props : {}) as Record<string, unknown>;
   const describedBy = mergeIds(
     controlProps['aria-describedby'] as string | undefined,
-    help ? helpId : undefined,
+    help || helpCard ? helpId : undefined,
     status ? statusId : undefined
   );
   const enhancedControl = control
@@ -124,8 +129,11 @@ export function SettingRow({
     const target = event.target as Element | null;
     if (!target || target.closest(NO_ROW_TOGGLE_SELECTOR)) return;
     const row = rowRef.current;
-    const toggle = row?.ownerDocument.getElementById(controlId);
-    if (!row || !toggle || !row.contains(toggle)) return;
+    // React carries a click in the row's open tip here too, though the tip is portaled out of it:
+    // a press on the words to keep them must not flip the switch they explain.
+    if (!row?.contains(target)) return;
+    const toggle = row.ownerDocument.getElementById(controlId);
+    if (!toggle || !row.contains(toggle)) return;
     const isToggle =
       toggle.getAttribute('role') === 'switch' ||
       toggle.getAttribute('role') === 'checkbox' ||
@@ -155,11 +163,11 @@ export function SettingRow({
           >
             {label}
           </label>
-          {help && helpDisplay === 'tip' ? (
-            <InfoTip label={labelText ?? 'this setting'} help={help} id={helpId} />
+          {helpCard || (help && helpDisplay === 'tip') ? (
+            <InfoTip label={labelText ?? 'this setting'} help={help} card={helpCard} id={helpId} />
           ) : null}
         </div>
-        {help && helpDisplay !== 'tip' && (
+        {help && !helpCard && helpDisplay !== 'tip' && (
           <span id={helpId} className={helpDisplay === 'inline' ? 'br-setting-help' : 'sr-only'}>
             {help}
           </span>

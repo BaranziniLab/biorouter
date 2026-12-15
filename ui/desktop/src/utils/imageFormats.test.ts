@@ -101,7 +101,7 @@ describe('every consumer shares the one list', () => {
   });
 
   it('the tab icon asks the shared predicate rather than its own array', () => {
-    const viewer = read('components/artifacts/ArtifactViewer.tsx');
+    const viewer = read('components/artifacts/artifactIdentity.ts');
     expect(viewer).toContain('isImageExtension(ext)');
     expect(viewer).not.toMatch(/\['png',\s*'jpg',\s*'jpeg',\s*'gif',\s*'webp',\s*'svg'\]/);
   });

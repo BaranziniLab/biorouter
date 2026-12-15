@@ -1,0 +1,27 @@
+/*
+ * The control under a folded list (`show-all.tsx`). Authored CSS, never new Tailwind utilities: a
+ * newly written utility can silently fail to generate under BIOROUTER_NO_HMR.
+ */
+.br-show-all {
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.br-show-all:hover,
+.br-show-all:focus-visible {
+  color: var(--text-default);
+}
+.br-show-all svg {
+  width: 14px;
+  height: 14px;
+  transition: rotate 120ms ease-out;
+}
+.br-show-all[aria-expanded='true'] svg {
+  rotate: 180deg;
+}
+@media (prefers-reduced-motion: reduce) {
+  .br-show-all svg {
+    transition: none;
+  }
+}

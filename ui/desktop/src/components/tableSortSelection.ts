@@ -49,10 +49,10 @@ function visibleControl(button: HTMLButtonElement) {
   return true;
 }
 
-export function selectionSort(root: HTMLElement | null) {
+export function selectionSort(root: HTMLElement | null, selected?: Range) {
   const selection = root?.ownerDocument.getSelection();
   if (!root || !selection || selection.isCollapsed || selection.rangeCount !== 1) return;
-  const ancestor = selection.getRangeAt(0).commonAncestorContainer;
+  const ancestor = (selected ?? selection.getRangeAt(0)).commonAncestorContainer;
   const table = (ancestor.nodeType === 1 ? (ancestor as Element) : ancestor.parentElement)?.closest(
     'table'
   );

@@ -882,6 +882,28 @@ describe('the preview text measure is the chat measure', () => {
     expect(property(rule.body, 'padding-inline')).toBe('var(--paper-gutter)');
   });
 
+  // panel.md 15: a report reads at the app's own prose size, 15/24, across that
+  // column. The panel's token carries Text size itself (the build scales main.css's
+  // tokens; it leaves a value that already says `--app-font-scale`), so the two
+  // must be equal before scaling or a report and a chat answer drift apart.
+  it('reads prose across that column at the app’s own prose size', () => {
+    const panel = readFileSync(
+      join(__dirname, '../components/artifacts/preview-panel.css'),
+      'utf8'
+    );
+    for (const [token, app] of [
+      ['--panel-prose', '--text-prose'],
+      ['--panel-prose--line-height', '--text-prose--line-height'],
+    ]) {
+      const own = new RegExp(`${token}: calc\\((\\d+px) \\* var\\(--app-font-scale, 1\\)\\);`).exec(
+        panel
+      );
+      const shared = new RegExp(`${app}: (\\d+px);`).exec(CSS);
+      expect(own?.[1], token).toBe(shared?.[1]);
+      expect(own?.[1], token).toMatch(/^\d+px$/);
+    }
+  });
+
   it('keeps intrinsic sizing on extracted prose, table and code components', () => {
     const prose = readFileSync(
       join(__dirname, '../components/artifacts/MarkdownDocument.tsx'),
@@ -891,11 +913,19 @@ describe('the preview text measure is the chat measure', () => {
       join(__dirname, '../components/artifacts/DelimitedTable.tsx'),
       'utf8'
     );
+    const code = readFileSync(
+      join(__dirname, '../components/artifacts/viewers/CodeBlock.tsx'),
+      'utf8'
+    );
+    const text = readFileSync(
+      join(__dirname, '../components/artifacts/viewers/TextFile.tsx'),
+      'utf8'
+    );
     expect(prose).toContain('data-preview-intrinsic=""');
     expect(table).toContain('data-preview-intrinsic=""');
     expect(table).toContain('data-preview-scroller=""');
-    expect(VIEWER).toContain('data-preview-intrinsic="code"');
-    expect(VIEWER).toContain('data-preview-scroller=""');
+    expect(code).toContain('data-preview-intrinsic="code"');
+    expect(text).toContain('data-preview-scroller=""');
   });
 
   it('aligns the status strip to the reading column while preserving its full-width rule', () => {

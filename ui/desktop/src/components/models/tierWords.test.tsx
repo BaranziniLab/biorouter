@@ -62,6 +62,18 @@ describe('ProviderLine with tier words', () => {
     );
   });
 
+  it('warns in ink by default, and says a plain note in the address’s muted ink', () => {
+    const { rerender } = render(
+      <ProviderLine host="api.example.org" note="Sends a key." testId="line" />
+    );
+    expect(screen.getByTestId('line-warning')).toHaveClass('br-provider-line__warning');
+    rerender(
+      <ProviderLine host="api.example.org" note="Sends a key." warns={false} testId="line" />
+    );
+    expect(screen.queryByTestId('line-warning')).toBeNull();
+    expect(screen.getByTestId('line-note')).toHaveClass('br-provider-line__note');
+  });
+
   it('still draws the tier words for a target that sends no key to an address', () => {
     render(<ProviderLine tier="Public" host={null} note={null} testId="agent" />);
     expect(screen.getByTestId('agent-tier')).toHaveTextContent('Public');

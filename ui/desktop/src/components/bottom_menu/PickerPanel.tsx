@@ -1,6 +1,8 @@
 import './pickers.css';
 import * as React from 'react';
 import { ChevronRight } from '../icons/app-icons';
+import { BundleSwitch, MembersButton } from '../library/BundleControls';
+import type { SwitchState } from '../library/types';
 import { Button } from '../ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible';
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '../ui/command';
@@ -105,6 +107,7 @@ export function PickerPanel({
         ref={inputRef}
         placeholder={searchPlaceholder}
         aria-label={searchPlaceholder.replace(/…$/, '')}
+        onKeyDown={openWithArrows}
       />
       <div className="br-picker-panel__bar">
         <span className="br-picker-panel__scope">
@@ -147,10 +150,35 @@ export function PickerPanel({
   );
 }
 
+/**
+ * Right opens the highlighted bundle and Left closes it, from the end of the search text: anywhere
+ * else in it the arrows move the caret, as they do when no bundle is highlighted.
+ */
+function openWithArrows(event: React.KeyboardEvent<HTMLInputElement>) {
+  if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+  const { selectionStart, selectionEnd, value } = event.currentTarget;
+  if (selectionStart !== value.length || selectionEnd !== value.length) return;
+  const bundle = document
+    .getElementById(event.currentTarget.getAttribute('aria-activedescendant') ?? '')
+    ?.closest('.br-picker-bundle');
+  const button = bundle?.querySelector<HTMLElement>('[aria-controls]');
+  const opens = event.key === 'ArrowRight';
+  if (!bundle || !button || opens === (button.getAttribute('aria-expanded') === 'true')) return;
+  event.preventDefault();
+  button.click();
+  // The highlight follows the pointer, so this is how it leaves a member for the bundle's row.
+  if (!opens)
+    bundle
+      .querySelector('[data-command-item]')
+      ?.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+}
+
 export interface PickerRowProps {
   name: string;
   /** The on state: an enabled extension or skill, a visible knowledge base. */
   checked: boolean;
+  /** A bundle's switch can also say that some of it is on. */
+  switchState?: SwitchState;
   onToggle: () => void;
   /** Refused or locked: the row stays (a silent omission reads as a broken tool). */
   disabled?: boolean;
@@ -171,6 +199,7 @@ export interface PickerRowProps {
 export function PickerRow({
   name,
   checked,
+  switchState,
   onToggle,
   disabled = false,
   busy = false,
@@ -205,6 +234,17 @@ export function PickerRow({
     </span>
   );
   const picture = React.useRef<HTMLButtonElement>(null);
+  const pictureProps = {
+    ref: picture,
+    onCheckedChange: () => onToggle(),
+    // The click came from the row; it must not bubble back to it.
+    onClick: (event: React.MouseEvent) => event.stopPropagation(),
+    disabled,
+    tabIndex: -1,
+    // Hidden by the wrapper, never by its own `aria-hidden` (see the file's header): named like
+    // the Extensions page's switches.
+    'aria-labelledby': nameId,
+  };
   return (
     <CommandItem
       // The change goes THROUGH the switch picture (below), not around it: the
@@ -243,20 +283,60 @@ export function PickerRow({
         )}
       </span>
       <span className="br-picker-row__switch" aria-hidden="true">
-        <Switch
-          ref={picture}
-          checked={checked}
-          onCheckedChange={() => onToggle()}
-          // The click came from the row; it must not bubble back to it.
-          onClick={(event) => event.stopPropagation()}
-          disabled={disabled}
-          tabIndex={-1}
-          // Hidden by the wrapper, never by its own `aria-hidden` (see the file's
-          // header): named like the Extensions page's switches.
-          aria-labelledby={nameId}
-        />
+        {switchState ? (
+          <BundleSwitch {...pictureProps} state={switchState} />
+        ) : (
+          <Switch {...pictureProps} checked={checked} />
+        )}
       </span>
     </CommandItem>
+  );
+}
+
+/**
+ * A bundle: its row, and the rows of its members under it while it is open. The button that opens
+ * them sits over the row, before the switch, because the row is the bundle's switch and a button
+ * cannot stand inside an option. It leaves the focus in the search field.
+ */
+export function PickerBundle({
+  name,
+  count,
+  open,
+  onOpenChange,
+  row,
+  children,
+}: {
+  name: string;
+  count: number;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** The bundle's own `PickerRow`. */
+  row: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const membersId = React.useId();
+  return (
+    <div role="group" aria-label={name} className="br-picker-bundle">
+      <div className="br-picker-bundle__line">
+        {row}
+        <span
+          className="br-picker-bundle__open"
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          <MembersButton
+            kind="skill"
+            name={name}
+            count={count}
+            open={open}
+            controls={membersId}
+            onOpenChange={onOpenChange}
+          />
+        </span>
+      </div>
+      <div id={membersId} className="br-picker-bundle__members" hidden={!open}>
+        {open && children}
+      </div>
+    </div>
   );
 }
 

@@ -30,6 +30,7 @@ import {
   useAcpExpansion,
 } from '../chats/acpGroups';
 import { ChatKindIcon } from '../chats/ChatKindIcon';
+import { useChatKindHint } from '../chats/useChatKindHint';
 import { chatKindOf } from '../chats/chatKind';
 import {
   ChatRowContextMenuContent,
@@ -452,6 +453,7 @@ const RecentChatRow = memo(function RecentChatRow({
 }: RecentChatRowProps) {
   const title = shownTitle(session);
   const publicNote = chatPublicNote(session);
+  const kindHint = useChatKindHint(session, session.privacy_tier);
   const accessibleLabel = isRunning
     ? sidebarCopy.chats.openRunningChat(title)
     : sidebarCopy.chats.openChat(title);
@@ -589,6 +591,8 @@ const RecentChatRow = memo(function RecentChatRow({
               onOpen(session.id, session.name.trim() || undefined, session.user_set_name)
             }
             aria-label={accessibleLabel}
+            // The label hides the glyph's own name from a screen reader.
+            aria-description={kindHint ?? undefined}
             aria-current={isActive ? 'page' : undefined}
           >
             {/* One glyph, two facts: the shape says what the chat IS, and a
@@ -627,6 +631,7 @@ const RecentChatRow = memo(function RecentChatRow({
             <div data-testid={`recent-chat-summary-${session.id}`}>
               {titleIsCut ? <p className="line-clamp-2">{title}</p> : null}
               <p>{chatHoverDetail(session, homeDir)}</p>
+              {kindHint ? <p data-testid={`recent-chat-kind-${session.id}`}>{kindHint}</p> : null}
               {publicNote ? (
                 <p data-testid={`recent-chat-public-note-${session.id}`}>{publicNote}</p>
               ) : null}

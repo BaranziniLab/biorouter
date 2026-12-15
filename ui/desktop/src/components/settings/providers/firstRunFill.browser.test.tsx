@@ -274,7 +274,7 @@ describe('first run and the provider page on the fill system (R-27)', () => {
         const fill = await paint(tab, 'var(--background-fill)');
         const strong = await paint(tab, 'var(--background-fill-strong)');
         const page = await paint(tab, 'var(--background-default)');
-        const row = '#canvas-list [data-testid="provider-card-openai"]';
+        const row = '#canvas-list [data-testid="provider-card-anthropic"]';
         const button = `${row} .br-row-actions button`;
         await tab.mouse.move(690, 1490);
         await tab.waitForTimeout(200);

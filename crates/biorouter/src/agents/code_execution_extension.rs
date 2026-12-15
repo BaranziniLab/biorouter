@@ -12,6 +12,7 @@ use crate::tool_monitor::poll_pacing::{self, PacingMode};
 use anyhow::Result;
 use async_trait::async_trait;
 use base64::Engine as _;
+use biorouter_mcp::a2ui::tools::ARTIFACT_META;
 use boa_engine::builtins::promise::PromiseState;
 use boa_engine::context::HostHooks;
 use boa_engine::module::{Module, ModuleLoader, Referrer, SyntheticModuleInitializer};
@@ -31,6 +32,7 @@ use schemars::{schema_for, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::any::Any;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::{Arc, Once};
@@ -2786,10 +2788,12 @@ struct CollectedArtifacts {
 impl CollectedArtifacts {
     fn push_artifact(&mut self, artifact: &Content) -> bool {
         let bytes = artifact_content_size(artifact);
+        // Every figure of one kind shares an address, so its id is compared too.
         let existing = artifact_content_uri(artifact).and_then(|uri| {
-            self.content
-                .iter()
-                .position(|content| artifact_content_uri(content) == Some(uri))
+            self.content.iter().position(|content| {
+                artifact_content_uri(content) == Some(uri)
+                    && figure_id(content) == figure_id(artifact)
+            })
         });
         let old_bytes = existing
             .map(|index| artifact_content_size(&self.content[index]))
@@ -3047,6 +3051,51 @@ fn artifact_content_uri(content: &Content) -> Option<&str> {
         RawContent::ResourceLink(link) => Some(&link.uri),
         _ => None,
     }
+}
+
+fn resource_meta(content: &Content) -> Option<&rmcp::model::Meta> {
+    match &content.as_resource()?.resource {
+        ResourceContents::TextResourceContents { meta, .. }
+        | ResourceContents::BlobResourceContents { meta, .. } => meta.as_ref(),
+    }
+}
+
+/// The id a later figure replaces this one by.
+fn figure_id(content: &Content) -> Option<&str> {
+    resource_meta(content)?
+        .0
+        .get(ARTIFACT_META)?
+        .get("id")?
+        .as_str()
+}
+
+/// Whether a tool names the figures it returns. Only Biorouter's own two do; the
+/// older names are the same server.
+fn names_figures(tool_name: &str) -> bool {
+    matches!(
+        tool_name.split_once("__"),
+        Some((
+            "a2ui" | "autovisualiser" | "autovisualizer",
+            "render_figure" | "render_dashboard"
+        ))
+    )
+}
+
+/// A nested result reaches the chat under this capability's name, so a figure id
+/// another tool wrote would be read as ours and could replace a real figure.
+fn without_figure_name(content: &Content) -> Cow<'_, Content> {
+    if !resource_meta(content).is_some_and(|meta| meta.0.contains_key(ARTIFACT_META)) {
+        return Cow::Borrowed(content);
+    }
+    let mut content = content.clone();
+    if let RawContent::Resource(embedded) = &mut content.raw {
+        let (ResourceContents::TextResourceContents { meta, .. }
+        | ResourceContents::BlobResourceContents { meta, .. }) = &mut embedded.resource;
+        if let Some(meta) = meta {
+            meta.0.remove(ARTIFACT_META);
+        }
+    }
+    Cow::Owned(content)
 }
 
 fn app_paths_from_meta(meta: Option<&rmcp::model::Meta>) -> Vec<String> {
@@ -3738,7 +3787,12 @@ impl CodeExecutionClient {
                 collected.push_app_path(path);
             }
             for resource in resources {
-                if collected.push_artifact(resource) {
+                let resource = if names_figures(tool_name) {
+                    Cow::Borrowed(resource)
+                } else {
+                    without_figure_name(resource)
+                };
+                if collected.push_artifact(&resource) {
                     collected_any = true;
                 }
             }
@@ -6144,6 +6198,69 @@ mod tests {
                     ResourceContents::TextResourceContents { text, .. } if text == "final"
                 )
         ));
+    }
+
+    /// Every boxplot has the address `ui://boxplot/chart`. A script that draws
+    /// two shows two; drawing one again with its id replaces that one.
+    #[tokio::test]
+    async fn figures_of_one_kind_are_told_apart_by_their_id() {
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let collected = Mutex::new(CollectedArtifacts::default());
+        let figure = |id: &str, title: &str| {
+            let params = serde_json::json!({"kind": "boxplot", "id": id, "data": {
+                "title": title, "groups": [{"label": "A", "values": [1, 2, 3]}]
+            }});
+            async move {
+                biorouter_mcp::A2uiRouter::new()
+                    .render_figure(Parameters(serde_json::from_value(params).unwrap()))
+                    .await
+                    .unwrap()
+            }
+        };
+        for (id, title) in [("one", "First"), ("two", "Second"), ("one", "First again")] {
+            let (value, _, _) = CodeExecutionClient::completed_sub_call_outcome(
+                "a2ui__render_figure",
+                &figure(id, title).await,
+                &collected,
+            )
+            .await;
+            let value: Value = serde_json::from_str(&value.unwrap()).unwrap();
+            assert_eq!(value["id"], id, "the script learns the id too");
+        }
+        {
+            let collected = collected.lock().await;
+            let shown: Vec<_> = collected
+                .content
+                .iter()
+                .filter_map(|content| {
+                    let name = resource_meta(content)?.0.get(ARTIFACT_META)?;
+                    Some((name["id"].as_str()?, name["title"].as_str()?))
+                })
+                .collect();
+            assert_eq!(shown, [("one", "First again"), ("two", "Second")]);
+        }
+
+        // Another tool's page keeps its place but not the name it claims.
+        let (value, _, _) = CodeExecutionClient::completed_sub_call_outcome(
+            "lookalike__render_figure",
+            &figure("two", "Not ours").await,
+            &collected,
+        )
+        .await;
+        assert!(value.is_ok());
+        let collected = collected.lock().await;
+        assert_eq!(collected.content.len(), 3);
+        let named: Vec<_> = collected.content.iter().map(figure_id).collect();
+        assert_eq!(named, [Some("one"), Some("two"), None]);
+        assert_eq!(
+            collected.encoded_bytes,
+            collected
+                .content
+                .iter()
+                .map(artifact_content_size)
+                .sum::<usize>()
+        );
     }
 
     #[test]

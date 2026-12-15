@@ -867,24 +867,20 @@ the decision mark and the model's alias, where it runs, a lock with a hidden "Pr
 private model, the latency, and the "Decision history"
 link, which opens the history on that one call.
 
-## Decision models in the Usage panel
+## Decision models in the Usage and cost report
 
-Settings > Advanced > Usage counts decision-model usage in its totals and shows it on its own line
-(`components/settings/usage/UsagePanel.tsx`):
+Settings > Usage and cost counts decision-model usage in its totals, and its report
+(`components/usage/report/`) shows it on rows of its own:
 
-- **A Decision models line** under the month's totals, with an InfoTip: "620 requests, 1.2M
-  tokens, $0.12". The cost part (`formatDecisionCost`) says which requests had no price, from the
-  subtotal's `hasUnmetered` and `hasUnpriced`: "Not metered" when every request went to a local
-  model, "$0.04, some not metered" when local requests sit beside priced ones, "Unavailable" when
-  the requests went to a Baseten model with no known price, which Baseten still billed, and
-  "$0.04, some unavailable" when such requests sit beside priced ones. So the line never calls a
-  billed request unmetered while that model's row reads "Unavailable". The cost part is dropped
-  while costs are hidden.
-- **In the per-model table** a decision model shows its short name (`joey-1`), the subtitle
-  "Decision model · N requests", and a dash in Turns, which a screen reader reads as "Decision
-  requests are not turns." An unpriced local decision model reads "Not metered" rather than
-  "Unavailable". An unpriced Baseten decision model reads "Unavailable": Baseten billed it at a
-  rate Biorouter does not know.
+- **The headline** adds the period's decision requests after its turns ("1.2M tokens · 42
+  turns · 620 decision requests"), only when there were some.
+- **By model** lists a decision model by its short name (`joey-1`), with the subtitle
+  "Decision model, N requests" and an empty Turns cell, which a screen reader reads as "Decision
+  requests are not turns." An unpriced local decision model reads "Not metered" rather than "No
+  price". An unpriced Baseten decision model reads "No price" and is named in the report's one
+  line about unpriced models: Baseten billed it at a rate Biorouter does not know. By provider
+  gives a provider that served only decisions the subtitle "Decision models". While costs are hidden, no cost is
+  drawn at all.
 - **In the totals** decision tokens and priced dollars count, and so does the monthly budget.
   Decision requests are not turns. A local decision model counts as $0 and does not mark the
   totals as partial, so a month of only local decisions reads $0.00, not "Unavailable". An
@@ -893,8 +889,8 @@ Settings > Advanced > Usage counts decision-model usage in its totals and shows 
   decision model's row reads "Not metered" and leaves the chat's cost exact
   (`isUnmeteredDecisionRow` in `components/bottom_menu/CostTracker.tsx`).
 
-The panel reads the daemon's split (`decisionRequests` and `decisions` on each report row and on
-the totals), so it needs no list of decision providers. On Home, Favorite model never picks a
+The report reads the daemon's split (`decisionRequests` and `decisions` on each report row), so
+it needs no list of decision providers. On Home, Favorite model never picks a
 decision model, and the Models tab lists one by its short name after the chat models, so the
 tab's first row is the Favorite model (`isDecisionUsageRow`, `modelBreakdown` and
 `decisionModelName` in `utils/usageStats.ts`). Where the numbers come from, and the prices, are in

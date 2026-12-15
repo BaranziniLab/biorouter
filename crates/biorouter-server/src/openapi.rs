@@ -12,7 +12,8 @@ use biorouter::privacy::{ProviderTier, SessionClassification};
 use biorouter::providers::base::{ConfigKey, ModelInfo, ProviderMetadata, ProviderType};
 use biorouter::session::{
     ActivityWindow, DailyActivity, ModelUsageRow, Session, SessionInsights, SessionType,
-    SystemInfo, UsageGroup, UsageReportRow, UsageSummary, UsageTotals,
+    SystemInfo, UsageChatKind, UsageGroup, UsageReportChat, UsageReportRow, UsageSummary,
+    UsageTotals,
 };
 use rmcp::model::{
     Annotations, Content, EmbeddedResource, Icon, ImageContent, JsonObject, RawAudioContent,
@@ -1114,6 +1115,8 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::session::SessionModelUsageResponse,
         UsageGroup,
         UsageReportRow,
+        UsageReportChat,
+        UsageChatKind,
         UsageSummary,
         UsageTotals,
         super::routes::usage::UsageReportResponse,
@@ -1212,6 +1215,8 @@ impl utoipa::Modify for ApiKeySecurity {
         biorouter::agents::skill_catalog::CatalogView,
         biorouter::agents::skill_catalog::CatalogSkill,
         biorouter::agents::skill_catalog::CatalogBundle,
+        biorouter::agents::skill_catalog::Removal,
+        biorouter::agents::skill_catalog::SwitchState,
         // BAAM skill updates (docs/extensions/skill-updates.md).
         biorouter::agents::skill_package::update::BaamSummary,
         biorouter::agents::skill_package::update::UpdateState,

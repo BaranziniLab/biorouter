@@ -194,7 +194,6 @@ const ADVANCED_IDS = new Set<string>([
   SETTINGS_SECTION_IDS.textSize,
   SETTINGS_SECTION_IDS.notifications,
   SETTINGS_SECTION_IDS.browser,
-  SETTINGS_SECTION_IDS.usage,
   SETTINGS_SECTION_IDS.about,
 ]);
 

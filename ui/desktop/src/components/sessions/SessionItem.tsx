@@ -33,7 +33,12 @@ const SessionItem: React.FC<SessionItemProps> = ({ session, extraActions }) => {
             private. `flex-none` on the icon is load-bearing: the truncating
             title beside it must not shrink it away. */}
         <div className="flex min-w-0 items-center gap-2">
-          <ChatKindIcon session={session} tier={session.privacy_tier} className="h-4 w-4" />
+          <ChatKindIcon
+            session={session}
+            tier={session.privacy_tier}
+            className="h-4 w-4"
+            explained
+          />
           <p className="truncate text-label text-text-default">{session.name}</p>
         </div>
         <p className="mt-0.5 truncate pl-6 text-supporting text-text-muted tabular-nums">

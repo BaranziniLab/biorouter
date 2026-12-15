@@ -18,7 +18,7 @@ export const sidebarCopy = {
     loading: 'Loading chats…',
     loadingMore: 'Loading more chats…',
     showMore: 'Show more',
-    showMoreAcp: 'Show more ACP chats',
+    showMoreAcp: 'Show more from other apps',
     loadedCount: (count: number) => `${count} loaded`,
     showLess: 'Show less',
     openChat: (title: string) => `Open chat: ${title}`,

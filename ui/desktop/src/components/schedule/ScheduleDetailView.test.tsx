@@ -256,6 +256,11 @@ describe('a run’s privacy glyph', () => {
     expect(privateGlyph).toHaveAttribute('data-chat-kind', 'scheduled');
     expect(privateGlyph).toHaveAttribute('data-privacy', 'private');
     expect(privateGlyph.getAttribute('aria-label')).toBe('Scheduled run, private');
+    // The button's own label hides the glyph's, so the row says it as its description.
+    expect(privateGlyph.closest('button')).toHaveAttribute(
+      'aria-description',
+      'Scheduled run, private'
+    );
     expect(await glyphFor('Nightly news digest')).toHaveAttribute('data-privacy', 'public');
   });
 
