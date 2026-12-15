@@ -998,6 +998,7 @@ export default function ProviderCatalog({
     const items: RowActionItem[] = [
       {
         label: catalogCopy.addAccount,
+        action: 'add-account',
         onSelect: () => setProfileEditor(base),
         testId: `provider-row-add-account-${provider.name}`,
       },
@@ -1005,6 +1006,7 @@ export default function ProviderCatalog({
     if (account || provider.is_configured) {
       items.push({
         label: catalogCopy.rename,
+        action: 'rename',
         // After the menu has handed focus back to its button, so the field keeps it.
         onSelect: () => window.setTimeout(() => setRenamingRow(provider.name), 0),
         testId: `provider-row-rename-${provider.name}`,
@@ -1013,25 +1015,37 @@ export default function ProviderCatalog({
     // A stored Claude Code or Codex account signs in and out here. A main account never does:
     // its folder is the person's own, signed in and out in their own terminal.
     if (account && isCodingAgentProviderId(base)) {
-      items.push({
-        label: catalogCopy.signIn,
-        onSelect: () => setProfileEditor(provider.name),
-        testId: `provider-row-sign-in-${provider.name}`,
-      });
-      items.push({
-        label: catalogCopy.signOut,
-        onSelect: () => {
-          setSignOutError(null);
-          setSigningOut(provider);
-        },
-        testId: `provider-row-sign-out-${provider.name}`,
-      });
+      // One of the two once the account's state is known, so one letter serves both. While it is
+      // not (nothing has read the folder yet, or the CLI could not say) both are offered, and the
+      // letter is Sign in's.
+      const state = accountStates[provider.name]?.state;
+      const signedIn = state === 'signed_in' || state === 'signed_in_api_key';
+      if (!signedIn) {
+        items.push({
+          label: catalogCopy.signIn,
+          action: 'sign-in-out',
+          onSelect: () => setProfileEditor(provider.name),
+          testId: `provider-row-sign-in-${provider.name}`,
+        });
+      }
+      if (state !== 'not_signed_in') {
+        items.push({
+          label: catalogCopy.signOut,
+          action: signedIn ? 'sign-in-out' : null,
+          onSelect: () => {
+            setSignOutError(null);
+            setSigningOut(provider);
+          },
+          testId: `provider-row-sign-out-${provider.name}`,
+        });
+      }
     }
     if (account) {
       items.push(
         { kind: 'separator' },
         {
           label: catalogCopy.removeAccount,
+          action: 'delete',
           destructive: true,
           onSelect: () => {
             setRemoveError(null);

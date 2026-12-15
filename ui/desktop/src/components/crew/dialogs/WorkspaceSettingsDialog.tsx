@@ -978,6 +978,7 @@ function MemberRow({
             collisionPadding={8}
           >
             <DropdownMenuItem
+              action="copy"
               onSelect={menuCopy.select('username', person.username)}
               data-crew-copy-state={menuCopy.state('username')}
             >
@@ -986,7 +987,7 @@ function MemberRow({
             {canRemove ? (
               <>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem variant="destructive" onSelect={onRemove}>
+                <DropdownMenuItem action="delete" variant="destructive" onSelect={onRemove}>
                   {copy.removeFrom(workspace)}
                 </DropdownMenuItem>
               </>
@@ -996,9 +997,12 @@ function MemberRow({
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>{copy.copyForSupport}</DropdownMenuSubTrigger>
+                  <DropdownMenuSubTrigger action="support">
+                    {copy.copyForSupport}
+                  </DropdownMenuSubTrigger>
                   <DropdownMenuSubContent>
                     <DropdownMenuItem
+                      action="copy-id"
                       onSelect={menuCopy.select('person-id', person.id)}
                       data-crew-copy-state={menuCopy.state('person-id')}
                     >

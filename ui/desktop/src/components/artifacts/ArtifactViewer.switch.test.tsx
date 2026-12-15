@@ -7,6 +7,7 @@ import PanelViewer from './ArtifactViewer';
 import type { ArtifactFilePreview, ArtifactSource } from './artifactTypes';
 import { PREVIEW_COPY } from './copy';
 import { onQuotedText } from '../../utils/quotedText';
+import { menuKeys } from '../../test/menuKeys';
 import {
   StrictMode,
   useLayoutEffect as useShimLayoutEffect,
@@ -266,9 +267,9 @@ describe('ArtifactViewer: the tab strip and the header menu', () => {
       fireEvent(document, new Event('selectionchange'));
       fireEvent.contextMenu(text);
       const ask = await screen.findByRole('menuitem', { name: 'Ask about it' });
-      expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-        'Ask about it',
-        'Copy',
+      expect(menuKeys(screen.getByRole('menu'))).toEqual([
+        ['Ask about it', 'A'],
+        ['Copy', 'C'],
       ]);
       expect(receive).not.toHaveBeenCalled();
       fireEvent.click(ask);

@@ -172,6 +172,7 @@ describe('a chat tab’s right-click menu closes tabs (V2-R6-3)', () => {
       (window as unknown as { __tabs: () => { titles: string[]; active: string | null } }).__tabs()
     );
 
+  /** Each item as drawn: its label, then its letter. */
   const items = (page: Page) =>
     page.evaluate(
       (m) =>
@@ -194,17 +195,18 @@ describe('a chat tab’s right-click menu closes tabs (V2-R6-3)', () => {
     });
 
   /**
-   * Arrow down the open menu to the item whose text is `label`. A frame passes between presses:
+   * Arrow down the open menu to the item that does `action`. A frame passes between presses:
    * Radix moves focus from the render a key schedules, and a press sent inside it is lost.
    */
-  const arrowTo = async (page: Page, label: string) => {
+  const arrowTo = async (page: Page, action: string) => {
+    const at = () =>
+      page.evaluate(() => document.activeElement?.getAttribute('data-chat-row-action') ?? null);
     for (let i = 0; i < 8; i++) {
-      const at = await page.evaluate(() => document.activeElement?.textContent?.trim() ?? '');
-      if (at === label) return;
+      if ((await at()) === action) return;
       await page.keyboard.press('ArrowDown');
       await settle(page, 30);
     }
-    expect(await page.evaluate(() => document.activeElement?.textContent?.trim())).toBe(label);
+    expect(await at()).toBe(action);
   };
 
   const shot = async (page: Page, name: string) => {
@@ -220,11 +222,11 @@ describe('a chat tab’s right-click menu closes tabs (V2-R6-3)', () => {
     await settle(page);
 
     expect(await items(page)).toEqual([
-      'RenameF2',
-      'Open in new window',
-      'Copy chat ID',
-      'Close tab',
-      'Close other tabs',
+      'RenameR',
+      'Open in new windowW',
+      'Copy chat IDI',
+      'Close tabQ',
+      'Close other tabsO',
     ]);
 
     // Whole in the window, under the band, with a hairline between its four groups.
@@ -278,10 +280,10 @@ describe('a chat tab’s right-click menu closes tabs (V2-R6-3)', () => {
     await page.click(tabButton('Chat 2'), { button: 'right' });
     await page.waitForSelector(MENU);
     expect(await items(page)).toEqual([
-      'RenameF2',
-      'Open in new window',
-      'Copy chat ID',
-      'Close tab',
+      'RenameR',
+      'Open in new windowW',
+      'Copy chat IDI',
+      'Close tabQ',
     ]);
     await shot(page, 'tab-menu-lone-tab-light');
     await page.close();
@@ -315,7 +317,7 @@ describe('a chat tab’s right-click menu closes tabs (V2-R6-3)', () => {
     await page.keyboard.press('Shift+F10');
     await page.waitForSelector(MENU);
     await settle(page);
-    await arrowTo(page, 'Close tab');
+    await arrowTo(page, 'close-tab');
     await page.keyboard.press('Enter');
     await page.waitForSelector(MENU, { state: 'detached' });
     await settle(page);
@@ -336,7 +338,7 @@ describe('a chat tab’s right-click menu closes tabs (V2-R6-3)', () => {
     await page.keyboard.press('Shift+F10');
     await page.waitForSelector(MENU);
     await settle(page);
-    await arrowTo(page, 'Close other tabs');
+    await arrowTo(page, 'close-other-tabs');
     await page.keyboard.press('Enter');
     await page.waitForSelector(MENU, { state: 'detached' });
     await settle(page);

@@ -6,7 +6,14 @@ import '@xterm/xterm/css/xterm.css';
 import { Plus, Terminal as TerminalIcon, X } from './icons/app-icons';
 import { Button } from './ui/button';
 import { useResolvedTheme, useThemeFamily } from '../contexts/ThemeContext';
-import { registerCloseTerminalPane, registerNewTerminalPane } from '../utils/terminalFocus';
+import { matches } from '../shortcuts/match';
+import {
+  registerClearTerminal,
+  registerCloseTerminalPane,
+  registerNewTerminalPane,
+  type DockRootGetter,
+} from '../utils/terminalFocus';
+import { copyToClipboard } from '../utils/clipboard';
 import { onTerminalRunRequest } from '../utils/terminalRunChannel';
 import { terminalInputForCommand } from '../utils/shellCommandBlock';
 import { cn } from '../utils';
@@ -135,13 +142,33 @@ const MAX_PENDING_RUNS = 4;
  */
 const SHELL_READY_FALLBACK_MS = 2_000;
 
+/**
+ * Copy and paste on Windows and Linux (`terminal.copy`, `terminal.paste`), where Ctrl+C and Ctrl+V
+ * are the shell's. On macOS the Edit menu has ⌘C and ⌘V, and neither command has a key.
+ *
+ * False keeps the press from the shell.
+ */
+function terminalTakesKey(term: XTerm, event: KeyboardEvent): boolean {
+  if (event.type !== 'keydown') return true;
+  if (matches(event, 'terminal.copy')) {
+    event.preventDefault();
+    const selected = term.getSelection();
+    // Nothing selected: nothing happens, and what was copied before stays.
+    if (selected) void copyToClipboard(selected, null);
+    return false;
+  }
+  // The browser does the pasting, and xterm reads its `paste` event. So the press goes on.
+  return !matches(event, 'terminal.paste');
+}
+
 const TerminalPaneView: React.FC<{
   active: boolean;
   open: boolean;
   paneId: string;
   workingDir?: string;
   dockKey?: string;
-}> = ({ active, open, paneId, workingDir, dockKey }) => {
+  getRoot: DockRootGetter;
+}> = ({ active, open, paneId, workingDir, dockKey, getRoot }) => {
   const { fontScale } = useFontSize();
   const fontScaleRef = useRef(fontScale);
   fontScaleRef.current = fontScale;
@@ -265,6 +292,12 @@ const TerminalPaneView: React.FC<{
     return onTerminalRunRequest(dockKey, deliverRun);
   }, [active, dockKey, deliverRun]);
 
+  // ⌘K on macOS, while this dock has focus. The line with the prompt stays.
+  useEffect(() => {
+    if (!open || !active) return;
+    return registerClearTerminal(() => terminalRef.current?.clear(), getRoot);
+  }, [active, open, getRoot]);
+
   const fitTerminal = useCallback(
     (focus: boolean) => {
       if (focusFrameRef.current !== null) {
@@ -328,6 +361,8 @@ const TerminalPaneView: React.FC<{
     term.loadAddon(fitAddon);
     const measuredBeforeCodeFace = !isCodeFontReady();
     term.open(host);
+    // Optional for the test doubles, which have no keys.
+    term.attachCustomKeyEventHandler?.((event) => terminalTakesKey(term, event));
 
     const flushResize = () => {
       if (disposed) return;
@@ -754,6 +789,7 @@ export const InAppTerminalDock: React.FC<InAppTerminalDockProps> = ({
             paneId={pane.id}
             workingDir={workingDir}
             dockKey={dockKey}
+            getRoot={getRoot}
           />
         ))}
       </div>

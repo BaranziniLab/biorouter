@@ -8,6 +8,7 @@ import {
   ContextMenuSeparator,
 } from '../ui/context-menu';
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '../ui/dropdown-menu';
+import type { MenuKeyAction } from '../ui/menu-key';
 import { chatRowActions, type ChatRowActionTarget } from './chatRowActions';
 import { chatRowCopy } from './copy';
 
@@ -19,7 +20,7 @@ import { chatRowCopy } from './copy';
  * One fixed order, text only (Crew's `ChannelRow` menus), with each group split
  * by a hairline:
  *
- *   Rename  F2
+ *   Rename
  *   ─
  *   Open in new tab · Open in new window
  *   ─
@@ -28,6 +29,9 @@ import { chatRowCopy } from './copy';
  *   Close tab · Close other tabs   (the tab strip only)
  *   ─
  *   Delete chat…
+ *
+ * Every item names its `action`, which gives it its letter (`shortcuts/menuKeys.ts`), and the
+ * `⋯` and the right-click menu show the same ones. On the row itself F2 still renames.
  *
  * The three shared actions still come from `chatRowActions`, whose list is
  * pinned by four tests; everything else is an optional handler a surface passes
@@ -43,8 +47,6 @@ import { chatRowCopy } from './copy';
 export interface ChatRowMenuHandlers {
   /** Start renaming the chat in place (the sidebar) or in the surface's own editor. */
   onRename?: () => void;
-  /** The hint shown beside Rename; `null` hides it on a surface without the key. */
-  renameShortcut?: string | null;
   onDiverge?: () => void;
   onExport?: () => void;
   onDelete?: () => void;
@@ -59,6 +61,8 @@ export interface ChatRowMenuHandlers {
 export interface ChatRowMenuExtraItem {
   key: string;
   label: string;
+  /** What it does, which gives it its letter. `null` is no key on purpose. */
+  action?: MenuKeyAction;
   onSelect: () => void;
   disabled?: boolean;
   /**
@@ -77,8 +81,8 @@ export type ChatRowMenuEntry =
       key: string;
       label: string;
       onSelect: () => void;
+      action?: MenuKeyAction;
       danger?: boolean;
-      shortcut?: string;
       disabled?: boolean;
       note?: string;
       noteTestId?: string;
@@ -96,22 +100,24 @@ export function chatRowMenuEntries(
   const openers = actions.filter((action) => action.key !== 'copy-id');
 
   if (handlers.onRename) {
-    const shortcut =
-      handlers.renameShortcut === undefined
-        ? chatRowCopy.menu.renameShortcut
-        : (handlers.renameShortcut ?? undefined);
     entries.push({
       kind: 'item',
       key: 'rename',
       label: chatRowCopy.menu.rename,
+      action: 'rename',
       onSelect: handlers.onRename,
-      ...(shortcut ? { shortcut } : {}),
     });
     entries.push({ kind: 'separator', key: 'after-rename' });
   }
 
   for (const action of openers) {
-    entries.push({ kind: 'item', key: action.key, label: action.label, onSelect: action.run });
+    entries.push({
+      kind: 'item',
+      key: action.key,
+      label: action.label,
+      action: action.key,
+      onSelect: action.run,
+    });
   }
   entries.push({ kind: 'separator', key: 'after-open' });
 
@@ -120,6 +126,7 @@ export function chatRowMenuEntries(
       kind: 'item',
       key: 'diverge',
       label: chatRowCopy.menu.diverge,
+      action: 'diverge',
       onSelect: handlers.onDiverge,
     });
   }
@@ -128,10 +135,17 @@ export function chatRowMenuEntries(
       kind: 'item',
       key: 'export',
       label: chatRowCopy.menu.export,
+      action: 'export',
       onSelect: handlers.onExport,
     });
   }
-  entries.push({ kind: 'item', key: copyId.key, label: copyId.label, onSelect: copyId.run });
+  entries.push({
+    kind: 'item',
+    key: copyId.key,
+    label: copyId.label,
+    action: copyId.key,
+    onSelect: copyId.run,
+  });
   for (const extra of handlers.extraItems ?? []) {
     entries.push({ kind: 'item', ...extra });
   }
@@ -143,6 +157,7 @@ export function chatRowMenuEntries(
         kind: 'item',
         key: 'close-tab',
         label: chatRowCopy.menu.closeTab,
+        action: 'close-tab',
         onSelect: handlers.onCloseTab,
       });
     }
@@ -151,6 +166,7 @@ export function chatRowMenuEntries(
         kind: 'item',
         key: 'close-other-tabs',
         label: chatRowCopy.menu.closeOtherTabs,
+        action: 'close-others',
         onSelect: handlers.onCloseOtherTabs,
       });
     }
@@ -162,6 +178,7 @@ export function chatRowMenuEntries(
       kind: 'item',
       key: 'delete',
       label: chatRowCopy.menu.delete,
+      action: 'delete',
       onSelect: handlers.onDelete,
       danger: true,
     });
@@ -195,15 +212,6 @@ function MenuNote({ entry }: { entry: Extract<ChatRowMenuEntry, { kind: 'item' }
   );
 }
 
-/** The trailing hint on a menu row (Rename's F2): small, muted, at the row's end. */
-function MenuShortcut({ children }: { children: ReactNode }) {
-  return (
-    <span aria-hidden="true" className="ml-auto text-supporting text-text-subtle">
-      {children}
-    </span>
-  );
-}
-
 /**
  * The right-click menu's content. A surface that already composes its own
  * trigger (a sidebar row inside a `TooltipTrigger asChild`) renders this inside
@@ -224,13 +232,13 @@ export function ChatRowContextMenuContent({
             <MenuNote entry={entry} />
             <ContextMenuItem
               data-chat-row-action={entry.key}
+              action={entry.action}
               onSelect={entry.onSelect}
               disabled={entry.disabled}
               data-variant={entry.danger ? 'destructive' : undefined}
               className={entry.danger ? 'text-text-danger' : undefined}
             >
               {entry.label}
-              {entry.shortcut ? <MenuShortcut>{entry.shortcut}</MenuShortcut> : null}
             </ContextMenuItem>
           </Fragment>
         )
@@ -263,12 +271,12 @@ export function ChatRowDropdownMenuContent({
             <MenuNote entry={entry} />
             <DropdownMenuItem
               data-chat-row-action={entry.key}
+              action={entry.action}
               onSelect={entry.onSelect}
               disabled={entry.disabled}
               variant={entry.danger ? 'destructive' : 'default'}
             >
               {entry.label}
-              {entry.shortcut ? <MenuShortcut>{entry.shortcut}</MenuShortcut> : null}
             </DropdownMenuItem>
           </Fragment>
         )

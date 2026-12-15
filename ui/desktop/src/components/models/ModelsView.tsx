@@ -8,6 +8,7 @@ import { ReadableContent } from '../Layout/ReadableContent';
 import { ScrollArea } from '../ui/scroll-area';
 import { Button } from '../ui/button';
 import { Note } from '../ui/note';
+import type { RowActionItem } from '../ui/row-actions';
 import { useNavigation } from '../../hooks/useNavigation';
 import { prefersReducedMotion } from '../../styles/motion';
 import { openInBrowser } from '../../utils/openInBrowser';
@@ -219,14 +220,16 @@ export default function ModelsView() {
     return () => window.cancelAnimationFrame(frame);
   }, [pendingSection]);
 
-  const menu = [
+  const menu: RowActionItem[] = [
     {
       label: modelsPageCopy.addCustomProvider,
+      action: 'add-provider',
       onSelect: () => setCustomRequest((count) => count + 1),
       testId: 'models-add-custom-provider',
     },
     {
       label: modelsPageCopy.openDocs,
+      action: 'open',
       onSelect: () => void openInBrowser(modelsPageCopy.docsUrl),
       testId: 'models-open-docs',
     },

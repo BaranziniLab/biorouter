@@ -1,16 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { MainAppearanceThemeProvider } from '../../contexts/ThemeContext';
+import { shortcutSystem } from '../../shortcuts/platform';
+import { clipboardKeyText } from '../../shortcuts/systemKeys';
 import { PageHeader } from '../Layout/PageHeader';
 import { ReadableContent } from '../Layout/ReadableContent';
 import { Button } from '../ui/button';
 import { Note } from '../ui/note';
 import { Textarea } from '../ui/textarea';
 import { DICTATION_ACTIONS, dictationMessage } from './copy';
-
-/** The copy shortcut for MSG-CLIPBOARD-COPY-FAILED, as main names the paste one. */
-function copyKey(): string {
-  return window.electron?.platform === 'darwin' ? '⌘C' : 'Ctrl+C';
-}
 
 /**
  * The Dictate to clipboard review card. Its window shows main's appearance (DD-99): the family
@@ -149,7 +146,9 @@ function ReviewCard() {
             </Button>
             {copyFailed && (
               <Note tone="neutral" role="status">
-                {dictationMessage('MSG-CLIPBOARD-COPY-FAILED', { key: copyKey() })}
+                {dictationMessage('MSG-CLIPBOARD-COPY-FAILED', {
+                  key: clipboardKeyText('C', shortcutSystem()),
+                })}
               </Note>
             )}
           </div>

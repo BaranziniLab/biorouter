@@ -21,6 +21,9 @@
  * `SpeechModelSection.tsx`, which other work edits.
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { shortcutText } from '../../../shortcuts/format';
+import { shortcutSystem } from '../../../shortcuts/platform';
+import { shortcut } from '../../../shortcuts/registry';
 import {
   fnActive,
   fnKeyLabel,
@@ -36,7 +39,6 @@ import {
   type FnCombination,
   type FnModifier,
 } from '../../../utils/fnGesture';
-import { getDictationShortcutText } from '../../../utils/keyboardShortcuts';
 import { isBrowserSurface } from '../../../utils/surface';
 import { noteWindowSettingChanged } from '../../../settings/windowSettingChanged';
 import {
@@ -170,7 +172,7 @@ export function DictationShortcutRows() {
   const view = useFnKeyView();
   if (isBrowserSurface()) return null;
   if (window.electron?.platform !== 'darwin') {
-    const chord = getDictationShortcutText();
+    const chord = shortcutText(shortcut('dictate.toggle'), shortcutSystem(), 'desktop') ?? '';
     return (
       <SettingRow
         data-setting-exempt="shows the fixed in-app shortcut"

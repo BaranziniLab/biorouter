@@ -512,6 +512,7 @@ const HistoryRow = React.memo(function HistoryRow({
               {
                 key: 'declassify',
                 label: MAKE_CHAT_PUBLIC,
+                action: 'publicity',
                 disabled: declassifyOnHost !== null,
                 note: declassifyOnHost !== null ? DECLASSIFY_NEEDS_HOST_REASON : undefined,
                 noteTestId: 'declassify-browser-note',

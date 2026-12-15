@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KBManagerDialog } from './KBManagerDialog';
 import { knowledgeCopy } from '../copy';
+import { menuKeys } from '../../../test/menuKeys';
 
 /**
  * The list-and-search half of the old `KBSelectorPalette.test.tsx`, ported when
@@ -208,6 +209,12 @@ describe('KBManagerDialog', () => {
     expect(
       screen.getByRole('menuitem', { name: knowledgeCopy.manager.rename })
     ).toBeInTheDocument();
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      ['Export as .brkb…', 'X'],
+      [knowledgeCopy.manager.rename, 'R'],
+      [knowledgeCopy.manager.copyId, 'I'],
+      ['Delete knowledge base…', 'Backspace'],
+    ]);
   });
 
   // Picking a primary used to close the palette, which made the selector feel

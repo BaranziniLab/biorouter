@@ -169,22 +169,26 @@ function KnowledgeViewInner() {
   const menuItems: RowActionItem[] = [
     {
       label: knowledgeCopy.actions.export,
+      action: 'export',
       icon: Download,
       onSelect: () => primaryKb && void exportArchive(primaryKb.id, primaryKb.name),
     },
     {
       label: knowledgeCopy.actions.changeLog,
+      action: 'history',
       icon: History,
       onSelect: () => setChangeLogOpen(true),
     },
     {
       label: knowledgeCopy.actions.openFolder,
+      action: 'open',
       icon: FolderOpen,
       onSelect: () => void openKbFolder(),
     },
     { kind: 'separator' },
     {
       label: knowledgeCopy.actions.delete,
+      action: 'delete',
       icon: Trash2,
       destructive: true,
       onSelect: () => setConfirmingDelete(true),

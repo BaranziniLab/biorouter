@@ -6,6 +6,10 @@ import {
   hasPendingNewTab,
   acknowledgeNewTabCommit,
   resetNewTabRegistry,
+  registerTabRequests,
+  requestTab,
+  consumePendingTab,
+  type TabRequest,
 } from './newTabRegistry';
 
 describe('newTabRegistry — the Cmd+T hand-off', () => {
@@ -114,5 +118,67 @@ describe('newTabRegistry — the Cmd+T hand-off', () => {
     expect(requestNewTab()).toBe(true);
     expect(b).toHaveBeenCalledTimes(1);
     expect(a).not.toHaveBeenCalled();
+  });
+});
+
+describe('a number and Reopen closed tab, asked for from any page', () => {
+  beforeEach(resetNewTabRegistry);
+
+  const second: TabRequest = { kind: 'select', place: 2 };
+  const reopen: TabRequest = {
+    kind: 'reopen',
+    tab: { sessionId: 's1', title: 'Volcano plot', userSetName: true, groupId: 'grp-1', index: 0 },
+  };
+
+  it('go to the strip that is there', () => {
+    const handler = vi.fn();
+    registerTabRequests(handler);
+    expect(requestTab(second)).toBe(true);
+    expect(handler).toHaveBeenCalledExactlyOnceWith(second);
+    expect(consumePendingTab()).toBeNull();
+  });
+
+  it('are remembered away from the chat page, the last one, once', () => {
+    expect(requestTab(reopen)).toBe(false);
+    expect(requestTab(second)).toBe(false);
+    expect(consumePendingTab()).toEqual(second);
+    expect(consumePendingTab()).toBeNull();
+  });
+
+  it('leave the strip behind when its page goes, in either order of mount and dispose', () => {
+    const disposeFirst = registerTabRequests(vi.fn());
+    const next = vi.fn();
+    const disposeNext = registerTabRequests(next);
+    disposeFirst();
+    expect(requestTab(second)).toBe(true);
+    expect(next).toHaveBeenCalledTimes(1);
+    disposeNext();
+    expect(requestTab(second)).toBe(false);
+  });
+
+  it('keep an empty chat page from going Home while a reopened tab is on its way', () => {
+    requestTab(reopen);
+    expect(hasPendingNewTab()).toBe(true);
+    // The redirect runs in a child, whose effects come first: it still sees the request after the
+    // provider has taken it, until the tab is there.
+    consumePendingTab();
+    expect(hasPendingNewTab()).toBe(true);
+    acknowledgeNewTabCommit(0);
+    expect(hasPendingNewTab()).toBe(true);
+    acknowledgeNewTabCommit(1);
+    expect(hasPendingNewTab()).toBe(false);
+
+    registerTabRequests(vi.fn());
+    requestTab(reopen);
+    expect(hasPendingNewTab()).toBe(true);
+    acknowledgeNewTabCommit(1);
+    expect(hasPendingNewTab()).toBe(false);
+  });
+
+  it('let an empty chat page go Home after a number, which opens nothing', () => {
+    requestTab(second);
+    expect(hasPendingNewTab()).toBe(false);
+    consumePendingTab();
+    expect(hasPendingNewTab()).toBe(false);
   });
 });

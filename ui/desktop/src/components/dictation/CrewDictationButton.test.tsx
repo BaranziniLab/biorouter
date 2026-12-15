@@ -14,6 +14,7 @@ import {
   transcript,
 } from './dictationTestKit';
 import { useDictationComposer } from './useDictationComposer';
+import { menuKeys } from '../crew/test/menuKeys';
 
 const mocks = vi.hoisted(() => ({
   browser: false,
@@ -160,8 +161,10 @@ describe('Crew microphone confirmation', () => {
     render(<Host />);
     fireEvent.pointerEnter(screen.getByTestId('dictation-button'));
     const item = await openPrivateMenu();
+    const menu = item.closest<HTMLElement>('[role="menu"]')!;
+    expect(menuKeys(menu)).toEqual([['Include my private terms', 'P']]);
     expect(captures).toHaveLength(0);
-    fireEvent.click(item);
+    fireEvent.keyDown(menu, { key: 'p', code: 'KeyP' });
     expect(screen.getByRole('dialog')).toHaveTextContent(
       'Your private dictionary terms may appear in this text'
     );

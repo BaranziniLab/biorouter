@@ -23,28 +23,47 @@
  * listener is the honest mechanism. Verified by driving the real app, not
  * assumed: jsdom cannot prove a menu did not eat a key.
  */
+import { firstPress } from '../shortcuts/firstPress';
+import { matches, type KeyPress } from '../shortcuts/match';
+import type { CommandId } from '../shortcuts/registry';
 
-/** The gesture: Ctrl+Tab, with Shift meaning "backwards". */
-export function isTabCycleEvent(event: {
-  key: string;
-  ctrlKey: boolean;
-  metaKey: boolean;
-  altKey: boolean;
-}): boolean {
-  // Ctrl is required, Meta/Alt must be absent. Requiring ctrlKey is also what
-  // keeps plain Tab working as the focus key — this predicate never sees it.
-  //
-  // There is deliberately NO text-input guard. Tab alone edits/moves focus, but
-  // Ctrl+Tab has no editing meaning in any text field, and a browser switches
-  // tabs on Ctrl+Tab whether or not you are typing in a box. Guarding on
-  // "focus is in a textarea" would make the shortcut dead exactly where the
-  // user spends all their time — inside the composer.
-  return event.key === 'Tab' && event.ctrlKey && !event.metaKey && !event.altKey;
+/**
+ * The gesture: Ctrl+Tab, or Ctrl+Shift+Tab to go back. ⇧⌘] and ⇧⌘[ on macOS and Ctrl+Page Down and
+ * Ctrl+Page Up elsewhere do the same (`tab.next`, `tab.previous` in `shortcuts/registry.ts`).
+ *
+ * There is deliberately NO text-input guard. Tab alone edits/moves focus, but Ctrl+Tab has no
+ * editing meaning in any text field, and a browser switches tabs on Ctrl+Tab whether or not you
+ * are typing in a box. Guarding on "focus is in a textarea" would make the shortcut dead exactly
+ * where the user spends all their time — inside the composer.
+ *
+ * Holding the keys goes on along the strip, as it does in a browser.
+ */
+export function isTabCycleEvent(event: KeyPress): boolean {
+  const press = firstPress(event);
+  return matches(press, 'tab.next') || matches(press, 'tab.previous');
 }
 
-/** Shift reverses direction. */
-export function tabCycleOffset(event: { shiftKey: boolean }): 1 | -1 {
-  return event.shiftKey ? -1 : 1;
+/** Which way. Not read from Shift, which ⇧⌘] holds to go forward. */
+export function tabCycleOffset(event: KeyPress): 1 | -1 {
+  return matches(firstPress(event), 'tab.previous') ? -1 : 1;
+}
+
+/** The place a number key asks for, counted from 1, or `'last'` for ⌘9. Null for any other key. */
+export function tabPlaceOf(id: CommandId): number | 'last' | null {
+  if (id === 'tab.last') return 'last';
+  const number = /^tab\.([1-8])$/.exec(id);
+  return number ? Number(number[1]) : null;
+}
+
+/**
+ * The index of the tab in that place, or null when there is none and the key does nothing.
+ *
+ * Places go left to right as the strip is drawn, with the tabs behind the overflow button
+ * included: that is the order of the strip's own list, never of what fits on screen.
+ */
+export function numberedTabIndex(length: number, place: number | 'last'): number | null {
+  const index = place === 'last' ? length - 1 : place - 1;
+  return index >= 0 && index < length ? index : null;
 }
 
 /**

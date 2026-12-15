@@ -15,6 +15,7 @@ import {
   methods,
   renderCrew,
 } from '../channel/crewTestHarness';
+import { itemLabel, menuKeys } from '../test/menuKeys';
 import { membersCopy } from './copy';
 import { MembersTab } from './MembersTab';
 import { COPY_FEEDBACK_MS, MENU_COPY_CLOSE_MS } from './presentation';
@@ -160,11 +161,10 @@ describe('MembersTab', () => {
     const more = within(tab).getByRole('button', { name: membersCopy.more('Alice Chen (@alice)') });
     await user.click(more);
     const menu = await screen.findByRole('menu');
-    expect(
-      within(menu)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent)
-    ).toEqual([membersCopy.copyUsername, membersCopy.copyForSupport]);
+    expect(within(menu).getAllByRole('menuitem').map(itemLabel)).toEqual([
+      membersCopy.copyUsername,
+      membersCopy.copyForSupport,
+    ]);
     // The username goes without its `@`, as Workspace settings copies it.
     await user.click(within(menu).getByRole('menuitem', { name: membersCopy.copyUsername }));
     await waitFor(async () => expect(await navigator.clipboard.readText()).toBe('alice'));
@@ -174,11 +174,9 @@ describe('MembersTab', () => {
 
     await user.click(more);
     const support = await openSupport(user, await screen.findByRole('menu'));
-    expect(
-      within(support)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent)
-    ).toEqual([membersCopy.copyPersonId]);
+    expect(within(support).getAllByRole('menuitem').map(itemLabel)).toEqual([
+      membersCopy.copyPersonId,
+    ]);
     await user.keyboard('{Enter}');
     await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(alice.id));
     // The item answers "Copied", then the whole menu closes and hands focus back to the ⋯.
@@ -258,15 +256,11 @@ describe('MembersTab', () => {
     const tab = await shown();
     await user.click(within(tab).getByRole('button', { name: membersCopy.more('Bob Lee (@bob)') }));
     const menu = await screen.findByRole('menu');
-    expect(
-      within(menu)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent)
-    ).toEqual([
-      membersCopy.copyUsername,
-      membersCopy.makeOwner,
-      membersCopy.remove('#general'),
-      membersCopy.copyForSupport,
+    expect(menuKeys(menu)).toEqual([
+      [membersCopy.copyUsername, 'C'],
+      [membersCopy.makeOwner, 'T'],
+      [membersCopy.remove('#general'), 'Backspace'],
+      [membersCopy.copyForSupport, 'O'],
     ]);
     // The support submenu is last, after a separator, and holds the machine ID and nothing else.
     const support = within(menu).getByRole('menuitem', { name: membersCopy.copyForSupport });
@@ -275,11 +269,20 @@ describe('MembersTab', () => {
     expect(support.previousElementSibling).toHaveAttribute('role', 'separator');
     expect(within(menu).queryByRole('menuitem', { name: membersCopy.copyPersonId })).toBeNull();
     const submenu = await openSupport(user, menu);
-    expect(
-      within(submenu)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent)
-    ).toEqual([membersCopy.copyPersonId]);
+    expect(menuKeys(submenu)).toEqual([[membersCopy.copyPersonId, 'I']]);
+  });
+
+  it('asks before it removes a member, by its key as by a click', async () => {
+    const user = userEvent.setup();
+    renderCrew(Members);
+    const tab = await shown();
+    await user.click(within(tab).getByRole('button', { name: membersCopy.more('Bob Lee (@bob)') }));
+    await screen.findByRole('menu');
+    await user.keyboard('{Backspace}');
+    expect(currentCrew().ui.dialog).toEqual({
+      kind: 'confirm',
+      confirm: { action: 'remove-channel-member', channelId: general.id, principalId: bob.id },
+    });
   });
 
   it('opens the owner’s menu for an unknown member on Make owner…, never on a separator', async () => {
@@ -297,7 +300,7 @@ describe('MembersTab', () => {
     await user.click(within(tab).getByRole('button', { name: membersCopy.more('Unknown member') }));
     const menu = await screen.findByRole('menu');
     const lines = Array.from(menu.children).map((child) =>
-      child.getAttribute('role') === 'separator' ? '—' : child.textContent
+      child.getAttribute('role') === 'separator' ? '—' : itemLabel(child)
     );
     expect(lines).toEqual([
       membersCopy.makeOwner,
@@ -308,11 +311,9 @@ describe('MembersTab', () => {
     expect(menu.firstElementChild).not.toHaveAttribute('role', 'separator');
     expect(within(menu).queryByRole('menuitem', { name: membersCopy.copyUsername })).toBeNull();
     const submenu = await openSupport(user, menu);
-    expect(
-      within(submenu)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent)
-    ).toEqual([membersCopy.copyPersonId]);
+    expect(within(submenu).getAllByRole('menuitem').map(itemLabel)).toEqual([
+      membersCopy.copyPersonId,
+    ]);
   });
 
   it('never draws a ⋯ that holds only Copy person ID (T-33)', async () => {
@@ -343,9 +344,7 @@ describe('MembersTab', () => {
     for (const trigger of triggers) {
       await user.click(trigger);
       const menu = await screen.findByRole('menu');
-      const entries = within(menu)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent);
+      const entries = within(menu).getAllByRole('menuitem').map(itemLabel);
       expect(entries).not.toEqual([membersCopy.copyPersonId]);
       expect(entries[0]).toBe(membersCopy.copyUsername);
       await user.keyboard('{Escape}');
@@ -398,11 +397,10 @@ describe('MembersTab', () => {
       })
     );
     const menu = await screen.findByRole('menu');
-    expect(
-      within(menu)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent)
-    ).toEqual([membersCopy.copyUsername, membersCopy.copyForSupport]);
+    expect(within(menu).getAllByRole('menuitem').map(itemLabel)).toEqual([
+      membersCopy.copyUsername,
+      membersCopy.copyForSupport,
+    ]);
   });
 
   it('shows channel invitations the viewer sent as muted invited rows', async () => {

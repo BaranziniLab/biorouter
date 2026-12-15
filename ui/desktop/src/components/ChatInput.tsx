@@ -48,7 +48,10 @@ import { liveContextWindow } from '../utils/liveContextWindow';
 import { isTerminalFocused } from '../utils/terminalFocus';
 import type { ProviderDetails, SessionClassification } from '../api/types.gen';
 import { getPredefinedModelsFromEnv } from './settings/models/predefinedModelsUtils';
-import { getSteerShortcutText } from '../utils/keyboardShortcuts';
+import { shortcutText } from '../shortcuts/format';
+import { shortcutSurface, shortcutSystem } from '../shortcuts/platform';
+import { shortcut, type CommandId } from '../shortcuts/registry';
+import { useStopKey } from '../shortcuts/useStopKey';
 import { COMPOSER_COPY } from './composer/copy';
 import {
   DictationButton,
@@ -315,6 +318,9 @@ function pastedImagesOf(images: readonly DraftImage[]): PastedImage[] {
 function draftFilesOf(files: readonly DroppedFile[]): DroppedFile[] {
   return files.filter((file) => !file.isLoading);
 }
+
+/** A command's key as a tooltip says it, or null where it has none. */
+const keyOf = (id: CommandId) => shortcutText(shortcut(id), shortcutSystem(), shortcutSurface());
 
 // Constants for image handling
 const MAX_IMAGES_PER_MESSAGE = 5;
@@ -3645,6 +3651,16 @@ export default function ChatInput({
     });
   };
 
+  // Escape stops the answer, a draft in the box or not. The draft stays.
+  const composerRef = useRef<HTMLDivElement>(null);
+  useStopKey({
+    running: isWorking,
+    composer: composerRef,
+    field: textAreaRef,
+    busy: () => isComposing || dictationHoldsComposer || (mentionPopover.isOpen && !decisionChat),
+    stop: () => void stopAck.trigger(false),
+  });
+
   // The one place Send and Stop swap. Stop shows only for a running turn; a
   // chat that is still being created or loaded shows Send with a spinner.
   const isStarting = chatState === ChatState.LoadingConversation && !hasSubmittableContent;
@@ -3671,6 +3687,7 @@ export default function ChatInput({
     sendTooltipText
   );
 
+  const steerKey = keyOf('turn.steer');
   const sendOrStop = showStop ? (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -3692,7 +3709,9 @@ export default function ChatInput({
         </Button>
       </TooltipTrigger>
       <TooltipContent>
-        {stopAck.acknowledged ? COMPOSER_COPY.stop.tooltipAcknowledged : COMPOSER_COPY.stop.tooltip}
+        {stopAck.acknowledged
+          ? COMPOSER_COPY.stop.tooltipAcknowledged
+          : `${COMPOSER_COPY.stop.tooltip} · ${keyOf('turn.stop')}`}
       </TooltipContent>
     </Tooltip>
   ) : (
@@ -3735,8 +3754,8 @@ export default function ChatInput({
         {/* The steer chord, named only while a turn is running and plain Enter
             would queue this message instead. The tooltip's own ink: muted ink
             on the inverse ground is too faint to read. */}
-        {canSteer && !isAnyImageLoading && !isAnyDroppedFileLoading && (
-          <p>{COMPOSER_COPY.send.steerHint(getSteerShortcutText())}</p>
+        {canSteer && !isAnyImageLoading && !isAnyDroppedFileLoading && steerKey && (
+          <p>{COMPOSER_COPY.send.steerHint(steerKey)}</p>
         )}
       </TooltipContent>
     </Tooltip>
@@ -3752,6 +3771,7 @@ export default function ChatInput({
     // The drop target is the WRAPPER, so a file dropped on the footer still
     // attaches.
     <div
+      ref={composerRef}
       className="relative flex w-full flex-col gap-1"
       data-drop-zone="true"
       data-drag-active={isDraggingOver ? 'true' : 'false'}

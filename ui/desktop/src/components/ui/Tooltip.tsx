@@ -126,6 +126,33 @@ export function isFocusFromTabKey(): boolean {
   return focusMovedByTab;
 }
 
+/** Presses of Escape that a tooltip took and nothing else did. */
+const tooltipEscapes = new WeakSet<Event>();
+
+/**
+ * Radix prevents Escape while a tooltip shows, because the tooltip hides on it. The person did not
+ * open the tooltip, so what they meant is the thing under it: Escape to stop an answer asks this
+ * (`shortcuts/useStopKey.ts`).
+ *
+ * Radix calls `preventDefault` right after this, for the tooltip. A call after that one is another
+ * handler that used the press, so the mark comes off.
+ */
+function markTooltipEscape(event: KeyboardEvent): void {
+  tooltipEscapes.add(event);
+  const prevent = event.preventDefault.bind(event);
+  let own = true;
+  event.preventDefault = () => {
+    prevent();
+    if (!own) tooltipEscapes.delete(event);
+    own = false;
+  };
+}
+
+/** Whether all this press did was hide a tooltip. */
+export function escapeOnlyHidATooltip(event: Event): boolean {
+  return tooltipEscapes.has(event);
+}
+
 /**
  * Set by a trigger's focus handler, just before Radix's own asks to open, when that focus was not
  * a Tab. `Tooltip` reads it in `onOpenChange` and declines that one open. It is cleared on the
@@ -201,8 +228,13 @@ function TooltipContent({
   className,
   sideOffset = 8,
   children,
+  onEscapeKeyDown,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content>) {
+  const handleEscape = (event: KeyboardEvent) => {
+    onEscapeKeyDown?.(event);
+    if (!event.defaultPrevented) markTooltipEscape(event);
+  };
   return (
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Content
@@ -215,6 +247,7 @@ function TooltipContent({
           'br-tooltip-motion animate-in fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0',
           className
         )}
+        onEscapeKeyDown={handleEscape}
         {...props}
       >
         {children}

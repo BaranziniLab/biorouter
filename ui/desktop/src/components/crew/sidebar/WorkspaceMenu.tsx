@@ -324,6 +324,7 @@ export function WorkspaceMenu({
       )}
       <DropdownMenuGroup aria-describedby={reason ? reasonId : undefined}>
         <DropdownMenuItem
+          action="ws-settings"
           disabled={!snapshotReady}
           onSelect={() => crew.openDialog({ kind: 'workspace-settings', tab: 'general' })}
         >
@@ -332,6 +333,7 @@ export function WorkspaceMenu({
         {/* The host invites; in an open workspace every member does (OW-2). */}
         {(isHost || isOpenWorkspace(crew.snapshot)) && (
           <DropdownMenuItem
+            action="add-people"
             disabled={!snapshotReady}
             onSelect={() => crew.openDialog({ kind: 'invite-people' })}
           >
@@ -339,24 +341,28 @@ export function WorkspaceMenu({
           </DropdownMenuItem>
         )}
         <DropdownMenuItem
+          action="members"
           disabled={!snapshotReady}
           onSelect={() => crew.openDialog({ kind: 'workspace-settings', tab: 'people' })}
         >
           {copy.people}
         </DropdownMenuItem>
         <DropdownMenuItem
+          action="privacy"
           disabled={!snapshotReady}
           onSelect={() => crew.openDialog({ kind: 'workspace-settings', tab: 'privacy' })}
         >
           {copy.privacy}
         </DropdownMenuItem>
         <DropdownMenuItem
+          action="agent-access"
           disabled={!snapshotReady}
           onSelect={() => crew.openDialog({ kind: 'workspace-settings', tab: 'agent-access' })}
         >
           {copy.access}
         </DropdownMenuItem>
         <DropdownMenuItem
+          action="new"
           disabled={!snapshotReady}
           onSelect={() => crew.openDialog({ kind: 'create-team' })}
         >
@@ -365,6 +371,7 @@ export function WorkspaceMenu({
         {/* An open workspace's teams and channels to join (OW-2); a managed one has none. */}
         {isOpenWorkspace(crew.snapshot) && (
           <DropdownMenuItem
+            action="browse"
             disabled={!snapshotReady}
             onSelect={() => crew.openDialog({ kind: 'browse-channels' })}
           >
@@ -376,30 +383,39 @@ export function WorkspaceMenu({
       <DropdownMenuGroup>
         {offersReconnect(status) && (
           <DropdownMenuItem
+            action="reconnect"
             disabled={connecting || isPending('disconnect')}
             aria-describedby={joining ? `${keptId}-reconnect` : undefined}
-            className={joining ? 'flex-col items-start gap-0' : undefined}
             onSelect={() => void crew.connect({ userInitiated: true })}
           >
-            {copy.reconnect}
-            {joining && <KeptNote id={`${keptId}-reconnect`} text={copy.joinCodeKept.reconnect} />}
+            <span className="flex min-w-0 flex-col">
+              {copy.reconnect}
+              {joining && (
+                <KeptNote id={`${keptId}-reconnect`} text={copy.joinCodeKept.reconnect} />
+              )}
+            </span>
           </DropdownMenuItem>
         )}
         {status === 'sign-in-needed' && (
-          <DropdownMenuItem onSelect={() => crew.openSignIn()}>{copy.signIn}</DropdownMenuItem>
+          <DropdownMenuItem action="sign-in-out" onSelect={() => crew.openSignIn()}>
+            {copy.signIn}
+          </DropdownMenuItem>
         )}
         <DropdownMenuItem
+          action="disconnect"
           disabled={isPending('connect') || isPending('disconnect')}
           aria-describedby={joining ? `${keptId}-disconnect` : undefined}
-          className={joining ? 'flex-col items-start gap-0' : undefined}
           onSelect={() => void crew.disconnect()}
         >
-          {copy.disconnect}
-          {joining && (
-            <KeptNote id={`${keptId}-disconnect`} text={copy.joinCodeKept.disconnect(host)} />
-          )}
+          <span className="flex min-w-0 flex-col">
+            {copy.disconnect}
+            {joining && (
+              <KeptNote id={`${keptId}-disconnect`} text={copy.joinCodeKept.disconnect(host)} />
+            )}
+          </span>
         </DropdownMenuItem>
         <DropdownMenuItem
+          action="connection"
           onSelect={() => crew.openDialog({ kind: 'connection-settings', connectionId })}
         >
           {copy.settings}
@@ -431,15 +447,18 @@ export function WorkspaceMenu({
         </>
       )}
       <DropdownMenuSub>
-        <DropdownMenuSubTrigger>{copy.add}</DropdownMenuSubTrigger>
+        <DropdownMenuSubTrigger action="add-workspace">{copy.add}</DropdownMenuSubTrigger>
         <DropdownMenuSubContent>
-          <DropdownMenuItem onSelect={() => crew.openDialog({ kind: 'join' })}>
+          <DropdownMenuItem action="join" onSelect={() => crew.openDialog({ kind: 'join' })}>
             {copy.addJoin}
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => crew.openDialog({ kind: 'open-workspace' })}>
+          <DropdownMenuItem
+            action="open"
+            onSelect={() => crew.openDialog({ kind: 'open-workspace' })}
+          >
             {copy.addOpen}
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => crew.openDialog({ kind: 'host' })}>
+          <DropdownMenuItem action="host" onSelect={() => crew.openDialog({ kind: 'host' })}>
             {copy.addHost}
           </DropdownMenuItem>
         </DropdownMenuSubContent>
@@ -575,6 +594,7 @@ function FingerprintCopy({
 }) {
   return (
     <DropdownMenuItem
+      action="copy"
       className="crew-sidebar-menu-copy"
       aria-labelledby={labelId}
       data-crew-copy-fingerprint=""

@@ -94,6 +94,7 @@ export function ChangeLogDrawer({ open, onOpenChange, onPreview, onRestored }: P
     return [
       {
         label: knowledgeCopy.drawers.restore,
+        action: 'restore',
         icon: RotateCcw,
         disabled: restoring !== null,
         onSelect: () => setEntryToRestore(entry),

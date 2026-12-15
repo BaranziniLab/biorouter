@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import SchedulesView from './SchedulesView';
 import { DELETE_SCHEDULE_MESSAGE, scheduleCopy } from './copy';
+import { menuKeys } from '../../test/menuKeys';
 
 const MAIN_CSS = readFileSync(join(__dirname, '../../styles/main.css'), 'utf8');
 
@@ -309,11 +310,10 @@ describe('SchedulesView interactions', () => {
     const open = await screen.findByRole('button', { name: 'View schedule nightly-cohort' });
     fireEvent.contextMenu(open);
 
-    const items = await screen.findAllByRole('menuitem');
-    expect(items.map((item) => item.textContent)).toEqual([
-      scheduleCopy.edit,
-      scheduleCopy.runNow,
-      scheduleCopy.delete,
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      [scheduleCopy.edit, 'E'],
+      [scheduleCopy.runNow, 'N'],
+      [scheduleCopy.delete, 'Backspace'],
     ]);
   });
 
@@ -490,6 +490,12 @@ describe('the schedule list is rows and hairlines, not boxes', () => {
       'aria-disabled',
       'true'
     );
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      [scheduleCopy.inspectRun, 'V'],
+      [scheduleCopy.edit, 'E'],
+      [scheduleCopy.runNow, 'N'],
+      [scheduleCopy.delete, 'Backspace'],
+    ]);
   });
 
   /**

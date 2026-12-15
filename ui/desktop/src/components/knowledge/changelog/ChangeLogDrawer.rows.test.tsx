@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HistoryEntry } from '../../../api/types.gen';
 import { knowledgeCopy } from '../copy';
 import { ChangeLogDrawer } from './ChangeLogDrawer';
+import { menuKeys } from '../../../test/menuKeys';
 
 /**
  * V3-10: a change-log entry rests as its kind, its time and its summary. Preview (an icon) and
@@ -93,6 +94,7 @@ describe('ChangeLogDrawer entries', () => {
     drawer({ onRestored });
     const row = entryRow('linked two pages');
     await userEvent.click(within(row).getByRole('button', { name: 'More actions' }));
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([['Restore…', 'S']]);
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Restore…' }));
 
     // Nothing is restored until the dialog is confirmed.

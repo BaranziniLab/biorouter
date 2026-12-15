@@ -15,6 +15,7 @@ import {
 import { DECISION_MODEL_OPTION_COPY } from './decisionModelOption';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AlertCircle } from '../icons/app-icons';
+import { menuKeys } from '../../test/menuKeys';
 
 /** The failure glyph's drawing, to tell it from any other icon by shape. */
 function failureGlyph(): string {
@@ -176,10 +177,10 @@ async function pickFromMenu(testId: string) {
   await userEvent.click(await screen.findByTestId(testId));
 }
 
-/** The menu's items, by their visible words, in order. */
+/** The menu's items, by their visible words and their letters, in order. */
 async function menuItems() {
   await userEvent.click(screen.getByTestId('phase-gate-more'));
-  const items = (await screen.findAllByRole('menuitem')).map((item) => item.textContent);
+  const items = menuKeys(await screen.findByRole('menu'));
   await userEvent.keyboard('{Escape}');
   return items;
 }
@@ -359,10 +360,10 @@ describe('what the dialog says about a gate', () => {
     expect(screen.getByTestId('phase-gate-skip')).toHaveAttribute('data-variant', 'ghost');
     expect(screen.getByTestId('phase-gate-pass')).toBeEnabled();
     expect(await menuItems()).toEqual([
-      PHASE_GATE_COPY.retry,
-      PHASE_GATE_COPY.edit,
-      PHASE_GATE_COPY.history,
-      PHASE_GATE_COPY.remove,
+      [PHASE_GATE_COPY.retry, 'T'],
+      [PHASE_GATE_COPY.edit, 'E'],
+      [PHASE_GATE_COPY.history, 'H'],
+      [PHASE_GATE_COPY.remove, 'Backspace'],
     ]);
   });
 
@@ -399,9 +400,9 @@ describe('what the dialog says about a gate', () => {
   it('offers Try again only once an attempt was used or the gate blocked', async () => {
     draw();
     expect(await menuItems()).toEqual([
-      PHASE_GATE_COPY.edit,
-      PHASE_GATE_COPY.history,
-      PHASE_GATE_COPY.remove,
+      [PHASE_GATE_COPY.edit, 'E'],
+      [PHASE_GATE_COPY.history, 'H'],
+      [PHASE_GATE_COPY.remove, 'Backspace'],
     ]);
     expect(screen.queryByTestId('phase-gate-needs-person')).toBeNull();
   });

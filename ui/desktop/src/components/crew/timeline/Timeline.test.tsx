@@ -30,6 +30,7 @@ import { ChannelHeader } from '../channel/ChannelHeader';
 import { channelHeaderCopy } from '../channel/headerCopy';
 import { Composer } from '../composer/Composer';
 import { sidebarCopy } from '../sidebar/copy';
+import { itemLabel, menuKeys } from '../test/menuKeys';
 
 // The composer's upload hook lists this channel's transfers; nothing here uploads.
 vi.mock('../crewTransfers', () => ({
@@ -1024,7 +1025,11 @@ describe('copying', () => {
     const { user, writeText } = setupWithClipboard();
     await user.click(moreButton());
     await openSupport(user);
-    await user.click(await screen.findByRole('menuitem', { name: timelineCopy.copyMessageId }));
+    const copyId = await screen.findByRole('menuitem', { name: timelineCopy.copyMessageId });
+    expect(menuKeys(copyId.closest<HTMLElement>('[role="menu"]')!)).toEqual([
+      [timelineCopy.copyMessageId, 'I'],
+    ]);
+    await user.click(copyId);
     expect(writeText).toHaveBeenLastCalledWith('msg-9');
     const item = await screen.findByRole('menuitem', { name: timelineCopy.copied });
     expect(item).toHaveAttribute('data-crew-copy-state', 'copied');
@@ -1041,10 +1046,11 @@ describe('copying', () => {
     await user.click(moreButton());
     const menu = await screen.findByRole('menu');
     const items = Array.from(menu.querySelectorAll('[role="menuitem"], [role="separator"]')).map(
-      (node) => (node.getAttribute('role') === 'separator' ? '—' : node.textContent)
+      (node) => (node.getAttribute('role') === 'separator' ? '—' : itemLabel(node))
     );
     // The person's copy first; the machine string last, after a separator, one step away.
     expect(items).toEqual([timelineCopy.copyText, '—', timelineCopy.copyForSupport]);
+    expect(menuKeys(menu).map(([, key]) => key)).toEqual(['C', 'O']);
     expect(screen.getByRole('menuitem', { name: timelineCopy.copyForSupport })).toHaveAttribute(
       'aria-haspopup',
       'menu'

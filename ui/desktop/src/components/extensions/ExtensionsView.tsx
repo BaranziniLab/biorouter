@@ -218,14 +218,23 @@ export default function ExtensionsView({
         headerActions={<CapabilityDefault capability="extensionmanager" />}
         onCreate={() => setIsAddModalOpen(true)}
         addActions={[
-          { label: EXTENSIONS_COPY.fromFile, onSelect: () => setIsBrxtModalOpen(true) },
-          { label: EXTENSIONS_COPY.custom, onSelect: () => setIsAddModalOpen(true) },
+          {
+            label: EXTENSIONS_COPY.fromFile,
+            action: 'install-source',
+            onSelect: () => setIsBrxtModalOpen(true),
+          },
+          {
+            label: EXTENSIONS_COPY.custom,
+            action: 'new',
+            onSelect: () => setIsAddModalOpen(true),
+          },
         ]}
         pageActions={
           window.electron?.checkExtensionUpdates
             ? [
                 {
                   label: 'Check for updates',
+                  action: 'check-updates',
                   disabled: updates.busy,
                   onSelect: () => void updates.run(),
                 },
@@ -236,6 +245,7 @@ export default function ExtensionsView({
           updateKeys.length
             ? {
                 label: updateKeys.length === 1 ? 'Update 1' : 'Update all ' + updateKeys.length,
+                action: null,
                 disabled: updates.busy,
                 onSelect: () => updates.run(updateKeys),
               }

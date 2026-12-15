@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChannelHeader } from './ChannelHeader';
 import { channelCopy } from './copy';
 import { channelHeaderCopy } from './headerCopy';
+import { itemLabel, menuKeys } from '../test/menuKeys';
 import {
   bob,
   currentCrew,
@@ -70,7 +71,7 @@ async function chooseForSupport(user: ReturnType<typeof userEvent.setup>, item: 
 }
 
 function itemNames() {
-  return screen.getAllByRole('menuitem').map((item) => item.textContent);
+  return screen.getAllByRole('menuitem').map(itemLabel);
 }
 
 beforeEach(() => {
@@ -138,6 +139,68 @@ describe('ChannelMenu items per role', () => {
     act(() => currentCrew().selectChannel(general.id));
     await openMenu(user);
     expect(itemNames()).toEqual(EVERYONE);
+  });
+});
+
+describe('ChannelMenu keys', () => {
+  it('gives every item its letter, and the submenu its own', async () => {
+    const user = userEvent.setup();
+    installObserver({ capabilities: ['delete_v1'], messages: [] });
+    renderCrew(() => <Layout canRename />);
+    await screen.findByRole('button', { name: channelHeaderCopy.menuName('general') });
+    act(() => currentCrew().selectChannel(methods.id));
+    const open = await openMenu(user, 'methods');
+    expect(menuKeys(open)).toEqual([
+      [menu.details, 'V'],
+      [menu.members, 'M'],
+      [menu.files, 'F'],
+      [channelHeaderCopy.agentAccess, 'G'],
+      [menu.addPeople, 'P'],
+      [menu.markRead, 'K'],
+      [menu.refresh, 'S'],
+      [menu.copyName, 'C'],
+      [menu.rename, 'R'],
+      [menu.transfer, 'T'],
+      [menu.archive, 'A'],
+      [menu.delete, 'Backspace'],
+      [channelHeaderCopy.copyForSupport, 'O'],
+    ]);
+
+    await user.keyboard('o');
+    const copyId = await screen.findByRole('menuitem', { name: menu.copyId });
+    await waitFor(() => expect(copyId).toHaveFocus());
+    expect(menuKeys(copyId.closest<HTMLElement>('[role="menu"]')!)).toEqual([[menu.copyId, 'I']]);
+    await user.keyboard('i');
+    await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(methods.id));
+  });
+
+  it('asks before it deletes, by its key as by a click', async () => {
+    const user = userEvent.setup();
+    installObserver({ capabilities: ['delete_v1'], messages: [] });
+    renderCrew(() => <Layout />);
+    await screen.findByRole('button', { name: channelHeaderCopy.menuName('general') });
+    act(() => currentCrew().selectChannel(methods.id));
+    await openMenu(user, 'methods');
+    await user.keyboard('{Backspace}');
+    await waitFor(() =>
+      expect(currentCrew().ui.pane).toEqual({
+        mode: 'details',
+        tab: 'about',
+        decision: { action: 'delete', channelId: methods.id, expectedName: methods.name },
+      })
+    );
+  });
+
+  it('gives a member no key for an item only the owner has', async () => {
+    const user = userEvent.setup();
+    installObserver({ snapshot: makeSnapshot({ actor: bob }), messages: [message('41')] });
+    renderCrew(() => <Layout canRename />);
+    const open = await openMenu(user);
+    expect(menuKeys(open).map(([name]) => name)).toEqual(EVERYONE);
+    await user.keyboard('r{Backspace}');
+    expect(open).toBeInTheDocument();
+    expect(currentCrew().ui.dialog).toBeNull();
+    expect(currentCrew().ui.pane?.mode).not.toBe('details');
   });
 });
 

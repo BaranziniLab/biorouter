@@ -14,6 +14,7 @@ import { CATALOG_CHANGED_EVENT } from '../../utils/catalogSubscription';
 import ModelsView, { savedProviderTarget } from './ModelsView';
 import { checkAllCopy, decisionModelsCopy, modelsPageCopy, rowCopy, statusWords } from './copy';
 import { catalogCopy } from '../settings/providers/copy';
+import { menuKeys } from '../../test/menuKeys';
 
 /**
  * The Models page (models page design PR 2, "Vitest"). The daemon's four `/models/*` routes are
@@ -663,7 +664,11 @@ describe('the Models page', () => {
     await screen.findByTestId('model-chip-chat/openai');
     expect(screen.getByTestId('custom-request')).toHaveTextContent('0');
     await user.click(screen.getByRole('button', { name: modelsPageCopy.more }));
-    await user.click(await screen.findByText(modelsPageCopy.addCustomProvider));
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      [modelsPageCopy.addCustomProvider, 'A'],
+      [modelsPageCopy.openDocs, 'O'],
+    ]);
+    await user.click(screen.getByText(modelsPageCopy.addCustomProvider));
     expect(screen.getByTestId('custom-request')).toHaveTextContent('1');
   });
 

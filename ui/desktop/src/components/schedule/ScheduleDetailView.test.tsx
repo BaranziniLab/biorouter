@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import ScheduleDetailView from './ScheduleDetailView';
 import { scheduleCopy } from './copy';
+import { menuKeys } from '../../test/menuKeys';
 
 const mocks = vi.hoisted(() => ({
   getScheduleSessions: vi.fn(),
@@ -591,6 +592,11 @@ describe('the detail view is rows and hairlines, not boxes', () => {
       'aria-disabled',
       'true'
     );
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      [scheduleCopy.inspectRun, 'V'],
+      [scheduleCopy.edit, 'E'],
+      [scheduleCopy.delete, 'Backspace'],
+    ]);
 
     // No prose explains the state: the status says Running.
     expect(screen.queryByText(/This schedule is running/)).not.toBeInTheDocument();

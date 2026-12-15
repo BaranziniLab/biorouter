@@ -33,6 +33,7 @@ import { ChatTab, ChatTabId, ChatGroupId } from './chatGroupsTypes';
 import { ChatKindIcon } from '../chats/ChatKindIcon';
 import type { ChatKindSource } from '../chats/chatKind';
 import type { SessionClassification, SessionType } from '../../api';
+import { matches } from '../../shortcuts/match';
 import { type TabLineage, tabKindSource, tabShownTitle, tabTooltip } from './tabIdentity';
 import { useTabDragReorder } from './useTabDragReorder';
 import { useTabBandWindowGesture } from './useTabBandWindowGesture';
@@ -600,7 +601,7 @@ export function ChatTabStrip({
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
     const tab = tabs[index];
-    if (tab && event.key === 'F2' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (tab && matches(event, 'row.rename')) {
       event.preventDefault();
       startRename(tab.tabId);
       return;

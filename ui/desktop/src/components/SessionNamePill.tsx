@@ -119,6 +119,8 @@ export const SessionNamePill: React.FC<Props> = ({
           onKeyDown={(e) => {
             if (e.key === 'Enter') commit();
             if (e.key === 'Escape') {
+              // Taken here, so it does not also stop the answer that is running.
+              e.preventDefault();
               setDraft(name);
               setEditing(false);
             }
@@ -160,9 +162,15 @@ export const SessionNamePill: React.FC<Props> = ({
               <TooltipContent>{transcriptCopy.message.more}</TooltipContent>
             </Tooltip>
             <DropdownMenuContent align="start" side="bottom">
-              <DropdownMenuItem onSelect={startEditing}>{copy.rename}</DropdownMenuItem>
+              <DropdownMenuItem action="rename" onSelect={startEditing}>
+                {copy.rename}
+              </DropdownMenuItem>
               {onDiverge && (
-                <DropdownMenuItem disabled={!canDiverge || diverging} onSelect={handleDiverge}>
+                <DropdownMenuItem
+                  action="diverge"
+                  disabled={!canDiverge || diverging}
+                  onSelect={handleDiverge}
+                >
                   {diverging ? copy.diverging : copy.diverge}
                 </DropdownMenuItem>
               )}

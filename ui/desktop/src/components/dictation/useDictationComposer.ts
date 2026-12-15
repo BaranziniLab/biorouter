@@ -19,8 +19,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { isDictationChord } from '../../utils/keyboardShortcuts';
-import { isBrowserSurface } from '../../utils/surface';
+import { matches } from '../../shortcuts/match';
 import {
   attachDictationComposer,
   cancelDictation,
@@ -282,42 +281,45 @@ export function useDictationComposer(options: DictationComposerOptions): Dictati
   const stop = useCallback(() => stopDictation(key), [key]);
   const cancel = useCallback(() => cancelDictation(key), [key]);
 
-  // The chord's hold: a key up of D, Shift or the platform modifier at 500 ms or
+  // The chord's hold: a key up of its letter, Shift or the platform modifier at 500 ms or
   // more stops and inserts; a shorter one leaves the recording on (a tap). A
   // window blur or a hidden page during the hold stops and inserts, because no
   // key up will come.
   const endHold = useRef<(() => void) | null>(null);
   useEffect(() => () => endHold.current?.(), []);
 
-  const watchHold = useCallback(() => {
-    endHold.current?.();
-    const started = performance.now();
-    const finish = (stopNow: boolean) => {
-      window.removeEventListener('keyup', onKeyUp, true);
-      window.removeEventListener('blur', onAway);
-      document.removeEventListener('visibilitychange', onHidden);
-      endHold.current = null;
-      if (stopNow) stopDictation(key);
-    };
-    const onKeyUp = (event: KeyboardEvent) => {
-      if (
-        event.code === 'KeyD' ||
-        event.key === 'Shift' ||
-        event.key === 'Meta' ||
-        event.key === 'Control'
-      ) {
-        finish(performance.now() - started >= DICTATION_HOLD_MS);
-      }
-    };
-    const onAway = () => finish(true);
-    const onHidden = () => {
-      if (document.visibilityState === 'hidden') finish(true);
-    };
-    window.addEventListener('keyup', onKeyUp, true);
-    window.addEventListener('blur', onAway);
-    document.addEventListener('visibilitychange', onHidden);
-    endHold.current = () => finish(false);
-  }, [key]);
+  const watchHold = useCallback(
+    (letter: string) => {
+      endHold.current?.();
+      const started = performance.now();
+      const finish = (stopNow: boolean) => {
+        window.removeEventListener('keyup', onKeyUp, true);
+        window.removeEventListener('blur', onAway);
+        document.removeEventListener('visibilitychange', onHidden);
+        endHold.current = null;
+        if (stopNow) stopDictation(key);
+      };
+      const onKeyUp = (event: KeyboardEvent) => {
+        if (
+          event.code === letter ||
+          event.key === 'Shift' ||
+          event.key === 'Meta' ||
+          event.key === 'Control'
+        ) {
+          finish(performance.now() - started >= DICTATION_HOLD_MS);
+        }
+      };
+      const onAway = () => finish(true);
+      const onHidden = () => {
+        if (document.visibilityState === 'hidden') finish(true);
+      };
+      window.addEventListener('keyup', onKeyUp, true);
+      window.addEventListener('blur', onAway);
+      document.addEventListener('visibilitychange', onHidden);
+      endHold.current = () => finish(false);
+    },
+    [key]
+  );
 
   const handleKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLElement>): boolean => {
@@ -325,23 +327,14 @@ export function useDictationComposer(options: DictationComposerOptions): Dictati
       const native = event.nativeEvent as KeyboardEvent;
       const composing = native.isComposing || latest.current.isComposing?.() === true;
       const current = dictationActivityFor(key);
-      const chord = isDictationChord({
-        code: native.code,
-        metaKey: native.metaKey,
-        ctrlKey: native.ctrlKey,
-        shiftKey: native.shiftKey,
-        altKey: native.altKey,
-        repeat: native.repeat,
-        isComposing: composing,
-      });
-      if (chord) {
-        if (isBrowserSurface()) return false;
+      // A served page has no key for this: the chord is the browser's own there.
+      if (!composing && matches(native, 'dictate.toggle')) {
         event.preventDefault();
         const wasHolding = holding(current);
         // `press` notes the interest itself, once the capture has started.
         interested.current = true;
         press();
-        if (!wasHolding && dictationActivityFor(key) === 'arming') watchHold();
+        if (!wasHolding && dictationActivityFor(key) === 'arming') watchHold(native.code);
         return true;
       }
       if (!interested.current) noteInterest();

@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CrewTransfer } from '../crewTransfers';
+import { itemLabel, menuKeys } from '../test/menuKeys';
 import { AttachmentCard, SAVE_PATIENCE_MS, type CrewBlob } from './AttachmentCard';
 import { AttachmentIndexProvider } from './attachmentIndex';
 import { cachedBlob, clearBlobCache } from './blobMetadataCache';
@@ -127,7 +128,7 @@ describe('AttachmentCard', () => {
     const menu = await screen.findByRole('menu');
     const top = Array.from(
       menu.querySelectorAll(':scope > [role="menuitem"], :scope > [role="separator"]')
-    ).map((node) => (node.getAttribute('role') === 'separator' ? '—' : node.textContent));
+    ).map((node) => (node.getAttribute('role') === 'separator' ? '—' : itemLabel(node)));
     expect(top).toEqual(['Save counts.csv…', '—', 'Copy for support']);
     expect(within(menu).queryByRole('menuitem', { name: 'Copy file ID' })).toBeNull();
     await user.keyboard('{Escape}');
@@ -144,7 +145,12 @@ describe('AttachmentCard', () => {
     expect(screen.getByText('Copied')).toBeInTheDocument();
 
     await openSupportMenu(user);
-    await user.click(await screen.findByRole('menuitem', { name: 'Copy SHA-256' }));
+    const copySha = await screen.findByRole('menuitem', { name: 'Copy SHA-256' });
+    expect(menuKeys(copySha.closest<HTMLElement>('[role="menu"]')!)).toEqual([
+      ['Copy file ID', 'I'],
+      ['Copy SHA-256', 'C'],
+    ]);
+    await user.click(copySha);
     expect(writeText).toHaveBeenLastCalledWith('f'.repeat(64));
   });
 
@@ -260,6 +266,11 @@ describe('AttachmentCard', () => {
     await user.click(screen.getByRole('button', { name: 'More actions for counts.csv' }));
     const menu = await screen.findByRole('menu');
     expect(within(menu).queryByRole('menuitem', { name: /Remove from list/ })).toBeNull();
+    expect(menuKeys(menu)).toEqual([
+      ['Save counts.csv…', 'S'],
+      ['Pause', 'P'],
+      ['Copy for support', 'O'],
+    ]);
     await user.click(within(menu).getByRole('menuitem', { name: 'Pause' }));
     expect(mocks.pauseTransfer).toHaveBeenCalledWith('download-counts');
   });
@@ -277,6 +288,7 @@ describe('AttachmentCard', () => {
     expect(remove).toHaveAccessibleDescription(
       'Removes the record on this computer. Shared files and saved downloads stay.'
     );
+    expect(menuKeys(menu).map(([, key]) => key)).toEqual(['S', 'P', 'Backspace', 'O']);
     await user.click(remove);
     expect(mocks.forgetTransfer).toHaveBeenCalledWith('download-counts');
   });

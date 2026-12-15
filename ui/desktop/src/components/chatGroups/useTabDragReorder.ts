@@ -438,6 +438,8 @@ export function useTabDragReorder({
       // not a gesture the user can see, so cancelling it would swallow an Escape
       // the rest of the app is entitled to (closing a menu, blurring a field).
       if (!draggedTabIdRef.current) return;
+      // The drag took this press, so it does not also stop an answer.
+      event.preventDefault();
       finish('cancel');
     };
 

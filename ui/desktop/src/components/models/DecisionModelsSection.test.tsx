@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ModelRow } from '../../api';
 import DecisionModelsSection from './DecisionModelsSection';
 import { decisionModelsCopy } from './copy';
+import { menuKeys } from '../../test/menuKeys';
 
 const CLEF_ENTRY = {
   name: 'clef-27b',
@@ -189,6 +190,10 @@ describe('DecisionModelsSection', () => {
     ).toBeInTheDocument();
     expect(screen.queryByTestId('models-decision-install-panel')).toBeNull();
     await openMenu(user, 'Clef 27B');
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      [decisionModelsCopy.downloadAgain, 'D'],
+      [decisionModelsCopy.delete, 'Backspace'],
+    ]);
     await user.click(
       await screen.findByRole('menuitem', { name: decisionModelsCopy.downloadAgain })
     );

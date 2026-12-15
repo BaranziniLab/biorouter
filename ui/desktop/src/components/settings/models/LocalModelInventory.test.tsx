@@ -10,6 +10,7 @@ import {
   LLAMA_SERVER_OPERATION_TIMEOUT_MS,
   LLAMA_SERVER_POLL_INTERVAL_MS,
 } from './llamaServerStore';
+import { menuKeys } from '../../../test/menuKeys';
 
 const mockLlamacppStatus = vi.fn();
 const mockLlamacppEnsure = vi.fn();
@@ -275,6 +276,13 @@ describe('LocalModelInventory', () => {
     expect(
       await screen.findByRole('menuitem', { name: localModelsCopy.downloadAgain })
     ).toBeVisible();
+    // The whole menu: every item it can offer, each with its letter.
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      [localModelsCopy.viewInfo, 'V'],
+      [localModelsCopy.downloadAgain, 'D'],
+      [localModelsCopy.warmUp, 'M'],
+      [localModelsCopy.delete, 'Backspace'],
+    ]);
   });
 
   it('offers no Download again for a file that matches', async () => {

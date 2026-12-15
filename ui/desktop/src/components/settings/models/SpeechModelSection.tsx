@@ -71,7 +71,9 @@ import {
 } from './speechModelStore';
 import './models.css';
 import './speechModels.css';
-import { DEFAULT_ANYWHERE_SHORTCUT } from '../../../utils/dictationAnywhere';
+import { shortcutSystem } from '../../../shortcuts/platform';
+import { TYPES_CHARACTERS, typesCharacters } from '../../../shortcuts/systemKeys';
+import { suggestedAnywhereShortcut } from '../../../utils/dictationAnywhere';
 import {
   DictationShortcutRows,
   FnOtherAppsRow,
@@ -410,12 +412,17 @@ function SpeechModelRowView({
   const { model } = row;
   const use = () => void selectSpeechModel(model.id, model.display_name);
   const items: RowActionItem[] = [];
-  if (row.canUse) items.push({ label: copy.use, onSelect: use });
+  if (row.canUse) items.push({ label: copy.use, action: 'use', onSelect: use });
   if (row.canUpdate && !blockInstall)
-    items.push({ label: copy.update, onSelect: () => onInstall(model) });
+    items.push({ label: copy.update, action: 'update', onSelect: () => onInstall(model) });
   if (row.canRemove) {
     if (items.length > 0) items.push({ kind: 'separator' });
-    items.push({ label: copy.remove, destructive: true, onSelect: () => onRemove(model) });
+    items.push({
+      label: copy.remove,
+      action: 'delete',
+      destructive: true,
+      onSelect: () => onRemove(model),
+    });
   } else if (row.elsewhere) {
     items.push({ kind: 'label', label: copy.location[row.elsewhere] });
   }
@@ -1113,7 +1120,7 @@ function AnywhereSettingsRows({
     const suggested =
       snapshot.gnomeWayland || (window.electron.platform === 'darwin' && snapshot.tray)
         ? null
-        : DEFAULT_ANYWHERE_SHORTCUT;
+        : suggestedAnywhereShortcut(window.electron.platform);
     await change(true, snapshot.shortcut || suggested, true);
   };
   return (
@@ -1152,6 +1159,13 @@ function AnywhereSettingsRows({
           data-setting-id="dictation.shortcut"
           label="Dictation shortcut"
           help={dictationMessage('MSG-SHORTCUT-HELP')}
+          status={
+            typesCharacters(shortcut, shortcutSystem()) ? (
+              <span role="status" className="text-text-warning">
+                {TYPES_CHARACTERS}
+              </span>
+            ) : undefined
+          }
         >
           <Input
             machine
@@ -1177,7 +1191,7 @@ function AnywhereSettingsRows({
       {snapshot.shortcutTaken && (
         <Note tone="warning" role="status">
           {dictationMessage('MSG-SHORTCUT-TAKEN', {
-            shortcut: shortcut || DEFAULT_ANYWHERE_SHORTCUT,
+            shortcut: shortcut || suggestedAnywhereShortcut(window.electron.platform),
           })}
         </Note>
       )}

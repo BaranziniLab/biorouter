@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CrewMessage } from '../crewApi';
 import type { CrewTransfer } from '../crewTransfers';
 import type { CrewController } from '../state/types';
+import { menuKeys } from '../test/menuKeys';
 import { AttachmentIndexProvider } from './attachmentIndex';
 import { SERVER_STORAGE_PAUSE_REASON } from '../state/crewStatus';
 import { filesCopy } from './copy';
@@ -148,6 +149,32 @@ describe('FilesTab', () => {
     expect(mocks.resumeTransfer).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'transfer-1' })
     );
+  });
+
+  // Nothing asks before an upload's record goes, and nothing brings it back: an unfinished one
+  // cannot be resumed without it, nor a finished one attached. So no key may do it.
+  it.each<[string, Partial<CrewTransfer>, (string | null)[]]>([
+    ['an unfinished upload', { state: 'needs_file_selection' }, ['P', null]],
+    [
+      'a finished upload that was not sent',
+      { state: 'completed', offset: 2048, blob_id: 'blob-1' },
+      [null],
+    ],
+    [
+      'an unfinished download, which asks in the file window',
+      { state: 'needs_file_selection', direction: 'download' },
+      ['P', 'Backspace'],
+    ],
+  ])('gives the menu of %s its keys', async (_, overrides, keys) => {
+    mocks.listTransfers.mockResolvedValue([transfer(overrides)]);
+    mocks.forgetTransfer.mockResolvedValue(null);
+    renderTab();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'More actions for counts.csv' }));
+    const menu = await screen.findByRole('menu');
+    expect(menuKeys(menu).map(([, key]) => key)).toEqual(keys);
+    await user.keyboard('{Backspace}');
+    expect(mocks.forgetTransfer).toHaveBeenCalledTimes(keys.includes('Backspace') ? 1 : 0);
   });
 
   it('shows a stop it does not know in the daemon’s words, still as Paused', async () => {

@@ -501,21 +501,32 @@ export default function LocalModelInventory() {
 
   const rowItems = (model: LlamaCppModel, busyNow: boolean): RowActionItem[] => {
     const items: RowActionItem[] = [
-      { label: localModelsCopy.viewInfo, onSelect: () => setSelectedModel(model) },
+      {
+        label: localModelsCopy.viewInfo,
+        action: 'details',
+        onSelect: () => setSelectedModel(model),
+      },
     ];
     if (isInstalled(model)) {
       if (model.file_warning) {
         items.push({
           label: localModelsCopy.downloadAgain,
+          action: 'download-again',
           onSelect: () => void runDownloadAgain(model),
           disabled: busyNow,
         });
       }
       items.push(
-        { label: localModelsCopy.warmUp, onSelect: () => void runWarmup(model), disabled: busyNow },
+        {
+          label: localModelsCopy.warmUp,
+          action: 'warm-up',
+          onSelect: () => void runWarmup(model),
+          disabled: busyNow,
+        },
         { kind: 'separator' },
         {
           label: localModelsCopy.delete,
+          action: 'delete',
           onSelect: () => setPendingDelete(model),
           destructive: true,
           disabled: busyNow,

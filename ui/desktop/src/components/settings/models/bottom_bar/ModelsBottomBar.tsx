@@ -837,6 +837,7 @@ export default function ModelsBottomBar({
           )}
           <DropdownMenuSeparator />
           <DropdownMenuItem
+            action="change-model"
             disabled={hostManaged}
             onClick={hostManaged ? undefined : () => setIsAddModelModalOpen(true)}
           >

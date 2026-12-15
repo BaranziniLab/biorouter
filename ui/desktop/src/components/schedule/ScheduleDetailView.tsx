@@ -490,15 +490,25 @@ const ScheduleDetailView: React.FC<ScheduleDetailViewProps> = ({ scheduleId, onN
   const busyReason = running ? copy.availableAfterRun : null;
 
   const menu: RowActionItem[] = [
-    ...(running ? [{ label: scheduleCopy.inspectRun, onSelect: () => void handleInspect() }] : []),
+    ...(running
+      ? [
+          {
+            label: scheduleCopy.inspectRun,
+            action: 'details' as const,
+            onSelect: () => void handleInspect(),
+          },
+        ]
+      : []),
     {
       label: scheduleCopy.edit,
+      action: 'edit',
       onSelect: () => setIsModalOpen(true),
       disabled: running || isActionLoading || !scheduleDetails,
     },
     { kind: 'separator' },
     {
       label: scheduleCopy.delete,
+      action: 'delete',
       onSelect: () => setIsDeleteOpen(true),
       destructive: true,
       disabled: isActionLoading,

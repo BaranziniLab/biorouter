@@ -178,11 +178,16 @@ export function TaskStatusRow({ task }: { task: TimelineTask }) {
             <TooltipContent>{timelineCopy.taskMoreActions}</TooltipContent>
           </Tooltip>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem disabled={readOnly} onSelect={() => navigate('/sessions')}>
+            <DropdownMenuItem
+              action="show-in-place"
+              disabled={readOnly}
+              onSelect={() => navigate('/sessions')}
+            >
               {timelineCopy.taskOpenHistory}
             </DropdownMenuItem>
             {run.error && (
               <DropdownMenuItem
+                action="copy"
                 data-crew-copy-state={menuCopy.state('error')}
                 onSelect={menuCopy.select('error', run.error)}
               >
@@ -191,6 +196,7 @@ export function TaskStatusRow({ task }: { task: TimelineTask }) {
             )}
             <CopyForSupport>
               <DropdownMenuItem
+                action="copy-id"
                 data-crew-copy-state={menuCopy.state('id')}
                 onSelect={menuCopy.select('id', run.run_id)}
               >

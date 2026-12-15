@@ -21,7 +21,8 @@ import { chatRowCopy } from './copy';
  * `ChannelRow` menus), so an icon here would only name a glyph nothing draws.
  */
 export type ChatRowAction = {
-  /** Stable key for tests and React keys — never shown. */
+  /** Stable key for tests and React keys, never shown. It is also the action that gives the menu
+   * item its letter (`shortcuts/menuKeys.ts`). */
   key: 'open-tab' | 'open-window' | 'copy-id';
   label: string;
   run: () => void;

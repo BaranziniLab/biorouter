@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sidebarCopy } from '../sidebar/copy';
+import { itemLabel, menuKeys } from '../test/menuKeys';
 import { CrewControllerProvider } from '../state/CrewControllerContext';
 import { connectionUpdateBody } from '../state/useCrewConnections';
 import { CrewHttpError } from '../crewApi';
@@ -847,16 +848,13 @@ describe('WorkspaceSettingsDialog, the seams (QA Q3-40, Q3-26, Q3-33)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Bob Lee (@bob) options' }));
     const menu = await screen.findByRole('menu');
     const items = Array.from(menu.querySelectorAll('[role="menuitem"], [role="separator"]')).map(
-      (node) => (node.getAttribute('role') === 'separator' ? '—' : node.textContent)
+      (node) => (node.getAttribute('role') === 'separator' ? '—' : itemLabel(node))
     );
     expect(items).toEqual(['Copy username', '—', 'Remove from lab…', '—', copy.copyForSupport]);
+    expect(menuKeys(menu).map(([, key]) => key)).toEqual(['C', 'Backspace', 'O']);
 
     const support = await openSupport(user, menu);
-    expect(
-      within(support)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent)
-    ).toEqual(['Copy person ID']);
+    expect(menuKeys(support)).toEqual([['Copy person ID', 'I']]);
     await user.keyboard('{Enter}');
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(bob.id));
     // "Copied" holds in the item until the menu goes, as in the message menu.

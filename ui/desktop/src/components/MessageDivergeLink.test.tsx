@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import MessageDivergeLink from './MessageDivergeLink';
 import { transcriptCopy } from './transcript/copy';
+import { menuKeys } from '../test/menuKeys';
 
 /** Open the message's ⋯ menu and choose "Diverge from here". */
 async function divergeFromHere() {
@@ -39,6 +40,20 @@ beforeEach(() => {
 });
 
 describe('MessageDivergeLink', () => {
+  it('gives Diverge from here the letter D, and D runs it', async () => {
+    mockDivergeSession.mockResolvedValue({
+      data: { sessionId: '20260622_9', workingDir: '/home/u/proj', name: 'Thread (branch 1)' },
+    });
+    const user = userEvent.setup();
+    render(<MessageDivergeLink sessionId="20260622_1" />);
+    await user.click(screen.getByRole('button', { name: transcriptCopy.message.more }));
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      [transcriptCopy.message.divergeFromHere, 'D'],
+    ]);
+    await user.keyboard('d');
+    await waitFor(() => expect(mockDivergeSession).toHaveBeenCalledTimes(1));
+  });
+
   it('opens a new desktop window for the branch', async () => {
     mockDivergeSession.mockResolvedValue({
       data: { sessionId: '20260622_9', workingDir: '/home/u/proj', name: 'Thread (branch 1)' },

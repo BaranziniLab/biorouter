@@ -46,6 +46,7 @@ import DictionaryView from './DictionaryView';
 import { resetDictionaryStoreForTests } from './useDictionary';
 import { resetHistoryStoreForTests } from './useDictationHistory';
 import { resetSuggestionScanForTests } from './useSuggestionScan';
+import { menuKeys } from '../../test/menuKeys';
 
 let rows: DictionaryEntryView[] = [];
 
@@ -634,6 +635,44 @@ describe('a waiting row’s answers', () => {
     expect(screen.getByRole('menuitem', { name: DICTIONARY_LABELS.copyTerm })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: DICTIONARY_LABELS.openChat })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: DICTIONARY_LABELS.dismiss })).toBeNull();
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      [DICTIONARY_LABELS.editMenu, 'E'],
+      [DICTIONARY_LABELS.copyTerm, 'C'],
+      [DICTIONARY_LABELS.openChat, 'O'],
+    ]);
+  });
+
+  it('gives every item of a kept word’s menu its letter', async () => {
+    rows = [entry({ written: 'EPAS1', suggested_in: 's1' })];
+    renderPage();
+    const row = (await screen.findByText('EPAS1')).closest('[data-dictionary-row]') as HTMLElement;
+    await userEvent.click(
+      within(row).getByRole('button', { name: DICTIONARY_LABELS.moreActions('EPAS1') })
+    );
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      [DICTIONARY_LABELS.editMenu, 'E'],
+      [DICTIONARY_LABELS.copyTerm, 'C'],
+      [DICTIONARY_LABELS.openChat, 'O'],
+      [DICTIONARY_LABELS.makePrivate, 'P'],
+      [DICTIONARY_LABELS.delete, 'Backspace'],
+    ]);
+  });
+
+  it('gives the band’s two menus their letters', async () => {
+    rows = [entry({ written: 'EPAS1' })];
+    renderPage();
+    await screen.findByText('EPAS1');
+    await userEvent.click(screen.getByTestId('dictionary-add'));
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      [DICTIONARY_LABELS.addTerm, 'N'],
+      [DICTIONARY_LABELS.pasteList, 'P'],
+      [DICTIONARY_LABELS.importFile, 'M'],
+    ]);
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', { name: DICTIONARY_LABELS.pageMenu }));
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      [DICTIONARY_LABELS.deleteAll, 'Backspace'],
+    ]);
   });
 
   it('shows the agent’s unreviewed row the same way: Keep and Remove at rest', async () => {

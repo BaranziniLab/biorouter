@@ -207,6 +207,7 @@ export default function DecisionModelsSection({
     if (localEntry(row)?.fileWarning) {
       items.push({
         label: decisionModelsCopy.downloadAgain,
+        action: 'download-again',
         onSelect: () => void downloadAgain(row),
         disabled: busy !== null,
       });
@@ -214,6 +215,7 @@ export default function DecisionModelsSection({
     }
     items.push({
       label: decisionModelsCopy.delete,
+      action: 'delete',
       onSelect: () => setPendingDelete(row),
       destructive: true,
       disabled: busy !== null,

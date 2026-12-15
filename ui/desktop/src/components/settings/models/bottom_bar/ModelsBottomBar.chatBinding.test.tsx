@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ModelsBottomBar from './ModelsBottomBar';
+import { MODEL_COPY } from '../../../bottom_menu/copy';
+import { menuKeys } from '../../../../test/menuKeys';
 import { __resetDisclosureStoreForTests } from '../../../privacy/disclosureCopy';
 
 /**
@@ -116,6 +118,25 @@ async function openChangeModel() {
 }
 
 describe('the Change model dialog opened from a chat', () => {
+  it('opens on M, the letter beside its item', async () => {
+    render(
+      <ModelsBottomBar
+        sessionId="20260610_28"
+        privacyTier="private"
+        effectiveModel={CHAT_BINDING}
+        dropdownRef={dropdownRef}
+        setView={vi.fn()}
+        alerts={[]}
+      />
+    );
+    await screen.findByRole('button', { name: /Current model:/ });
+    fireEvent.pointerDown(screen.getByLabelText(/Current model/), { button: 0, ctrlKey: false });
+    const menu = await screen.findByRole('menu');
+    expect(menuKeys(menu)).toEqual([[MODEL_COPY.changeModel, 'M']]);
+    fireEvent.keyDown(menu, { key: 'm', code: 'KeyM' });
+    expect(await screen.findByTestId('switch-model-modal')).toBeInTheDocument();
+  });
+
   it("opens on the chat's own binding, not the app-wide selection", async () => {
     render(
       <ModelsBottomBar

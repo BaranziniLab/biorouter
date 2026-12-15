@@ -20,12 +20,11 @@
  * which has no pointer down) presses it the same way.
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { shortcutAria, shortcutText } from '../../shortcuts/format';
+import { shortcutSurface, shortcutSystem } from '../../shortcuts/platform';
+import { shortcut } from '../../shortcuts/registry';
 import { cn } from '../../utils';
 import { isBrowserSurface } from '../../utils/surface';
-import {
-  getDictationAriaKeyShortcuts,
-  getDictationShortcutText,
-} from '../../utils/keyboardShortcuts';
 import type { View, ViewOptions } from '../../utils/navigationUtils';
 import { Mic } from '../icons/app-icons';
 import { CHAT_COLUMN_CHROME } from '../Layout/yieldLadder';
@@ -215,7 +214,9 @@ export function DictationButton({
   if (!showButton && !pill && phase !== 'arming' && !setupOpen) return null;
 
   const browser = isBrowserSurface();
-  const chord = browser ? '' : getDictationShortcutText();
+  // No key in a served page, where the chord is the browser's own.
+  const keyOf = [shortcut('dictate.toggle'), shortcutSystem(), shortcutSurface()] as const;
+  const chord = shortcutText(...keyOf) ?? '';
   // On macOS the fn gestures are the shortcut once they work; ⌘⇧D keeps working beside them.
   const fnWorks = !browser && fnShortcutWorks(fnView);
   // The key that dictates now (DD-101): fn while fn alone works, else the modifier with fn. A view
@@ -321,11 +322,7 @@ export function DictationButton({
       aria-pressed={phase === 'arming' || phase === 'recording'}
       aria-busy={phase === 'arming' || phase === 'transcribing' || undefined}
       aria-keyshortcuts={
-        browser
-          ? undefined
-          : fnWorks && fnShortcuts
-            ? `${fnShortcuts} ${getDictationAriaKeyShortcuts()}`
-            : getDictationAriaKeyShortcuts()
+        [fnWorks && fnShortcuts, shortcutAria(...keyOf)].filter(Boolean).join(' ') || undefined
       }
       aria-haspopup={phase === 'not-installed' || phase === 'installing' ? 'dialog' : undefined}
       aria-expanded={phase === 'not-installed' || phase === 'installing' ? setupOpen : undefined}

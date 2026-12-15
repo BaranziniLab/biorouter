@@ -42,7 +42,7 @@ import {
   type InsertTarget,
   canStartAnywhere,
   clipboardOutcome,
-  DEFAULT_ANYWHERE_SHORTCUT,
+  suggestedAnywhereShortcut,
   externalStreamRequest,
   INITIAL_ANYWHERE_STATE,
   nextAnywhereState,
@@ -62,6 +62,8 @@ import {
   keepsFailedRecording,
   type AnywhereSettings,
 } from './dictationAnywhere';
+import { systemFromPlatform } from '../shortcuts/platform';
+import { typesCharacters } from '../shortcuts/systemKeys';
 
 const transcript = (parts: Partial<Transcript> = {}): Transcript => ({
   text: 'hello world',
@@ -78,7 +80,28 @@ const transcript = (parts: Partial<Transcript> = {}): Transcript => ({
   ...parts,
 });
 
+const SUGGESTED = suggestedAnywhereShortcut('linux');
+
 describe('dictation anywhere', () => {
+  it('suggests a key that types nothing', () => {
+    expect(suggestedAnywhereShortcut('darwin')).toBe('Cmd+Alt+Shift+D');
+    for (const platform of ['win32', 'linux']) {
+      expect(suggestedAnywhereShortcut(platform)).toBe('Ctrl+Shift+F9');
+      expect(
+        typesCharacters(suggestedAnywhereShortcut(platform), systemFromPlatform(platform))
+      ).toBe(false);
+    }
+  });
+
+  it('keeps the key it suggested before, where that one is saved', () => {
+    const saved = {
+      enabled: true,
+      shortcut: 'CommandOrControl+Alt+Shift+D',
+      disclosureShown: true,
+    };
+    expect(parseAnywhereSettings(saved)).toEqual(saved);
+  });
+
   it('never gives the global shortcut private terms', () => {
     expect(externalStreamRequest(16000, 'shortcut', true).include_private_terms).toBeUndefined();
     expect(externalStreamRequest(16000, 'tray', false).include_private_terms).toBeUndefined();
@@ -228,9 +251,9 @@ describe('dictation anywhere', () => {
   });
 
   it('requires a usable tray or registered shortcut and measures the full press path', () => {
-    expect(usableAnywhereTrigger(false, DEFAULT_ANYWHERE_SHORTCUT, true, false)).toBe(false);
-    expect(usableAnywhereTrigger(false, DEFAULT_ANYWHERE_SHORTCUT, false, false)).toBe(false);
-    expect(usableAnywhereTrigger(false, DEFAULT_ANYWHERE_SHORTCUT, false, true)).toBe(true);
+    expect(usableAnywhereTrigger(false, SUGGESTED, true, false)).toBe(false);
+    expect(usableAnywhereTrigger(false, SUGGESTED, false, false)).toBe(false);
+    expect(usableAnywhereTrigger(false, SUGGESTED, false, true)).toBe(true);
     expect(usableAnywhereTrigger(true, null, true, false)).toBe(true);
     expect(elapsedFromPress(1_000, 1_230)).toBe(230);
   });

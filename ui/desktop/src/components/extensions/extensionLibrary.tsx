@@ -197,10 +197,16 @@ export function extensionLibrary(
           : undefined,
       ...links(entry),
       primary: eligible
-        ? { label: 'Update', disabled: updates.busy, onSelect: () => updates.run([eligible.key]) }
+        ? {
+            label: 'Update',
+            action: 'update',
+            disabled: updates.busy,
+            onSelect: () => updates.run([eligible.key]),
+          }
         : heldId
           ? {
               label: 'Review update…',
+              action: null,
               closeCard: true,
               disabled: updates.busy,
               onSelect: () => reviewHeldUpdate(heldId, name, inventory?.updateVersion),
@@ -209,11 +215,16 @@ export function extensionLibrary(
       updateVersion: eligible?.updateVersion,
       menu: editable(ext)
         ? [
-            { label: copy.configure, onSelect: () => onConfigure(ext) },
+            { label: copy.configure, action: 'configure', onSelect: () => onConfigure(ext) },
             ...(!builtIn
               ? [
                   { kind: 'separator' as const },
-                  { label: copy.remove, destructive: true, onSelect: () => onRemove(ext) },
+                  {
+                    label: copy.remove,
+                    action: 'delete' as const,
+                    destructive: true,
+                    onSelect: () => onRemove(ext),
+                  },
                 ]
               : []),
           ]
@@ -274,17 +285,24 @@ export function extensionLibrary(
         ...asset,
         primary:
           configured && editable(configured)
-            ? { label: copy.configure, closeCard: true, onSelect: () => onConfigure(configured) }
+            ? {
+                label: copy.configure,
+                action: null,
+                closeCard: true,
+                onSelect: () => onConfigure(configured),
+              }
             : confirmed
               ? undefined
               : conflict && matches.length === 1 && editable(matches[0])
                 ? {
                     label: 'Review configuration…',
+                    action: null,
                     closeCard: true,
                     onSelect: () => onConfigure(matches[0]),
                   }
                 : {
                     label: 'Install',
+                    action: null,
                     closeCard: true,
                     disabled: conflict || !asset.download,
                     onSelect: () => install(entry),

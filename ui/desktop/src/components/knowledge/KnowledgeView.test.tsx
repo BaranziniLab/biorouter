@@ -6,6 +6,7 @@ import { MemoryRouter } from 'react-router-dom';
 import KnowledgeView from './KnowledgeView';
 import { knowledgeCopy } from './copy';
 import { LEGACY_FORMAT_TITLE } from './kbFormat';
+import { menuKeys } from '../../test/menuKeys';
 
 const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
@@ -295,6 +296,17 @@ describe('KnowledgeView band', () => {
     expect(within(band).getByRole('button', { name: knowledgeCopy.actions.refresh })).toBeVisible();
     expect(within(band).getByRole('button', { name: knowledgeCopy.actions.more })).toBeVisible();
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+  it('gives every item of its menu a letter', async () => {
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
+    await userEvent.click(screen.getByRole('button', { name: knowledgeCopy.actions.more }));
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      [knowledgeCopy.actions.export, 'X'],
+      [knowledgeCopy.actions.changeLog, 'H'],
+      [knowledgeCopy.actions.openFolder, 'O'],
+      [knowledgeCopy.actions.delete, 'Backspace'],
+    ]);
   });
 
   it('draws the counts in the sans face and the format in sentence case', () => {

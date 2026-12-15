@@ -896,7 +896,8 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
         const pointed = await active(tab);
         expect(pointed, `${mode}: pointed-at row in the row menu`).toMatchObject({
           role: 'menuitem',
-          label: 'Diverge',
+          // The label, then its letter.
+          label: 'DivergeD',
           surface: 'pointer',
           shadow: 'none',
         });

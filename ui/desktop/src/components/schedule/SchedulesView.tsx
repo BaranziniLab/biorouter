@@ -120,21 +120,30 @@ const ScheduleRow: React.FC<{
 
   const menu: RowActionItem[] = [
     ...(running
-      ? [{ label: copy.inspectRun, onSelect: () => onNavigateToDetail(job.id) } as RowActionItem]
+      ? [
+          {
+            label: copy.inspectRun,
+            action: 'details' as const,
+            onSelect: () => onNavigateToDetail(job.id),
+          },
+        ]
       : []),
     {
       label: copy.edit,
+      action: 'edit',
       onSelect: () => onEdit(job),
       disabled: running || actionInProgress,
     },
     {
       label: copy.runNow,
+      action: 'run',
       onSelect: () => onRunNow(job.id),
       disabled: running || actionInProgress,
     },
     { kind: 'separator' },
     {
       label: copy.delete,
+      action: 'delete',
       onSelect: () => onDelete(job.id),
       destructive: true,
       disabled: actionInProgress,

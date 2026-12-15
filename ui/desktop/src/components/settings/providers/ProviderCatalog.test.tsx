@@ -14,6 +14,7 @@ import { ACCOUNT_NAME_RULE } from './accountName';
 import { agentCopy } from '../../onboarding/copy';
 import { __resetDisclosureStoreForTests } from '../../privacy/disclosureCopy';
 import type { CodingAgentAuth, CodingAgentAvailability } from '../../onboarding/codingAgentStatus';
+import { menuKeys } from '../../../test/menuKeys';
 
 const mocks = vi.hoisted(() => ({
   getPrivacyDisclosure: vi.fn(),
@@ -2370,6 +2371,47 @@ describe('ProviderCatalog: account menu', () => {
       expect(screen.queryByRole('dialog', { name: 'Sign Codex (Lab) out?' })).toBeNull()
     );
     expect(await screen.findByText('Not signed in')).toBeInTheDocument();
+  });
+
+  it('gives every item its letter, and one S to the sign-in action that fits the account', async () => {
+    const user = userEvent.setup();
+    mocks.listProviderProfiles.mockResolvedValue(listing());
+    const account = (state: string) => ({
+      account: 'codex@lab',
+      provider: 'codex',
+      displayName: 'Codex (Lab)',
+      main: false,
+      state,
+      loginCommand: 'biorouter models profile login codex@lab',
+    });
+    const always: [string, string | null][] = [
+      [catalogCopy.addAccount, 'A'],
+      [catalogCopy.rename, 'R'],
+    ];
+    const signIn: [string, string | null] = [catalogCopy.signIn, 'S'];
+    const signOut: [string, string | null] = [catalogCopy.signOut, 'S'];
+    const remove: [string, string | null] = [catalogCopy.removeAccount, 'Backspace'];
+
+    for (const [accounts, offered] of [
+      [[account('signed_in')], [signOut]],
+      [[account('signed_in_api_key')], [signOut]],
+      [[account('not_signed_in')], [signIn]],
+      // Nothing has read the folder yet, or its CLI could not say: both stay within reach.
+      [[account('unknown')], [signIn, [catalogCopy.signOut, null]]],
+      [[], [signIn, [catalogCopy.signOut, null]]],
+    ] as const) {
+      mocks.codingAgentAccounts.mockClear();
+      mocks.codingAgentAccounts.mockResolvedValue({ data: { accounts } });
+      const { unmount } = render(
+        <ProviderCatalog mode="settings" initialTab="public" accountMenu providers={rows()} />
+      );
+      await screen.findByTestId('provider-row-menu-codex@lab');
+      await waitFor(() => expect(mocks.codingAgentAccounts).toHaveBeenCalled());
+      await act(async () => {});
+      await openMenu(user, 'codex@lab');
+      expect(menuKeys(await screen.findByRole('menu'))).toEqual([...always, ...offered, remove]);
+      unmount();
+    }
   });
 
   it("shows a stored account's state and a same-account warning on its row", async () => {

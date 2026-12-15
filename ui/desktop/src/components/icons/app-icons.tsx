@@ -36,6 +36,7 @@ import {
   Code as _Code,
   Copy as _Copy,
   Database as _Database,
+  Delete as _Delete,
   Download as _Download,
   ExternalLink as _ExternalLink,
   Eye as _Eye,
@@ -208,6 +209,8 @@ export const Code = light(_Code);
 export const CodeAnalysis = light(_SearchCode);
 export const Copy = light(_Copy);
 export const Database = light(_Database);
+/** The Backspace key, drawn beside the item of a menu that deletes (`ui/menu-key.tsx`). */
+export const Backspace = light(_Delete);
 export const Download = light(_Download);
 export const ExternalLink = light(_ExternalLink);
 export const Eye = light(_Eye);

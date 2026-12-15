@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { identityCopy } from '../identity';
 import { CANCELLABLE_RUN_STATUSES, runStatusPresentation } from '../state/crewStatus';
+import { itemLabel, menuKeys } from '../test/menuKeys';
 import { timelineCopy } from './copy';
 import { Timeline } from './Timeline';
 import {
@@ -160,7 +161,7 @@ describe('task status rows', () => {
     // one step away, so the everyday menu never leads with an ID.
     expect(
       Array.from(menu.querySelectorAll('[role="menuitem"], [role="separator"]')).map((node) =>
-        node.getAttribute('role') === 'separator' ? '—' : node.textContent
+        node.getAttribute('role') === 'separator' ? '—' : itemLabel(node)
       )
     ).toEqual([
       'Show in chat history',
@@ -169,10 +170,15 @@ describe('task status rows', () => {
       timelineCopy.copyForSupport,
     ]);
     expect(within(menu).queryByRole('menuitem', { name: timelineCopy.taskCopyId })).toBeNull();
+    expect(menuKeys(menu).map(([, key]) => key)).toEqual(['H', 'C', 'O']);
 
     // A copy answers in the menu, which then closes by itself.
     await openSupport(user);
-    await user.click(await screen.findByRole('menuitem', { name: timelineCopy.taskCopyId }));
+    const copyId = await screen.findByRole('menuitem', { name: timelineCopy.taskCopyId });
+    expect(menuKeys(copyId.closest<HTMLElement>('[role="menu"]')!)).toEqual([
+      [timelineCopy.taskCopyId, 'I'],
+    ]);
+    await user.click(copyId);
     expect(writeText).toHaveBeenLastCalledWith(ID.run);
     expect(await screen.findByRole('menuitem', { name: timelineCopy.copied })).toHaveAttribute(
       'data-crew-copy-state',

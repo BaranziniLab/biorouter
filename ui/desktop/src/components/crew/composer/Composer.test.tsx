@@ -18,6 +18,7 @@ import { AttachmentIndexProvider, useAttachmentIndex } from '../files/attachment
 import { filesCopy } from '../files/copy';
 import { TRANSFER_POLL_MS } from '../files/useCrewTransfers';
 import { useCrewDraft } from '../state/crewSend';
+import { menuKeys } from '../test/menuKeys';
 import { crewTestController, CrewTestProvider, testChannel } from '../files/crewTestController';
 import { Composer } from './Composer';
 import { composerCopy } from './copy';
@@ -1423,6 +1424,10 @@ describe('Crew composer', () => {
       // Beside the paperclip, not over the note above the card (Q2-61).
       expect(menu).toHaveAttribute('data-side', 'right');
       expect(menu).toHaveAttribute('data-align', 'end');
+      expect(menuKeys(menu)).toEqual([
+        ['Upload a file…', 'F'],
+        ['Share a server path…', 'P'],
+      ]);
       await user.click(within(menu).getByRole('menuitem', { name: 'Share a server path…' }));
       expect(openDialog).toHaveBeenCalledWith({ kind: 'share-path' });
     });

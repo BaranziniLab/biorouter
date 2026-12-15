@@ -8,6 +8,7 @@ import { clearSessionListCache } from '../../utils/sessionListCache';
 import type { Session } from '../../api';
 import { chatRowCopy } from '../chats/copy';
 import { MAKE_CHAT_PUBLIC, RENAME_TITLE } from './copy';
+import { menuKeys as itemKeys } from '../../test/menuKeys';
 
 const mocks = vi.hoisted(() => ({
   listSessions: vi.fn(),
@@ -301,6 +302,17 @@ describe('History row menus', () => {
       'delete',
     ]);
     expect(screen.getByRole('menuitem', { name: MAKE_CHAT_PUBLIC })).toBeInTheDocument();
+    // Every item History can offer, each with its letter.
+    expect(itemKeys(screen.getByRole('menu'))).toEqual([
+      [chatRowCopy.menu.rename, 'R'],
+      [chatRowCopy.menu.openInNewTab, 'T'],
+      [chatRowCopy.menu.openInNewWindow, 'W'],
+      [chatRowCopy.menu.diverge, 'D'],
+      [chatRowCopy.menu.export, 'X'],
+      [chatRowCopy.menu.copyId, 'I'],
+      [MAKE_CHAT_PUBLIC, 'P'],
+      [chatRowCopy.menu.delete, 'Backspace'],
+    ]);
   });
 
   /**

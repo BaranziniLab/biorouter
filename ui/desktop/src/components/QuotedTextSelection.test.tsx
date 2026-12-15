@@ -8,6 +8,7 @@ import {
   type SelectionSnapshot,
 } from './QuotedTextSelection';
 import { onQuotedText } from '../utils/quotedText';
+import { menuKeys } from '../test/menuKeys';
 
 function Fixture({
   text,
@@ -58,9 +59,9 @@ describe('response selection menu', () => {
     act(selectText);
     fireEvent.contextMenu(screen.getByTestId('source'));
     expect(await screen.findByRole('menuitem', { name: 'Copy' })).toBeInTheDocument();
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Ask about it',
-      'Copy',
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      ['Ask about it', 'A'],
+      ['Copy', 'C'],
     ]);
     rerender(<Fixture text="A later streamed token" />);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Ask about it' }));
@@ -453,9 +454,9 @@ describe('legacy HTML preview host menu', () => {
       expect(point).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ clientX: 70, clientY: 50 })
       );
-      expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-        'Ask about it',
-        'Copy',
+      expect(menuKeys(screen.getByRole('menu'))).toEqual([
+        ['Ask about it', 'A'],
+        ['Copy', 'C'],
       ]);
       expect(screen.getByText('From preview')).toBeVisible();
       const shown = screen.getByRole('menu').querySelector('blockquote');

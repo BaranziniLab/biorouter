@@ -90,7 +90,8 @@ function trackDockFocus(event: FocusEvent): void {
 
 function syncFocusTracking(): void {
   if (typeof document === 'undefined') return;
-  const needed = newPaneRegistrations.length + closeRegistrations.length > 0;
+  const needed =
+    newPaneRegistrations.length + closeRegistrations.length + clearRegistrations.length > 0;
   if (needed && !focusTrackingInstalled) {
     document.addEventListener('focusin', trackDockFocus);
     focusTrackingInstalled = true;
@@ -253,5 +254,39 @@ export function requestCloseTerminalPane(): boolean {
 /** Tests only — the singleton must not leak across cases. */
 export function resetCloseTerminalPaneRegistry(): void {
   closeRegistrations.length = 0;
+  syncFocusTracking();
+}
+
+export type ClearTerminalHandler = () => void;
+
+const clearRegistrations: DockRegistration<ClearTerminalHandler>[] = [];
+
+/** The pane on show in a visible dock registers its "clear the screen" here, for ⌘K on macOS. */
+export function registerClearTerminal(
+  next: ClearTerminalHandler,
+  getRoot: DockRootGetter = NULL_ROOT
+): () => void {
+  return register(clearRegistrations, { handler: next, getRoot });
+}
+
+/**
+ * Clear the terminal the person is typing in. False when that is not one, and the caller goes on
+ * to what the key means elsewhere (Search chats).
+ *
+ * Only the dock that has focus answers. Unlike a new pane, clearing throws something away, so no
+ * other dock is chosen for a key pressed in the chat.
+ */
+export function requestClearTerminal(): boolean {
+  const focusedRoot = focusedDockRoot();
+  if (!focusedRoot) return false;
+  const focused = clearRegistrations.find((entry) => entry.getRoot() === focusedRoot);
+  if (!focused) return false;
+  focused.handler();
+  return true;
+}
+
+/** Tests only — the singleton must not leak across cases. */
+export function resetClearTerminalRegistry(): void {
+  clearRegistrations.length = 0;
   syncFocusTracking();
 }

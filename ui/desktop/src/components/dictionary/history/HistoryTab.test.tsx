@@ -46,6 +46,7 @@ import { DICTIONARY_TAB_STORAGE_KEY } from '../navigation';
 import { resetDictionaryStoreForTests } from '../useDictionary';
 import { historyRereadForTests, resetHistoryStoreForTests } from '../useDictationHistory';
 import { resetSuggestionScanForTests } from '../useSuggestionScan';
+import { menuKeys } from '../../../test/menuKeys';
 
 type Call = { query?: { q?: string; cursor?: string }; headers?: Record<string, string> };
 
@@ -260,6 +261,14 @@ describe('the rows', () => {
     expect(screen.queryByTestId('history-open-chat')).toBeNull();
     await userEvent.keyboard('{Escape}');
     await openMenu('in a chat');
+    // Every item a dictation can offer, each with its letter.
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      [DICTIONARY_LABELS.history.copyText, 'C'],
+      [DICTIONARY_LABELS.history.addToDictionary, 'B'],
+      [DICTIONARY_LABELS.history.openChat, 'O'],
+      [DICTIONARY_LABELS.history.makePublic, 'P'],
+      [DICTIONARY_LABELS.history.delete, 'Backspace'],
+    ]);
     await userEvent.click(screen.getByTestId('history-open-chat'));
     expect(screen.getByTestId('where')).toHaveTextContent(
       `/dictionary/history/chat?entry=${rows[0].id}&session=20261126_3`

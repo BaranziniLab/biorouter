@@ -178,8 +178,9 @@ describe('keyboard focus returns to Add after a dialog closes (V3-R3-2)', () => 
     await add.focus();
     await tab.keyboard.press('Enter');
     // A keyboard open puts focus on the first item.
+    // `startsWith`, because an item draws its letter after its label.
     await tab.waitForFunction(
-      (first) => document.activeElement?.textContent?.trim() === first,
+      (first) => document.activeElement?.textContent?.trim().startsWith(first),
       MENU_ORDER[0]
     );
     for (let step = 0; step < MENU_ORDER.indexOf(item); step += 1) {
@@ -188,7 +189,7 @@ describe('keyboard focus returns to Add after a dialog closes (V3-R3-2)', () => 
       await tab.waitForTimeout(60);
     }
     await tab.waitForFunction(
-      (label) => document.activeElement?.textContent?.trim() === label,
+      (label) => document.activeElement?.textContent?.trim().startsWith(label),
       item
     );
     await tab.keyboard.press('Enter');

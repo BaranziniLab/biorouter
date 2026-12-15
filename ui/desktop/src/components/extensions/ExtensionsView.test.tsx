@@ -6,7 +6,9 @@ import { FALLBACK_REGISTRY } from '../baam/registry';
 import { getExtensionScrollBehavior } from './ExtensionsView';
 import { EXTENSIONS_COPY } from './copy';
 import { startHere } from '../library/catalog';
+import { EXTENSION_ROW_COPY } from '../settings/extensions/copy';
 import { isMacPlatform, uiCopy } from '../ui/copy';
+import { menuKeys } from '../../test/menuKeys';
 
 const mocks = vi.hoisted(() => ({
   addExtension: vi.fn(async () => undefined),
@@ -196,10 +198,41 @@ describe('ExtensionsView — the band', () => {
     }
 
     await user.click(add);
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      EXTENSIONS_COPY.browse,
-      EXTENSIONS_COPY.fromFile,
-      EXTENSIONS_COPY.custom,
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      [EXTENSIONS_COPY.browse, 'B'],
+      [EXTENSIONS_COPY.fromFile, 'F'],
+      [EXTENSIONS_COPY.custom, 'N'],
+    ]);
+  });
+
+  it('gives an installed extension’s menu and the page’s own menu their letters', async () => {
+    const user = userEvent.setup({ delay: null });
+    Object.assign(window.electron, { checkExtensionUpdates: vi.fn(async () => []) });
+    mocks.extensionsList = [
+      {
+        type: 'stdio',
+        name: 'lab tools',
+        description: '',
+        cmd: 'uvx',
+        args: ['lab-tools'],
+        enabled: true,
+      },
+    ];
+    renderView();
+
+    await user.click(await screen.findByRole('button', { name: /^More actions for Lab/i }));
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      ['Turn off', 'T'],
+      [EXTENSION_ROW_COPY.configure, 'F'],
+      [EXTENSION_ROW_COPY.remove, 'Backspace'],
+      ['Show details', 'V'],
+    ]);
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', { name: 'More extension actions' }));
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      ['Check for updates', 'K'],
+      ['Refresh the marketplace', 'M'],
     ]);
   });
 

@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CrewMessage, Invitation } from '../crewApi';
 import { buildPeopleDirectory } from '../identity';
+import { itemLabel, menuKeys } from '../test/menuKeys';
 import { focusChannelRowWhenShown } from '../state/channelRowFocus';
 import { MARK_READ_KEY } from './ChannelRow';
 import { sidebarCopy } from './copy';
@@ -272,11 +273,7 @@ describe('team sections', () => {
     expect(options).toHaveAttribute('aria-haspopup', 'menu');
     await user.click(options);
     let menu = await screen.findByRole('menu');
-    expect(
-      within(menu)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent)
-    ).toEqual([
+    expect(within(menu).getAllByRole('menuitem').map(itemLabel)).toEqual([
       sidebarCopy.teamMenu.members('Analysis Lab'),
       sidebarCopy.teamMenu.createChannel,
       sidebarCopy.teamMenu.addPeople('Analysis Lab'),
@@ -308,9 +305,7 @@ describe('team sections', () => {
     const menuItems = async () => {
       await user.click(screen.getByRole('button', { name: 'Analysis Lab options' }));
       const menu = await screen.findByRole('menu');
-      return within(menu)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent);
+      return within(menu).getAllByRole('menuitem').map(itemLabel);
     };
 
     // Bob is neither owner nor host: a member of a team Alice created, in a workspace Alice hosts.
@@ -437,11 +432,9 @@ describe('team sections', () => {
     act(() => support.focus());
     await user.keyboard('{ArrowRight}');
     const sub = await openSupportMenu();
-    expect(
-      within(sub)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent)
-    ).toEqual([sidebarCopy.teamMenu.copyId]);
+    expect(within(sub).getAllByRole('menuitem').map(itemLabel)).toEqual([
+      sidebarCopy.teamMenu.copyId,
+    ]);
   });
 
   it('copies the team ID, says "Copied" on the item for a moment, then closes (Q2-34)', async () => {
@@ -523,7 +516,7 @@ describe('team sections', () => {
     const item = await openCopyItem();
     const said: string[] = [];
     const record = () => {
-      const text = item.textContent ?? '';
+      const text = itemLabel(item);
       if (said[said.length - 1] !== text) said.push(text);
     };
     const watch = new MutationObserver(record);
@@ -890,11 +883,10 @@ describe('the channel context menu', () => {
     renderTeams();
     fireEvent.contextMenu(channelRow('general'));
     const menu = await screen.findByRole('menu');
-    expect(
-      within(menu)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent)
-    ).toEqual([sidebarCopy.channelMenu.copyName, sidebarCopy.channelMenu.copyId]);
+    expect(within(menu).getAllByRole('menuitem').map(itemLabel)).toEqual([
+      sidebarCopy.channelMenu.copyName,
+      sidebarCopy.channelMenu.copyId,
+    ]);
     fireEvent.click(within(menu).getByRole('menuitem', { name: sidebarCopy.channelMenu.copyName }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('#general'));
   });
@@ -914,11 +906,10 @@ describe('the channel context menu', () => {
     // the menu a second time.
     expect(fireEvent.keyDown(row, keys)).toBe(false);
     const menu = await screen.findByRole('menu');
-    expect(
-      within(menu)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent)
-    ).toEqual([sidebarCopy.channelMenu.copyName, sidebarCopy.channelMenu.copyId]);
+    expect(within(menu).getAllByRole('menuitem').map(itemLabel)).toEqual([
+      sidebarCopy.channelMenu.copyName,
+      sidebarCopy.channelMenu.copyId,
+    ]);
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
     expect(row).toHaveFocus();
@@ -959,6 +950,25 @@ describe('the channel context menu', () => {
     act(() => row.focus());
     expect(fireEvent.keyDown(row, keys)).toBe(true);
     expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('gives every item its letter', async () => {
+    const user = userEvent.setup();
+    const writeText = spyClipboard();
+    renderTeams({
+      snapshot: makeSnapshot({ unread: { 'chan-methods': 2 } }),
+      messages: [lastMessage],
+    });
+    fireEvent.contextMenu(channelRow('methods, 2 unread'));
+    const menu = await screen.findByRole('menu');
+    expect(menuKeys(menu)).toEqual([
+      [sidebarCopy.channelMenu.markRead, 'K'],
+      [sidebarCopy.channelMenu.copyName, 'C'],
+      [sidebarCopy.channelMenu.copyId, 'I'],
+    ]);
+    act(() => menu.focus());
+    await user.keyboard('i');
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('chan-methods'));
   });
 
   it('copies the channel ID only from the menu', async () => {
@@ -1014,9 +1024,7 @@ describe('open governance, Browse channels and Delete team (OW-2, OW-4)', () => 
     const user = userEvent.setup();
     const view = renderTeams({ capabilities: ['delete_v1'] });
     const menu = await labMenu(user);
-    const names = within(menu)
-      .getAllByRole('menuitem')
-      .map((item) => item.textContent);
+    const names = within(menu).getAllByRole('menuitem').map(itemLabel);
     expect(names.slice(-2)).toEqual([
       sidebarCopy.teamMenu.delete,
       sidebarCopy.teamMenu.copyForSupport,
@@ -1060,11 +1068,7 @@ describe('open governance, Browse channels and Delete team (OW-2, OW-4)', () => 
       true
     );
     const menu = await labMenu(user);
-    expect(
-      within(menu)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent)
-    ).toEqual([
+    expect(within(menu).getAllByRole('menuitem').map(itemLabel)).toEqual([
       sidebarCopy.teamMenu.members('Analysis Lab'),
       sidebarCopy.teamMenu.createChannel,
       sidebarCopy.teamMenu.addPeople('Analysis Lab'),
@@ -1073,6 +1077,17 @@ describe('open governance, Browse channels and Delete team (OW-2, OW-4)', () => 
       sidebarCopy.teamMenu.delete,
       sidebarCopy.teamMenu.copyForSupport,
     ]);
+    expect(menuKeys(menu).map(([, key]) => key)).toEqual([
+      'M',
+      'N',
+      'P',
+      'R',
+      'B',
+      'Backspace',
+      'O',
+    ]);
+    await user.keyboard('o');
+    expect(menuKeys(await openSupportMenu())).toEqual([[sidebarCopy.teamMenu.copyId, 'I']]);
     await user.keyboard('{Escape}');
     // The quiet row stands where the member hint was: everything in an open workspace is a Join away.
     const lab = header('Analysis Lab, 4 channels').closest('[data-crew-team]') as HTMLElement;

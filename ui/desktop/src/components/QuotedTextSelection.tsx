@@ -222,6 +222,7 @@ export function QuotedTextSelection({
         )}
         {!readOnly && (source.sessionId || source.scope) && (
           <ContextMenuItem
+            action="ask"
             disabled={!current}
             onSelect={() => {
               if (!current || selectionContext(current.selection, current.origin) === null) return;
@@ -237,6 +238,7 @@ export function QuotedTextSelection({
           </ContextMenuItem>
         )}
         <ContextMenuItem
+          action="copy"
           disabled={!current || typeof current.selection.text !== 'string'}
           onSelect={() => {
             if (

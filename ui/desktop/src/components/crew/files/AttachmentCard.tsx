@@ -342,7 +342,7 @@ export function AttachmentCard({
           <DropdownMenu open={menuOpen} onOpenChange={menuCopy.onOpenChange}>
             <MoreActionsTrigger name={name} which={which} tabIndex={tabIndex} />
             <DropdownMenuContent align="end" className="crew-menu">
-              <DropdownMenuItem disabled={saveDisabled} onSelect={save}>
+              <DropdownMenuItem action="save" disabled={saveDisabled} onSelect={save}>
                 <Download aria-hidden />
                 {filesCopy.saveItem(name)}
               </DropdownMenuItem>
@@ -350,6 +350,7 @@ export function AttachmentCard({
                 <>
                   {downloading && state?.key !== 'pausing' ? (
                     <DropdownMenuItem
+                      action="pause-resume"
                       onSelect={() =>
                         void act(() => pauseTransfer(download.id), filesCopy.transferFailed)
                       }
@@ -371,6 +372,7 @@ export function AttachmentCard({
               ) : null}
               <CopyForSupport label={filesCopy.copyForSupport}>
                 <DropdownMenuItem
+                  action="copy-id"
                   data-crew-copy-state={menuCopy.state('id')}
                   onSelect={menuCopy.select('id', blobId)}
                 >
@@ -379,6 +381,7 @@ export function AttachmentCard({
                 </DropdownMenuItem>
                 {metadata?.sha256 ? (
                   <DropdownMenuItem
+                    action="copy"
                     data-crew-copy-state={menuCopy.state('sha')}
                     onSelect={menuCopy.select('sha', metadata.sha256)}
                   >

@@ -132,6 +132,7 @@ export function KbTierControl({ kb, onSetTier, busy = false }: KbTierControlProp
         </Tooltip>
         <DropdownMenuContent align="start">
           <DropdownMenuItem
+            action="publicity"
             onSelect={() => (isPrivate ? setConfirming(true) : onSetTier(kb.id, 'private'))}
           >
             {isPrivate ? knowledgeCopy.tier.makePublic : knowledgeCopy.tier.makePrivate}

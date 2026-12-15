@@ -94,6 +94,12 @@ describe('extension library', () => {
       (item) => item.kind !== 'separator' && item.label === 'Remove…'
     );
     if (remove && remove.kind !== 'separator' && remove.kind !== 'label') remove.onSelect();
+    // Configure is F, Remove the delete key (`shortcuts/menuKeys.ts`).
+    expect(owned.menu).toMatchObject([
+      { label: 'Configure…', action: 'configure' },
+      { kind: 'separator' },
+      { label: 'Remove…', action: 'delete' },
+    ]);
     expect(onRemove).toHaveBeenCalledWith(extension);
     expect(extensionItemId({ ...extension, removalId: 'gptr' })).not.toEqual(owned.id);
   });
@@ -259,7 +265,9 @@ describe('extension library', () => {
     };
     const { items } = makeItems([builtIn], []);
     expect(items[0].source).toBe('builtin');
-    expect(items[0].menu).toEqual([{ label: 'Configure…', onSelect: expect.any(Function) }]);
+    expect(items[0].menu).toEqual([
+      { label: 'Configure…', action: 'configure', onSelect: expect.any(Function) },
+    ]);
     expect(items[1].source).toBe('market');
     expect(items[1].installed).toBe(false);
   });

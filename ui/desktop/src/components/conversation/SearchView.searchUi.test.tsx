@@ -19,6 +19,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SearchView } from './SearchView';
+import { atKeyboard } from '../../test/keyboard';
 import { findInChatCopy } from './searchCopy';
 import { SearchHighlighter } from '../../utils/searchHighlighter';
 
@@ -113,5 +114,63 @@ describe('SearchView — the search bar is not something it finds', () => {
     act(() => vi.advanceTimersByTime(500));
     expect(highlight.mock.calls.length).toBeGreaterThan(passes);
     expect(counter()).toHaveTextContent(/^1 of 2$/);
+  });
+
+  /**
+   * On the desktop the menu sends find next. A served page has no menu, and before this only a
+   * Mac's ⌘G was heard there, by a page that thought every keyboard was Linux's.
+   */
+  describe.each([
+    ['windows', 'served'],
+    ['linux', 'served'],
+    ['mac', 'served'],
+    ['mac', 'desktop'],
+    ['windows', 'desktop'],
+  ] as const)('the find keys on %s, %s', (system, surface) => {
+    let restore = () => {};
+    beforeEach(() => (restore = atKeyboard(system, surface)));
+    afterEach(() => restore());
+
+    /** Presses the key with this keyboard's modifier. True when the browser is left to act on it. */
+    const press = (key: string, more: globalThis.KeyboardEventInit = {}) =>
+      fireEvent.keyDown(window, {
+        key,
+        metaKey: system === 'mac',
+        ctrlKey: system !== 'mac',
+        ...more,
+      });
+
+    it('open the bar, go on and come back', () => {
+      render(
+        <SearchView>
+          <p>An aardvark and an aardwolf</p>
+        </SearchView>
+      );
+      // With no bar there is nothing to go on from, so the browser may have the key.
+      expect(press('g')).toBe(true);
+
+      expect(press('f')).toBe(false);
+      search('aardv');
+      search('aard');
+      expect(counter()).toHaveTextContent(/^1 of 2$/);
+      expect(press('g')).toBe(false);
+      expect(counter()).toHaveTextContent(/^2 of 2$/);
+      expect(press('G', { shiftKey: true })).toBe(false);
+      expect(counter()).toHaveTextContent(/^1 of 2$/);
+      // Held, it goes on to the next.
+      press('g', { repeat: true });
+      expect(counter()).toHaveTextContent(/^2 of 2$/);
+    });
+
+    it('belong to this keyboard alone', () => {
+      render(
+        <SearchView>
+          <p>An aardvark</p>
+        </SearchView>
+      );
+      const other = { metaKey: system !== 'mac', ctrlKey: system === 'mac' };
+      expect(press('f', other)).toBe(true);
+      expect(screen.queryByTestId('conversation-search-bar')).toBeNull();
+    });
   });
 });

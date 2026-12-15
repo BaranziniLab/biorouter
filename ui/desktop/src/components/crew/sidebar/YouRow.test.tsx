@@ -2,6 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { forgetJoinContext, updateJoinContext } from '../onboarding/joinContext';
+import { menuKeys } from '../test/menuKeys';
 import { sidebarCopy } from './copy';
 import { MENU_COPY_CLOSE_MS } from './menuCopy';
 import { SidebarAnnouncer } from './SidebarAnnouncer';
@@ -173,13 +174,13 @@ describe('YouRow', () => {
     const menu = await screen.findByRole('menu');
     expect(trigger).toHaveAttribute('data-state', 'open');
     expect(menu).toHaveAttribute('data-side', 'top');
-    expect(
-      within(menu)
-        .getAllByRole('menuitem')
-        .map((item) => item.textContent)
-    ).toEqual([copy.editProfile, copy.keys, copy.copyUsername]);
+    expect(menuKeys(menu)).toEqual([
+      [copy.editProfile, 'E'],
+      [copy.keys, 'K'],
+      [copy.copyUsername, 'C'],
+    ]);
 
-    await user.click(within(menu).getByRole('menuitem', { name: copy.editProfile }));
+    await user.keyboard('e');
     expect(controller.openDialog).toHaveBeenCalledWith({ kind: 'edit-profile' });
   });
 

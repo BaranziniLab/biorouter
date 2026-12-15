@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ChatRowContextMenu, chatRowMenuEntries } from './ChatRowContextMenu';
+import { menuKeys } from '../../test/menuKeys';
 
 const mocks = vi.hoisted(() => ({ toastSuccess: vi.fn(), toastError: vi.fn() }));
 
@@ -42,11 +43,10 @@ describe('ChatRowContextMenu', () => {
 
   it('opens on right-click with the three actions, in order', async () => {
     openMenu();
-    const items = await screen.findAllByRole('menuitem');
-    expect(items.map((item) => item.textContent)).toEqual([
-      'Open in new tab',
-      'Open in new window',
-      'Copy chat ID',
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      ['Open in new tab', 'T'],
+      ['Open in new window', 'W'],
+      ['Copy chat ID', 'I'],
     ]);
   });
 
@@ -124,13 +124,63 @@ describe('ChatRowContextMenu', () => {
       'copy-id',
       'delete',
     ]);
-    expect(screen.getByRole('menuitem', { name: 'Rename' })).toHaveTextContent('F2');
     expect(screen.getByRole('menuitem', { name: 'Delete chat…' })).toHaveAttribute(
       'data-variant',
       'destructive'
     );
     expect(screen.getAllByRole('separator')).toHaveLength(3);
-    expect(items.every((item) => item.querySelector('svg') === null)).toBe(true);
+    // Text only: the one picture in the menu is the delete key at the end of Delete chat.
+    expect(
+      items.every((item) => item.querySelector('svg:not([data-slot="menu-key"] *)') === null)
+    ).toBe(true);
+  });
+
+  /** The longest list a chat row can have: every handler, the tab strip's closers, History's extra. */
+  it('gives every item its letter, and the letter runs the item', async () => {
+    const onExport = vi.fn();
+    const onDelete = vi.fn();
+    render(
+      <ChatRowContextMenu
+        target={{ sessionId: '20260823_2', openInNewTab: vi.fn() }}
+        onRename={vi.fn()}
+        onDiverge={vi.fn()}
+        onExport={onExport}
+        onCloseTab={vi.fn()}
+        onCloseOtherTabs={vi.fn()}
+        onDelete={onDelete}
+        extraItems={[
+          {
+            key: 'declassify',
+            label: 'Make this chat public',
+            action: 'publicity',
+            onSelect: vi.fn(),
+          },
+        ]}
+      >
+        <div data-testid="row">Chat</div>
+      </ChatRowContextMenu>
+    );
+    fireEvent.contextMenu(screen.getByTestId('row'));
+    const menu = await screen.findByRole('menu');
+    expect(menuKeys(menu)).toEqual([
+      ['Rename', 'R'],
+      ['Open in new tab', 'T'],
+      ['Open in new window', 'W'],
+      ['Diverge', 'D'],
+      ['Export…', 'X'],
+      ['Copy chat ID', 'I'],
+      ['Make this chat public', 'P'],
+      ['Close tab', 'Q'],
+      ['Close other tabs', 'O'],
+      ['Delete chat…', 'Backspace'],
+    ]);
+    fireEvent.keyDown(menu, { key: 'x', code: 'KeyX' });
+    await waitFor(() => expect(onExport).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    fireEvent.contextMenu(screen.getByTestId('row'));
+    fireEvent.keyDown(await screen.findByRole('menu'), { key: 'Backspace', code: 'Backspace' });
+    await waitFor(() => expect(onDelete).toHaveBeenCalledTimes(1));
   });
 
   it('runs the handler of the item that was chosen', async () => {
@@ -158,7 +208,14 @@ describe('chatRowMenuEntries', () => {
   it('places a surface’s extra items right after Copy chat ID', () => {
     const entries = chatRowMenuEntries(target, {
       onDelete: () => {},
-      extraItems: [{ key: 'make-public', label: 'Make this chat public', onSelect: () => {} }],
+      extraItems: [
+        {
+          key: 'make-public',
+          label: 'Make this chat public',
+          action: 'publicity',
+          onSelect: () => {},
+        },
+      ],
     });
     expect(entries.map((entry) => entry.key)).toEqual([
       'open-tab',
@@ -231,6 +288,7 @@ describe('chatRowMenuEntries', () => {
           {
             key: 'make-public',
             label: 'Make this chat public',
+            action: 'publicity',
             onSelect: vi.fn(),
             disabled: true,
             note: 'Only the host can make a chat public.',
@@ -247,11 +305,5 @@ describe('chatRowMenuEntries', () => {
     const item = screen.getByRole('menuitem', { name: 'Make this chat public' });
     expect(note.compareDocumentPosition(item)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(item).toHaveAttribute('data-disabled');
-  });
-
-  it('hides the rename hint on a surface without the key', () => {
-    const [rename] = chatRowMenuEntries(target, { onRename: () => {}, renameShortcut: null });
-    expect(rename).toMatchObject({ key: 'rename' });
-    expect(rename).not.toHaveProperty('shortcut');
   });
 });

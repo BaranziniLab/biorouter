@@ -686,12 +686,13 @@
 /* The Copy itself: a menu item (so the arrow keys reach it) drawn as a compact
    control on the fingerprint's line rather than as a full-width row. These
    rules are unlayered, so they win over the row utilities the shared item
-   carries. */
+   carries. The negative margin takes its own padding back, so its letter ends
+   on the same edge as the rows' letters. */
 .crew-sidebar-menu-copy {
   flex: none;
   gap: 4px;
   min-height: 20px;
-  margin-inline-start: auto;
+  margin-inline: auto -6px;
   padding: 0 6px;
   border-radius: var(--radius-inner);
   font-size: var(--text-supporting);
