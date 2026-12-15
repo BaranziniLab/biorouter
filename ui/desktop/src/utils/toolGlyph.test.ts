@@ -1,7 +1,11 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { act, cleanup, render } from '@testing-library/react';
+import { createElement } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { client } from '../api/client.gen';
 import { ENTITY_ICONS } from '../components/icons/entity-icons';
+import { refreshPackageIcons, resetPackageIconsForTests } from './packageIcons';
 import {
   BUILT_IN_EXTENSION_KEYS,
   TOOL_GLYPHS,
@@ -11,7 +15,14 @@ import {
   toolGlyphFor,
   toolGlyphKind,
   type ToolGlyphKind,
+  type ToolIcon,
 } from './toolGlyph';
+
+const drawn = (Icon: ToolIcon) => {
+  const html = render(createElement(Icon, { className: 'mark' })).container.innerHTML;
+  cleanup();
+  return html;
+};
 
 /**
  * Every tool a built-in, platform or in-process extension registers, as
@@ -298,11 +309,12 @@ describe('the ladder', () => {
 /**
  * Owner message 11: specific glyphs only for Biorouter's own extensions and
  * tools. A marketplace agent is an external extension like any other, and its
- * tool rows and its Extensions card draw the one Puzzle, whatever its tools
- * are called.
+ * tool rows draw one mark whatever its tools are called: the icon its maker
+ * shipped, or the Puzzle.
  */
-describe('external extensions draw the Puzzle', () => {
+describe('external extensions draw their own icon, or the Puzzle', () => {
   it('resolves marketplace and invented extensions to the extension glyph', () => {
+    const puzzle = drawn(ENTITY_ICONS.extension);
     for (const name of [
       'spokeagent__query_graph',
       'playwrightagent__browser_navigate',
@@ -315,11 +327,48 @@ describe('external extensions draw the Puzzle', () => {
       'acme__text_editor',
     ]) {
       expect(toolGlyphKind(name, { command: 'view' }), name).toBe('extension');
-      expect(toolGlyphFor(name).Icon, name).toBe(ENTITY_ICONS.extension);
+      expect(drawn(toolGlyphFor(name).Icon), name).toBe(puzzle);
     }
   });
 
-  it("draws an external extension's card as the Puzzle", () => {
+  describe('once the daemon sends the icons', () => {
+    afterEach(() => {
+      resetPackageIconsForTests();
+      client.setConfig({ headers: { 'X-Secret-Key': null } });
+      vi.unstubAllGlobals();
+    });
+
+    it("draws the maker's on every row of the extension, under any id it has had", async () => {
+      const path = 'M2 2L14 14';
+      const icon = { color: '#82508e', marks: [{ d: path, stroke: 0 }] };
+      client.setConfig({ headers: { 'X-Secret-Key': 'test' } });
+      vi.stubGlobal('fetch', async () =>
+        Response.json({ revision: '1', extensions: { spoke: icon, developer: icon } })
+      );
+      const plain = [ENTITY_ICONS.extension, TOOL_GLYPHS.shell].map(drawn);
+      const [own, old, ...others] = [
+        'spoke__query_graph',
+        'spokeagent__query_graph',
+        'acme__query_graph',
+        'developer__shell',
+      ].map(
+        (name) => render(createElement(toolGlyphFor(name).Icon, { className: 'mark' })).container
+      );
+      await act(async () => refreshPackageIcons());
+      for (const row of [own, old]) expect(row.querySelector('path')).toHaveAttribute('d', path);
+      // The Puzzle for an extension with none. Biorouter's own tools say what the call did.
+      expect(others.map((row) => row.innerHTML)).toEqual(plain);
+    });
+  });
+
+  it('keeps one component for an extension, so a row drawn again keeps its mark', () => {
+    const { Icon } = toolGlyphFor('acme__read_file');
+    expect(toolGlyphFor('acme__shell').Icon).toBe(Icon);
+    expect(extensionGlyphFor('Acme').Icon).toBe(Icon);
+    expect(toolGlyphFor('other__shell').Icon).not.toBe(Icon);
+  });
+
+  it("draws an external extension's card as its tool rows", () => {
     for (const name of ['SPOKEAgent', 'spokeagent', 'PlaywrightAgent', 'Some Third Party']) {
       expect(extensionGlyphFor(name).kind, name).toBe('extension');
       expect(isBuiltInExtension(name), name).toBe(false);
@@ -415,7 +464,7 @@ describe('the answers the old shim gave', () => {
   it('come from the one ladder', () => {
     expect(toolGlyphFor('knowledge__kb_search').Icon).toBe(ENTITY_ICONS.knowledge);
     expect(toolGlyphFor('developer__text_editor', { command: 'view' }).Icon).toBe(TOOL_GLYPHS.read);
-    expect(toolGlyphFor('spokeagent__query_graph').Icon).toBe(ENTITY_ICONS.extension);
+    expect(drawn(toolGlyphFor('spokeagent__query_graph').Icon)).toBe(drawn(ENTITY_ICONS.extension));
     expect(extensionGlyphFor(parseToolName('memory__remember_memory').extension).Icon).toBe(
       TOOL_GLYPHS.memory
     );

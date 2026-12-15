@@ -5,6 +5,7 @@ import { MainPanelLayout } from '../Layout/MainPanelLayout';
 import { Button } from '../ui/button';
 import { Play, RefreshCw, Trash2 } from '../icons/app-icons';
 import { ENTITY_ICONS } from '../icons/entity-icons';
+import { PackageIcon } from '../icons/PackageIcon';
 import { Badge } from '../ui/badge';
 import { ConfirmationModal } from '../ui/ConfirmationModal';
 import { EmptyState } from '../ui/empty-state';
@@ -33,6 +34,7 @@ import type { AppExportRequest, AppExportResult } from '../../utils/appExportReq
 import { failureSentence } from '../../utils/ipcError';
 import { isBrowserSurface } from '../../utils/surface';
 import { modelDisplayName } from '../bottom_menu/modelLabel';
+import { refreshPackageIcons, usePackageIconsMissing } from '../../utils/packageIcons';
 import { userActionHeaders } from '../../utils/userAction';
 import { subscribeSessionRemoved } from '../../utils/sessionListCache';
 import {
@@ -56,6 +58,15 @@ function ApplicationItemSkeleton() {
       </div>
     </div>
   );
+}
+
+/**
+ * An application's own icon. Its place is there from the first frame, so the text beside it never
+ * moves. A daemon from before icons has none to send, and its rows stay as they were.
+ */
+function ApplicationIcon({ id }: { id: string }) {
+  if (usePackageIconsMissing()) return null;
+  return <PackageIcon kind="application" id={id} size={36} />;
 }
 
 export default function ApplicationsView() {
@@ -155,6 +166,8 @@ export default function ApplicationsView() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(refreshPackageIcons, []);
 
   // A chat deleted in ANY window (the broadcast crosses windows) flips its rows
   // at once, without waiting for a Refresh. Deletions made by the CLI or an
@@ -564,6 +577,7 @@ export function ApplicationItem({
         aria-busy={isLaunching || isExporting || isOpeningChat}
         data-testid="app-row"
       >
+        <ApplicationIcon id={app.id} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <h3 className="min-w-0 truncate text-label text-text-default">{app.title}</h3>
@@ -654,6 +668,7 @@ function BrokenApplicationItem({
   return (
     <RowContextMenu items={menu}>
       <div className="biorouter-list-row flex items-center gap-3" data-testid="app-row">
+        <ApplicationIcon id={app.id} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <h3 className="min-w-0 truncate text-label text-text-default">{app.title}</h3>

@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { client } from '../../api/client.gen';
+import { resetPackageIconsForTests } from '../../utils/packageIcons';
 import bundledCredits from '../baam/credits.fallback.json';
 import { readCreditsDocument, registryCredit } from '../baam/credits';
 import { FALLBACK_REGISTRY } from '../baam/registry';
@@ -124,6 +126,74 @@ describe('catalog boundaries', () => {
     ]) {
       expect(trustedUrl(address, true)).toBe(false);
     }
+  });
+});
+
+describe("an item's own icon", () => {
+  const colour = (n: number) => '#00000' + n;
+  const icon = (n: number) => ({ color: colour(n), marks: [{ d: 'M2 2L14 14', stroke: 0 }] });
+  const tiles: Array<[LibraryKind, Partial<LibraryItem>]> = [
+    ['skill', { source: 'market', registryId: 'single-cell', id: 'market:single-cell' }],
+    ['skill', { source: 'installed', id: '["/skills/x"]', name: 'plate-reader' }],
+    [
+      'skill',
+      { source: 'installed', id: '["/skills/y"]', name: 'Media Pack', fold: 'bundle:media/' },
+    ],
+    ['skill', { source: 'builtin', id: 'context:knowledge-bases', name: 'Knowledge' }],
+    ['skill', { source: 'builtin', id: 'context:office-word', name: 'Word documents' }],
+    ['extension', { source: 'market', registryId: 'gptr', id: 'market:gptr' }],
+    ['extension', { source: 'installed', rowAttributes: { 'data-extension-name': 'SPOKEAgent' } }],
+    ['extension', { source: 'builtin', rowAttributes: { 'data-extension-name': 'developer' } }],
+    ['workflow', { source: 'personal', id: 'qc.yaml', enabled: false }],
+  ];
+  const draw = () =>
+    tiles.map(([kind, own], i) => {
+      const of = { id: 'x', source: 'personal', name: 'x', description: '', ...own } as LibraryItem;
+      return render(<Tile kind={kind} item={of} large={i === 0} />).container;
+    });
+  const drawnIn = (container: HTMLElement) =>
+    (container.firstElementChild as HTMLElement).style.getPropertyValue('--pi');
+
+  beforeEach(() => {
+    client.setConfig({ headers: { 'X-Secret-Key': 'test' } });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          revision: '1',
+          market: { 'skill:single-cell': icon(1), 'extension:gptr': icon(6) },
+          skills: { 'plate-reader': icon(2), media: icon(0), 'office-word': icon(5) },
+          bundles: { media: icon(3), 'knowledge-bases': icon(4) },
+          extensions: { spoke: icon(7), developer: icon(8) },
+          workflows: { 'qc.yaml': icon(9) },
+        })
+      )
+    );
+  });
+  afterEach(() => {
+    resetPackageIconsForTests();
+    client.setConfig({ headers: { 'X-Secret-Key': null } });
+    vi.unstubAllGlobals();
+  });
+
+  it('is found under the id each page lists the item by, on or off', async () => {
+    const drawn = draw();
+    await waitFor(() => expect(drawnIn(drawn[0])).not.toBe(''));
+    expect(drawn.map(drawnIn)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9].map(colour));
+    expect(drawn.map(({ firstElementChild: tile }) => tile?.getAttribute('data-size'))).toEqual([
+      '56',
+      ...Array(8).fill('36'),
+    ]);
+  });
+
+  it('asks again as a page opens, and once for all of its rows', async () => {
+    draw();
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    cleanup();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    draw();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });
 

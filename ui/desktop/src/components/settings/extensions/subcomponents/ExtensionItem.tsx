@@ -5,6 +5,7 @@ import { Badge } from '../../../ui/badge';
 import { InfoTip } from '../../../ui/info-tip';
 import { RowActions, RowContextMenu, type RowActionItem } from '../../../ui/row-actions';
 import { ENTITY_ICONS } from '../../../icons/entity-icons';
+import { PackageIcon } from '../../../icons/PackageIcon';
 import { FixedExtensionEntry } from '../../../ConfigContext';
 import BuiltInBadge from '../../../ui/BuiltInBadge';
 import { PrivacyBadge } from '../../../ui/PrivacyBadge';
@@ -157,10 +158,8 @@ export default function ExtensionItem({
    */
   const credit = builtIn ? null : extensionCredit(credits, catalog?.registry, extension.name);
 
-  // One glyph per component: the same answer its tool rows give in a chat. Only Biorouter's own
-  // extensions get a specific glyph (owner message 11); every external one draws the Puzzle.
-  // Gated on the row's own `builtIn` flag as well, so an external server a user happened to name
-  // "memory" or "files" still draws the Puzzle.
+  // Until the daemon sends the icons: a specific glyph for Biorouter's own extensions only, and the
+  // Puzzle for every other (owner message 11), an external server named "memory" included.
   const Glyph = builtIn ? extensionGlyphFor(extension.name).Icon : ENTITY_ICONS.extension;
 
   const menu: RowActionItem[] = editable
@@ -190,7 +189,13 @@ export default function ExtensionItem({
         // How the list finds this row's switch again after the row has moved to the other group.
         data-extension-name={extension.name}
       >
-        <Glyph className="br-ext-glyph" aria-hidden="true" />
+        <PackageIcon
+          kind="extension"
+          id={extension.name}
+          size={16}
+          className="br-ext-glyph"
+          before={<Glyph className="br-ext-glyph" aria-hidden="true" />}
+        />
         <div className="br-ext-text">
           {/*
            * ⚠ `min-w-0` belongs on the TITLE, not only on the column above it. A

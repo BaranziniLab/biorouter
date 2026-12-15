@@ -1,3 +1,6 @@
+import { useEffect } from 'react';
+import { refreshPackageIcons, type PackageIconKind } from '../../utils/packageIcons';
+import { PackageIcon } from '../icons/PackageIcon';
 import { assignments, categories, categoryHues, glyphs, keywordGlyphs } from './glyphs';
 import type { LibraryItem, LibraryKind } from './types';
 
@@ -44,6 +47,25 @@ export function CategoryIcon({ kind, category }: { kind: LibraryKind; category: 
   );
 }
 
+/** Where `GET /icons` files an item. */
+function iconOf(
+  kind: LibraryKind,
+  item: LibraryItem
+): { kind: PackageIconKind; id: string; market?: boolean } {
+  if (item.source === 'market') return { kind, id: item.registryId ?? '', market: true };
+  if (kind === 'workflow') return { kind, id: item.id };
+  if (kind === 'extension') return { kind, id: item.rowAttributes?.['data-extension-name'] ?? '' };
+  // One of Biorouter's own skills is listed under a label, so its id names it.
+  if (item.id.startsWith('context:')) return { kind, id: item.id.slice('context:'.length) };
+  // A bundle's fold is its choice, which is its name with a slash where a skill has that name too.
+  const bundle = item.fold?.match(/^bundle:(.+?)\/?$/);
+  return bundle ? { kind: 'bundle', id: bundle[1] } : { kind, id: item.name };
+}
+
+/** How many tiles are drawn. The first is a page opening, which is when its icons are asked again. */
+let drawn = 0;
+
+/** An item's own icon, or the plain mark of its kind, in a row (36px) or on its card (56px). */
 export function Tile({
   kind,
   item,
@@ -52,6 +74,36 @@ export function Tile({
   kind: LibraryKind;
   item: LibraryItem;
   large?: boolean;
+}) {
+  useEffect(() => {
+    if (drawn++ === 0) refreshPackageIcons();
+    return () => {
+      drawn--;
+    };
+  }, []);
+  return (
+    <PackageIcon
+      {...iconOf(kind, item)}
+      size={large ? 56 : 36}
+      className="br-library-tile"
+      before={<AssignedTile kind={kind} item={item} large={large} />}
+    />
+  );
+}
+
+/**
+ * The drawing the app chose for an item before items carried their own, kept until a daemon that
+ * answers `GET /icons` is the only one there is. It goes with `assignments`, `keywordGlyphs` and
+ * `categoryHues` in `glyphs.tsx` and the `data-hue` rules in `library.css`.
+ */
+function AssignedTile({
+  kind,
+  item,
+  large,
+}: {
+  kind: LibraryKind;
+  item: LibraryItem;
+  large: boolean;
 }) {
   const neutral =
     item.source === 'personal' ||

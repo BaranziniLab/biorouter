@@ -1,0 +1,67 @@
+/* An item's own icon (PackageIcon.tsx). The maker gives one colour and up to two accents, and the
+   theme decides how they sit on its ground: the mixes below are the ones the icon checker measured
+   in every family and mode (docs/extensions/package-icons.md), and the marketplace page draws the
+   same (landing/baam.css). At 16px nothing here colours the drawing: it takes the row's ink. */
+
+.br-package-mark {
+  flex: none;
+  width: var(--shape-icon, 16px);
+  height: var(--shape-icon, 16px);
+  stroke-width: var(--shape-icon-stroke, 1.25px);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* The tile. Its ground and ink as they stand here are the plain mark's, for an item with no icon.
+   Its transparent border is the edge it has in forced colours, where every ground is Canvas. */
+.br-package-icon[data-size] {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid transparent;
+  border-radius: var(--shape-block);
+  background: var(--background-fill);
+  color: var(--text-muted);
+}
+.br-package-icon[data-size='56'] {
+  --shape-icon-stroke: 1.5px;
+  width: 56px;
+  height: 56px;
+}
+.br-package-icon[data-size] > svg {
+  width: 20px;
+  height: 20px;
+}
+.br-package-icon[data-size='56'] > svg {
+  width: 28px;
+  height: 28px;
+}
+
+.br-package-icon[data-own] {
+  --pi-ground: 11%;
+  --pi-line: 80%;
+  --pi-accent: 100%;
+  background: color-mix(in oklab, var(--pi) var(--pi-ground), var(--background-default));
+  color: color-mix(in oklab, var(--pi) var(--pi-line), var(--text-default));
+}
+.dark .br-package-icon[data-own] {
+  --pi-ground: 24%;
+  --pi-line: 42%;
+  --pi-accent: 75%;
+}
+.br-package-icon [data-accent='1'] {
+  fill: color-mix(in oklab, var(--pi-a1) var(--pi-accent), var(--text-default));
+}
+.br-package-icon [data-accent='2'] {
+  fill: color-mix(in oklab, var(--pi-a2) var(--pi-accent), var(--text-default));
+}
+
+/* Forced colours leave an SVG fill as it is written, and a maker's accent was measured on the theme's
+   grounds, never on the system's. It takes the ink, as it does at 16px. */
+@media (forced-colors: active) {
+  .br-package-icon [data-accent] {
+    fill: currentColor;
+  }
+}
