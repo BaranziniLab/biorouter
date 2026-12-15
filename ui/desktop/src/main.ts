@@ -162,6 +162,7 @@ import { prepareArtifactHtml } from './utils/offlineArtifact';
 import { REMOTE_IMAGE_CHANNEL } from './utils/remoteImage';
 import { fetchRemoteImage } from './utils/remoteImageFetch';
 import {
+  canonicalizeForContainmentAsync,
   createPreviewAllowlist,
   isFilePathAllowedForPreview,
   previewFileRoots,
@@ -247,6 +248,14 @@ import {
 } from './utils/artifactSecurity';
 import { readGitArtifactTree } from './utils/artifactGit';
 import {
+  captureValidatedRegion,
+  copyImageFileToClipboard,
+  copyRegionToClipboard,
+} from './utils/regionCapture';
+import { PanelReadGrants, agentPanelRequestFields } from './utils/panelReadGrants';
+import { admitPanelWatch, createPanelWatcher, type PanelWatchTarget } from './utils/panelWatcher';
+import { listPanelFolder, resolveTypedPanelPath } from './utils/panelFolder';
+import {
   captureEmbeddedBrowser,
   claimEmbeddedBrowser,
   clearEmbeddedBrowserData,
@@ -260,6 +269,7 @@ import {
   embeddedBrowserSearchEngine,
   embeddedBrowserSuggestions,
   findInEmbeddedBrowser,
+  forgetChatSiteAnswers,
   navigateEmbeddedBrowser,
   openExternalBrowserNavigation,
   readEmbeddedBrowserText,
@@ -273,6 +283,7 @@ import {
   zoomEmbeddedBrowser,
   type EmbeddedBrowserBounds,
 } from './utils/embeddedBrowser';
+import { registerPanelPages } from './utils/panelPages';
 import { configureBrowserTestHosts, reserveLocalPort } from './browser/localNetwork';
 import { cancelAgentBrowserOperation, runAgentBrowserOperation } from './browser/agent/driver';
 import {
@@ -404,6 +415,7 @@ import { readBoundedResponse } from './utils/boundedDownload';
 import { stagedAssetPath } from './utils/registryDownload';
 import { readArtifactDirectoryTree } from './utils/artifactDirectory';
 import { isSignInAccount, signInLaunch } from './utils/accountSignIn';
+import { editMenuItems } from './utils/nativeContextMenu';
 import {
   diagnosticsArchiveBytes,
   diagnosticsArchiveFilename,
@@ -576,6 +588,52 @@ const localBackendWindows = new Set<number>();
 export function workingDirForSender(event: { sender: Electron.WebContents }): string | undefined {
   const win = BrowserWindow.fromWebContents(event.sender);
   return win ? windowWorkingDirs.get(win.id) : undefined;
+}
+
+/**
+ * Files and folders the person picked in the side panel's dialog or dropped on it, per window
+ * (context.md 6.1). Kept across a reload of the page, gone when the window closes, never saved.
+ * ⚠ Never a root of `allowedFileRoots`: `write-file` shares that list, and a grant never writes.
+ */
+const panelReadGrants = new PanelReadGrants();
+
+/** The side panel's watched files and folders (context.md 5), one set per window. */
+const panelWatcher = createPanelWatcher((windowId, paths) => {
+  const window = BrowserWindow.fromId(windowId);
+  if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return;
+  window.webContents.send('panel-files:changed', { paths });
+});
+/** The newest `panel-files:watch` of each window, so a slow admission never replaces a newer set. */
+const panelWatchGenerations = new Map<number, number>();
+
+/**
+ * The side panel's one read rule (context.md 6.1): the preview allowlist, or a path the person
+ * picked or dropped in THIS window's panel. Used by every panel read: `read-artifact-file`,
+ * `check-file-paths`, `open-directory-in-explorer`, `copy-image-file` and `panel-files:*`.
+ * `read-file` is not the panel's and keeps the allowlist alone.
+ *
+ * `allowlisted` is the allowlist's answer, asked at each call site, so every handler still states
+ * the containment it takes (`main.openPath.test.ts` reads that text). A grant counts only for the
+ * window's own page (`appFrameOwner`), never for a page or a popup.
+ */
+async function isPanelReadable(
+  event: Electron.IpcMainInvokeEvent,
+  resolvedPath: string,
+  allowlisted: boolean
+): Promise<boolean> {
+  if (allowlisted) return true;
+  const owner = appFrameOwner(event);
+  if (!owner) return false;
+  return panelReadGrants.covers(owner.id, resolvedPath);
+}
+
+/** {@link isPanelReadable} for a batch: the allowlist answered off the main thread. */
+function panelReadableForBatch(
+  event: Electron.IpcMainInvokeEvent
+): (resolvedPath: string) => Promise<boolean> {
+  const allowlisted = previewAllowlistForBatch(workingDirForSender(event));
+  return async (resolvedPath) =>
+    isPanelReadable(event, resolvedPath, await allowlisted(resolvedPath));
 }
 
 /**
@@ -2405,33 +2463,7 @@ const createChat = async (
           break;
       }
     }
-    if (params.selectionText) {
-      menu.append(
-        new MenuItem({
-          label: 'Cut',
-          accelerator: 'CmdOrCtrl+X',
-          role: 'cut',
-        })
-      );
-      menu.append(
-        new MenuItem({
-          label: 'Copy',
-          accelerator: 'CmdOrCtrl+C',
-          role: 'copy',
-        })
-      );
-    }
-
-    // Only show paste in editable fields (text inputs)
-    if (params.isEditable) {
-      menu.append(
-        new MenuItem({
-          label: 'Paste',
-          accelerator: 'CmdOrCtrl+V',
-          role: 'paste',
-        })
-      );
-    }
+    for (const item of editMenuItems(params)) menu.append(new MenuItem(item));
 
     if (menu.items.length > 0) {
       menu.popup();
@@ -2629,6 +2661,7 @@ const createChat = async (
   // window and kills the drag. See registerTabDragOwnerTeardown.
   registerTabDragOwnerTeardown(mainWindow, windowId);
   registerEmbeddedBrowserOwnerTeardown(mainWindow);
+  registerPanelFilesOwner(mainWindow, windowId);
 
   // Handle window closure
   mainWindow.on('closed', () => {
@@ -6698,52 +6731,10 @@ ipcMain.handle(
   ) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) return null;
-    const numbers = [payload?.x, payload?.y, payload?.width, payload?.height];
-    if (!numbers.every((value) => Number.isFinite(value))) return null;
-    const width = Math.round(payload.width);
-    const height = Math.round(payload.height);
-    if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || width * height > 32_000_000) {
-      return null;
-    }
-    const x = Math.round(payload.x);
-    const y = Math.round(payload.y);
-    const contentBounds = window.getContentBounds();
-    if (x < 0 || y < 0 || x + width > contentBounds.width || y + height > contentBounds.height) {
-      return null;
-    }
-    if (payload.containment) {
-      const containmentNumbers = [
-        payload.containment.x,
-        payload.containment.y,
-        payload.containment.width,
-        payload.containment.height,
-      ];
-      if (!containmentNumbers.every((value) => Number.isFinite(value))) return null;
-      const left = Math.round(payload.containment.x);
-      const top = Math.round(payload.containment.y);
-      const right = Math.round(payload.containment.x + payload.containment.width);
-      const bottom = Math.round(payload.containment.y + payload.containment.height);
-      if (
-        payload.containment.width <= 0 ||
-        payload.containment.height <= 0 ||
-        x < left ||
-        y < top ||
-        x + width > right ||
-        y + height > bottom
-      ) {
-        return null;
-      }
-    }
-
-    const image = await window.webContents.capturePage({
-      x,
-      y,
-      width,
-      height,
-    });
-    // A hidden-then-navigated view yields a zero-byte image and does NOT
-    // reject, so the empty case has to be checked rather than assumed.
-    if (image.isEmpty()) return null;
+    // The checks (finite, at most 8192 a side and 32 million pixels, inside the window and the
+    // containment rectangle) and the grab are `copy-region`'s too: `utils/regionCapture.ts`.
+    const image = await captureValidatedRegion(window, payload);
+    if (!image) return null;
 
     // A capture of the panel for the agent goes where the daemon reads it; anything else (an
     // annotation the person sends with a message) is a pasted image like any other.
@@ -6759,6 +6750,198 @@ ipcMain.handle(
     return { path: filePath, width: size.width, height: size.height };
   }
 );
+
+/**
+ * Copy image (context.md 7): a rectangle of this window, or an image file the panel may read, to
+ * the clipboard as a picture. No file is written. Only the window's own page may ask.
+ */
+ipcMain.handle('copy-region', async (event, payload: unknown) => {
+  const window = appFrameOwner(event);
+  if (!window) return false;
+  return copyRegionToClipboard(window, payload, (image) => clipboard.writeImage(image));
+});
+
+/** An image file's bytes for the clipboard: a plain file, not a link, at most `maxBytes`. */
+async function readImageFileBounded(filePath: string, maxBytes: number): Promise<Buffer | null> {
+  const handle = await fs.open(
+    filePath,
+    fsSync.constants.O_RDONLY | (fsSync.constants.O_NOFOLLOW ?? 0)
+  );
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile() || stats.size > maxBytes) return null;
+    return await readFileHandleBounded(handle, maxBytes);
+  } finally {
+    await handle.close();
+  }
+}
+
+ipcMain.handle('copy-image-file', async (event, payload: unknown) => {
+  const window = appFrameOwner(event);
+  if (!window) return false;
+  const requested = (payload as { path?: unknown } | null)?.path;
+  if (typeof requested !== 'string' || requested.trim() === '') return false;
+  const resolvedPath = path.resolve(expandBiorouterPath(requested));
+  if (
+    !(await isPanelReadable(
+      event,
+      resolvedPath,
+      isAllowedFilePath(resolvedPath, workingDirForSender(event))
+    ))
+  ) {
+    return false;
+  }
+  return copyImageFileToClipboard(resolvedPath, ARTIFACT_PREVIEW_MAX_BYTES, {
+    readBounded: readImageFileBounded,
+    createImage: (bytes) => nativeImage.createFromBuffer(bytes),
+    writeImage: (image) => clipboard.writeImage(image),
+  });
+});
+
+// ── Files for the side panel (context.md 5 to 7, panel.md 20) ─────────────────
+//
+// `window.electron.panelFiles`. Every handler answers only the window's own page
+// (`appFrameOwner`): not a page in the browser, not a popup, not another window. Refused and
+// missing answer alike, so a listing never tells whether a path exists outside what the panel
+// may read.
+
+/** Paths one `panel-files:watch` may name; past the limits of `panelWatcher` they are polled. */
+const MAX_PANEL_WATCH_REQUESTS = 128;
+const PANEL_WATCH_ADMIT_CONCURRENCY = 16;
+
+ipcMain.handle('panel-files:list', async (event, requested: unknown) => {
+  if (!appFrameOwner(event)) return { found: false };
+  if (typeof requested !== 'string' || requested.trim() === '') return { found: false };
+  const resolvedPath = path.resolve(expandBiorouterPath(requested));
+  if (
+    !(await isPanelReadable(
+      event,
+      resolvedPath,
+      isAllowedFilePath(resolvedPath, workingDirForSender(event))
+    ))
+  ) {
+    return { found: false };
+  }
+  return listPanelFolder(resolvedPath);
+});
+
+// Text only: it never reads the disk, so it never says whether the path exists. `~` is read as
+// the home folder (`expandBiorouterPath` would also ask the disk whether `~/x` exists, to try
+// `/x`; a person typing `~` means home). The readers still apply `expandBiorouterPath`.
+ipcMain.handle('panel-files:resolve', (event, payload: unknown) => {
+  if (!appFrameOwner(event)) return '';
+  const { typed, base } = (payload ?? {}) as { typed?: unknown; base?: unknown };
+  if (typeof typed !== 'string') return '';
+  return resolveTypedPanelPath(typed.slice(0, 4096), typeof base === 'string' ? base : null, {
+    home: os.homedir(),
+    platform: process.platform,
+  });
+});
+
+// The native dialog, on this window; main records the choice as a grant itself, so the page can
+// never name a path to grant.
+ipcMain.handle('panel-files:choose', async (event, payload: unknown) => {
+  const window = appFrameOwner(event);
+  if (!window) return null;
+  const { kind, near } = (payload ?? {}) as { kind?: unknown; near?: unknown };
+  if (kind !== 'file' && kind !== 'folder') return null;
+  let defaultPath: string | undefined;
+  if (typeof near === 'string' && near.trim() !== '') {
+    const candidate = path.resolve(expandBiorouterPath(near));
+    if (path.isAbsolute(candidate)) defaultPath = candidate;
+  }
+  const result = await dialog.showOpenDialog(window, {
+    properties: kind === 'folder' ? ['openDirectory'] : ['openFile'],
+    defaultPath,
+  });
+  if (result.canceled || result.filePaths.length === 0 || window.isDestroyed()) return null;
+  return panelReadGrants.grant(window.id, result.filePaths[0]);
+});
+
+// The path preload read from a dropped `File` (`webUtils.getPathForFile`, empty for a `File` a
+// page made). This channel is not on `window.electron`: only `grantDropped(file)` is.
+ipcMain.handle('panel-files:grant-dropped', async (event, dropped: unknown) => {
+  const window = appFrameOwner(event);
+  if (!window || typeof dropped !== 'string' || dropped.length > 4096) return null;
+  return panelReadGrants.grant(window.id, dropped);
+});
+
+ipcMain.handle('panel-files:open-default', async (event, requested: unknown) => {
+  if (!appFrameOwner(event)) return;
+  if (typeof requested !== 'string' || requested.trim() === '') return;
+  const resolvedPath = path.resolve(expandBiorouterPath(requested));
+  if (
+    !(await isPanelReadable(
+      event,
+      resolvedPath,
+      isAllowedFilePath(resolvedPath, workingDirForSender(event))
+    ))
+  ) {
+    return;
+  }
+  // As `open-directory-in-explorer`: a plain folder opens the file manager; anything else is
+  // handed to whatever the system runs for it, so the person is asked first.
+  if (!(await isPlainDirectory(resolvedPath))) {
+    if (!(await confirmSystemHandlerOpen(event, resolvedPath))) return;
+  }
+  const error = await shell.openPath(resolvedPath);
+  if (error) console.error('Error opening a panel file in its default app:', error);
+});
+
+ipcMain.handle('panel-files:watch', async (event, payload: unknown) => {
+  const window = appFrameOwner(event);
+  if (!window) return;
+  const windowId = window.id;
+  const requested = (payload as { paths?: unknown } | null)?.paths;
+  const requests = Array.isArray(requested) ? requested.slice(0, MAX_PANEL_WATCH_REQUESTS) : [];
+  const generation = (panelWatchGenerations.get(windowId) ?? 0) + 1;
+  panelWatchGenerations.set(windowId, generation);
+  const readable = panelReadableForBatch(event);
+  const admitted = await mapWithConcurrency(requests, PANEL_WATCH_ADMIT_CONCURRENCY, (request) =>
+    admitPanelWatch(request, {
+      resolve: (requested) => path.resolve(expandBiorouterPath(requested)),
+      readable,
+      lstat: (candidate) => fs.lstat(candidate),
+      canonicalize: (candidate) => canonicalizeForContainmentAsync(candidate),
+    })
+  );
+  if (panelWatchGenerations.get(windowId) !== generation || window.isDestroyed()) return;
+  if (!window.isVisible() || window.isMinimized()) panelWatcher.pause(windowId);
+  else panelWatcher.resume(windowId);
+  panelWatcher.setWanted(
+    windowId,
+    admitted.filter((target): target is PanelWatchTarget => target !== null)
+  );
+});
+
+/**
+ * A window's side panel files follow its life: a hidden or minimised window watches nothing and
+ * looks once when it shows or gains focus; a navigation or crash of its page drops the watched
+ * set (the page sends a new one); closing the window drops the set and the grants. A reload
+ * keeps the grants, as the panel keeps its tabs.
+ */
+function registerPanelFilesOwner(window: BrowserWindow, windowId: number): void {
+  window.on('hide', () => panelWatcher.pause(windowId));
+  window.on('minimize', () => panelWatcher.pause(windowId));
+  window.on('show', () => panelWatcher.resume(windowId));
+  window.on('restore', () => panelWatcher.resume(windowId));
+  window.on('focus', () => panelWatcher.refresh(windowId));
+  const contents = window.webContents;
+  contents.on('did-start-navigation', (details) => {
+    if (!details.isMainFrame || details.isSameDocument) return;
+    panelWatchGenerations.delete(windowId);
+    panelWatcher.forget(windowId);
+  });
+  contents.on('render-process-gone', () => {
+    panelWatchGenerations.delete(windowId);
+    panelWatcher.forget(windowId);
+  });
+  window.on('closed', () => {
+    panelWatchGenerations.delete(windowId);
+    panelWatcher.forget(windowId);
+    panelReadGrants.forget(windowId);
+  });
+}
 
 // ── Embedded browser (the artifact panel's live web view) ────────────────────
 //
@@ -6818,6 +7001,10 @@ function agentBrowserRequest(payload: unknown): BrowserAgentRequest | null {
     if (typeof p.downloadDir !== 'string' || !path.isAbsolute(p.downloadDir)) return null;
     downloadDir = path.normalize(p.downloadDir);
   }
+  // The chat's panel as the renderer saw it (context.md 4.1): copied here or lost on the way to
+  // the driver. A request without them is refused, never read as "no panel".
+  const panel = agentPanelRequestFields(p);
+  if (!panel) return null;
   return {
     requestId: p.requestId as string,
     sessionId: p.sessionId as string,
@@ -6827,6 +7014,7 @@ function agentBrowserRequest(payload: unknown): BrowserAgentRequest | null {
     tier: p.tier,
     deadlineMs: deadline,
     downloadDir,
+    ...panel,
   };
 }
 
@@ -7077,6 +7265,21 @@ ipcMain.handle('embedded-browser:search-engine', (event) =>
   browserOwnerWindow(event) ? embeddedBrowserSearchEngine() : null
 );
 
+// What a chat's agent may see and do in the side panel's pages, and the person's answers about
+// them (context.md 4): `utils/panelPages.ts`, answering only the window's own renderer.
+registerPanelPages({ browserOwnerWindow });
+
+// A chat was deleted. Only the renderer hears of it, so it says so here, and the person's site
+// answers for that chat go: session ids are reissued, and a new chat must not inherit a "yes"
+// (context.md 4.1). With no answer a site is asked about again, so forgetting never opens a page to
+// the agent, and the repeat each other window sends is harmless.
+ipcMain.handle('embedded-browser:forget-chat', (event, payload: { sessionId?: unknown }) => {
+  if (!browserOwnerWindow(event)) return;
+  const sessionId = payload?.sessionId;
+  if (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > 200) return;
+  forgetChatSiteAnswers(sessionId);
+});
+
 // ── Importing from Chrome (BB-21 to BB-25) ──────────────────────────────────
 //
 // Only the person can start an import: these handlers answer the main frame of one of the app's
@@ -7214,7 +7417,13 @@ ipcMain.handle('read-artifact-file', async (event, filePath: string) => {
   const resolvedPath = path.resolve(expandedPath);
   const title = path.basename(resolvedPath) || resolvedPath;
   try {
-    if (!isAllowedFilePath(resolvedPath, workingDirForSender(event))) {
+    if (
+      !(await isPanelReadable(
+        event,
+        resolvedPath,
+        isAllowedFilePath(resolvedPath, workingDirForSender(event))
+      ))
+    ) {
       throw new Error(`Access denied: path '${resolvedPath}' is outside allowed directories`);
     }
 
@@ -7496,7 +7705,8 @@ ipcMain.handle('check-file-paths', async (event, requests: unknown) => {
   // The allowlist for this batch, without blocking the main thread: the same
   // decision `isAllowedFilePath` makes, with every realpath in the fs thread
   // pool and the roots canonicalized once for the batch, not once a path.
-  const isAllowed = previewAllowlistForBatch(workingDirForSender(event));
+  // `isPanelReadable` adds this window's panel grants (context.md 6.1).
+  const isAllowed = panelReadableForBatch(event);
   return mapWithConcurrency(
     requests.slice(0, MAX_FILE_PATH_CHECKS),
     FILE_PATH_CHECK_CONCURRENCY,
@@ -9386,6 +9596,21 @@ function buildApplicationMenu() {
           },
         },
         { type: 'separator' as const },
+        // panel.md 11: ⌥⌘B, beside the renderer's ⌘B for the left column. A menu accelerator
+        // still reaches the window while a page in the panel has focus. The renderer answers it
+        // (`requestPanelToggle`), as Close Tab's `close-active-tab` is answered.
+        {
+          label: 'Show or Hide Side Panel',
+          accelerator: 'CmdOrCtrl+Alt+B',
+          click(_item, browserWindow) {
+            const target =
+              browserWindow instanceof BrowserWindow
+                ? browserWindow
+                : BrowserWindow.getFocusedWindow();
+            target?.webContents.send('toggle-side-panel');
+          },
+        },
+        { type: 'separator' as const },
         { role: 'reload' as const },
         { role: 'forceReload' as const },
         { role: 'toggleDevTools' as const },
@@ -10420,7 +10645,13 @@ async function appMain() {
       // preview reader beside it: the panel refused to *show* a file it would
       // happily hand to the OS — same panel, same file, two answers. The path
       // is named by the agent, so it is not trusted input.
-      if (!isAllowedFilePath(expanded, workingDirForSender(event))) {
+      if (
+        !(await isPanelReadable(
+          event,
+          expanded,
+          isAllowedFilePath(expanded, workingDirForSender(event))
+        ))
+      ) {
         console.error(
           `open-directory-in-explorer blocked: '${expanded}' is outside allowed directories`
         );

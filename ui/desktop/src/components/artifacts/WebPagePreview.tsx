@@ -13,8 +13,10 @@ import {
 } from '../icons/app-icons';
 import { cn } from '../../utils';
 import { Button } from '../ui/button';
+import { useCountFigures } from './AnnotationOverlay';
 import { PREVIEW_COPY } from './copy';
 import { PreviewIconButton } from './PreviewBar';
+import { pageHost } from './web/pageHost';
 import { previewOpenTarget } from '../../utils/openInBrowser';
 import { isBrowserSurface } from '../../utils/surface';
 import { copyToClipboard } from '../../utils/clipboard';
@@ -132,6 +134,7 @@ export default function WebPagePreview({
    */
   allowChromeImport?: boolean;
 }) {
+  const countFigures = useCountFigures();
   const slotRef = useRef<HTMLDivElement | null>(null);
   const addressRef = useRef<HTMLInputElement | null>(null);
   const findRef = useRef<HTMLInputElement | null>(null);
@@ -229,7 +232,8 @@ export default function WebPagePreview({
   }, [state?.managedApp, viewId]);
 
   // Attach to the tab (creating it the first time) and hide it again on unmount. The view is a
-  // child of the *window*, not of this tree; the panel destroys it when its tab closes.
+  // child of the *window*, not of this tree: the page host keeps it while it is hidden and ends it
+  // when its tab closes (web/pageHost.ts).
   useEffect(() => {
     if (!browser) {
       setUnavailable(true);
@@ -251,9 +255,7 @@ export default function WebPagePreview({
     });
 
     const target = urlRef.current;
-    const creation = requireManagedApp
-      ? browser.create(viewId, target, true)
-      : browser.create(viewId, target);
+    const creation = pageHost.show(viewId, { url: target, managedOnly: requireManagedApp });
     void creation.then((initial) => {
       if (disposed) return;
       if (!initial) {
@@ -278,7 +280,7 @@ export default function WebPagePreview({
       stopListening();
       onViewIdChange?.(null);
       onAgentShareChange?.(null);
-      void (browser.release ?? browser.destroy)(viewId);
+      pageHost.hide(viewId);
     };
   }, [browser, onAgentShareChange, onViewIdChange, requireManagedApp, viewId]);
 
@@ -570,7 +572,8 @@ export default function WebPagePreview({
               className="br-field h-6 w-full min-w-0 truncate rounded-element border px-2 text-secondary text-text-default placeholder:text-text-muted"
             />
             <span
-              className="flex-none text-supporting tabular-nums text-text-muted"
+              className="flex-none text-supporting text-text-muted"
+              style={countFigures}
               aria-live="polite"
             >
               {findText && state?.find
@@ -669,7 +672,8 @@ export default function WebPagePreview({
         {zoomPercent !== 100 && !managed && (
           <button
             type="button"
-            className="br-preview-icon-button no-drag flex-none rounded-inner px-1 text-supporting tabular-nums text-text-muted hover:bg-overlay-hover"
+            className="br-preview-icon-button no-drag flex-none rounded-inner px-1 text-supporting text-text-muted hover:bg-overlay-hover"
+            style={countFigures}
             aria-label={BROWSER_COPY.resetZoom(zoomPercent)}
             title={BROWSER_COPY.resetZoom(zoomPercent)}
             onClick={() => void browser?.zoom?.(viewId, 'reset')}

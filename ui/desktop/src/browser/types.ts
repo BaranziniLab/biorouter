@@ -61,6 +61,19 @@ export type EmbeddedBrowserState = {
   zoomFactor?: number;
   bookmarked?: boolean;
   find?: EmbeddedBrowserFind | null;
+  /**
+   * What the agent's rule (context.md 4.1) knows of this page, as main decides it; the panel only
+   * draws it. `site`: the host without `www.`, or `app:<id>` for a Biorouter application; null
+   * when it has none.
+   */
+  site: string | null;
+  /** The person's answer for `site` in this chat, under the chat's current provider (4.2). */
+  answer: 'yes' | 'no' | null;
+  /**
+   * A public model can never read it: the page is on this computer or its network, or it is an
+   * application whose own agent may run on a private model (4.6).
+   */
+  local: boolean;
 };
 
 /** A browser tab a page opened (`target=_blank`, a middle click); the panel shows it as a tab. */
@@ -69,6 +82,10 @@ export type EmbeddedBrowserOpened = {
   viewId: string;
   url: string;
   foreground: boolean;
+  /** The page that opened it is hidden from the agent, so it starts hidden too (context.md 4.1). */
+  hidden: boolean;
+  /** The agent's when its own running operation opened it, else the person's. */
+  openedBy: 'person' | 'agent';
 };
 
 /** A browser key pressed while the page had focus, for the panel to act on. */

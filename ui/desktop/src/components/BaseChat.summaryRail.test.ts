@@ -408,7 +408,10 @@ describe('BaseChat: no figure the usage ledger then withdraws (V2-R5-5)', () => 
 
 describe('BaseChat: the transcript keeps its newest line through a resize (V2-R6-1)', () => {
   const scrollAreaElement = () =>
-    code.slice(code.indexOf('<ScrollArea\n'), code.indexOf('>', code.indexOf('paddingY={0}')));
+    code.slice(
+      code.indexOf('<TranscriptScrollArea\n'),
+      code.indexOf('>', code.indexOf('paddingY={0}'))
+    );
 
   it('hands the live transcript the follow hook, with the stacked preview and the mount', () => {
     expect(code).toMatch(

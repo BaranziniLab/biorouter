@@ -3,10 +3,55 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../../contexts/ThemeContext';
 import { AppTooltipLayer } from '../ui/AppTooltipLayer';
-import ArtifactViewer from './ArtifactViewer';
+import PanelViewer from './ArtifactViewer';
 import type { ArtifactFilePreview, ArtifactSource } from './artifactTypes';
 import { PREVIEW_COPY } from './copy';
 import { onQuotedText } from '../../utils/quotedText';
+import {
+  StrictMode,
+  useLayoutEffect as useShimLayoutEffect,
+  useState as useShimState,
+  type ComponentProps as ShimProps,
+} from 'react';
+import { beforeEach as beforeEachShim } from 'vitest';
+import type { ArtifactSource as ShimSource } from './artifactTypes';
+import { flushPanelStore, panelStore, resetPanelStoreForTests } from './panel/panelStore';
+import type { PanelKey } from './panel/panelTypes';
+import { openSourceInPanel } from './panel/usePanel';
+import { resetPageHostForTests } from './web/pageHost';
+
+/**
+ * The chat whose side panel this test draws: a new chat for each test, so a viewer an earlier
+ * test left mounted (one that timed out) draws its own chat and not this one.
+ */
+let TEST_PANEL: `chat:${string}` = 'chat:viewer-test-0';
+let testPanelSerial = 0;
+
+/**
+ * The panel as a chat shows it: `artifact` opened in the chat's panel the way BaseChat opens a
+ * card from the transcript, and the viewer drawing that panel's tabs from the store.
+ */
+function ArtifactViewer({
+  artifact,
+  onOpenArtifact: _onOpenArtifact,
+  ...props
+}: Omit<ShimProps<typeof PanelViewer>, 'panelKey'> & {
+  artifact: ShimSource | null;
+  onOpenArtifact?: (artifact: ShimSource) => void;
+}) {
+  // The chat this viewer mounted with stays its chat.
+  const [panelKey] = useShimState(() => TEST_PANEL);
+  useShimLayoutEffect(() => {
+    if (artifact) openSourceInPanel(panelKey, artifact);
+  }, [artifact, panelKey]);
+  return <PanelViewer panelKey={panelKey} {...props} />;
+}
+
+beforeEachShim(() => {
+  resetPanelStoreForTests();
+  resetPageHostForTests();
+  TEST_PANEL = `chat:viewer-test-${++testPanelSerial}`;
+});
 
 /**
  * What a tab switch looks like from the bar and from the strip (spec 3.8):
@@ -280,5 +325,160 @@ describe('ArtifactViewer: the tab strip and the header menu', () => {
       PREVIEW_COPY.quoteSelection
     );
     selection?.removeAllRanges();
+  });
+});
+
+/**
+ * A tab keeps where it was scrolled (panel.md 5): after another tab, another chat and a window
+ * reload. jsdom lays nothing out, so the person's scroll is what a wheel leaves behind: the
+ * scroller's position, then its `scroll` event.
+ */
+describe('ArtifactViewer: a tab keeps where it was scrolled', () => {
+  beforeEach(() => {
+    installElectron(async (path) => textPreview(path));
+  });
+
+  const scroller = () =>
+    document.querySelector<HTMLElement>(
+      '[data-preview-layer="current"] [data-preview-scroller]'
+    ) as HTMLElement;
+
+  /** The person scrolls the front file. */
+  const scrollFrontTo = (top: number) => {
+    const element = scroller();
+    element.scrollTop = top;
+    fireEvent.scroll(element);
+  };
+
+  const draw = (key: PanelKey) => (
+    <ThemeProvider>
+      <PanelViewer panelKey={key} onClose={vi.fn()} />
+    </ThemeProvider>
+  );
+
+  it('returns to the place after another tab', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(viewer(file('a.txt')));
+    await screen.findByText('Preview of a.txt', { exact: false });
+    scrollFrontTo(420);
+
+    rerender(viewer(file('b.txt')));
+    await screen.findByText('Preview of b.txt', { exact: false });
+    expect(scroller().scrollTop).toBe(0);
+
+    await user.click(screen.getByRole('tab', { name: 'a.txt' }));
+    await screen.findByText('Preview of a.txt', { exact: false });
+    await waitFor(() => expect(scroller().scrollTop).toBe(420));
+  });
+
+  it('returns to the place after another chat, and after a reload', async () => {
+    const other: PanelKey = `${TEST_PANEL}-other`;
+    openSourceInPanel(TEST_PANEL, file('a.txt'));
+    openSourceInPanel(other, file('c.txt'));
+    const { rerender, unmount } = render(draw(TEST_PANEL));
+    await screen.findByText('Preview of a.txt', { exact: false });
+    scrollFrontTo(300);
+
+    rerender(draw(other));
+    await screen.findByText('Preview of c.txt', { exact: false });
+    expect(scroller().scrollTop).toBe(0);
+
+    rerender(draw(TEST_PANEL));
+    await screen.findByText('Preview of a.txt', { exact: false });
+    await waitFor(() => expect(scroller().scrollTop).toBe(300));
+
+    // A reload: the window keeps session storage and nothing else.
+    unmount();
+    flushPanelStore();
+    resetPanelStoreForTests({ keepStorage: true });
+    render(draw(TEST_PANEL));
+    await screen.findByText('Preview of a.txt', { exact: false });
+    await waitFor(() => expect(scroller().scrollTop).toBe(300));
+  });
+
+  it('puts the place back when a viewer that mounts twice moves it to the top', async () => {
+    // A development build mounts each new viewer twice, and TextFile puts its scroller at the
+    // top each time: after the place was put back.
+    const user = userEvent.setup();
+    const strict = (artifact: ArtifactSource) => <StrictMode>{viewer(artifact)}</StrictMode>;
+    const { rerender } = render(strict(file('a.txt')));
+    await screen.findByText('Preview of a.txt', { exact: false });
+    scrollFrontTo(420);
+    rerender(strict(file('b.txt')));
+    await screen.findByText('Preview of b.txt', { exact: false });
+
+    await user.click(screen.getByRole('tab', { name: 'a.txt' }));
+    await screen.findByText('Preview of a.txt', { exact: false });
+    await waitFor(() => expect(scroller().scrollTop).toBe(420));
+    // Held: the settle window passes and the place stays.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+    expect(scroller().scrollTop).toBe(420);
+  });
+
+  it('waits for the content, and gives up once the person scrolls', async () => {
+    openSourceInPanel(TEST_PANEL, file('a.txt'));
+    const first = render(draw(TEST_PANEL));
+    await screen.findByText('Preview of a.txt', { exact: false });
+    scrollFrontTo(250);
+    first.unmount();
+    flushPanelStore();
+    resetPanelStoreForTests({ keepStorage: true });
+
+    // After the reload the file answers late: the place is put back when its text arrives.
+    let slow = deferred();
+    installElectron(() => slow.promise);
+    const second = render(draw(TEST_PANEL));
+    await act(async () => slow.resolve(textPreview('/work/a.txt')));
+    await screen.findByText('Preview of a.txt', { exact: false });
+    await waitFor(() => expect(scroller().scrollTop).toBe(250));
+    second.unmount();
+    flushPanelStore();
+    resetPanelStoreForTests({ keepStorage: true });
+
+    // Here the person turns the wheel before it arrives: their place wins.
+    slow = deferred();
+    installElectron(() => slow.promise);
+    render(draw(TEST_PANEL));
+    fireEvent.wheel(screen.getByTestId('artifact-preview-content'));
+    await act(async () => slow.resolve(textPreview('/work/a.txt')));
+    await screen.findByText('Preview of a.txt', { exact: false });
+    expect(scroller().scrollTop).toBe(0);
+  });
+});
+
+/**
+ * What a read says about an entry reaches the store (panel.md 2.4), so what the model is told
+ * about the panel can say a folder, a format, or a file that cannot be read.
+ */
+describe('ArtifactViewer: what each read says about its tab', () => {
+  it('records the format, a folder and a file that cannot be read', async () => {
+    installElectron(async (path): Promise<ArtifactFilePreview> => {
+      if (path === '/work/gone.txt') {
+        return { kind: 'error', title: 'gone.txt', path, error: 'Not found', found: false };
+      }
+      if (path === '/work/data') {
+        return { kind: 'directory', title: 'data', path, entries: [], found: true };
+      }
+      return textPreview(path);
+    });
+    const { rerender } = render(viewer(file('a.txt')));
+    await screen.findByText('Preview of a.txt', { exact: false });
+    rerender(viewer({ kind: 'file', title: 'data', path: '/work/data' }));
+    rerender(viewer(file('gone.txt')));
+    await waitFor(() => {
+      const tabs = panelStore.snapshot(TEST_PANEL).tabs;
+      expect(tabs.find((tab) => tab.path === '/work/gone.txt')?.missing).toBe(true);
+    });
+    await userEvent.click(screen.getByRole('tab', { name: 'data' }));
+    await waitFor(() => {
+      const tabs = panelStore.snapshot(TEST_PANEL).tabs;
+      expect(
+        tabs.map(({ path, kind, format, missing }) => ({ path, kind, format, missing }))
+      ).toEqual([
+        { path: '/work/a.txt', kind: 'file', format: 'text', missing: undefined },
+        { path: '/work/data', kind: 'folder', format: 'directory', missing: undefined },
+        { path: '/work/gone.txt', kind: 'file', format: undefined, missing: true },
+      ]);
+    });
   });
 });

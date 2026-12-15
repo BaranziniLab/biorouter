@@ -30,6 +30,8 @@ type TestRow = {
   privacy_tier?: string;
   acp?: { client: string };
   diverged_from?: string;
+  origin?: string;
+  session_type?: string;
 };
 let cachedList: TestRow[] | null = null;
 
@@ -151,7 +153,7 @@ describe('ChatGroupsShell — a subagent tab whose tier is still being read', ()
     await flush();
     const glyph = glyphOf('t-parent');
     expect(glyph).toHaveAttribute('data-chat-kind', 'acp');
-    expect(glyph).toHaveAttribute('aria-label', 'ACP chat, private');
+    expect(glyph).toHaveAttribute('aria-label', 'Chat from another app, private');
     expect(glyph.querySelector('.br-icon-lock-badge')).not.toBeNull();
     expect(glyphOf('t-open')).toHaveAttribute('data-chat-kind', 'branch');
     expect(reads.map((read) => read.sessionId)).toEqual(['sub-alpha']);
@@ -170,8 +172,19 @@ describe('ChatGroupsShell — a subagent tab whose tier is still being read', ()
         acp: { client: 'Explorer' },
       });
     await flush();
-    expect(glyphOf('t-open')).toHaveAttribute('aria-label', 'ACP chat');
-    expect(glyphOf('t-open')).toHaveClass('lucide-plug');
+    expect(glyphOf('t-open')).toHaveAttribute('aria-label', 'Chat from another app');
+    expect(glyphOf('t-open')).toHaveClass('br-icon-incoming-chat');
+  });
+
+  it('takes the kind a listed row records, so a tab matches its sidebar row', async () => {
+    cachedList = [
+      { id: 'parent', name: 'Weekly refresh', privacy_tier: 'private', origin: 'workflow' },
+      { id: 'open-chat', name: 'Nightly', privacy_tier: 'public', session_type: 'scheduled' },
+    ];
+    render(<ChatGroupsShell onChatChange={() => {}} />);
+    await flush();
+    expect(glyphOf('t-parent')).toHaveAttribute('aria-label', 'Workflow run, private');
+    expect(glyphOf('t-open')).toHaveAttribute('aria-label', 'Scheduled run');
   });
 
   it('is drawn as not-yet-known, never as public, until its row answers', async () => {

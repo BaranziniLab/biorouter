@@ -15,34 +15,36 @@ import {
   ContextMenuSeparator,
   ContextMenuItem,
 } from './ui/context-menu';
+import { highlightedText, withoutEdgeBreaks } from '../utils/conversationSelection';
 import { sendQuotedText, type QuoteSource } from '../utils/quotedText';
 import { toastError } from '../toasts';
+import { pdfPageLocator } from './artifacts/pdfLocator';
 import { selectionSort, sourceWithSort } from './tableSortSelection';
 
-export type SelectionSnapshot = PreviewSelection & { sort?: string };
+/** `page`: the PDF page the text is on, as it ends a quote's locator (", page 3"). */
+export type SelectionSnapshot = PreviewSelection & { sort?: string; page?: string };
 
+/**
+ * The selected text, when all of it is inside `root`. A selection may end past
+ * `root` as long as it picks up no text there: a triple click on the last line
+ * of a preview ends at the start of whatever follows it on the page.
+ */
 export function textSelectedInside(root: HTMLElement | null, target?: Node): string {
   const selection = root?.ownerDocument.getSelection();
-  if (
-    !root ||
-    !selection ||
-    selection.isCollapsed ||
-    !selection.anchorNode ||
-    !selection.focusNode ||
-    !root.contains(selection.anchorNode) ||
-    !root.contains(selection.focusNode)
-  )
-    return '';
+  if (!root || !selection || selection.isCollapsed) return '';
   const protectedContent = root.querySelectorAll(
     'input,textarea,select,[contenteditable="true"],[inert],[hidden],[data-preview-layer="outgoing"]'
   );
+  let reachesOut = false;
   for (let i = 0; i < selection.rangeCount; i++) {
     const range = selection.getRangeAt(i);
-    if (!root.contains(range.commonAncestorContainer)) return '';
-    if (target && !range.intersectsNode(target)) return '';
+    if (!range.intersectsNode(root) || (target && !range.intersectsNode(target))) return '';
     if (Array.from(protectedContent).some((node) => range.intersectsNode(node))) return '';
+    if (root.contains(range.commonAncestorContainer)) continue;
+    if (highlightedText(range).some(({ node }) => !root.contains(node))) return '';
+    reachesOut = true;
   }
-  return selection.toString();
+  return reachesOut ? withoutEdgeBreaks(selection.toString()) : selection.toString();
 }
 
 export function useTextSelection(
@@ -59,10 +61,14 @@ export function useTextSelection(
     const update = () => {
       const text = (readProse ?? textSelectedInside)(root.current);
       const sort = text ? selectionSort(root.current) : undefined;
+      const page = (text && pdfPageLocator(root.current)) || undefined;
       setSelection((previous) =>
-        previous.key === sourceKey && previous.text === text && previous.sort === sort
+        previous.key === sourceKey &&
+        previous.text === text &&
+        previous.sort === sort &&
+        previous.page === page
           ? previous
-          : { key: sourceKey, text, sort }
+          : { key: sourceKey, text, sort, page }
       );
     };
     const receive = (event: MessageEvent) => {
@@ -94,6 +100,14 @@ function selectionContext({ preview, menu, sort }: SelectionSnapshot, origin?: H
   return zoom ? `Zoom ${zoom}%` : null;
 }
 
+/**
+ * The page joins the locator here, at send time: an open menu compares its
+ * source with the one on screen, and the page belongs to the selection.
+ */
+function sourceWithPage(source: QuoteSource, page?: string): QuoteSource {
+  return page && source.locator ? { ...source, locator: source.locator + page } : source;
+}
+
 export function attachSelectedText(
   source: QuoteSource,
   selection: SelectionSnapshot,
@@ -103,9 +117,9 @@ export function attachSelectedText(
     const context = selectionContext(selection, origin);
     if ((origin && !origin.isConnected) || context === null)
       throw new Error('Select text in the current chat.');
-    const { text } = selection;
+    const { text, page } = selection;
     if (typeof text !== 'string') throw new Error(text.error);
-    sendQuotedText({ source: sourceWithSort(source, context), text }, origin);
+    sendQuotedText({ source: sourceWithSort(sourceWithPage(source, page), context), text }, origin);
     return true;
   } catch (error) {
     toastError({
@@ -116,7 +130,7 @@ export function attachSelectedText(
   }
 }
 
-async function copySelection(text: string) {
+export async function copySelection(text: string) {
   try {
     if (window.electron?.copySelectedText) await window.electron.copySelectedText(text);
     else await navigator.clipboard.writeText(text);
@@ -212,8 +226,8 @@ export function QuotedTextSelection({
             onSelect={() => {
               if (!current || selectionContext(current.selection, current.origin) === null) return;
               if (onAsk) {
-                const { text, sort } = current.selection;
-                onAsk({ text, sort });
+                const { text, sort, page } = current.selection;
+                onAsk({ text, sort, page });
               } else {
                 attachSelectedText(current.source, current.selection, current.origin);
               }

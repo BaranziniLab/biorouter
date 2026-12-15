@@ -4,6 +4,8 @@ import { ThemeProvider } from '../../contexts/ThemeContext';
 import ArtifactViewer from './ArtifactViewer';
 import { useArtifactPanel } from './useArtifactPanel';
 import { PREVIEW_COPY } from './copy';
+import { resetPanelStoreForTests } from './panel/panelStore';
+import { openSourceInPanel } from './panel/usePanel';
 
 /**
  * Rung 2's fold and drag wiring, end to end through the real hook and the real
@@ -38,8 +40,12 @@ function rect(top: number, height: number, width = SPLIT_W): DOMRect {
   } as DOMRect;
 }
 
+/** The chat these tests open a panel in; a fresh store per test. */
+const FOLD_PANEL = 'chat:fold-test' as const;
+beforeEach(() => resetPanelStoreForTests());
+
 function Host() {
-  const panel = useArtifactPanel({ isMobile: false });
+  const panel = useArtifactPanel({ panelKey: FOLD_PANEL, isMobile: false });
   return (
     <div ref={panel.splitPaneRef} {...panel.splitPaneProps} data-testid="split">
       <div data-preview-area="column">
@@ -52,12 +58,12 @@ function Host() {
       <button
         type="button"
         onClick={() =>
-          void panel.openArtifact({ kind: 'file', title: 'notes.txt', path: '/tmp/notes.txt' })
+          panel.openArtifact({ kind: 'file', title: 'notes.txt', path: '/tmp/notes.txt' })
         }
       >
         open
       </button>
-      {panel.artifact && <ArtifactViewer {...panel.viewerProps} />}
+      {panel.presented && <ArtifactViewer {...panel.viewerProps} />}
     </div>
   );
 }
@@ -274,11 +280,10 @@ describe('rung 2 — folding and dragging a stacked sheet', () => {
 describe('rung 2 — a crossing re-renders attributes, never the panel', () => {
   it('keeps the aside, the separator and the preview body as the same nodes', async () => {
     installElectronMock('text');
-    const artifact = { kind: 'file' as const, title: 'notes.txt', path: '/tmp/notes.txt' };
+    openSourceInPanel(FOLD_PANEL, { kind: 'file', title: 'notes.txt', path: '/tmp/notes.txt' });
     const props = {
-      artifact,
+      panelKey: FOLD_PANEL,
       onClose: vi.fn(),
-      onOpenArtifact: vi.fn(),
       onResizeStart: vi.fn(),
       onToggleFold: vi.fn(),
       onUnfold: vi.fn(),

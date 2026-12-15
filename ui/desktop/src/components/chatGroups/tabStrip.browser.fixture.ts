@@ -45,6 +45,7 @@ function Harness() {
         key={w.__REMOUNT ? active : 'stable'}
         memory={memory}
         tabs={tabs}
+        privacyTiers={Object.fromEntries(tabs.map((tab) => [tab.sessionId, 'public']))}
         endSlot={w.__NEW_CHAT ? (
           <button type="button" className={TAB_NEW_CLASS} data-testid="chat-tab-new"
             onClick={() => { w.__created = true; }}>+</button>

@@ -49,7 +49,11 @@ import {
 import { useRunningChats, defaultChatStreamRegistry } from '../hooks/chatStreamStore';
 import { subscribeSessionNameChanges } from '../utils/sessionNameSync';
 import { runPanelCommand } from '../components/chatGroups/panelCommands';
-import { isSessionOnScreen, runBrowserCommand } from '../components/chatGroups/browserCommands';
+import {
+  isSessionOnScreen,
+  runBrowserCommand,
+  type BrowserPanelFacts,
+} from '../components/chatGroups/browserCommands';
 import {
   registerWorkspaceCommands,
   drainPendingWorkspaceCommands,
@@ -69,6 +73,8 @@ import {
   unsentComposerTabs,
 } from '../utils/composerDrafts';
 import { retainComposerQueues } from '../utils/composerQueues';
+import { subscribeSessionRemoved } from '../utils/sessionListCache';
+import { panelStore } from '../components/artifacts/panel/panelStore';
 import { toastError, toastInfo, toastWarning } from '../toasts';
 
 /**
@@ -99,6 +105,39 @@ function notifyToast(level: string | undefined): (props: { title: string; msg: s
       return toastInfo;
   }
 }
+
+/**
+ * What this window's side panels tell a browser operation (context.md 4.1, 4.7). Read from the
+ * store, so it answers for a chat open here but behind another tab. With another page such as
+ * Settings in front this provider is not mounted, and the registry refuses the operation.
+ */
+const browserPanelFacts: BrowserPanelFacts = {
+  // The tab in front of the chat's panel; null while the panel is closed.
+  front(sessionId) {
+    const panel = panelStore.get(panelStore.keyFor(sessionId, undefined));
+    return panel.open ? panel.activeTabId : null;
+  },
+  // The document a figure, report, sheet or HTML file draws, for main's copy. Its builder,
+  // `panelCopyDoc`, comes with the step 3 model lane, and gives nothing for a tab hidden from the
+  // agent (4.3). Until then no copy is made: a call naming such a tab gets main's own answer, and
+  // one naming none goes to the agent's own tabs.
+  copyDoc: async () => null,
+};
+
+/**
+ * A deleted chat's side panel goes with it, here and in the saved copy, and so do the person's
+ * site answers for it, which main keeps and would otherwise give a chat later issued the same id
+ * (context.md 4.1). Main hears of a deletion only from here. Subscribed once per window when this
+ * module loads, not in the provider: the provider mounts with /pair only, and a chat is often
+ * deleted from the sidebar or History while Home or another page is in front.
+ */
+function forgetDeletedChat(sessionId: string): void {
+  panelStore.forgetChat(sessionId);
+  void window.electron?.embeddedBrowser?.forgetChat?.(sessionId)?.catch(() => undefined);
+}
+const stopForgettingDeletedChats = subscribeSessionRemoved(forgetDeletedChat);
+// `import.meta.hot` is undefined in production builds and under vitest.
+if (import.meta.hot) import.meta.hot.dispose(stopForgettingDeletedChats);
 
 /**
  * BR-71: a daemon-opened tab is a session this renderer is not driving, so it
@@ -197,6 +236,12 @@ export function ChatGroupsProvider({ children }: { children: React.ReactNode }) 
     retainTabComposerDrafts(tabs.filter((tab) => !tab.sessionId).map((tab) => tab.tabId));
     retainExistingChatComposerDrafts(
       tabs.flatMap((tab) => (tab.sessionId ? [{ tabId: tab.tabId, sessionId: tab.sessionId }] : []))
+    );
+    // A chat's side panel keeps its tabs while the chat is closed here; its pages end. A new
+    // chat's tab that closed before its first message takes its panel with it (panel.md 5).
+    panelStore.retainOpenChats(
+      tabs.flatMap((tab) => (tab.sessionId ? [tab.sessionId] : [])),
+      tabs.map((tab) => tab.tabId)
     );
   }, [state]);
 
@@ -411,11 +456,14 @@ export function ChatGroupsProvider({ children }: { children: React.ReactNode }) 
       if (cmd.cmd === 'read_panel' || cmd.cmd === 'capture_panel') {
         return runPanelCommand(cmd);
       }
-      // BB-10: a Biorouter Browser operation runs only for a chat on screen in this window,
-      // and changes no layout; main shows the agent's tab in that chat's panel.
+      // BB-10: a Biorouter Browser operation changes no layout. Looking works in any readable
+      // tab of a chat open in this window, acting needs the chat on screen: main decides,
+      // from what this window tells it (context.md 4.1, 4.5).
       if (cmd.cmd === 'browser' || cmd.cmd === 'browser_cancel') {
-        return runBrowserCommand(cmd, (sessionId) =>
-          isSessionOnScreen(stateRef.current, sessionId)
+        return runBrowserCommand(
+          cmd,
+          (sessionId) => isSessionOnScreen(stateRef.current, sessionId),
+          browserPanelFacts
         );
       }
       const plan = planWorkspaceCommand(cmd, stateRef.current);

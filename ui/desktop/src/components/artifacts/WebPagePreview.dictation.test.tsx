@@ -29,6 +29,9 @@ function stateAt(url: string, managedApp: boolean): EmbeddedBrowserState {
     canGoForward: false,
     isLoading: false,
     error: null,
+    site: null,
+    answer: null,
+    local: false,
   };
 }
 

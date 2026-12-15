@@ -85,4 +85,9 @@ export const PREVIEW_COPY = {
   kernel: 'Kernel',
   kernelHelp: (kernel: string) => `Written for the ${kernel} kernel.`,
   notebookUnreadable: (reason: string) => `Could not preview this notebook: ${reason}`,
+
+  // The panel's own tabs and its header button.
+  newTab: 'New tab',
+  showPanel: 'Show side panel',
+  hidePanel: 'Hide side panel',
 } as const;

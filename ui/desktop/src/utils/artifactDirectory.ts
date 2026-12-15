@@ -10,8 +10,31 @@ export type DirectoryArtifactEntry = {
   size?: number;
 };
 
-const MAX_DIRECTORY_TREE_ENTRIES = 10_000;
+/**
+ * The tree stops here without saying so; the panel's tree says "The first 10,000 files" when it
+ * got this many (panel.md 12.3).
+ */
+export const MAX_DIRECTORY_TREE_ENTRIES = 10_000;
 const MAX_DIRECTORY_TREE_DEPTH = 32;
+
+type DirentLike = { name: string; isDirectory(): boolean; isFile(): boolean };
+
+/**
+ * What a folder shows, in the tree and in the panel's one-level listing alike: plain files and
+ * folders, no name starting with a dot (`.git` among them), no link, socket or device.
+ */
+export function isListedDirent(entry: DirentLike): boolean {
+  return !entry.name.startsWith('.') && (entry.isDirectory() || entry.isFile());
+}
+
+/** Folders first, then by name, as the tree and the listing both sort. */
+export function compareListedEntries(
+  left: { name: string; isDirectory: boolean },
+  right: { name: string; isDirectory: boolean }
+): number {
+  if (left.isDirectory !== right.isDirectory) return left.isDirectory ? -1 : 1;
+  return left.name.localeCompare(right.name);
+}
 
 export async function readArtifactDirectoryTree(rootPath: string) {
   const entries: DirectoryArtifactEntry[] = [];
@@ -26,14 +49,16 @@ export async function readArtifactDirectoryTree(rootPath: string) {
       return;
     }
 
-    children.sort((left, right) => {
-      if (left.isDirectory() !== right.isDirectory()) return left.isDirectory() ? -1 : 1;
-      return left.name.localeCompare(right.name);
-    });
+    children.sort((left, right) =>
+      compareListedEntries(
+        { name: left.name, isDirectory: left.isDirectory() },
+        { name: right.name, isDirectory: right.isDirectory() }
+      )
+    );
 
     for (const child of children) {
       if (entries.length >= MAX_DIRECTORY_TREE_ENTRIES) return;
-      if (child.name.startsWith('.') || (!child.isDirectory() && !child.isFile())) continue;
+      if (!isListedDirent(child)) continue;
 
       const relativePath = parentPath ? `${parentPath}/${child.name}` : child.name;
       const entryPath = path.join(directoryPath, child.name);

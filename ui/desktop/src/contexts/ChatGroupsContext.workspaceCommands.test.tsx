@@ -1,15 +1,19 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { render, screen, act, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ChatGroupsProvider, useChatGroups } from './ChatGroupsContext';
 import {
   applyWorkspaceCommand,
+  BROWSER_CHAT_NOT_ON_SCREEN,
   resetWorkspaceCommandRegistry,
   type WorkspaceCommand,
   type WorkspaceCommandResult,
 } from '../components/chatGroups/workspaceCommandRegistry';
 import { leafGroupIds } from '../components/chatGroups/chatGroupsTypes';
 import { MAX_GROUPS } from '../components/chatGroups/chatGroupsLayout';
+import { panelStore, resetPanelStoreForTests } from '../components/artifacts/panel/panelStore';
 
 const mocks = vi.hoisted(() => ({
   observeSession: vi.fn(),
@@ -33,6 +37,8 @@ const mocks = vi.hoisted(() => ({
    * the deps left all five cases green.
    */
   runningChats: [] as { sessionId: string; completedAt?: number }[],
+  /** The provider's session-removal listeners, so a case can announce a deleted chat. */
+  removalListeners: new Set<(sessionId: string) => void>(),
 }));
 
 // The provider imports `useRunningChats` from this module, the executor calls
@@ -50,6 +56,17 @@ vi.mock('../hooks/chatStreamStore', () => ({
   },
 }));
 vi.mock('../utils/sessionNameSync', () => ({ subscribeSessionNameChanges: () => () => undefined }));
+// Only the removal subscription is replaced: a deletion is announced by id, and the real channel
+// would also re-read the session list over the network.
+vi.mock('../utils/sessionListCache', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../utils/sessionListCache')>()),
+  subscribeSessionRemoved: (listener: (sessionId: string) => void) => {
+    mocks.removalListeners.add(listener);
+    return () => {
+      mocks.removalListeners.delete(listener);
+    };
+  },
+}));
 vi.mock('../toasts', () => ({
   toastInfo: mocks.info,
   toastWarning: mocks.warning,
@@ -479,5 +496,201 @@ describe('ChatGroupsProvider — the workspace command executor', () => {
       // confirmation of something the user asked for.
       expect(mocks.success).not.toHaveBeenCalled();
     }
+  });
+});
+
+/**
+ * A browser frame reaches main with what only this window knows (context.md 4.1): the tab in
+ * front of the chat's panel, read from the panel store, so it answers for a chat open here but
+ * behind another tab. `tier` and `provider` go as the frame has them. With another page such as
+ * Settings in front the provider is not mounted, and the operation is refused before main.
+ */
+describe('ChatGroupsProvider — browser frames', () => {
+  const run = vi.fn();
+  const copy = vi.fn();
+  const forgetChat = vi.fn();
+  const browserFrame = (extra: Partial<WorkspaceCommand> = {}): WorkspaceCommand => ({
+    type: 'workspace',
+    cmd: 'browser',
+    session_id: 's-a',
+    request_id: 'wsreq-1',
+    op: 'snapshot',
+    args: {},
+    grant: 'observe',
+    tier: 'public',
+    provider: 'claude_code',
+    deadline_ms: 30_000,
+    ...extra,
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.clearAllMocks();
+    resetWorkspaceCommandRegistry();
+    resetPanelStoreForTests();
+    run.mockReset().mockResolvedValue({ ok: true, detail: 'read', data: { tab: 'p-1' } });
+    copy.mockReset().mockResolvedValue(true);
+    forgetChat.mockReset().mockResolvedValue(undefined);
+    Object.assign(window, {
+      electron: {
+        createChatWindow: mocks.createChatWindow,
+        browserAgent: { run, cancel: vi.fn() },
+        panelAgent: { copy },
+        embeddedBrowser: { forgetChat },
+      },
+    });
+  });
+
+  it('tells main the tab in front of the chat’s panel, and none once the panel is closed', async () => {
+    mount();
+    const { tabId } = panelStore.openPlace(
+      'chat:s-a',
+      { kind: 'web', url: 'https://example.org/', origin: 'person' },
+      'example.org'
+    );
+    await act(async () => {
+      await applyWorkspaceCommand(browserFrame());
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0][0]).toMatchObject({
+      sessionId: 's-a',
+      front: tabId,
+      tier: 'public',
+      provider: 'claude_code',
+      // The chat has no tab in this window: looking still reaches main, which decides.
+      onScreen: false,
+    });
+
+    panelStore.closePanel('chat:s-a');
+    await act(async () => {
+      await applyWorkspaceCommand(browserFrame({ request_id: 'wsreq-2' }));
+    });
+    expect(run.mock.calls[1][0]).toMatchObject({ front: null });
+  });
+
+  it('makes no copy yet: a figure in front is passed over for the agent’s own tabs', async () => {
+    mount();
+    const { tabId } = panelStore.openPlace(
+      'chat:s-a',
+      { kind: 'artifact', key: 'fig:abc' },
+      'Figure'
+    );
+    run
+      .mockResolvedValueOnce({
+        ok: false,
+        detail: `${tabId} is not a web page or application here.`,
+        data: { error_kind: 'needs_copy', tab: tabId },
+      })
+      .mockResolvedValueOnce({ ok: true, detail: 'read', data: { tab: 'p-9' } });
+    let result: WorkspaceCommandResult | undefined;
+    await act(async () => {
+      result = await applyWorkspaceCommand(browserFrame());
+    });
+    expect(copy).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls[0][0]).toMatchObject({ front: tabId });
+    expect(run.mock.calls[1][0]).toMatchObject({ front: null });
+    expect(result).toMatchObject({ ok: true });
+  });
+
+  it('answers for a chat open here but behind another tab, and says it is not on screen', async () => {
+    mount();
+    act(() => {
+      applyWorkspaceCommand({ ...openTab('s-a'), focus: true });
+    });
+    act(() => {
+      applyWorkspaceCommand({ ...openTab('s-b'), focus: true });
+    });
+    await waitFor(() => expect(screen.getByTestId('panes').textContent).toBe('s-a+s-b'));
+    const behind = panelStore.openPlace(
+      'chat:s-a',
+      { kind: 'web', url: 'https://example.org/', origin: 'person' },
+      'example.org'
+    );
+    const inFront = panelStore.openPlace(
+      'chat:s-b',
+      { kind: 'web', url: 'https://example.com/', origin: 'person' },
+      'example.com'
+    );
+    await act(async () => {
+      await applyWorkspaceCommand(browserFrame());
+      await applyWorkspaceCommand(browserFrame({ session_id: 's-b', request_id: 'wsreq-2' }));
+    });
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls[0][0]).toMatchObject({
+      sessionId: 's-a',
+      front: behind.tabId,
+      onScreen: false,
+    });
+    expect(run.mock.calls[1][0]).toMatchObject({
+      sessionId: 's-b',
+      front: inFront.tabId,
+      onScreen: true,
+    });
+  });
+
+  it('refuses before main while another page such as Settings is in front', async () => {
+    // No provider is mounted: it mounts with /pair only.
+    panelStore.openPlace(
+      'chat:s-a',
+      { kind: 'web', url: 'https://example.org/', origin: 'person' },
+      'example.org'
+    );
+    let result: WorkspaceCommandResult | undefined;
+    await act(async () => {
+      result = await applyWorkspaceCommand(browserFrame());
+    });
+    expect(run).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      ok: false,
+      detail: BROWSER_CHAT_NOT_ON_SCREEN,
+      data: { error_kind: 'chat_not_on_screen' },
+    });
+  });
+
+  it('tells main a deleted chat is gone on any page, so its site answers go with its panel', () => {
+    // No provider is mounted: a chat is often deleted from the sidebar or History while Home or
+    // another page is in front, and main must still hear of it.
+    panelStore.openPlace(
+      'chat:s-a',
+      { kind: 'web', url: 'https://example.org/', origin: 'person' },
+      'example.org'
+    );
+    expect(panelStore.get('chat:s-a').tabs).toHaveLength(1);
+    expect(mocks.removalListeners.size).toBe(1);
+    act(() => {
+      for (const listener of mocks.removalListeners) listener('s-a');
+    });
+    expect(forgetChat).toHaveBeenCalledTimes(1);
+    expect(forgetChat).toHaveBeenCalledWith('s-a');
+    expect(panelStore.get('chat:s-a').tabs).toEqual([]);
+  });
+});
+
+/**
+ * The other half of the crossing above. Nothing can import main.ts under vitest, so its wiring is
+ * pinned by its text, as main.openPath.test.ts does. What forgetting does to the answers is
+ * covered by `SiteAnswerBook` in utils/embeddedBrowserAgentAccess.test.ts.
+ */
+describe('a deleted chat reaches main (source)', () => {
+  const main = readFileSync(join(__dirname, '..', 'main.ts'), 'utf8');
+  const preload = readFileSync(join(__dirname, '..', 'preload.ts'), 'utf8');
+
+  it('main forgets the chat’s site answers, for the window’s own renderer only', () => {
+    const start = main.indexOf("ipcMain.handle('embedded-browser:forget-chat'");
+    expect(start, 'no forget-chat handler').toBeGreaterThan(-1);
+    const handler = main.slice(start, main.indexOf('\n});\n', start));
+    expect(handler).toContain('if (!browserOwnerWindow(event)) return;');
+    expect(handler).toContain('forgetChatSiteAnswers(sessionId);');
+    expect(handler.indexOf('browserOwnerWindow(event)')).toBeLessThan(
+      handler.indexOf('forgetChatSiteAnswers(')
+    );
+    expect(main.match(/ipcMain\.handle\('embedded-browser:forget-chat'/g)).toHaveLength(1);
+  });
+
+  it('preload sends only the chat id', () => {
+    expect(preload).toMatch(
+      /forgetChat: \(sessionId: string\) =>\s*ipcRenderer\.invoke\('embedded-browser:forget-chat', \{ sessionId \}\)/
+    );
   });
 });

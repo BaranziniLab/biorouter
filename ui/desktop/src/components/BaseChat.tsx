@@ -1,6 +1,14 @@
 import { useAnswerDraft } from '../a2ui/composerDraft';
 import { proseOnly } from '../a2ui/answerText';
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useOpenChatForSettings } from '../settings/windowOwners';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { SearchView } from './conversation/SearchView';
@@ -10,7 +18,8 @@ import { MainPanelLayout } from './Layout/MainPanelLayout';
 import ChatInput from './ChatInput';
 import { AgentCapabilityControls } from './agentControls/AgentCapabilityControls';
 import { deriveWorkingDirLocked } from './bottom_menu/DirSwitcher';
-import { ScrollArea, ScrollAreaHandle } from './ui/scroll-area';
+import type { ScrollAreaHandle } from './ui/scroll-area';
+import { TranscriptScrollArea } from './TranscriptSelectionMenu';
 import { useFileDrop } from '../hooks/useFileDrop';
 import { selectBilledTokens } from '../utils/billedTokens';
 import { artifactRefreshTarget } from '../utils/artifactRefresh';
@@ -119,6 +128,12 @@ import { navigateToRoute } from '../utils/navigationUtils';
 import { unwrapGuardrailFrameInContent } from '../utils/guardrailFrame';
 import ArtifactViewer from './artifacts/ArtifactViewer';
 import { useArtifactPanel } from './artifacts/useArtifactPanel';
+import { artifactKey as panelArtifactKey } from './artifacts/artifactIdentity';
+import { rememberArtifact } from './artifacts/panel/artifactBodies';
+import { PanelHeaderButton } from './artifacts/panel/PanelHeaderButton';
+import { panelStore } from './artifacts/panel/panelStore';
+import { usePanelCommands } from './artifacts/panel/panelToggleRegistry';
+import { usePanel } from './artifacts/panel/usePanel';
 import InAppTerminalDock from './InAppTerminalDock';
 import {
   ChatTurnError,
@@ -508,6 +523,8 @@ function artifactKey(artifact: ArtifactSource) {
     case 'decisions':
       // One decision history tab per chat; never collected from a transcript.
       return `decisions:${artifact.sessionId}`;
+    case 'view':
+      return artifact.key;
   }
 }
 
@@ -1660,7 +1677,13 @@ function BaseChatContent({
   // it synchronously before an open or a close changes the grid. The handler is
   // defined below, beside the glide; the panel reads this ref at call time.
   const presentedChangeRef = useRef<((change: ArtifactPanelPresentedChange) => void) | null>(null);
+  // The panel is the chat's (panel.md 2): a new chat's tab holds it until the chat gets its id,
+  // then it moves with the chat. Closing the panel, switching chats or panes keeps its tabs.
+  const panelKey = panelStore.keyFor(sessionId || undefined, terminalKey);
+  const panelOpen = usePanel(panelKey).open;
+  const sidePanelId = useId();
   const artifactPanel = useArtifactPanel({
+    panelKey,
     isMobile,
     allowWindowResize,
     enabled: artifactPanelEnabled,
@@ -1668,13 +1691,14 @@ function BaseChatContent({
   });
   const {
     splitPaneRef,
+    presented: panelPresented,
     artifact: presentedArtifact,
     openArtifact: handleOpenArtifact,
-    reset: resetArtifactPanel,
+    togglePanel,
     previewMode,
     sideWidth: previewSideWidth,
   } = artifactPanel;
-  const previewMounted = Boolean(presentedArtifact && artifactPanelEnabled);
+  const previewMounted = panelPresented && artifactPanelEnabled;
 
   // THE CONVERSATION GLIDE (spec 3.5): when the summary rail or a side preview
   // takes its column, the grid snaps and the transcript cell and composer bar
@@ -1697,7 +1721,7 @@ function BaseChatContent({
   useArtifactPanelAccess({
     sessionId,
     artifact: presentedArtifact,
-    isOpen: Boolean(presentedArtifact && artifactPanelEnabled),
+    isOpen: Boolean(presentedArtifact && previewMounted),
     liveBrowserShare,
     panelRootRef: splitPaneRef,
     fileSourceRevision: filePreviewRevision,
@@ -1739,7 +1763,6 @@ function BaseChatContent({
 
   // Reset auto-submit flag when session changes
   useEffect(() => {
-    resetArtifactPanel();
     hasAutoSubmittedRef.current = false;
     setDiagnosticsOpen(false);
     setReviewOpen(false);
@@ -1750,7 +1773,7 @@ function BaseChatContent({
     setShowEditWorkflowModal(false);
     knownArtifactKeysRef.current.clear();
     artifactInitialScanDoneRef.current = false;
-  }, [sessionId, resetArtifactPanel]);
+  }, [sessionId]);
 
   const {
     session,
@@ -2284,6 +2307,36 @@ function BaseChatContent({
     modelRows
   );
 
+  // The panel holds a figure by its key; after a reload its body comes back from the chat's own
+  // messages. Only the figures the panel names are kept, so the newest fifty cannot push out one a
+  // tab still shows. In render, so the panel below draws the body in this same pass.
+  useMemo(() => {
+    const wanted = new Set<string>();
+    for (const tab of panelStore.get(panelKey).tabs) {
+      for (const entry of tab.entries) {
+        if (entry.place.kind === 'artifact') wanted.add(entry.place.key);
+      }
+    }
+    if (wanted.size === 0) return;
+    for (const artifact of sessionArtifacts) {
+      if (wanted.has(panelArtifactKey(artifact))) rememberArtifact(artifact);
+    }
+  }, [panelKey, sessionArtifacts]);
+
+  // A chat's panel record is dropped when a reissued session id names another chat.
+  const sessionCreatedAt = session && session.id === sessionId ? session.created_at : undefined;
+  useEffect(
+    () => panelStore.attach(panelKey, { createdAt: sessionCreatedAt ?? undefined }),
+    [panelKey, sessionCreatedAt]
+  );
+
+  // Show or Hide Side Panel and Cmd+W in the panel reach the chat on screen.
+  usePanelCommands({
+    key: panelKey,
+    enabled: artifactPanelEnabled && isFocusedChatPane(chatGroups, terminalKey, sessionId),
+    toggle: togglePanel,
+  });
+
   useEffect(() => {
     if (!session) return;
     const suppressedKeys = new Set(
@@ -2725,6 +2778,8 @@ function BaseChatContent({
       !submissionBlocked &&
       (sessionId ? session?.id === sessionId : !!terminalKey && !session?.id)
   );
+  // Where selected words can be asked about: this chat's composer, or nowhere.
+  const quoteTarget = onA2UIPrompt ? { sessionId, scope: quoteScope } : undefined;
 
   // A figure the chat does not know yet is an empty value, never a stand-in the
   // load then replaces (`summaryFigures`: V2-R5-5, V2-R5-6, and a new chat's
@@ -2769,6 +2824,7 @@ function BaseChatContent({
     privacyTier: session?.privacy_tier ?? loadingChatRow?.privacy_tier ?? null,
     decisionChat,
     subagentChat: subagent.isSubagent,
+    quoteTarget,
     onWorkflow: handleWorkflowReviewAction,
     onDiagnostics: handleDiagnosticsReviewAction,
   };
@@ -2813,6 +2869,11 @@ function BaseChatContent({
         runningSubagents={summaryRunningSubagents}
         summary={summaryProps}
       />
+      <PanelHeaderButton
+        expanded={panelOpen}
+        controls={previewMounted ? sidePanelId : undefined}
+        onToggle={togglePanel}
+      />
     </div>
   );
 
@@ -2836,22 +2897,8 @@ function BaseChatContent({
     (artifact: Parameters<typeof handleOpenArtifact>[0]) => openArtifactRef.current(artifact),
     []
   );
-  // BB-15: main asks this chat's panel to show a tab the agent opened in the Biorouter Browser.
-  // The agent drives only a tab the person can see, so the panel opens on it.
-  useEffect(() => {
-    const agent = window.electron?.browserAgent;
-    if (!sessionId || !agent?.onShowTab) return;
-    return agent.onShowTab((shown) => {
-      if (shown.sessionId !== sessionId) return;
-      void openArtifactRef.current({
-        kind: 'externalUrl',
-        title: shown.title || hostOfUrl(shown.url) || 'Biorouter Browser',
-        url: shown.url || 'about:blank',
-        viewId: shown.viewId,
-        openedBy: 'agent',
-      });
-    });
-  }, [sessionId]);
+  // BB-15: a tab the agent opened in the Biorouter Browser reaches its chat's panel through the
+  // window's page events (artifacts/web/pageEvents.ts), also while this chat is off screen.
   // F-15: a subagent's spawn record is the header's "Instructions", its one
   // place. Drawn again as the transcript's first bubble it repeated the whole
   // record (1,774 words in QA). Only the view drops it: the saved chat and its
@@ -3335,8 +3382,9 @@ function BaseChatContent({
                   </div>
                 </div>
               ) : (
-                <ScrollArea
+                <TranscriptScrollArea
                   ref={scrollRef}
+                  quoteTarget={quoteTarget}
                   // `relative`: the transcript cell is the positioned box the
                   // find-in-chat overlay pins itself to (top right), so the bar
                   // floats over the conversation instead of pushing it.
@@ -3422,7 +3470,7 @@ function BaseChatContent({
                       </StoredTurnErrorRetryContext.Provider>
                     ) : null}
                   </div>
-                </ScrollArea>
+                </TranscriptScrollArea>
               )}
             </div>
 
@@ -3533,9 +3581,10 @@ function BaseChatContent({
             />
           )}
 
-          {presentedArtifact && artifactPanelEnabled && (
+          {previewMounted && (
             <ArtifactViewer
               {...artifactPanel.viewerProps}
+              id={sidePanelId}
               quoteScope={quoteScope}
               readOnly={!onA2UIPrompt}
               // Chat-only, and the reason the panel's repair listener exists at
@@ -3665,15 +3714,6 @@ function BaseChatContent({
       )}
     </div>
   );
-}
-
-/** A page's host, for the panel tab of an agent tab that has no title yet. */
-function hostOfUrl(url: string): string {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return '';
-  }
 }
 
 export default function BaseChat(props: BaseChatProps) {

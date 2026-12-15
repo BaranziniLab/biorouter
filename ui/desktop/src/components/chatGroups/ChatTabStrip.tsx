@@ -167,10 +167,10 @@ export interface ChatTabStripProps {
    * and IS listed while History's "Show subagent runs" has left the cache
    * holding subagents, so the shell takes the type from all three.
    *
-   * Only `sub_agent` is consulted (see `tabKindSource`), ORed with
-   * `tabAnnotations`. It exists because the annotation does not outlive the
-   * `/pair` route: after Settings → back, History → back or a reload, it was
-   * the only thing that could still say a tab was a sub-agent's.
+   * `sub_agent` is ORed with `tabAnnotations` (see `tabKindSource`), because the
+   * annotation does not outlive the `/pair` route: after Settings → back,
+   * History → back or a reload, the row is the only thing that can still say a
+   * tab is a sub-agent's.
    *
    * Session-keyed and recomputed, like `privacyTiers`, and for the same reason
    * never a field on `ChatTab`: nothing about a session is persisted with a tab.
@@ -721,6 +721,8 @@ export function ChatTabStrip({
                   <ChatTabButton
                     label={shownTitle}
                     tooltip={tooltip}
+                    session={kindSource}
+                    tier={privacyTiers[tab.sessionId]}
                     aria-selected={isActive}
                     tabIndex={isActive ? 0 : -1}
                     className="flex min-w-0 flex-1 items-center gap-2 bg-transparent text-left"

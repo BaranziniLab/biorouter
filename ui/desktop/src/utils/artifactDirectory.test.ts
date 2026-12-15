@@ -2,7 +2,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readArtifactDirectoryTree } from './artifactDirectory';
+import {
+  MAX_DIRECTORY_TREE_ENTRIES,
+  compareListedEntries,
+  isListedDirent,
+  readArtifactDirectoryTree,
+} from './artifactDirectory';
 
 const temporaryDirectories: string[] = [];
 
@@ -56,5 +61,36 @@ describe('plain artifact directory tree', () => {
         size: 6,
       },
     ]);
+  });
+});
+
+describe('the listing rules the tree and the panel share', () => {
+  const dirent = (name: string, kind: 'file' | 'folder' | 'link' | 'socket') => ({
+    name,
+    isDirectory: () => kind === 'folder',
+    isFile: () => kind === 'file',
+  });
+
+  it('shows plain files and folders, never a dot name, a link or a special file', () => {
+    expect(isListedDirent(dirent('a.csv', 'file'))).toBe(true);
+    expect(isListedDirent(dirent('data', 'folder'))).toBe(true);
+    expect(isListedDirent(dirent('.git', 'folder'))).toBe(false);
+    expect(isListedDirent(dirent('.env', 'file'))).toBe(false);
+    expect(isListedDirent(dirent('link', 'link'))).toBe(false);
+    expect(isListedDirent(dirent('sock', 'socket'))).toBe(false);
+  });
+
+  it('sorts folders first, then by name', () => {
+    const sorted = [
+      { name: 'b.txt', isDirectory: false },
+      { name: 'zeta', isDirectory: true },
+      { name: 'a.txt', isDirectory: false },
+      { name: 'alpha', isDirectory: true },
+    ].sort(compareListedEntries);
+    expect(sorted.map((e) => e.name)).toEqual(['alpha', 'zeta', 'a.txt', 'b.txt']);
+  });
+
+  it('names the count the tree stops at, which the panel reports as a cut', () => {
+    expect(MAX_DIRECTORY_TREE_ENTRIES).toBe(10_000);
   });
 });

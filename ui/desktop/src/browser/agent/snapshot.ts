@@ -205,7 +205,7 @@ const ROW_ROLES: ReadonlySet<string> = new Set([
   'treeitem',
 ]);
 
-const PROTECTED_AUTOCOMPLETE = new Set([
+export const PROTECTED_AUTOCOMPLETE: ReadonlySet<string> = new Set([
   'current-password',
   'new-password',
   'one-time-code',

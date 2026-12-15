@@ -1,16 +1,36 @@
 import type { ResourceContents } from '../../api';
+import type { Surface } from '../../a2ui/protocol';
 import type { DecisionHistoryFilter } from '../../utils/sessionDecisions';
 
+export type HtmlArtifact = {
+  kind: 'html';
+  /** Names the figure for as long as its chat lives. Optional until every constructor sets it. */
+  key?: string;
+  id?: string;
+  figure?: string;
+  callId?: string;
+  title: string;
+  /** The title came with the figure, not from its resource address or its tool's name. */
+  titleKnown?: boolean;
+  html: string;
+  /** Resource identity for presentation hints, never navigation or read authority. */
+  sourceUri?: string;
+  preferredWidth?: number;
+  preferredHeight?: number;
+};
+
+/** One component of an answer's own view (`a2ui/`), drawn again in the panel. */
+export type ViewArtifact = {
+  kind: 'view';
+  key: string;
+  title: string;
+  surface: Surface;
+  componentId: string;
+};
+
 export type ArtifactSource =
-  | {
-      kind: 'html';
-      title: string;
-      html: string;
-      /** Resource identity for presentation hints, never navigation or read authority. */
-      sourceUri?: string;
-      preferredWidth?: number;
-      preferredHeight?: number;
-    }
+  | HtmlArtifact
+  | ViewArtifact
   | {
       kind: 'externalUrl';
       title: string;

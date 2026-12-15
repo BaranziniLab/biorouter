@@ -4,6 +4,7 @@ import type {
   PDFDocumentProxy,
   PDFPageProxy,
   RenderTask,
+  TextLayer,
 } from 'pdfjs-dist';
 import { useThemeFamily, type ThemeFamily } from '../../contexts/ThemeContext';
 import { useFontSize } from '../../hooks/useFontSize';
@@ -25,6 +26,8 @@ import { createPdfWorker } from '../../utils/pdfCompat';
 import { PREVIEW_COPY } from './copy';
 import { PreviewBarActions, PreviewBarMeta, PreviewSkeleton } from './PreviewBar';
 import { xlsxSheetNames } from './xlsxSheetNames';
+
+export { pdfPageLocator } from './pdfLocator';
 
 type DocumentFile = Extract<ArtifactFilePreview, { kind: 'document' }>;
 
@@ -61,21 +64,214 @@ function releaseCanvasBackingStore(canvas: HTMLCanvasElement) {
   canvas.height = 0;
 }
 
+type PdfTextLayerClass = typeof TextLayer;
+
+/**
+ * pdf.js's selection helper (`TextLayerBuilder` in web/pdf_viewer.mjs), for the
+ * layers this panel draws. A layer being selected in gets `.selecting`, which
+ * spreads its end marker over the page (preview-panel.css), so the pointer over
+ * a margin extends the selection to the page's end. In a Chromium before 148
+ * (Electron 39 is 142) the marker also moves to just after the selection's
+ * moving end, which keeps the selection from jumping back to the page's start
+ * as the pointer crosses the gap between pages.
+ */
+const pdfTextLayers = new Map<HTMLElement, HTMLElement>();
+let pdfSelectionListeners: AbortController | null = null;
+
+function resetPdfTextLayer(end: HTMLElement, layer: HTMLElement) {
+  layer.append(end);
+  end.style.width = '';
+  end.style.height = '';
+  end.style.userSelect = '';
+  layer.classList.remove('selecting');
+}
+
+function selectionMovesTheMarker(layer: HTMLElement): boolean {
+  if (getComputedStyle(layer).getPropertyValue('-moz-user-select') === 'none') return false;
+  const brands = (
+    navigator as Navigator & { userAgentData?: { brands: { brand: string; version: string }[] } }
+  ).userAgentData?.brands;
+  const chromium =
+    brands?.find(({ brand }) => brand === 'Chromium')?.version ??
+    /\bChrome\/(\d+)\b/.exec(navigator.userAgent)?.[1];
+  return !chromium || parseInt(chromium, 10) < 148;
+}
+
+function listenForPdfSelection(ownerDocument: Document) {
+  if (pdfSelectionListeners) return;
+  const controller = new AbortController();
+  pdfSelectionListeners = controller;
+  const { signal } = controller;
+  const resetAll = () => pdfTextLayers.forEach(resetPdfTextLayer);
+  let pointerDown = false;
+  let movesMarker: boolean | undefined;
+  let previous: Range | null = null;
+  ownerDocument.addEventListener('pointerdown', () => (pointerDown = true), { signal });
+  ownerDocument.addEventListener(
+    'pointerup',
+    () => {
+      pointerDown = false;
+      resetAll();
+    },
+    { signal }
+  );
+  ownerDocument.defaultView?.addEventListener(
+    'blur',
+    () => {
+      pointerDown = false;
+      resetAll();
+    },
+    { signal }
+  );
+  ownerDocument.addEventListener('keyup', () => !pointerDown && resetAll(), { signal });
+  ownerDocument.addEventListener(
+    'selectionchange',
+    (event) => {
+      // `announcePdfSelection`: its words arrived, neither end moved.
+      if (!event.isTrusted) return;
+      const selection = ownerDocument.getSelection();
+      if (!selection || selection.rangeCount === 0) {
+        resetAll();
+        return;
+      }
+      const active = new Set<HTMLElement>();
+      for (let index = 0; index < selection.rangeCount; index++) {
+        const range = selection.getRangeAt(index);
+        for (const layer of pdfTextLayers.keys()) {
+          if (range.intersectsNode(layer)) active.add(layer);
+        }
+      }
+      for (const [layer, end] of pdfTextLayers) {
+        if (active.has(layer)) layer.classList.add('selecting');
+        else resetPdfTextLayer(end, layer);
+      }
+      const first = pdfTextLayers.keys().next().value;
+      if (!first) return;
+      movesMarker ??= selectionMovesTheMarker(first);
+      if (!movesMarker) return;
+
+      const range = selection.getRangeAt(0);
+      const startMoved =
+        previous !== null &&
+        (range.compareBoundaryPoints(Range.END_TO_END, previous) === 0 ||
+          range.compareBoundaryPoints(Range.START_TO_END, previous) === 0);
+      let anchor: Node | null = startMoved ? range.startContainer : range.endContainer;
+      if (anchor.nodeType === Node.TEXT_NODE) anchor = anchor.parentNode;
+      if (!startMoved && range.endOffset === 0) {
+        do {
+          while (anchor && !anchor.previousSibling) anchor = anchor.parentNode;
+          anchor = anchor?.previousSibling ?? null;
+        } while (anchor && !anchor.childNodes.length);
+      }
+      const parent = anchor?.parentElement;
+      const layer = parent?.closest<HTMLElement>('.textLayer');
+      const end = layer ? pdfTextLayers.get(layer) : undefined;
+      if (anchor && parent && layer && end) {
+        end.style.width = layer.style.width;
+        end.style.height = layer.style.height;
+        end.style.userSelect = 'text';
+        parent.insertBefore(end, startMoved ? anchor : anchor.nextSibling);
+      }
+      previous = range.cloneRange();
+    },
+    { signal }
+  );
+}
+
+/** Adds a drawn layer to the helper; the returned function takes it out again. */
+function trackPdfTextLayer(layer: HTMLElement): () => void {
+  const end = layer.ownerDocument.createElement('div');
+  end.className = 'endOfContent';
+  layer.append(end);
+  const controller = new AbortController();
+  layer.addEventListener('mousedown', () => layer.classList.add('selecting'), {
+    signal: controller.signal,
+  });
+  pdfTextLayers.set(layer, end);
+  listenForPdfSelection(layer.ownerDocument);
+  return () => {
+    controller.abort();
+    pdfTextLayers.delete(layer);
+    layer.classList.remove('selecting');
+    if (pdfTextLayers.size === 0) {
+      pdfSelectionListeners?.abort();
+      pdfSelectionListeners = null;
+    }
+  };
+}
+
+/**
+ * Whether the person's selection needs this page's text in the document: it
+ * starts or ends there (a caret counts, it is where a Shift-click selects
+ * from), or it runs over the page from one page of this PDF to another. A range
+ * runs on over a page with no text and says nothing, so the quote would only
+ * have fewer words in it. A selection with an end outside the PDF (Select all)
+ * asks for no page that is not drawn anyway.
+ */
+function selectionNeedsPage(page: HTMLElement): boolean {
+  const selection = page.ownerDocument.getSelection();
+  if (!selection || selection.rangeCount === 0) return false;
+  const range = selection.getRangeAt(0);
+  const { startContainer, endContainer } = range;
+  if (page.contains(startContainer) || page.contains(endContainer)) return true;
+  const pages = page.parentElement;
+  return (
+    pages !== null &&
+    pages.contains(startContainer) &&
+    pages.contains(endContainer) &&
+    range.intersectsNode(page)
+  );
+}
+
+/**
+ * Says the selection has changed when the words of a page it already covered
+ * arrive. Neither end moved, so the browser says nothing, and the menu would
+ * offer the text it read before them. Once for pages that arrive together.
+ */
+let pdfSelectionAnnouncement: ReturnType<typeof setTimeout> | undefined;
+function announcePdfSelection(ownerDocument: Document) {
+  clearTimeout(pdfSelectionAnnouncement);
+  pdfSelectionAnnouncement = setTimeout(
+    () => ownerDocument.dispatchEvent(new Event('selectionchange')),
+    50
+  );
+}
+
+function pdfViewport(page: PDFPageProxy, availableWidth: number) {
+  const natural = page.getViewport({ scale: 1 });
+  return page.getViewport({ scale: Math.min(4096, availableWidth) / natural.width });
+}
+
+/** pdf.js sizes a text layer from this, the CSS pixels per PDF unit. */
+function setPdfScale(pageBox: HTMLElement, viewport: ReturnType<typeof pdfViewport>) {
+  pageBox.style.setProperty(
+    '--total-scale-factor',
+    String(viewport.scale * (viewport.userUnit || 1))
+  );
+}
+
 function PdfPageCanvas({
   document,
+  textLayerClass,
   pageNumber,
   pageCount,
 }: {
   document: PDFDocumentProxy;
+  textLayerClass: PdfTextLayerClass;
   pageNumber: number;
   pageCount: number;
 }) {
   const wrapperRef = useRef<HTMLElement | null>(null);
+  const pageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const textLayerRef = useRef<HTMLDivElement | null>(null);
+  const laidTextRef = useRef<{ page: PDFPageProxy; textLayer: TextLayer } | null>(null);
+  const widthRef = useRef(0);
   const [availableWidth, setAvailableWidth] = useState(0);
   const [isNearViewport, setIsNearViewport] = useState(
     () => typeof IntersectionObserver === 'undefined'
   );
+  const [isSelected, setIsSelected] = useState(false);
   const [pageHeight, setPageHeight] = useState<number | null>(null);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [rendered, setRendered] = useState(false);
@@ -96,16 +292,29 @@ function PdfPageCanvas({
     return () => observer.disconnect();
   }, []);
 
+  // A page is drawn while it is within 700px of the view, and freed past it.
+  //
+  // The root is the preview's own scroller. With the window as the root, the
+  // scroller clips a page before the margin is measured, so the 700px never
+  // applied and a page was drawn only once it was already on screen.
   useEffect(() => {
     const wrapper = wrapperRef.current;
     if (!wrapper || typeof IntersectionObserver === 'undefined') return;
-
     const observer = new IntersectionObserver(
       (entries) => setIsNearViewport(entries.some((entry) => entry.isIntersecting)),
-      { rootMargin: '700px 0px' }
+      { root: wrapper.closest('.artifact-document-scroll'), rootMargin: '700px 0px' }
     );
     observer.observe(wrapper);
     return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    const ownerDocument = wrapper.ownerDocument;
+    const update = () => setIsSelected(selectionNeedsPage(wrapper));
+    ownerDocument.addEventListener('selectionchange', update);
+    return () => ownerDocument.removeEventListener('selectionchange', update);
   }, []);
 
   useEffect(() => {
@@ -128,9 +337,7 @@ function PdfPageCanvas({
       .then((nextPage) => {
         if (cancelled) return;
         page = nextPage;
-        const initialViewport = page.getViewport({ scale: 1 });
-        const targetWidth = Math.min(4096, availableWidth);
-        const viewport = page.getViewport({ scale: targetWidth / initialViewport.width });
+        const viewport = pdfViewport(page, availableWidth);
         const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
 
         if (
@@ -146,7 +353,6 @@ function PdfPageCanvas({
         canvas.style.width = `${Math.floor(viewport.width)}px`;
         canvas.style.height = `${Math.floor(viewport.height)}px`;
         setPageHeight(Math.floor(viewport.height));
-
         renderTask = page.render({
           canvas,
           viewport,
@@ -173,20 +379,77 @@ function PdfPageCanvas({
     };
   }, [availableWidth, document, isNearViewport, pageNumber]);
 
+  // A new width scales the same spans, so a selection in them survives a drag
+  // of the panel's edge.
+  useEffect(() => {
+    widthRef.current = availableWidth;
+    const laid = laidTextRef.current;
+    if (!laid || !pageRef.current || availableWidth === 0) return;
+    const viewport = pdfViewport(laid.page, availableWidth);
+    setPdfScale(pageRef.current, viewport);
+    laid.textLayer.update({ viewport });
+  }, [availableWidth]);
+
+  // The text, laid over the canvas in transparent ink (preview-panel.css). It
+  // comes and goes with the canvas, except that the selection's own pages keep
+  // it: their pictures are still freed, which is where the memory is.
+  const needsText = (isNearViewport || isSelected) && availableWidth > 0;
+  useEffect(() => {
+    const wrapper = wrapperRef.current;
+    const pageBox = pageRef.current;
+    const layer = textLayerRef.current;
+    if (!wrapper || !pageBox || !layer || !needsText) return;
+
+    let cancelled = false;
+    let textLayer: TextLayer | null = null;
+    let untrack: (() => void) | null = null;
+    void document
+      .getPage(pageNumber)
+      .then(async (page) => {
+        const textContentSource = await page.getTextContent({ includeMarkedContent: true });
+        if (cancelled) return;
+        const viewport = pdfViewport(page, widthRef.current);
+        setPdfScale(pageBox, viewport);
+        setPageHeight(Math.floor(viewport.height));
+        textLayer = new textLayerClass({ textContentSource, container: layer, viewport });
+        laidTextRef.current = { page, textLayer };
+        await textLayer.render();
+        if (cancelled) return;
+        untrack = trackPdfTextLayer(layer);
+        if (selectionNeedsPage(wrapper)) announcePdfSelection(wrapper.ownerDocument);
+      })
+      .catch(() => {
+        // A page whose text cannot be read is still a picture; a cancelled
+        // layer was freed on purpose. Neither is worth a message.
+      });
+
+    return () => {
+      cancelled = true;
+      textLayer?.cancel();
+      untrack?.();
+      laidTextRef.current = null;
+      layer.replaceChildren();
+    };
+  }, [document, needsText, pageNumber, textLayerClass]);
+
   return (
     <figure
       ref={wrapperRef}
       aria-label={`Page ${pageNumber} of ${pageCount}`}
+      data-pdf-page={pageNumber}
       className="flex w-full shrink-0 justify-center"
       style={{ minHeight: pageHeight ?? '48vh' }}
     >
-      <canvas
-        ref={canvasRef}
-        data-rendered={rendered ? 'true' : 'false'}
-        // A page is a white sheet on the paper with a hairline edge (no shadow:
-        // principle 8), faded in once pdf.js has drawn it (preview-panel.css).
-        className={cn('br-preview-page bg-white', renderError && 'hidden')}
-      />
+      <div ref={pageRef} className={cn('br-pdf-page', renderError && 'hidden')}>
+        <canvas
+          ref={canvasRef}
+          data-rendered={rendered ? 'true' : 'false'}
+          // A page is a white sheet on the paper with a hairline edge (no shadow:
+          // principle 8), faded in once pdf.js has drawn it (preview-panel.css).
+          className="br-preview-page bg-white"
+        />
+        <div ref={textLayerRef} className="textLayer" />
+      </div>
       {renderError && (
         <div className="br-preview-page flex min-h-48 w-full flex-col items-center justify-center gap-1 bg-background-default px-6 text-center text-body text-text-muted">
           <span>Could not render page {pageNumber}</span>
@@ -239,7 +502,10 @@ function pdfAssetOptions() {
 const PDF_MAX_IMAGE_PIXELS = 64_000_000;
 
 function PdfPreview({ file, isResizing }: Pick<DocumentPreviewProps, 'file' | 'isResizing'>) {
-  const [document, setDocument] = useState<PDFDocumentProxy | null>(null);
+  const [pdf, setPdf] = useState<{
+    document: PDFDocumentProxy;
+    textLayerClass: PdfTextLayerClass;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -257,8 +523,11 @@ function PdfPreview({ file, isResizing }: Pick<DocumentPreviewProps, 'file' | 'i
       if (pdfjsModule?.GlobalWorkerOptions.workerPort === worker) {
         pdfjsModule.GlobalWorkerOptions.workerPort = null;
       }
+      // pdf.js keeps font measurements for its text layers between documents;
+      // it frees them only when no layer is still being laid out.
+      pdfjsModule?.TextLayer.cleanup();
     };
-    setDocument(null);
+    setPdf(null);
     setError(null);
 
     void import('pdfjs-dist/legacy/build/pdf.mjs')
@@ -282,12 +551,12 @@ function PdfPreview({ file, isResizing }: Pick<DocumentPreviewProps, 'file' | 'i
         return task.promise;
       })
       .then((nextDocument) => {
-        if (!nextDocument || cancelled) return;
+        if (!nextDocument || cancelled || !pdfjsModule) return;
         if (nextDocument.numPages > 500) {
           nextDocument.cleanup();
           throw new Error('This PDF has too many pages to preview safely.');
         }
-        setDocument(nextDocument);
+        setPdf({ document: nextDocument, textLayerClass: pdfjsModule.TextLayer });
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
@@ -303,7 +572,8 @@ function PdfPreview({ file, isResizing }: Pick<DocumentPreviewProps, 'file' | 'i
   }, [file.data, file.path]);
 
   if (error) return <PreviewStatus message={error} />;
-  if (!document) return <PreviewRendering />;
+  if (!pdf) return <PreviewRendering />;
+  const { document, textLayerClass } = pdf;
 
   return (
     <div
@@ -314,15 +584,14 @@ function PdfPreview({ file, isResizing }: Pick<DocumentPreviewProps, 'file' | 'i
       )}
     >
       <PreviewBarMeta>
-        <span data-testid="artifact-strip-count" className="tabular-nums">
-          {PREVIEW_COPY.pages(document.numPages)}
-        </span>
+        <span data-testid="artifact-strip-count">{PREVIEW_COPY.pages(document.numPages)}</span>
       </PreviewBarMeta>
       <div className="mx-auto flex w-full max-w-5xl flex-col items-center gap-4 p-4">
         {Array.from({ length: document.numPages }, (_, index) => (
           <PdfPageCanvas
             key={index + 1}
             document={document}
+            textLayerClass={textLayerClass}
             pageNumber={index + 1}
             pageCount={document.numPages}
           />

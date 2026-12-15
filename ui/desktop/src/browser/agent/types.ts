@@ -59,14 +59,34 @@ export type BrowserAgentRequest = {
   deadlineMs: number;
   /** Where an agent download is saved, under the act grant only (BB-05). */
   downloadDir?: string;
+  /**
+   * The side panel tab the call names (`p-4`), from the frame's arguments. Absent: the chat's
+   * current browser tab, else `front` (context.md 3.6).
+   */
+  tab?: string;
+  /** The tab in front of the chat's panel as the window sees it; null while the panel is closed. */
+  front: string | null;
+  /** Whether the chat is on screen in this window: acting needs it, looking does not (context.md 4.5). */
+  onScreen: boolean;
+  /**
+   * The chat's bound provider, from the daemon's frame as `tier` is. Main keeps the person's site
+   * answers per chat and provider (context.md 4.1).
+   */
+  provider: string;
 };
 
 export type BrowserAgentTabInfo = {
+  /** The side panel's own tab id, `p-4`. */
   tab: string;
   title: string;
   url: string;
   active: boolean;
   opened_by: 'agent' | 'person';
+  /**
+   * Why the model may not use it (context.md 4.1): then `title` is empty and `url` the host only
+   * (empty for a hidden or local page, `application <id>` for an application).
+   */
+  closed?: 'hidden' | 'ask' | 'declined' | 'local';
 };
 
 export type BrowserAgentDownload = {
@@ -104,16 +124,27 @@ export type BrowserAgentResult = {
     needs_act_grant?: boolean;
     /** How `open` ended (L1): the page loaded, the network policy refused it, or it failed. */
     load?: 'loaded' | 'blocked' | 'failed';
+    /**
+     * The file a copy was made from (context.md 4.7): the daemon runs its guards on it before it
+     * returns anything.
+     */
+    source_path?: string;
     error_kind?: string;
   };
 };
 
-/** Main tells the chat's panel to show an agent tab (BB-15). */
+/**
+ * Main tells the chat's panel to bring a tab forward before the agent acts in it (BB-15,
+ * context.md 4.5): a new agent tab, or a tab already in the panel, which `tab` names. The panel
+ * never moves the keyboard focus for it.
+ */
 export type BrowserAgentShowTab = {
   sessionId: string;
   viewId: string;
   url: string;
   title: string;
+  /** The panel tab whose current place this page is, once bound (`p-4`). */
+  tab?: string | null;
 };
 
 /** Main reports that an agent operation started or ended on a tab, for the bar and outline. */

@@ -22,6 +22,7 @@ function artifactIdentity(artifact: ArtifactSource): string {
     return `html:${artifact.title}:${artifact.html.length}:${artifact.html.slice(0, 80)}`;
   }
   if (artifact.kind === 'decisions') return `decisions:${artifact.sessionId}`;
+  if (artifact.kind === 'view') return artifact.key;
   return `resource:${artifact.resource.uri}:${artifact.resource.mimeType ?? ''}`;
 }
 

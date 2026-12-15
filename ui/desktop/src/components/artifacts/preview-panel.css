@@ -10,6 +10,22 @@
    utilities on the same elements. Tokens only; every animation sits under the
    global reduced-motion reset in main.css. */
 
+/* THE PANEL'S READING SIZES (panel.md 15). Code 13/21, tables 14/22, prose
+   15/24, each times the Text size (`--app-font-scale`: Small 1, Standard 1.07,
+   Large 1.15). Written already scaled: the font-scale plugin scales only
+   `font-size`, `line-height` and `--text-*`, so a `--panel-*` px value would
+   stay fixed. One set for every family and mode. The paper (main.css), the code
+   view (`CodeBlock`) and the notebook read them; the reading column stays the
+   chat's 760px. */
+:root {
+  --panel-code: calc(13px * var(--app-font-scale, 1));
+  --panel-code--line-height: calc(21px * var(--app-font-scale, 1));
+  --panel-table: calc(14px * var(--app-font-scale, 1));
+  --panel-table--line-height: calc(22px * var(--app-font-scale, 1));
+  --panel-prose: calc(15px * var(--app-font-scale, 1));
+  --panel-prose--line-height: calc(24px * var(--app-font-scale, 1));
+}
+
 /* TWO GROUNDS, FOR EVERY KIND. The strip keeps the band's ground (it continues
    the 44px top edge); everything under it is the page. An image, a directory, a
    document, a loading or an error state used to sit on the muted ground while
@@ -362,6 +378,7 @@
 .br-preview-image {
   display: flex;
   height: 100%;
+  position: relative;
   overflow: auto;
   padding: 16px;
   box-sizing: border-box;
@@ -463,6 +480,107 @@ canvas.br-preview-page[data-rendered='true'] {
   opacity: 1;
 }
 
+/* A PDF PAGE IS ITS PICTURE AND ITS TEXT (panel.md 22). pdf.js's `TextLayer`
+   lays the page's text over the canvas where the page drew it, in transparent
+   ink, so a drag selects what the eye reads and only the selection shows, in the
+   app's selection colour. DocumentPreview builds the layer with the canvas and
+   frees it with the canvas. The box is the canvas's size: pdf.js sizes the layer
+   from `--total-scale-factor` (set per page) and rounds it down to whole pixels,
+   as the canvas is. The rules are pdf.js's own (web/pdf_viewer.css), scoped to
+   the box; the layer's geometry is the page's, so nothing here is scaled by the
+   Text size. */
+.br-pdf-page {
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  position: relative;
+  flex: none;
+}
+
+.br-pdf-page > canvas {
+  display: block;
+}
+
+.br-pdf-page .textLayer {
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  letter-spacing: normal;
+  word-spacing: normal;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+}
+
+.br-pdf-page .textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+
+.br-pdf-page .textLayer > :not(.markedContent),
+.br-pdf-page .textLayer .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  z-index: 1;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.br-pdf-page .textLayer .markedContent {
+  display: contents;
+}
+
+.br-pdf-page .textLayer span[role='img'] {
+  cursor: default;
+  user-select: none;
+}
+
+.br-pdf-page .textLayer ::selection {
+  background: color-mix(in srgb, var(--selection-hue) var(--selection-alpha), transparent);
+  color: transparent;
+}
+
+.br-pdf-page .textLayer br::selection {
+  background: transparent;
+}
+
+/* Past the last line. While a drag is selecting in this layer it covers the
+   whole page (`.selecting`), so the pointer over a margin extends the selection
+   to the page's end instead of jumping back to its start. */
+.br-pdf-page .textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+}
+
+.br-pdf-page .textLayer.selecting .endOfContent {
+  top: 0;
+}
+
+/* Word and PowerPoint draw their text as the page's own DOM (docx-preview and
+   pptx-renderer: paragraphs, runs and tables), so it is content to read and
+   quote, as the paper is. A chart in a deck is drawn on a canvas and stays a
+   picture. */
+.artifact-docx-preview,
+.artifact-pptx-preview {
+  user-select: text;
+}
+
 /* docx-preview paints its own grey wrapper and shadowed pages; on the paper the
    wrapper is clear and a page takes the same hairline as a PDF page. */
 .artifact-docx-preview .docx-wrapper {
@@ -481,6 +599,12 @@ canvas.br-preview-page[data-rendered='true'] {
    white sheet on the paper has no other edge in light mode. */
 .artifact-pptx-preview > div > div[style*='box-shadow'] {
   box-shadow: 0 0 0 1px var(--border-subtle) !important;
+}
+
+/* "Slide 1" under each slide sits on the paper, not on the slide, and the
+   renderer writes it in #666, which is under 3.1:1 on a dark paper. */
+.artifact-pptx-preview > div > div + div {
+  color: var(--text-muted) !important;
 }
 
 .artifact-docx-preview[data-rendered='false'],

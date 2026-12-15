@@ -10,6 +10,7 @@ import { normalizeCodeLanguage, sandboxedSurface } from './artifactUtils';
 import { PREVIEW_COPY } from './copy';
 import { sandboxFontBody, sandboxFontStyles } from './previewFonts';
 import { PreviewBarMeta } from './PreviewBar';
+import digitsFont from '../../../public/fonts/files/schibsted-grotesk-latin-wght-normal.woff2?url&inline';
 
 type NotebookFile = Extract<ArtifactFilePreview, { kind: 'text' | 'html' }>;
 
@@ -45,6 +46,20 @@ function joined(value: unknown) {
   return '';
 }
 
+// The app's digits-only face (styles/figures.css), for a table's numbers:
+// Schibsted's tabular figures also widen its points and commas ("5 . 5"). Only
+// a document with table cells carries it, because it is the body font again.
+const digitsFace =
+  `@font-face{font-family:"Schibsted Grotesk Digits";font-weight:400 700;unicode-range:U+0030-0039;` +
+  `font-feature-settings:"tnum";src:url("${digitsFont}") format("woff2")}`;
+
+function sandboxDigits(themeFamily: ThemeFamily, html: string) {
+  if (!/<td\b/i.test(html)) return '';
+  return themeFamily === 'alma-mater'
+    ? 'td{font-variant-numeric:tabular-nums}'
+    : `${digitsFace}td{font-family:"Schibsted Grotesk Digits",${sandboxFontBody(themeFamily)}}`;
+}
+
 // Each output is a separate document with no access to the app stylesheet. Both
 // the palette and font data come from the application, independent of the notebook.
 function safeNotebookHtml(
@@ -66,15 +81,22 @@ function safeNotebookHtml(
       html,body{margin:0;color:${foreground};background:${background};font:calc(14px * ${fontScale})/calc(20px * ${fontScale}) ${sandboxFontBody(themeFamily)}}
       body{padding:8px 0}
       img,svg{max-width:100%;height:auto}
-      table{border:1px solid transparent;background:${fill};background-clip:padding-box;border-collapse:separate;border-spacing:0;border-radius:0;overflow:hidden;font-variant-numeric:tabular-nums}
-      td,th{border:0;border-top:1px solid ${border};padding:8px 12px;text-align:right;font-weight:400}
+      table{border:1px solid transparent;background:${fill};background-clip:padding-box;border-collapse:separate;border-spacing:0;border-radius:0;overflow:hidden;font-variant-numeric:lining-nums}
+      td,th{border:0;border-top:1px solid ${border};padding:8px 12px;text-align:right;font-weight:400;line-height:calc(22px * ${fontScale})}
       thead tr:first-child>*,table>tbody:first-child>tr:first-child>*{border-top:0}
       thead th{color:${muted};font-size:calc(12px * ${fontScale});line-height:calc(16px * ${fontScale});font-weight:600}
       tbody th{color:${muted}}
       @media (forced-colors:active){table{border-color:CanvasText}}
+      ${sandboxDigits(themeFamily, html)}
       ::selection{background:${selection}}
     </style></head><body>${html}</body></html>`;
 }
+
+/** The panel's code size (13/21, preview-panel.css), not the chat fence's 12/20. */
+const PANEL_CODE_TYPE = {
+  fontSize: 'var(--panel-code)',
+  lineHeight: 'var(--panel-code--line-height)',
+};
 
 function NotebookOutputView({
   output,
@@ -91,7 +113,7 @@ function NotebookOutputView({
     const traceback =
       output.traceback?.join('\n') || [output.ename, output.evalue].filter(Boolean).join(': ');
     return (
-      <pre className="br-paper-nb-error overflow-auto whitespace-pre-wrap font-mono text-code">
+      <pre className="br-paper-nb-error overflow-auto whitespace-pre-wrap font-mono">
         {traceback || 'Notebook execution failed.'}
       </pre>
     );
@@ -99,7 +121,7 @@ function NotebookOutputView({
 
   const stream = joined(output.text);
   if (stream) {
-    return <pre className="br-paper-nb-stream overflow-auto font-mono text-code">{stream}</pre>;
+    return <pre className="br-paper-nb-stream overflow-auto font-mono">{stream}</pre>;
   }
 
   const data = output.data ?? {};
@@ -142,8 +164,8 @@ function NotebookOutputView({
         sandbox=""
         // The frame's own document paints the family ground; this only covers
         // the moment before it loads, so it must agree — `bg-white` flashed
-        // white over every dark theme.
-        className="min-h-40 w-full bg-background-default"
+        // white over every dark theme. Its floor is main.css's.
+        className="w-full bg-background-default"
       />
     );
   }
@@ -155,7 +177,7 @@ function NotebookOutputView({
 
   const plain = joined(data['text/plain']);
   if (plain) {
-    return <pre className="br-paper-nb-stream overflow-auto font-mono text-code">{plain}</pre>;
+    return <pre className="br-paper-nb-stream overflow-auto font-mono">{plain}</pre>;
   }
 
   const json = data['application/json'];
@@ -168,7 +190,12 @@ function NotebookOutputView({
         style={codeThemesByFamily[themeFamily][resolvedTheme]}
         language="json"
         PreTag="div"
-        customStyle={{ margin: 0, padding: '2px 16px', background: 'transparent' }}
+        customStyle={{
+          margin: 0,
+          padding: '2px 16px',
+          background: 'transparent',
+          ...PANEL_CODE_TYPE,
+        }}
         codeTagProps={{ style: { fontFamily: CODE_FONT_FAMILY, whiteSpace: 'pre-wrap' } }}
       >
         {typeof json === 'string' ? json : JSON.stringify(json, null, 2)}
@@ -228,7 +255,7 @@ export default function NotebookPreview({
       {/* The panel's one bar names the file; the notebook adds its cell count,
           and the kernel is that count's help rather than a second label. */}
       <PreviewBarMeta>
-        <span data-testid="artifact-strip-count" className="tabular-nums">
+        <span data-testid="artifact-strip-count">
           {cellCount.toLocaleString()} cell{cellCount === 1 ? '' : 's'}
         </span>
         {kernel && <InfoTip label={PREVIEW_COPY.kernel} help={PREVIEW_COPY.kernelHelp(kernel)} />}
@@ -269,7 +296,12 @@ export default function NotebookPreview({
                       style={codeThemesByFamily[themeFamily][resolvedTheme]}
                       language={language}
                       PreTag="div"
-                      customStyle={{ margin: 0, padding: '12px 16px', background: 'transparent' }}
+                      customStyle={{
+                        margin: 0,
+                        padding: '12px 16px',
+                        background: 'transparent',
+                        ...PANEL_CODE_TYPE,
+                      }}
                       codeTagProps={{
                         style: { fontFamily: CODE_FONT_FAMILY, whiteSpace: 'pre' },
                       }}
@@ -302,7 +334,7 @@ export default function NotebookPreview({
                 className="br-paper-nb-cell"
                 data-kind="raw"
               >
-                <pre className="br-paper-nb-stream overflow-auto font-mono text-code">{source}</pre>
+                <pre className="br-paper-nb-stream overflow-auto font-mono">{source}</pre>
               </section>
             );
           })}

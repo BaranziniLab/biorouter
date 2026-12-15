@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebPagePreview, { BROWSER_COPY } from './WebPagePreview';
+import { resetPageHostForTests } from './web/pageHost';
+import { ThemeProvider } from '../../contexts/ThemeContext';
 import type {
   EmbeddedBrowserShortcut,
   EmbeddedBrowserState,
@@ -24,6 +26,9 @@ function stateAt(url: string, extra: Partial<EmbeddedBrowserState> = {}): Embedd
     canGoForward: false,
     isLoading: false,
     error: null,
+    site: null,
+    answer: null,
+    local: false,
     ...extra,
   };
 }
@@ -32,14 +37,17 @@ function installBrowser(
   initial: EmbeddedBrowserState,
   suggestions: EmbeddedBrowserSuggestion[] = []
 ) {
-  let push: ((payload: { viewId: string; state: EmbeddedBrowserState }) => void) | undefined;
+  // The bridge answers every listener, as preload's does: the preview's and the page host's.
+  const pushes = new Set<(payload: { viewId: string; state: EmbeddedBrowserState }) => void>();
   let shortcut: ((payload: EmbeddedBrowserShortcut) => void) | undefined;
   const browser = {
     create: vi.fn(async () => initial),
-    onState: vi.fn((listener: typeof push) => {
-      push = listener;
-      return () => {};
-    }),
+    onState: vi.fn(
+      (listener: (payload: { viewId: string; state: EmbeddedBrowserState }) => void) => {
+        pushes.add(listener);
+        return () => pushes.delete(listener);
+      }
+    ),
     onShortcut: vi.fn((listener: typeof shortcut) => {
       shortcut = listener;
       return () => {};
@@ -66,7 +74,10 @@ function installBrowser(
   });
   return {
     browser,
-    report: (state: EmbeddedBrowserState) => act(() => push?.({ viewId: 'tab-1', state })),
+    report: (state: EmbeddedBrowserState) =>
+      act(() => {
+        for (const push of pushes) push({ viewId: 'tab-1', state });
+      }),
     key: (action: EmbeddedBrowserShortcut['action']) =>
       act(() => shortcut?.({ viewId: 'tab-1', action })),
   };
@@ -92,6 +103,7 @@ async function mount(props: Partial<React.ComponentProps<typeof WebPagePreview>>
   return { ...result, onOpenExternal, onOpenInNewTab, onCloseTab };
 }
 
+beforeEach(() => resetPageHostForTests());
 afterEach(() => vi.clearAllMocks());
 
 describe('the browser tab’s life (BB-01)', () => {
@@ -318,6 +330,44 @@ describe('notes, errors and downloads under the bar', () => {
 });
 
 describe('the bar’s ⋯ menu and keys', () => {
+  it('writes the zoom and the match count in the digits-only face', async () => {
+    const { key } = installBrowser(
+      stateAt('https://example.com/', {
+        zoomFactor: 1.1,
+        find: { activeMatchOrdinal: 2, matches: 14 },
+      })
+    );
+    await mount();
+    await key('find');
+    await userEvent.type(
+      await screen.findByRole('textbox', { name: BROWSER_COPY.findInPage }),
+      'm'
+    );
+    for (const count of [screen.getByText('110%'), screen.getByText(BROWSER_COPY.matches(2, 14))]) {
+      expect(count.style.fontFamily).toContain('Schibsted Grotesk Digits');
+      expect(count.style.fontVariantNumeric).toBe('lining-nums');
+    }
+  });
+
+  it('keeps Alma Mater’s own tabular figures, which its Helvetica draws well', async () => {
+    localStorage.setItem('theme_family', 'alma-mater');
+    try {
+      installBrowser(stateAt('https://example.com/', { zoomFactor: 1.1 }));
+      await act(async () => {
+        render(
+          <ThemeProvider>
+            <WebPagePreview url="https://example.com/" viewId="tab-1" onOpenExternal={vi.fn()} />
+          </ThemeProvider>
+        );
+      });
+      const zoom = screen.getByText('110%');
+      expect(zoom.style.fontVariantNumeric).toBe('tabular-nums');
+      expect(zoom.style.fontFamily).toBe('');
+    } finally {
+      localStorage.removeItem('theme_family');
+    }
+  });
+
   it('hides the page while the menu is open, and zooms, bookmarks and finds from it', async () => {
     const { browser } = installBrowser(stateAt('https://example.com/'));
     await mount();

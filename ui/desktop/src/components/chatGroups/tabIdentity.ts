@@ -10,7 +10,7 @@ import type { SessionType } from '../../api';
  * be undefined in all of them.
  */
 
-export type TabLineage = Pick<ChatKindSource, 'acp' | 'diverged_from'>;
+export type TabLineage = Pick<ChatKindSource, 'acp' | 'diverged_from' | 'origin'>;
 
 /**
  * A tab is not a session row — it persists `{tabId, sessionId, title}` and
@@ -48,15 +48,13 @@ export function tabKindSource(
   // parent link for other reasons; the strip's own suite guards that an
   // annotation carrying a parent but no badge marks nothing.
   //
-  // And only `sub_agent` is taken from the row: it is the one kind the
-  // annotation carried and a route change lost. Taking the rest would redraw
-  // every scheduled or terminal chat's tab from a row that may not have
-  // answered yet — a change to tabs this fix has no measurement for.
-  const subagent = annotation?.badge === 'subagent' || rowSessionType === 'sub_agent';
+  // Every other type is the row's, so a scheduled run or a terminal chat has the
+  // glyph on its tab that it has in the sidebar. The shell hands the type over on
+  // the render that brings the tier, so a tab changes once, when both land.
   return {
     name: tab.title,
     ...lineage,
-    session_type: subagent ? 'sub_agent' : null,
+    session_type: annotation?.badge === 'subagent' ? 'sub_agent' : (rowSessionType ?? null),
     // Read only by the Crew test (`isCrewTask`): a Crew task's folder survives
     // a rename that its title prefix does not.
     working_dir: rowWorkingDir ?? null,
@@ -68,13 +66,12 @@ export function tabKindSource(
  * the one resolver History and the sidebar use (`historyRowTitle`; principle 2, say
  * it once; principle 10, names not IDs; vision V1-R2-10 and V1-R3-6).
  *
- * Given what {@link tabKindSource} builds, two kinds change: a sub-agent's tab reads
- * "Reply with ALPHA" beside the robot glyph instead of "Subagent: Reply with ALPHA",
- * and an app's chat reads "Living news router" instead of `app:living-news-router`.
- * A scheduled run keeps "Scheduled job: <id>": the strip does not take `scheduled`
- * from the row, so the tab draws the plain chat glyph and the prefix is the only
- * thing that says what it is. If that ever changes, the title follows on its own,
- * because both read the same source.
+ * Three kinds change: a sub-agent's tab reads "Reply with ALPHA" beside the robot
+ * glyph instead of "Subagent: Reply with ALPHA", an app's chat reads "Living news
+ * router" instead of `app:living-news-router`, and a scheduled run reads
+ * "daily-meditation" beside the clock instead of "Scheduled job: daily-meditation".
+ * Until its row has answered a tab draws the plain bubble and keeps the prefix,
+ * because the glyph and the title read the same source.
  *
  * Display only. The stored `tab.title` is what the rename field starts from and what
  * the rename rolls back to, and the overflow filter matches it as well as this.

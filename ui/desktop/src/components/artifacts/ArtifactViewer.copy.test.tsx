@@ -1,9 +1,52 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../../contexts/ThemeContext';
-import ArtifactViewer from './ArtifactViewer';
+import PanelViewer from './ArtifactViewer';
 import type { ArtifactFilePreview } from './artifactTypes';
 import { PREVIEW_COPY } from './copy';
+import {
+  useLayoutEffect as useShimLayoutEffect,
+  useState as useShimState,
+  type ComponentProps as ShimProps,
+} from 'react';
+import { beforeEach as beforeEachShim } from 'vitest';
+import type { ArtifactSource as ShimSource } from './artifactTypes';
+import { resetPanelStoreForTests } from './panel/panelStore';
+import { openSourceInPanel } from './panel/usePanel';
+import { resetPageHostForTests } from './web/pageHost';
+
+/**
+ * The chat whose side panel this test draws: a new chat for each test, so a viewer an earlier
+ * test left mounted (one that timed out) draws its own chat and not this one.
+ */
+let TEST_PANEL: `chat:${string}` = 'chat:viewer-test-0';
+let testPanelSerial = 0;
+
+/**
+ * The panel as a chat shows it: `artifact` opened in the chat's panel the way BaseChat opens a
+ * card from the transcript, and the viewer drawing that panel's tabs from the store.
+ */
+function ArtifactViewer({
+  artifact,
+  onOpenArtifact: _onOpenArtifact,
+  ...props
+}: Omit<ShimProps<typeof PanelViewer>, 'panelKey'> & {
+  artifact: ShimSource | null;
+  onOpenArtifact?: (artifact: ShimSource) => void;
+}) {
+  // The chat this viewer mounted with stays its chat.
+  const [panelKey] = useShimState(() => TEST_PANEL);
+  useShimLayoutEffect(() => {
+    if (artifact) openSourceInPanel(panelKey, artifact);
+  }, [artifact, panelKey]);
+  return <PanelViewer panelKey={panelKey} {...props} />;
+}
+
+beforeEachShim(() => {
+  resetPanelStoreForTests();
+  resetPageHostForTests();
+  TEST_PANEL = `chat:viewer-test-${++testPanelSerial}`;
+});
 
 const SCRIPT = 'library(ggplot2)\nggsave("volcano.png")\n';
 

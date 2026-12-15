@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../../contexts/ThemeContext';
 import { AppTooltipLayer } from '../ui/AppTooltipLayer';
 import MarkdownContent from '../MarkdownContent';
+import type { EmbeddedBrowserState } from '../../browser/types';
 import { GENERATED_THEMES, THEME_FAMILY_IDS } from '../../styles/themes.generated';
-import ArtifactViewer, { ERROR_DETAILS_LABEL, safeTiffDimensions } from './ArtifactViewer';
+import PanelViewer, { ERROR_DETAILS_LABEL, safeTiffDimensions } from './ArtifactViewer';
 import type { ArtifactSource } from './artifactTypes';
 import { PREVIEW_COPY } from './copy';
 import { artifactSourceFromResource, PAPER_GUTTER_EM, titleFromResourceUri } from './artifactUtils';
@@ -14,6 +15,57 @@ import {
   onArtifactAnnotation,
   resetAnnotationChannelForTests,
 } from '../../utils/annotationChannel';
+import {
+  useLayoutEffect as useShimLayoutEffect,
+  useState as useShimState,
+  type ComponentProps as ShimProps,
+} from 'react';
+import { beforeEach as beforeEachShim } from 'vitest';
+import type { ArtifactSource as ShimSource } from './artifactTypes';
+import { panelStore, resetPanelStoreForTests } from './panel/panelStore';
+import { activeTabOf, currentEntry } from './panel/panelHistory';
+import { usePanelCommands } from './panel/panelToggleRegistry';
+import { runCloseActiveTabCommand } from '../../utils/closeActiveTabCommand';
+import { openSourceInPanel } from './panel/usePanel';
+import { resetPageHostForTests } from './web/pageHost';
+
+/**
+ * The chat whose side panel this test draws: a new chat for each test, so a viewer an earlier
+ * test left mounted (one that timed out) draws its own chat and not this one.
+ */
+let TEST_PANEL: `chat:${string}` = 'chat:viewer-test-0';
+let testPanelSerial = 0;
+
+/**
+ * The panel as a chat shows it: `artifact` opened in the chat's panel the way BaseChat opens a
+ * card from the transcript, and the viewer drawing that panel's tabs from the store.
+ */
+function ArtifactViewer({
+  artifact,
+  onOpenArtifact: _onOpenArtifact,
+  ...props
+}: Omit<ShimProps<typeof PanelViewer>, 'panelKey'> & {
+  artifact: ShimSource | null;
+  onOpenArtifact?: (artifact: ShimSource) => void;
+}) {
+  // The chat this viewer mounted with stays its chat.
+  const [panelKey] = useShimState(() => TEST_PANEL);
+  useShimLayoutEffect(() => {
+    if (artifact) openSourceInPanel(panelKey, artifact);
+  }, [artifact, panelKey]);
+  return <PanelViewer panelKey={panelKey} {...props} />;
+}
+
+beforeEachShim(() => {
+  resetPanelStoreForTests();
+  resetPageHostForTests();
+  TEST_PANEL = `chat:viewer-test-${++testPanelSerial}`;
+});
+
+/** What the test chat's panel shows in front. */
+function shownPlace() {
+  return currentEntry(activeTabOf(panelStore.get(TEST_PANEL)))?.place;
+}
 
 const { decodeTiff, decodeTiffImage, tiffToRgba } = vi.hoisted(() => ({
   decodeTiff: vi.fn(),
@@ -310,11 +362,11 @@ describe('ArtifactViewer', { timeout: 20_000 }, () => {
     await userEvent.click(await screen.findByTestId('artifact-open-here'));
     const share = await screen.findByRole('button', { name: 'Share with agent' });
     expect(onShare).not.toHaveBeenCalledWith(
-      expect.objectContaining({ viewId: expect.stringMatching(/^browser-artifact-tab-/) })
+      expect.objectContaining({ viewId: expect.stringMatching(/^browser-e-/) })
     );
     await userEvent.click(share);
     expect(onShare).toHaveBeenCalledWith(
-      expect.objectContaining({ viewId: expect.stringMatching(/^browser-artifact-tab-/) })
+      expect.objectContaining({ viewId: expect.stringMatching(/^browser-e-/) })
     );
     await userEvent.click(screen.getByRole('button', { name: 'Stop sharing with agent' }));
     expect(onShare).toHaveBeenLastCalledWith(null);
@@ -323,18 +375,7 @@ describe('ArtifactViewer', { timeout: 20_000 }, () => {
   it('publishes current navigation metadata while a live page remains shared', async () => {
     installElectronMock();
     let publishState:
-      | ((payload: {
-          viewId: string;
-          state: {
-            url: string;
-            title: string;
-            sourceRevision: string;
-            canGoBack: boolean;
-            canGoForward: boolean;
-            isLoading: boolean;
-            error: string | null;
-          };
-        }) => void)
+      | ((payload: { viewId: string; state: EmbeddedBrowserState }) => void)
       | undefined;
     vi.mocked(window.electron.embeddedBrowser.onState).mockImplementation((callback) => {
       publishState = callback;
@@ -355,7 +396,7 @@ describe('ArtifactViewer', { timeout: 20_000 }, () => {
     await userEvent.click(await screen.findByTestId('artifact-open-here'));
     await userEvent.click(await screen.findByRole('button', { name: 'Share with agent' }));
     const sharedViewId = onShare.mock.calls.find(([value]) => value?.viewId)?.[0].viewId;
-    expect(sharedViewId).toEqual(expect.stringMatching(/^browser-artifact-tab-/));
+    expect(sharedViewId).toEqual(expect.stringMatching(/^browser-e-/));
 
     act(() => {
       publishState?.({
@@ -368,6 +409,9 @@ describe('ArtifactViewer', { timeout: 20_000 }, () => {
           canGoForward: false,
           isLoading: false,
           error: null,
+          site: null,
+          answer: null,
+          local: false,
         },
       });
     });
@@ -1241,18 +1285,14 @@ describe('ArtifactViewer', { timeout: 20_000 }, () => {
     ).toHaveAttribute('aria-current', 'true');
     expect(screen.getAllByRole('tab')).toHaveLength(1);
     expect(screen.getByRole('tab', { name: 'project' })).toHaveAttribute('aria-selected', 'true');
-    expect(onOpenArtifact).not.toHaveBeenCalled();
+    expect(panelStore.get(TEST_PANEL).tabs).toHaveLength(1);
     expect(screen.queryByRole('button', { name: /up to parent|back to containing/i })).toBeNull();
 
     await userEvent.dblClick(
       screen.getByRole('treeitem', { name: /report\.md, currently viewing/i })
     );
 
-    expect(onOpenArtifact).toHaveBeenCalledWith({
-      kind: 'file',
-      title: 'report.md',
-      path: '/work/project/notes/report.md',
-    });
+    expect(shownPlace()).toMatchObject({ kind: 'file', path: '/work/project/notes/report.md' });
     expect(await screen.findByRole('tab', { name: 'report.md' })).toHaveAttribute(
       'aria-selected',
       'true'
@@ -2301,11 +2341,7 @@ describe('ArtifactViewer', { timeout: 20_000 }, () => {
     await user.click(chartTab);
     expect(chartTab).toHaveAttribute('aria-selected', 'true');
     expect(chartTab.closest('[data-artifact-tab-id]')).toHaveAttribute('data-active', 'true');
-    expect(onOpenArtifact).toHaveBeenLastCalledWith({
-      kind: 'file',
-      title: 'chart-a.html',
-      path: '/work/charts/chart-a.html',
-    });
+    expect(shownPlace()).toMatchObject({ kind: 'file', path: '/work/charts/chart-a.html' });
 
     await user.click(screen.getByRole('button', { name: 'Close chart-a.html' }));
     expect(screen.queryByRole('tab', { name: 'chart-a.html' })).not.toBeInTheDocument();
@@ -2321,50 +2357,56 @@ describe('ArtifactViewer', { timeout: 20_000 }, () => {
     );
   });
 
-  it('closes the active tab with macOS and Windows/Linux browser shortcuts', async () => {
+  it('closes the tab in front from the window close command, only while focus is in the panel', async () => {
     installElectronMock();
     const onClose = vi.fn();
-    const onOpenArtifact = vi.fn();
-    const renderViewer = (title: string) => (
-      <ThemeProvider>
-        <ArtifactViewer
-          artifact={{ kind: 'file', title, path: `/work/${title}` }}
-          onClose={onClose}
-          onOpenArtifact={onOpenArtifact}
-        />
-      </ThemeProvider>
-    );
+    // The chat on screen registers its panel, as BaseChat does.
+    function Chat({ title }: { title: string }) {
+      usePanelCommands({ key: TEST_PANEL, enabled: true, toggle: () => {} });
+      return (
+        <ThemeProvider>
+          <ArtifactViewer
+            artifact={{ kind: 'file', title, path: `/work/${title}` }}
+            onClose={onClose}
+          />
+        </ThemeProvider>
+      );
+    }
 
-    const { rerender } = render(renderViewer('one.txt'));
-    rerender(renderViewer('two.txt'));
-    rerender(renderViewer('three.txt'));
-
+    const { rerender } = render(<Chat title="one.txt" />);
+    rerender(<Chat title="two.txt" />);
+    rerender(<Chat title="three.txt" />);
     await screen.findByRole('tab', { name: 'three.txt' });
-    const macShortcut = new KeyboardEvent('keydown', {
+
+    // The File menu owns Cmd+W: a keydown in the page is not the panel's to answer.
+    const keydown = new KeyboardEvent('keydown', {
       key: 'w',
       metaKey: true,
       bubbles: true,
       cancelable: true,
     });
-    window.dispatchEvent(macShortcut);
-    await waitFor(() =>
-      expect(screen.queryByRole('tab', { name: 'three.txt' })).not.toBeInTheDocument()
-    );
-    expect(macShortcut.defaultPrevented).toBe(true);
+    window.dispatchEvent(keydown);
+    expect(keydown.defaultPrevented).toBe(false);
+    expect(screen.getByRole('tab', { name: 'three.txt' })).toBeInTheDocument();
+
+    // With focus outside the panel the command passes it by.
+    const closeWindow = vi.fn();
+    expect(runCloseActiveTabCommand(closeWindow)).toBe('window');
+    expect(screen.getByRole('tab', { name: 'three.txt' })).toBeInTheDocument();
+
+    screen.getByRole('tab', { name: 'three.txt' }).focus();
+    act(() => {
+      expect(runCloseActiveTabCommand(closeWindow)).toBe('panel-tab');
+    });
+    expect(screen.queryByRole('tab', { name: 'three.txt' })).not.toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'two.txt' })).toHaveAttribute('aria-selected', 'true');
 
-    const crossPlatformShortcut = new KeyboardEvent('keydown', {
-      key: 'w',
-      ctrlKey: true,
-      bubbles: true,
-      cancelable: true,
+    screen.getByRole('tab', { name: 'two.txt' }).focus();
+    act(() => {
+      expect(runCloseActiveTabCommand(closeWindow)).toBe('panel-tab');
     });
-    window.dispatchEvent(crossPlatformShortcut);
-    await waitFor(() =>
-      expect(screen.queryByRole('tab', { name: 'two.txt' })).not.toBeInTheDocument()
-    );
-    expect(crossPlatformShortcut.defaultPrevented).toBe(true);
     expect(screen.getByRole('tab', { name: 'one.txt' })).toHaveAttribute('aria-selected', 'true');
+    expect(closeWindow).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -2431,16 +2473,7 @@ describe('ArtifactViewer', { timeout: 20_000 }, () => {
       )
     );
     expect(previousShortcut.defaultPrevented).toBe(true);
-    expect(onOpenArtifact).toHaveBeenNthCalledWith(1, {
-      kind: 'file',
-      title: 'one.txt',
-      path: '/work/one.txt',
-    });
-    expect(onOpenArtifact).toHaveBeenNthCalledWith(2, {
-      kind: 'file',
-      title: 'three.txt',
-      path: '/work/three.txt',
-    });
+    expect(shownPlace()).toMatchObject({ kind: 'file', path: '/work/three.txt' });
   });
 
   it('leaves Ctrl+Tab alone when focus is OUTSIDE the panel — the chat strip owns it there', async () => {

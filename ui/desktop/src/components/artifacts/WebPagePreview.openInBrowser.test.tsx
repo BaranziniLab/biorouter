@@ -1,7 +1,8 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WebPagePreview, { type EmbeddedBrowserState } from './WebPagePreview';
+import { resetPageHostForTests } from './web/pageHost';
 
 /**
  * The toolbar's "Open in browser" used to hand over the view's current address. A previewed app
@@ -22,21 +23,27 @@ function stateAt(url: string, managedApp: boolean): EmbeddedBrowserState {
     canGoForward: false,
     isLoading: false,
     error: null,
+    site: null,
+    answer: null,
+    local: false,
   };
 }
 
 function installBrowser(initial: EmbeddedBrowserState) {
-  let push: ((payload: { viewId: string; state: EmbeddedBrowserState }) => void) | undefined;
+  // The bridge answers every listener, as preload's does: the preview's and the page host's.
+  const pushes = new Set<(payload: { viewId: string; state: EmbeddedBrowserState }) => void>();
   let viewId = '';
   const browser = {
     create: vi.fn(async (id: string) => {
       viewId = id;
       return initial;
     }),
-    onState: vi.fn((listener: typeof push) => {
-      push = listener;
-      return () => {};
-    }),
+    onState: vi.fn(
+      (listener: (payload: { viewId: string; state: EmbeddedBrowserState }) => void) => {
+        pushes.add(listener);
+        return () => pushes.delete(listener);
+      }
+    ),
     setBounds: vi.fn(async () => {}),
     setVisible: vi.fn(async () => {}),
     destroy: vi.fn(async () => {}),
@@ -51,10 +58,14 @@ function installBrowser(initial: EmbeddedBrowserState) {
   });
   return {
     browser,
-    report: (state: EmbeddedBrowserState) => act(() => push?.({ viewId, state })),
+    report: (state: EmbeddedBrowserState) =>
+      act(() => {
+        for (const push of pushes) push({ viewId: viewId, state });
+      }),
   };
 }
 
+beforeEach(() => resetPageHostForTests());
 afterEach(() => vi.clearAllMocks());
 
 /** "Open in default browser" lives in the bar's ⋯ menu (the design's simplicity rule). */

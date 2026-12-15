@@ -103,6 +103,9 @@ function liveShare(url: string, title: string, sourceRevision: string): LiveBrow
       canGoForward: false,
       isLoading: false,
       error: null,
+      site: null,
+      answer: null,
+      local: false,
     },
   };
 }

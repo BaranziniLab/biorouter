@@ -13,6 +13,9 @@ import {
   useArtifactPanel,
   type ArtifactPanelPresentedChange,
 } from '../src/components/artifacts/useArtifactPanel';
+import { PanelHeaderButton } from '../src/components/artifacts/panel/PanelHeaderButton';
+import { panelStore } from '../src/components/artifacts/panel/panelStore';
+import { openSourceInPanel } from '../src/components/artifacts/panel/usePanel';
 import { AppTooltipProvider } from '../src/components/ui/Tooltip';
 import { ThemeProvider } from '../src/contexts/ThemeContext';
 import { useColumnGlide } from '../src/hooks/useColumnGlide';
@@ -355,6 +358,7 @@ function PanelHarness() {
   const [index, setIndex] = useState(0);
   const presentedChangeRef = useRef<((change: ArtifactPanelPresentedChange) => void) | null>(null);
   const panel = useArtifactPanel({
+    panelKey: 'view:harness-panel',
     isMobile: false,
     // `?grow=1` lets the panel ask for a wider window, as the live chat does.
     allowWindowResize: new URLSearchParams(window.location.search).get('grow') === '1',
@@ -364,7 +368,7 @@ function PanelHarness() {
   presentedChangeRef.current = (change) => {
     if (change.layout === 'side') glide.capture({ windowGrowing: change.windowGrowing });
   };
-  const mounted = Boolean(panel.artifact);
+  const mounted = panel.presented;
   // While a preview is placed, main.css lays the split out as a grid and
   // flattens the column and body (`display: contents`). An inline `display`
   // would beat those rules, so the shell sets one only when nothing is placed.
@@ -377,7 +381,7 @@ function PanelHarness() {
   const openAt = async (next: number) => {
     const entry = files[((next % files.length) + files.length) % files.length];
     setIndex(next);
-    await panel.openArtifact(await entry.make());
+    panel.openArtifact(await entry.make());
   };
   const button = (label: string, onClick: () => void, testId: string) => (
     <button
@@ -456,6 +460,8 @@ function PanelHarness() {
               {button('Open', () => void openAt(index), 'panel-open')}
               {button('Switch', () => void openAt(index + 1), 'panel-switch')}
               {button('Close', () => panel.closePanel(), 'panel-close')}
+              {/* The chat header's own control: shows the panel, empty on a chat with no tabs. */}
+              <PanelHeaderButton expanded={panel.viewerProps.isOpen} onToggle={panel.togglePanel} />
             </div>
             <div data-preview-area="transcript" style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
               <div
@@ -485,19 +491,24 @@ function PanelHarness() {
             </div>
           </div>
         </div>
-        {panel.artifact && <ArtifactViewer {...panel.viewerProps} sessionId="harness-session" />}
+        {panel.presented && <ArtifactViewer {...panel.viewerProps} sessionId="harness-session" />}
       </div>
     </div>
   );
 }
 
+/** The default mode's panel: the store's, as every host's is. */
+const HARNESS_PANEL = 'view:harness' as const;
+
 function Harness() {
-  const [artifact, setArtifact] = useState<ArtifactSource | null>(null);
   const [active, setActive] = useState<string>('');
+  const [shown, setShown] = useState(false);
 
   const open = async (entry: (typeof ARTIFACTS)[number]) => {
     setActive(entry.label);
-    setArtifact(await entry.make());
+    const artifact: ArtifactSource = await entry.make();
+    openSourceInPanel(HARNESS_PANEL, artifact);
+    setShown(true);
   };
 
   // The shell uses inline styles on purpose: Tailwind v4 does not scan
@@ -539,11 +550,13 @@ function Harness() {
         ))}
       </div>
       <div style={{ flex: 1, minWidth: 0, minHeight: 0, height: '100%' }} data-testid="panel-host">
-        {artifact ? (
+        {shown ? (
           <ArtifactViewer
-            artifact={artifact}
-            onClose={() => setArtifact(null)}
-            onOpenArtifact={setArtifact}
+            panelKey={HARNESS_PANEL}
+            onClose={() => {
+              panelStore.closePanel(HARNESS_PANEL);
+              setShown(false);
+            }}
             // A session id is what enables the annotate control — it is
             // chat-only, so a read-only transcript never shows it. The harness
             // stands in for a chat so the region-select can be swept here too.

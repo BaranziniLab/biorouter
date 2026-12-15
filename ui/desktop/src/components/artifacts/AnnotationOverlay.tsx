@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useThemeFamily } from '../../contexts/ThemeContext';
 
 export type SelectedRegion = { x: number; y: number; width: number; height: number };
 
@@ -27,6 +28,20 @@ export const ANNOTATION_MODIFIERS_HINT =
   'Hold Shift for a square, Option to size from the center, or Space to move the box.';
 
 /**
+ * A count that holds still as it changes. Schibsted's own tabular figures also widen its points
+ * and commas ("5 . 5"), so only the digits take the digits-only face, as in styles/figures.css.
+ * Alma Mater's Helvetica has no such flaw.
+ */
+export function useCountFigures(): CSSProperties {
+  return useThemeFamily() === 'alma-mater'
+    ? { fontVariantNumeric: 'tabular-nums' }
+    : {
+        fontFamily: "'Schibsted Grotesk Digits', var(--font-body)",
+        fontVariantNumeric: 'lining-nums',
+      };
+}
+
+/**
  * Drag a rectangle over the panel to select a region.
  *
  * The affordances are lifted from `Cmd+Shift+4`, deliberately: that is the
@@ -51,6 +66,7 @@ export default function AnnotationOverlay({
   onCancel: () => void;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const countFigures = useCountFigures();
   const [drag, setDrag] = useState<Drag | null>(null);
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
   const [isCommitting, setIsCommitting] = useState(false);
@@ -265,8 +281,8 @@ export default function AnnotationOverlay({
         // under the pointer, and flipped near the edges so it cannot be clipped.
         <div
           data-testid="annotation-dimensions"
-          className="pointer-events-none absolute rounded-element bg-black/80 px-1.5 py-0.5 text-supporting tabular-nums text-white"
-          style={{ left: cursor.x + 12, top: cursor.y + 12 }}
+          className="pointer-events-none absolute rounded-element bg-black/80 px-1.5 py-0.5 text-supporting text-white"
+          style={{ left: cursor.x + 12, top: cursor.y + 12, ...countFigures }}
         >
           {Math.round(drag.width)} × {Math.round(drag.height)}
         </div>

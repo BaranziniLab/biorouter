@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   browserLaunchLink,
+  launchPrivateModel,
   mintAppLaunchLink,
   openAppInThisBrowser,
   requestAppLaunch,
@@ -143,7 +144,12 @@ describe('requestAppLaunch: the daemon’s own listener', () => {
       'daemon-secret',
       daemonAnswering({ path, url: `${daemon}${path}` })
     );
-    expect(launch).toEqual({ path, viaBase: `${proxy}${path}`, onDaemon: `${daemon}${path}` });
+    expect(launch).toEqual({
+      path,
+      viaBase: `${proxy}${path}`,
+      onDaemon: `${daemon}${path}`,
+      privateModel: null,
+    });
     // Asked through the proxy, sent to the daemon: the proxy never reaches the browser.
     const link = browserLaunchLink(launch, { daemonListener: true });
     expect(link).toBe(`${daemon}${path}`);
@@ -302,5 +308,34 @@ describe('openAppInThisBrowser', () => {
       })
     ).rejects.toThrow('did not open a new tab');
     expect(daemon).not.toHaveBeenCalled();
+  });
+});
+
+describe('the application model the launch answer names (context.md 4.6)', () => {
+  const path = (t: string) => `/apps/cohort-explorer/?t=${t}`;
+
+  it.each([
+    [true, true],
+    [false, false],
+    ['true', null],
+    [1, null],
+    [undefined, null],
+  ])('reads private_model %j as %j, kept for the link it came with', async (given, expected) => {
+    const t = (given === undefined ? 'aa' : String(given).length.toString(16).padStart(2, '0'))
+      .repeat(32)
+      .slice(0, 64);
+    const launch = await requestAppLaunch(
+      base,
+      'cohort-explorer',
+      'daemon-secret',
+      daemonAnswering({ path: path(t), private_model: given })
+    );
+    expect(launch.privateModel).toBe(expected);
+    expect(launchPrivateModel(`http://127.0.0.1:3000${path(t)}`)).toBe(expected);
+  });
+
+  it('knows nothing about a link it never minted', () => {
+    expect(launchPrivateModel(`${base}${path('0'.repeat(64))}`)).toBeNull();
+    expect(launchPrivateModel(`${base}/apps/cohort-explorer/`)).toBeNull();
   });
 });

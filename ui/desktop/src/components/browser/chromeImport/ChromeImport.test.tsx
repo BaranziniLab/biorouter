@@ -268,6 +268,9 @@ function stateAt(url: string): EmbeddedBrowserState {
     canGoForward: false,
     isLoading: false,
     error: null,
+    site: null,
+    answer: null,
+    local: false,
   };
 }
 

@@ -100,6 +100,35 @@ describe('response selection menu', () => {
       vi.unstubAllGlobals();
     }
   });
+  it('takes a triple click on its last line, and no text past it', async () => {
+    const copySelectedText = vi.fn(async () => {});
+    vi.stubGlobal('electron', { copySelectedText });
+    try {
+      render(
+        <>
+          <Fixture text="The last line" />
+          <p>The next thing on the page</p>
+        </>
+      );
+      const source = screen.getByTestId('source');
+      const next = screen.getByText('The next thing on the page');
+      const extend = (node: Node, offset: number) =>
+        act(() => {
+          document.getSelection()!.setBaseAndExtent(source.firstChild!, 0, node, offset);
+          fireEvent(document, new Event('selectionchange'));
+        });
+      extend(next.firstChild!, 3);
+      expect(fireEvent.contextMenu(source)).toBe(true);
+      expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
+      // Where Chromium ends a triple click: the start of the block after it.
+      extend(next, 0);
+      expect(fireEvent.contextMenu(source)).toBe(false);
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Copy' }));
+      expect(copySelectedText).toHaveBeenCalledExactlyOnceWith('The last line');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it('disables a frozen selection after changing source with the menu open', async () => {
     const { rerender } = render(<Fixture text="Old" />);
     act(selectText);
@@ -114,6 +143,130 @@ describe('response selection menu', () => {
     rerender(<Fixture text="New text" sourceKey="new" />);
     fireEvent.contextMenu(screen.getByTestId('source'));
     expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
+  });
+});
+
+describe('a quote from a PDF', () => {
+  const source = {
+    sessionId: 'pdf-selection',
+    title: 'report.pdf',
+    locator: '/work/report.pdf',
+    revision: 'v1',
+  };
+
+  function Pages({
+    paged = true,
+    onAsk,
+  }: {
+    paged?: boolean;
+    onAsk?: (selection: SelectionSnapshot) => void;
+  }) {
+    const ref = useRef<HTMLDivElement>(null);
+    const selection = useTextSelection(ref, 'report');
+    return (
+      <QuotedTextSelection source={source} selection={selection} sourceKey="report" onAsk={onAsk}>
+        <div ref={ref} data-testid="body">
+          <button type="button" onClick={() => attachSelectedText(source, selection)}>
+            Ask from toolbar
+          </button>
+          {['one', 'two'].map((word, index) => (
+            <figure key={word} data-pdf-page={paged ? index + 3 : undefined}>
+              <div className="textLayer">
+                <span>{word}</span>
+              </div>
+            </figure>
+          ))}
+        </div>
+      </QuotedTextSelection>
+    );
+  }
+
+  const select = (from: string, to: string) =>
+    act(() => {
+      const end = screen.getByText(to).firstChild!;
+      document
+        .getSelection()!
+        .setBaseAndExtent(screen.getByText(from).firstChild!, 0, end, end.textContent!.length);
+      fireEvent(document, new Event('selectionchange'));
+    });
+  const chooseAsk = async () => {
+    fireEvent.contextMenu(screen.getByTestId('body'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
+  };
+
+  it.each([
+    ['one', 'one', '/work/report.pdf, page 3'],
+    ['one', 'two', '/work/report.pdf, pages 3 to 4'],
+  ])('reaches the composer with its page (%s to %s)', async (from, to, locator) => {
+    const receive = vi.fn();
+    const off = onQuotedText(source.sessionId, receive);
+    try {
+      render(<Pages />);
+      select(from, to);
+      await chooseAsk();
+      expect(receive).toHaveBeenCalledExactlyOnceWith({
+        source: { ...source, locator },
+        text: expect.stringContaining(from),
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Ask from toolbar' }));
+      expect(receive).toHaveBeenLastCalledWith({
+        source: { ...source, locator },
+        text: expect.stringContaining(from),
+      });
+    } finally {
+      off();
+    }
+  });
+
+  it('keeps the page of the frozen selection when the pages scroll away under an open menu', async () => {
+    const receive = vi.fn();
+    const off = onQuotedText(source.sessionId, receive);
+    try {
+      render(<Pages />);
+      select('two', 'two');
+      fireEvent.contextMenu(screen.getByTestId('body'));
+      const ask = await screen.findByRole('menuitem', { name: 'Ask about it' });
+      act(() => {
+        document.getSelection()!.removeAllRanges();
+        fireEvent(document, new Event('selectionchange'));
+      });
+      expect(ask).not.toHaveAttribute('aria-disabled');
+      fireEvent.click(ask);
+      expect(receive).toHaveBeenCalledExactlyOnceWith({
+        source: { ...source, locator: '/work/report.pdf, page 4' },
+        text: 'two',
+      });
+    } finally {
+      off();
+    }
+  });
+
+  it('hands the page to a picker that attaches the quote itself', async () => {
+    const onAsk = vi.fn();
+    render(<Pages onAsk={onAsk} />);
+    select('one', 'two');
+    await chooseAsk();
+    expect(onAsk).toHaveBeenCalledExactlyOnceWith({
+      text: expect.stringContaining('two'),
+      sort: undefined,
+      page: ', pages 3 to 4',
+    });
+  });
+
+  it('leaves the locator of any other file as it is', async () => {
+    const receive = vi.fn();
+    const off = onQuotedText(source.sessionId, receive);
+    try {
+      render(<Pages paged={false} />);
+      select('one', 'two');
+      await chooseAsk();
+      expect(receive).toHaveBeenCalledExactlyOnceWith({
+        source,
+        text: expect.stringContaining('one'),
+      });
+    } finally {
+      off();
+    }
   });
 });
 

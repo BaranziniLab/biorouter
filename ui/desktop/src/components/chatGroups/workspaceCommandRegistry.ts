@@ -42,6 +42,11 @@ export type WorkspaceCommand = {
   args?: Record<string, unknown>;
   grant?: string;
   tier?: string;
+  /**
+   * Every panel and browser frame: the chat's bound provider id. Main keeps the person's site
+   * answers under it, so the renderer hands it to main as the frame has it (context.md 4.1).
+   */
+  provider?: string;
   deadline_ms?: number;
   download_dir?: string;
   /** `browser_cancel`: the request id of the operation to abandon. */
@@ -92,8 +97,10 @@ export function applyWorkspaceCommand(
   cmd: WorkspaceCommand
 ): WorkspaceCommandResult | Promise<WorkspaceCommandResult> {
   if (handler) return handler(cmd);
-  // BB-15: no chat surface is mounted (Settings is in front), so the chat is not on screen.
-  // Queueing would replay the operation, possibly a click, whenever a chat next mounts.
+  // BB-15: no ChatGroupsProvider is mounted. It mounts with /pair only, so Settings, Home or
+  // another page is in front and no chat is on screen. Even a look is refused here, because the
+  // handler that forwards browser operations to main lives in that provider. Queueing would
+  // replay the operation, possibly a click, whenever a chat next mounts.
   if (cmd.cmd === 'browser' || cmd.cmd === 'browser_cancel') {
     return {
       ok: false,
