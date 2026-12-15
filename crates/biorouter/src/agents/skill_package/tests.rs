@@ -1239,6 +1239,130 @@ fn remove_and_install_both_refuse_a_shipped_name_through_their_own_bodies() {
         .expect("and must be removable again");
 }
 
+/// Removing a skill that is a link takes the link away and never what it
+/// points to, and a link whose folder is gone can still be removed.
+#[cfg(unix)]
+#[test]
+fn removing_a_link_leaves_its_target() {
+    let tmp = TempDir::new().unwrap();
+    let seeded = tmp.path().join("seeded");
+    let root = tmp.path().join("skills");
+    let mine = tmp.path().join("mine/kit-mail");
+    std::fs::create_dir_all(&seeded).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&mine).unwrap();
+    std::fs::write(
+        mine.join("SKILL.md"),
+        "---\nname: kit-mail\ndescription: x\n---\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&mine, root.join("kit-mail")).unwrap();
+
+    install::remove_in(&seeded, "kit-mail", &root, None).expect("the link is removed");
+    assert!(std::fs::symlink_metadata(root.join("kit-mail")).is_err());
+    assert!(mine.join("SKILL.md").is_file(), "what it pointed to stays");
+
+    std::os::unix::fs::symlink(tmp.path().join("gone"), root.join("dangling")).unwrap();
+    install::remove_in(&seeded, "dangling", &root, None).expect("a dangling link is removed");
+    assert!(std::fs::symlink_metadata(root.join("dangling")).is_err());
+}
+
+/// Every path under `dir`, relative, links not followed.
+fn listing(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = walkdir::WalkDir::new(dir)
+        .min_depth(1)
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            entry
+                .path()
+                .strip_prefix(dir)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// A plugin folder (`.claude-plugin/plugin.json`, its skills in `skills/`)
+/// beside a `.mcp.json` and a `.env`, as a person's checkout carries them.
+fn write_plugin_folder(dir: &Path, skill: &str) {
+    std::fs::create_dir_all(dir.join(".claude-plugin")).unwrap();
+    std::fs::write(
+        dir.join(".claude-plugin/plugin.json"),
+        r#"{"name":"plug","description":"A plugin."}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("skills").join(skill)).unwrap();
+    std::fs::write(
+        dir.join("skills").join(skill).join("SKILL.md"),
+        skill_md(skill, "x"),
+    )
+    .unwrap();
+    std::fs::write(dir.join(".mcp.json"), "{}").unwrap();
+    std::fs::write(dir.join(".env"), "TOKEN=not-a-real-value\n").unwrap();
+}
+
+/// The catalog shows a plugin folder outside Biorouter's own root with
+/// `removal: none`, and the one function that deletes holds to it: every
+/// spelling the removal reads as that folder is refused with a
+/// [`install::RemovalRefusal`] and nothing in the root changes. The rule is
+/// the catalog's, no wider: the same folder in Biorouter's own root goes, and
+/// so does a single skill that carries a manifest beside its `SKILL.md`
+/// (the catalog's `removal: folder` for it).
+#[test]
+fn a_plugin_folder_outside_biorouters_root_is_never_removed() {
+    let tmp = TempDir::new().unwrap();
+    let seeded = tmp.path().join("seeded");
+    let root = tmp.path().join("claude-skills");
+    std::fs::create_dir_all(&seeded).unwrap();
+    write_plugin_folder(&root.join("plug"), "plug-notes");
+    #[cfg(unix)]
+    {
+        let checkout = tmp.path().join("checkout");
+        write_plugin_folder(&checkout, "linked-notes");
+        std::os::unix::fs::symlink(&checkout, root.join("linked")).unwrap();
+    }
+    let before = listing(&root);
+
+    let mut refused = vec!["plug", "PLUG", "plug/", "Plug"];
+    if cfg!(unix) {
+        refused.push("linked");
+    }
+    for id in refused {
+        let error = install::remove_in(&seeded, id, &root, None).expect_err(&format!(
+            "`{id}` names a plugin folder Biorouter did not install"
+        ));
+        let refusal = error
+            .downcast_ref::<install::RemovalRefusal>()
+            .unwrap_or_else(|| panic!("`{id}`: not a RemovalRefusal: {error:#}"));
+        assert!(refusal.0.contains("plugin folder"), "{}", refusal.0);
+        assert!(refusal.0.contains("Nothing was removed"), "{}", refusal.0);
+    }
+    assert_eq!(
+        listing(&root),
+        before,
+        "a refusal changes nothing in the root"
+    );
+
+    // A single skill with a manifest beside its SKILL.md is a skill, not a
+    // plugin folder, and Remove takes it as before.
+    std::fs::create_dir_all(root.join("single/.claude-plugin")).unwrap();
+    std::fs::write(root.join("single/.claude-plugin/plugin.json"), "{}").unwrap();
+    std::fs::write(root.join("single/SKILL.md"), skill_md("single", "x")).unwrap();
+    install::remove_in(&seeded, "single", &root, None).expect("a single skill is removed");
+    assert!(!root.join("single").exists());
+
+    // Biorouter's own root: the plugin folder goes, `.mcp.json` and all.
+    write_plugin_folder(&seeded.join("plug"), "plug-notes");
+    install::remove_in(&seeded, "plug", &seeded, None)
+        .expect("a plugin folder in Biorouter's own root is removed");
+    assert!(!seeded.join("plug").exists());
+    assert_eq!(listing(&root), before);
+}
+
 // ---------------------------------------------------------------------------
 // J-P06: the doors around a redirect stub.
 // ---------------------------------------------------------------------------
@@ -1361,8 +1485,10 @@ fn only_the_removal_door_calls_the_plain_remove() {
                 "agents/skill_package/tests.rs: remove_dropping",
                 "_choices x3"
             ),
-            // The shipped-skill guard's two cases.
-            concat!("agents/skill_package/tests.rs: remove", "_in( x2"),
+            // The shipped-skill guard's two cases, the two links removed in
+            // `removing_a_link_leaves_its_target`, and the three removals of
+            // `a_plugin_folder_outside_biorouters_root_is_never_removed`.
+            concat!("agents/skill_package/tests.rs: remove", "_in( x7"),
             // The update engine's tests of a folder removed between its survey
             // and its write, and the three of what a removal does to the
             // skill's saved copies (routine ones go; the person's, and any it

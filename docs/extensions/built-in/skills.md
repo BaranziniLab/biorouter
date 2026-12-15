@@ -71,6 +71,14 @@ Open **Skills** and search **Marketplace** for a published skill or bundle. Sele
 
 > **Note.** A skill's identity comes from the `name` in its frontmatter, not from its directory name. BioRouter parses each `SKILL.md` and keys the skill by `metadata.name`, so a skill stored in `run-gwas/` but declaring `name: gwas-pipeline` is known to BioRouter as `gwas-pipeline`. Keeping the two the same avoids confusion, but the frontmatter is what wins.
 
+## Bundles and commands
+
+Several skills kept together show as one **bundle**: one row on the Skills page with its skills under it, and one switch. A bundle can be a folder of skill folders, a plugin folder (`.claude-plugin/plugin.json` or `.codex-plugin/plugin.json` with a `skills/` folder), a package you installed, or several links in a skills folder into one folder of your own, such as `~/.claude/skills/kit-email -> ~/kit/kit-email`. Links are grouped when that folder has a plugin manifest or one of the skills is named after the folder. Other files in that folder, such as a `README.md` or a folder of notes, are never listed, read or sent to a model. The rules are in [Bundles](../skill-catalog.md#bundles).
+
+Each skill also has a command: type `/` and its name as the first word of a message, for example `/kit-email write to the lab`, and the skill loads for that message. When a Biorouter command or one of your workflow commands already uses the name, the command is `/<bundle>:<name>`. Typing a bundle's name as a command loads the bundle's own skill, or a short list of its skills.
+
+In the terminal, `biorouter skill list` shows each bundle once with its skills under it. `biorouter skill disable <bundle>/` switches a whole bundle off, and `<bundle>/<name>` names one of its skills.
+
 ## Skills that ship with BioRouter
 
 Some skills come with BioRouter. At every start BioRouter writes each one's `SKILL.md` into `~/.config/biorouter/skills/`, and it always uses its own copy: if that file is changed, the change is ignored and the file is put back at the next start. To change how one behaves, write a skill of your own under another name, or switch the built-in one off. A built-in skill that comes with extra pages gives them to the agent as part of the skill's text, so they are never separate files on disk. If anything in that folder is a link, BioRouter does not write through it; it logs the link and leaves it alone. The details are in [The skill catalog](../skill-catalog.md#what-a-built-in-skill-is-served-from-and-the-files-it-ships-j-p01).

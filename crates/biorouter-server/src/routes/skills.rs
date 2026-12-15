@@ -106,12 +106,14 @@ pub struct SkillCatalogQuery {
 #[serde(rename_all = "camelCase")]
 pub struct SessionSkillsRequest {
     pub session_id: String,
-    /// Skill (or bundle) names to enable for this conversation, even where the
-    /// machine-wide preference has them off.
+    /// The `choice` of each skill or bundle to enable for this conversation,
+    /// even where the machine-wide preference has it off. A bundle's switch
+    /// also clears its members' own entries.
     #[serde(default)]
     pub add: Vec<String>,
-    /// Skill (or bundle) names to disable for this conversation, even where the
-    /// machine-wide preference has them on.
+    /// The `choice` of each skill or bundle to disable for this conversation,
+    /// even where the machine-wide preference has it on. A links bundle also
+    /// saves each member's own choice, so they stay off if the group goes.
     #[serde(default)]
     pub remove: Vec<String>,
 }
@@ -228,22 +230,29 @@ pub async fn set_session_skills(
     }
 
     // J-P06: a switch named by a superseded name is saved under its installed
-    // replacement, so the old row and the new one move together.
-    let (add, remove, notices) =
-        skill_catalog::current().choices_for_write(&request.add, &request.remove);
-    let over = session_skills::apply(state.session_manager(), &request.session_id, &add, &remove)
-        .await
-        .map_err(|e| {
-            // `apply` reports a missing session as an error rather than a silent
-            // grant, and that case is the caller's mistake, not the daemon's.
-            let missing = format!("{e:#}").contains("not found");
-            let status = if missing {
-                StatusCode::NOT_FOUND
-            } else {
-                StatusCode::INTERNAL_SERVER_ERROR
-            };
-            (status, format!("{e:#}"))
-        })?;
+    // replacement, so the old row and the new one move together. Each entry is
+    // a catalog `choice`; a bundle's switch clears its members' own entries,
+    // which would otherwise beat it.
+    let (write, notices) = skill_catalog::current().session_switches(&request.add, &request.remove);
+    let over = session_skills::apply_clearing(
+        state.session_manager(),
+        &request.session_id,
+        &write.clear,
+        &write.add,
+        &write.remove,
+    )
+    .await
+    .map_err(|e| {
+        // `apply` reports a missing session as an error rather than a silent
+        // grant, and that case is the caller's mistake, not the daemon's.
+        let missing = format!("{e:#}").contains("not found");
+        let status = if missing {
+            StatusCode::NOT_FOUND
+        } else {
+            StatusCode::INTERNAL_SERVER_ERROR
+        };
+        (status, format!("{e:#}"))
+    })?;
 
     // Read the catalog only after the write committed, so what comes back is
     // confirmed state rather than the optimistic answer the caller already has.
@@ -324,8 +333,8 @@ mod tests {
             "async fn set_session_skills(\n    State(state): State<Arc<AppState>>,",
         );
         assert!(
-            body.contains("session_skills::apply("),
-            "the persisted write is `session_skills::apply`"
+            body.contains("session_skills::apply_clearing("),
+            "the persisted write is `session_skills::apply_clearing`"
         );
         assert!(
             !body.contains("skills-config.json"),
@@ -334,6 +343,36 @@ mod tests {
         // Negative control: the extractor stopped inside this handler and did
         // not run on to the refresh handler next door.
         assert!(!body.contains("fn refresh_skill_catalog"));
+    }
+
+    /// What the catalog shows as `removal: none` (one link of a links bundle,
+    /// a plugin folder outside Biorouter's own root) is refused at this door
+    /// before anything is removed, with 409, and a refusal the removal itself
+    /// raises is a 409 too, never "not found". The behaviour is pinned by
+    /// `a_folder_biorouter_does_not_delete_is_refused_by_the_route`.
+    #[test]
+    fn a_folder_biorouter_does_not_delete_is_refused_before_the_removal() {
+        let src = include_str!("skills.rs");
+        let body = crate::routes::body_of(
+            src,
+            "pub async fn remove_skill_package(\n    State(state): State<Arc<AppState>>,",
+        );
+        let refusal = body
+            .find("skill_package::removal_refusal(")
+            .expect("the shared refusal is in the handler");
+        let removal = body
+            .find("remove_keeping_choices(")
+            .expect("the removal is in the handler");
+        assert!(refusal < removal, "refused before anything is removed");
+        assert!(body
+            .get(refusal..removal)
+            .is_some_and(|between| between.contains("StatusCode::CONFLICT")));
+        let mapped = body
+            .find("RemovalRefusal")
+            .expect("the removal's own refusal is mapped");
+        assert!(body
+            .get(mapped..)
+            .is_some_and(|after| after.contains("StatusCode::CONFLICT")));
     }
 
     /// Reading the catalog back *after* the write is what makes the response
@@ -345,7 +384,9 @@ mod tests {
             src,
             "async fn set_session_skills(\n    State(state): State<Arc<AppState>>,",
         );
-        let write = body.find("session_skills::apply(").expect("write present");
+        let write = body
+            .find("session_skills::apply_clearing(")
+            .expect("write present");
         let read = body
             .find("let catalog = skill_catalog::current();")
             .expect("read present");
@@ -551,6 +592,168 @@ mod tests {
             "the reply counted a copy that was not kept"
         );
         biorouter::agents::skill_catalog::invalidate();
+    }
+
+    /// Every file under `dir`, relative, links not followed: what a refused
+    /// removal must leave exactly as it was.
+    fn tree_of(dir: &std::path::Path) -> Vec<String> {
+        fn walk(base: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                out.push(
+                    path.strip_prefix(base)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    walk(base, &path, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(dir, dir, &mut out);
+        out.sort();
+        out
+    }
+
+    /// The finding this pins: a plugin folder in `~/.claude/skills` (a
+    /// `.claude-plugin/plugin.json`, its skills in `skills/`, beside a
+    /// `.mcp.json` and a `.env`) showed `removal: none` on the screens while
+    /// `POST /skills/packages/remove` deleted the whole folder. The route now
+    /// answers 409 and leaves every file, under any spelling of the id that
+    /// the removal would read as that folder; one link of a links bundle the
+    /// same. The rule stays scoped: a plain skill beside the plugin, and a
+    /// plugin folder in Biorouter's own root, are still removed.
+    #[tokio::test]
+    async fn a_folder_biorouter_does_not_delete_is_refused_by_the_route() {
+        use biorouter::agents::skill_catalog::{self, Removal};
+        use std::path::Path;
+
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let sandbox = tempfile::tempdir().unwrap();
+        let home = sandbox.path().join("home");
+        let _env = crate::test_sandbox::relocate_path_root_and_home(
+            sandbox.path(),
+            &home,
+            Vec::<(&'static str, Option<String>)>::new(),
+        );
+        let claude = home.join(".claude/skills");
+        let own = biorouter::agents::skill_package::install::install_root();
+
+        let write_skill = |dir: &Path, name: &str| {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(
+                dir.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: About {name}.\n---\n\nBody.\n"),
+            )
+            .unwrap();
+        };
+        let write_plugin = |dir: &Path, skill: &str| {
+            std::fs::create_dir_all(dir.join(".claude-plugin")).unwrap();
+            std::fs::write(
+                dir.join(".claude-plugin/plugin.json"),
+                r#"{"name":"plug","description":"A plugin."}"#,
+            )
+            .unwrap();
+            write_skill(&dir.join("skills").join(skill), skill);
+            std::fs::write(dir.join(".mcp.json"), "{}").unwrap();
+            std::fs::write(dir.join(".env"), "TOKEN=not-a-real-value\n").unwrap();
+        };
+        write_plugin(&claude.join("plug"), "plug-notes");
+        write_skill(&claude.join("solo"), "solo");
+        write_plugin(&own.join("own-plug"), "own-plug-notes");
+        #[cfg(unix)]
+        let pen = {
+            let pen = sandbox.path().join("pen");
+            for member in ["pen", "pen-mail"] {
+                write_skill(&pen.join(member), member);
+                std::os::unix::fs::symlink(pen.join(member), claude.join(member)).unwrap();
+            }
+            pen
+        };
+        skill_catalog::invalidate();
+
+        // What the screens show, so the door below is held to the same answer.
+        let view = skill_catalog::current().view(&Default::default());
+        let removal_of = |name: &str, root: &Path| {
+            view.bundles
+                .iter()
+                .find(|bundle| bundle.name == name && bundle.source_root == root)
+                .map(|bundle| bundle.removal)
+        };
+        assert_eq!(removal_of("plug", &claude), Some(Removal::None));
+        assert_eq!(removal_of("own-plug", &own), Some(Removal::Folder));
+
+        let state = crate::state::AppState::new().await.unwrap();
+        let remove = |id: &str, root: Option<&Path>| {
+            super::remove_skill_package(
+                axum::extract::State(state.clone()),
+                axum::Json(super::RemovePackageRequest {
+                    id: id.to_string(),
+                    source_root: root.map(|root| root.to_string_lossy().into_owned()),
+                }),
+            )
+        };
+
+        let plugin_before = tree_of(&claude.join("plug"));
+        assert!(plugin_before.contains(&".mcp.json".to_string()));
+        for id in ["plug", "PLUG", "plug/"] {
+            let Err((status, text)) = remove(id, Some(&claude)).await else {
+                panic!("removing the plugin folder as `{id}` was not refused");
+            };
+            assert_eq!(status, axum::http::StatusCode::CONFLICT, "{id}: {text}");
+            assert!(text.contains("plugin folder"), "{id}: {text}");
+        }
+        assert_eq!(
+            tree_of(&claude.join("plug")),
+            plugin_before,
+            "a refused removal leaves every file of the plugin folder"
+        );
+        assert!(
+            tree_of(&claude)
+                .iter()
+                .all(|path| !path.starts_with(".br-")),
+            "a refused removal writes nothing in the root: {:?}",
+            tree_of(&claude)
+        );
+
+        #[cfg(unix)]
+        {
+            let pen_before = tree_of(&pen);
+            for id in ["pen-mail", "Pen-Mail"] {
+                let Err((status, text)) = remove(id, Some(&claude)).await else {
+                    panic!("one link of the links bundle was removed as `{id}`");
+                };
+                assert_eq!(status, axum::http::StatusCode::CONFLICT, "{id}: {text}");
+                assert!(
+                    text.contains("links of the skill bundle `pen`"),
+                    "{id}: {text}"
+                );
+            }
+            assert!(std::fs::symlink_metadata(claude.join("pen-mail")).is_ok());
+            assert_eq!(tree_of(&pen), pen_before);
+        }
+
+        // Scoped: a plain skill beside the plugin, and a plugin folder in
+        // Biorouter's own root, are still removed.
+        let axum::Json(solo) = remove("solo", Some(&claude))
+            .await
+            .expect("a plain skill in ~/.claude/skills is still removed");
+        assert_eq!(solo.package.id, "solo");
+        assert!(!claude.join("solo").exists());
+        let axum::Json(own_plug) = remove("own-plug", None)
+            .await
+            .expect("a plugin folder in Biorouter's own root is still removed");
+        assert_eq!(own_plug.package.id, "own-plug");
+        assert!(!own.join("own-plug").exists());
+        assert_eq!(tree_of(&claude.join("plug")), plugin_before);
+        skill_catalog::invalidate();
     }
 
     /// J-P06 at the HTTP doors: a per-chat switch naming an old skill name is
@@ -1236,6 +1439,9 @@ pub struct RemovedPackage {
         (status = 200, description = "Removed", body = RemovedPackage),
         (status = 401, description = "Unauthorized - invalid or missing secret key"),
         (status = 404, description = "No such package"),
+        (status = 409, description = "A folder Biorouter does not delete: one link of a links \
+                                      bundle, or a plugin folder outside Biorouter's own skills \
+                                      root (body = plain text)"),
     ),
     security(("api_key" = [])),
     tag = "skills",
@@ -1257,13 +1463,27 @@ pub async fn remove_skill_package(
                 )
             })?,
     };
+    // What the catalog shows as `removal: none` for a folder Biorouter does not
+    // delete (one link of a links bundle, a plugin folder outside Biorouter's
+    // own root) is refused at this door too, not only on the screens: this
+    // route takes any skills root by name.
+    if let Some(refusal) = skill_package::removal_refusal(&root, &request.id) {
+        return Err((StatusCode::CONFLICT, refusal));
+    }
     // J-P06: a redirect stub in the package carries choices saved for its old
     // name; they are pinned onto the replacement before it goes.
     let before = skill_catalog::current().skills();
     let (removed, _kept) =
         skill_package::remove_keeping_choices(&request.id, &root, &before, state.session_manager())
             .await
-            .map_err(|e| (StatusCode::NOT_FOUND, format!("{e:#}")))?;
+            .map_err(
+                |e| match e.downcast_ref::<skill_package::RemovalRefusal>() {
+                    // The removal asks the same question; a folder that changed
+                    // since the check above is still a conflict, not "not found".
+                    Some(refusal) => (StatusCode::CONFLICT, refusal.0.clone()),
+                    None => (StatusCode::NOT_FOUND, format!("{e:#}")),
+                },
+            )?;
     // The package id stands in for its components: consumers refetch on the
     // revision and read nothing else from the event.
     CatalogEvents::global().publish_skill_package_removed(std::slice::from_ref(&removed.id), None);

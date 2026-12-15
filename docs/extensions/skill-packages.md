@@ -136,6 +136,17 @@ Components are found exactly one level below that root, never at any depth: a
 skill's own `references/` or `scripts/` folder may itself hold a `SKILL.md`, and
 a deeper match would promote a support file to a component.
 
+A package installed this way is one bundle in the catalog. The catalog also
+reads two shapes that were never imported: a plugin folder placed in a skills
+root by hand (`.claude-plugin/plugin.json` with `skills/<x>/SKILL.md`), and
+links in a skills root into one folder of the person's own. Neither is copied
+or rewritten; see [Bundles](skill-catalog.md#bundles). The remover refuses
+both outside its own reach: one link of a links bundle, and a plugin folder
+outside Biorouter's own root (the route answers 409, the terminal and the
+model's tool refuse with the same sentence), so it never takes one link of a
+bundle away or deletes someone's checkout. A plugin folder in Biorouter's own
+root is removed like any package.
+
 ## Ambiguity is a question, not a default
 
 The plan carries an `ambiguity` when — and only when — **no manifest spoke and

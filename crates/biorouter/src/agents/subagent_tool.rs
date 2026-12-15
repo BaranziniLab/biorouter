@@ -4005,17 +4005,43 @@ async fn resolve_child_skills(
 /// saves it under its installed replacement, as every other writer of a skill
 /// choice does (J-P06, `skill_redirects`).
 fn known_skill_names(view: &crate::agents::skill_catalog::CatalogView) -> BTreeMap<String, String> {
+    // Each name maps to what its switch saves (`choice`). The skill of a name
+    // comes first, so a member named after its bundle is that one skill;
+    // `<bundle>/`, `<bundle>/<skill>` and `<bundle>:<skill>` name exactly.
+    let choice_of = |name: &str, choice: &str| {
+        if choice.is_empty() {
+            name.to_string()
+        } else {
+            choice.to_string()
+        }
+    };
     let mut known = BTreeMap::new();
     for skill in &view.skills {
+        let choice = choice_of(&skill.name, &skill.choice);
         known
             .entry(skill.name.to_lowercase())
-            .or_insert_with(|| skill.name.clone());
+            .or_insert_with(|| choice.clone());
+        if let Some(bundle) = &skill.bundle {
+            for spelling in [
+                format!("{bundle}/{}", skill.name),
+                format!("{bundle}:{}", skill.name),
+            ] {
+                known
+                    .entry(spelling.to_lowercase())
+                    .or_insert_with(|| choice.clone());
+            }
+        }
     }
     for bundle in &view.bundles {
-        for spelling in [&bundle.name, &bundle.display_name] {
+        let choice = choice_of(&bundle.name, &bundle.choice);
+        for spelling in [
+            bundle.name.clone(),
+            bundle.display_name.clone(),
+            format!("{}/", bundle.name),
+        ] {
             known
                 .entry(spelling.to_lowercase())
-                .or_insert_with(|| bundle.name.clone());
+                .or_insert_with(|| choice.clone());
         }
     }
     known

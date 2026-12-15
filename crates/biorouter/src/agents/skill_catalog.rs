@@ -64,6 +64,7 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 use super::session_skills::{OverrideMatch, SessionSkillOverride};
+use super::skill_bundles::{self, BundleManifest, ChoiceIndex, SessionWrite, SwitchTarget};
 use super::skill_credits::SkillCredit;
 use super::skill_package::update::BaamSummary;
 use super::skill_redirects::{CarriedChoice, Expanded, Redirects};
@@ -196,7 +197,31 @@ pub fn roots() -> Vec<SkillRoot> {
         }
     }
 
+    without_repeats(roots)
+}
+
+/// `roots` without a root whose real folder is already listed: the first one
+/// keeps its place and its source. Started from the home folder,
+/// `<cwd>/.claude/skills` IS `~/.claude/skills`, and reading it again last
+/// labelled every Claude skill "Project" and let it beat Biorouter's own
+/// folder for a shared name. A root that does not exist is compared by its
+/// path as written.
+pub(crate) fn without_repeats(roots: Vec<SkillRoot>) -> Vec<SkillRoot> {
+    let mut seen: Vec<PathBuf> = Vec::new();
     roots
+        .into_iter()
+        .filter(|root| {
+            let real = skill_bundles::real_path(&root.path);
+            if seen
+                .iter()
+                .any(|known| skill_bundles::same_path(known, &real))
+            {
+                return false;
+            }
+            seen.push(real);
+            true
+        })
+        .collect()
 }
 
 /// [`roots`] as a path → provenance lookup, so a caller projecting many skills
@@ -327,6 +352,44 @@ pub struct CatalogSkill {
     /// installed on its own). A bundle member's summary is on its bundle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baam: Option<BaamSummary>,
+    /// The exact text a switch for this skill saves, in `add`, `remove` and
+    /// `disabled[]`. The bare name, except a member named after its bundle
+    /// folder, which saves `<bundle>/<name>` (`skill_bundles`).
+    #[serde(default)]
+    pub choice: String,
+    /// The command that loads this skill in a chat: `/name`, or
+    /// `/<bundle>:<name>` when a command or workflow holds the name. Null when
+    /// the name cannot be typed.
+    #[serde(default)]
+    pub slash: Option<String>,
+    /// What Remove would delete.
+    #[serde(default)]
+    pub removal: Removal,
+}
+
+/// What Remove would delete for one catalog row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum Removal {
+    /// The folder and everything in it.
+    #[default]
+    Folder,
+    /// The link in the skills folder only; the folder it points to stays.
+    Link,
+    /// Nothing: no Remove is offered (a shipped skill, an extension's, a
+    /// bundle member, a links bundle, a plugin checkout).
+    None,
+}
+
+/// A bundle's switch, worked out from its members (old-name stubs do not
+/// count).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SwitchState {
+    #[default]
+    On,
+    Off,
+    Some,
 }
 
 /// A directory of skills installed and removed as one unit.
@@ -389,6 +452,26 @@ pub struct CatalogBundle {
     /// its folder carries a BAAM receipt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baam: Option<BaamSummary>,
+    /// The exact text a switch for the whole bundle saves: the bare id, or
+    /// `<id>/` for a links bundle, whose members keep their bare names.
+    #[serde(default)]
+    pub choice: String,
+    /// The plugin manifest's description, else the description of the member
+    /// named after the bundle or of the package's entry point. Safe for a
+    /// model.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// The first sentence of the bundle folder's `README.md`, read only when
+    /// there is no description. For the person's screen only: no model path
+    /// reads it.
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// On when every member is on, off when none is.
+    #[serde(default)]
+    pub switch_state: SwitchState,
+    /// What Remove would delete.
+    #[serde(default)]
+    pub removal: Removal,
 }
 
 /// The part of an installed package's record the interface needs. The full
@@ -536,10 +619,34 @@ pub struct SkillCatalog {
 struct BundleRecord {
     directory: PathBuf,
     source_root: PathBuf,
+    /// The member named after the bundle (or the package's entry point)
+    /// first, then A to Z.
     members: Vec<String>,
     package: Option<PackageSummary>,
     /// The bundle folder's `PROVENANCE.md`, looked up once per scan.
     credits_file: Option<PathBuf>,
+    kind: BundleKind,
+    manifest: Option<BundleManifest>,
+    choice: String,
+    description: Option<String>,
+    summary: Option<String>,
+}
+
+/// How a bundle was found (`docs/extensions/skill-catalog.md`, "Bundles").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BundleKind {
+    /// An installed package: its record names the members.
+    Package,
+    /// A plugin folder: a manifest and `skills/<x>/SKILL.md`.
+    Plugin,
+    /// A folder of skill folders.
+    Folder,
+    /// Links in a skills root into one folder.
+    Links,
+}
+
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
 /// The file every item folder of the BAAM skills repository carries from
@@ -599,20 +706,80 @@ impl SkillCatalog {
             let Some(bundle_name) = skill.bundle_name.clone() else {
                 continue;
             };
-            let directory = skill.source_root.join(&bundle_name);
+            let links = skill.links_bundle_dir.is_some();
+            let directory = skill
+                .links_bundle_dir
+                .clone()
+                .unwrap_or_else(|| skill.source_root.join(&bundle_name));
             let key = (skill.source_root.clone(), bundle_name);
-            let entry = bundles.entry(key).or_insert_with(|| BundleRecord {
-                package: read_package_record(&directory),
-                credits_file: credits_record_in(&directory),
-                directory,
-                source_root: skill.source_root.clone(),
-                members: Vec::new(),
+            let entry = bundles.entry(key).or_insert_with(|| {
+                // A links folder is the person's own: nothing in it is read
+                // but the evidence and the manifest.
+                let package = if links {
+                    None
+                } else {
+                    read_package_record(&directory)
+                };
+                let kind = if links {
+                    BundleKind::Links
+                } else if package.is_some() {
+                    BundleKind::Package
+                } else if is_plugin_folder(&directory) {
+                    BundleKind::Plugin
+                } else {
+                    BundleKind::Folder
+                };
+                let manifest = matches!(kind, BundleKind::Links | BundleKind::Plugin)
+                    .then(|| skill_bundles::read_bundle_manifest(&directory))
+                    .flatten();
+                BundleRecord {
+                    package,
+                    credits_file: if links {
+                        None
+                    } else {
+                        credits_record_in(&directory)
+                    },
+                    directory,
+                    source_root: skill.source_root.clone(),
+                    members: Vec::new(),
+                    kind,
+                    manifest,
+                    choice: skill.bundle_choice().unwrap_or_default(),
+                    description: None,
+                    summary: None,
+                }
             });
             entry.members.push(skill.metadata.name.clone());
         }
-        for record in bundles.values_mut() {
+        for ((_, id), record) in bundles.iter_mut() {
             record.members.sort();
             record.members.dedup();
+            let lead = if record.members.contains(id) {
+                Some(id.clone())
+            } else {
+                record
+                    .package
+                    .as_ref()
+                    .and_then(|package| package.entry_point.clone())
+                    .filter(|entry| record.members.contains(entry))
+            };
+            if let Some(lead) = &lead {
+                record.members.retain(|member| member != lead);
+                record.members.insert(0, lead.clone());
+            }
+            record.description = record
+                .manifest
+                .as_ref()
+                .and_then(|manifest| manifest.description.clone())
+                .or_else(|| {
+                    let lead = skills.get(lead.as_ref()?)?;
+                    (!lead.metadata.description.trim().is_empty())
+                        .then(|| lead.metadata.description.clone())
+                });
+            // For the person only, and only when nothing else describes it.
+            if record.description.is_none() && record.kind != BundleKind::Links {
+                record.summary = skill_bundles::readme_sentence(&record.directory);
+            }
         }
 
         let mut watched: Vec<PathBuf> = roots.iter().map(|root| root.path.clone()).collect();
@@ -651,6 +818,26 @@ impl SkillCatalog {
                 .values()
                 .map(|record| record.directory.join(CREDITS_RECORD_FILE)),
         );
+        // A links folder and its evidence, present or not, for every link: adding
+        // or removing a manifest or a namesake regroups at once.
+        for skill in skills.values() {
+            if let Some(parent) = skill_bundles::link_parent(&skill.directory) {
+                watched.extend(skill_bundles::evidence_paths(&parent));
+            }
+        }
+        for record in bundles.values() {
+            match record.kind {
+                BundleKind::Links => {
+                    watched.extend(skill_bundles::evidence_paths(&record.directory))
+                }
+                BundleKind::Plugin => watched.extend(
+                    skill_bundles::PLUGIN_MANIFESTS
+                        .iter()
+                        .map(|relative| record.directory.join(relative)),
+                ),
+                BundleKind::Package | BundleKind::Folder => {}
+            }
+        }
         watched.sort();
         watched.dedup();
         let watched = watched
@@ -721,6 +908,17 @@ impl SkillCatalog {
             skills_extension::hidden_context_names(),
             over,
         );
+        // Read once per view: the person's workflow commands, which hold a
+        // name before a skill does.
+        let workflows: HashSet<String> = crate::slash_commands::list_commands()
+            .into_iter()
+            .map(|mapping| mapping.command.trim_start_matches('/').to_lowercase())
+            .collect();
+        let taken = |word: &str| {
+            word.eq_ignore_ascii_case("crew")
+                || crate::slash_commands::is_reserved_workflow_command(word)
+                || workflows.contains(&word.to_lowercase())
+        };
 
         let mut skills: Vec<CatalogSkill> = self
             .skills
@@ -738,15 +936,30 @@ impl SkillCatalog {
                         .credits_file
                         .clone()
                 });
+                let source = self.source_of(&skill.source_root);
+                let builtin = skills_extension::is_builtin_skill_name(name);
+                let removal = if builtin
+                    || source.kind == SkillSourceKind::Extension
+                    || skill.bundle_name.is_some()
+                {
+                    Removal::None
+                } else if is_link(&skill.directory) {
+                    Removal::Link
+                } else {
+                    Removal::Folder
+                };
                 CatalogSkill {
                     name: name.clone(),
                     description: skill.metadata.description.clone(),
                     slug: slug_of(&skill.directory, &skill.source_root),
                     directory: skill.directory.clone(),
                     source_root: skill.source_root.clone(),
-                    source: self.source_of(&skill.source_root),
+                    source,
                     bundle: skill.bundle_name.clone(),
-                    builtin: skills_extension::is_builtin_skill_name(name),
+                    builtin,
+                    choice: skill.choice(),
+                    slash: skill_bundles::slash_for(name, skill.bundle_name.as_deref(), &taken),
+                    removal,
                     state,
                     superseded_by: skill.metadata.superseded_by.clone(),
                     replacement: composition
@@ -769,7 +982,41 @@ impl SkillCatalog {
             .bundles
             .iter()
             .map(|((_, name), record)| {
-                let state = composition.state(name, None);
+                let state = composition.bundle_state(&record.choice);
+                let live: Vec<bool> = record
+                    .members
+                    .iter()
+                    .filter_map(|member| self.skills.get(member))
+                    .filter(|member| {
+                        member.source_root == record.source_root
+                            && member.bundle_name.as_deref() == Some(name.as_str())
+                            && !member.is_stub()
+                    })
+                    .map(|member| {
+                        composition
+                            .state(&member.metadata.name, Some(name))
+                            .effective
+                    })
+                    .collect();
+                let switch_state = match (live.iter().all(|on| *on), live.iter().any(|on| *on)) {
+                    (true, _) => SwitchState::On,
+                    (false, false) => SwitchState::Off,
+                    (false, true) => SwitchState::Some,
+                };
+                let source = self.source_of(&record.source_root);
+                let builtin = name == skills_extension::KNOWLEDGE_BUNDLE;
+                let removal = if builtin
+                    || source.kind == SkillSourceKind::Extension
+                    || record.kind == BundleKind::Links
+                    || (record.kind == BundleKind::Plugin
+                        && source.kind != SkillSourceKind::Biorouter)
+                {
+                    Removal::None
+                } else if is_link(&record.directory) {
+                    Removal::Link
+                } else {
+                    Removal::Folder
+                };
                 let credit = agreed_credit(
                     record
                         .members
@@ -787,10 +1034,16 @@ impl SkillCatalog {
                         .package
                         .as_ref()
                         .map(|p| p.display_name.clone())
+                        .or_else(|| record.manifest.as_ref()?.display_name.clone())
                         .unwrap_or_else(|| name.clone()),
                     directory: record.directory.clone(),
                     source_root: record.source_root.clone(),
-                    source: self.source_of(&record.source_root),
+                    source,
+                    choice: record.choice.clone(),
+                    description: record.description.clone(),
+                    summary: record.summary.clone(),
+                    switch_state,
+                    removal,
                     skills: record.members.clone(),
                     package: record.package.clone(),
                     // ⚠ `== KNOWLEDGE_BUNDLE`, not `is_shipped_entry_name`.
@@ -800,7 +1053,7 @@ impl SkillCatalog {
                     // read as built-in, lose its Delete control, and be refused
                     // by `refuse_shipped` — the same false-positive class the
                     // predicate's own test rules out one level down.
-                    builtin: name == skills_extension::KNOWLEDGE_BUNDLE,
+                    builtin,
                     state,
                     kept_off_by: composition.kept_off_by(name),
                     origin: credit.origin,
@@ -836,6 +1089,105 @@ impl SkillCatalog {
     ) -> (Vec<String>, Vec<String>, Vec<String>) {
         Redirects::from_skills(&self.skills).choices_for_write(add, remove)
     }
+
+    /// The saved spelling of every skill and bundle in this snapshot.
+    pub fn choice_index(&self) -> ChoiceIndex {
+        ChoiceIndex::new(&self.skills)
+    }
+
+    /// The per-chat write for a request whose `add` and `remove` hold
+    /// choices, as `POST /skills/session` sends them: an old name is first
+    /// saved under its replacement (J-P06), then a bundle switch clears its
+    /// members' own entries ([`ChoiceIndex::session_write`]). A name nothing
+    /// installed answers to is saved as it came, as it always was. Returns the
+    /// write and one notice per old name.
+    pub fn session_switches(
+        &self,
+        add: &[String],
+        remove: &[String],
+    ) -> (SessionWrite, Vec<String>) {
+        let (add, remove, notices) = self.choices_for_write(add, remove);
+        let index = self.choice_index();
+        Self::switches_with(
+            &index,
+            &add,
+            &remove,
+            |text| index.resolve_choice(text),
+            notices,
+        )
+    }
+
+    /// [`Self::session_switches`] for names a model typed (`setSkillEnabled`,
+    /// `workspace_set_tools`): a skill's own name first, then a bundle.
+    pub fn typed_session_switches(
+        &self,
+        add: &[String],
+        remove: &[String],
+    ) -> (SessionWrite, Vec<String>) {
+        let (add, remove, notices) = self.choices_for_write(add, remove);
+        let index = self.choice_index();
+        Self::switches_with(
+            &index,
+            &add,
+            &remove,
+            |text| index.resolve_typed(text),
+            notices,
+        )
+    }
+
+    fn switches_with(
+        index: &ChoiceIndex,
+        add: &[String],
+        remove: &[String],
+        resolve: impl Fn(&str) -> Option<SwitchTarget>,
+        notices: Vec<String>,
+    ) -> (SessionWrite, Vec<String>) {
+        let mut switches = Vec::new();
+        let mut unknown = Vec::new();
+        for (list, on) in [(add, true), (remove, false)] {
+            for entry in list {
+                match resolve(entry) {
+                    Some(target) => switches.push((target, on)),
+                    None => unknown.push((entry.clone(), on)),
+                }
+            }
+        }
+        let mut write = index.session_write(&switches);
+        for (entry, on) in unknown {
+            if on {
+                write.add.push(entry);
+            } else {
+                write.remove.push(entry);
+            }
+        }
+        (write, notices)
+    }
+
+    /// A bundle's description as the catalog gives it (never a README's).
+    pub fn bundle_description(&self, source_root: &Path, id: &str) -> Option<String> {
+        self.bundles
+            .get(&(source_root.to_path_buf(), id.to_string()))?
+            .description
+            .clone()
+    }
+
+    /// The links bundle that the folder `id` in `root` is one link of. Such a
+    /// link is never removed on its own: it would look like removing the
+    /// bundle and leave the rest.
+    ///
+    /// The path is compared the way the file system resolves it (case folded
+    /// on macOS and Windows), because that is how the removal will find the
+    /// folder: `Pen-Mail` must not slip past a check that only knows
+    /// `pen-mail`.
+    pub fn links_bundle_holding(&self, root: &Path, id: &str) -> Option<String> {
+        let target = root.join(id);
+        self.skills.values().find_map(|skill| {
+            skill.links_bundle_dir.as_ref()?;
+            let here = skill_bundles::same_path(&skill.source_root, root)
+                && skill_bundles::same_path(&skill.directory, &target);
+            here.then(|| skill.bundle_name.clone()).flatten()
+        })
+    }
 }
 
 /// The inputs of [`compose_state`] for one view of a set of skills, with every
@@ -850,11 +1202,18 @@ pub struct Composition {
     redirects: Redirects,
     expanded: Expanded,
     hidden_contexts: HashSet<String>,
-    /// `skills-config.json`'s `disabled[]` as written, before any carry.
+    /// `skills-config.json`'s `disabled[]` in the catalog's spelling, before
+    /// any carry.
     machine_disabled: HashSet<String>,
+    /// Each skill's and bundle's saved spelling ([`ChoiceIndex`]).
+    choices: ChoiceIndex,
 }
 
 impl Composition {
+    /// Every saved entry is read in the catalog's spelling first
+    /// ([`ChoiceIndex::canonical`]): `<id>/` and `<id>/<member>` are accepted
+    /// for any kind of bundle, and an entry nothing answers to is kept as it
+    /// is.
     pub fn new(
         skills: &HashMap<String, Skill>,
         machine_disabled: &HashSet<String>,
@@ -862,16 +1221,50 @@ impl Composition {
         over: &SessionSkillOverride,
     ) -> Self {
         let redirects = Redirects::from_skills(skills);
+        let choices = ChoiceIndex::new(skills);
+        let machine_disabled: HashSet<String> = machine_disabled
+            .iter()
+            .map(|entry| choices.canonical(entry))
+            .collect();
+        let over = SessionSkillOverride {
+            add: over
+                .add
+                .iter()
+                .map(|entry| choices.canonical(entry))
+                .collect(),
+            remove: over
+                .remove
+                .iter()
+                .map(|entry| choices.canonical(entry))
+                .collect(),
+        };
         Self {
-            expanded: redirects.expand(over, machine_disabled),
+            expanded: redirects.expand(&over, &machine_disabled),
             hidden_contexts,
-            machine_disabled: machine_disabled.clone(),
+            machine_disabled,
             redirects,
+            choices,
         }
+    }
+
+    /// The composed state of a whole bundle's own switch, by its choice.
+    pub fn bundle_state(&self, choice: &str) -> SkillState {
+        compose_state(
+            choice,
+            None,
+            &self.expanded.disabled,
+            &self.hidden_contexts,
+            &self.expanded.over,
+        )
     }
 
     pub fn redirects(&self) -> &Redirects {
         &self.redirects
+    }
+
+    /// Each skill's and bundle's saved spelling, for reading a name.
+    pub fn choices(&self) -> &ChoiceIndex {
+        &self.choices
     }
 
     /// The composed state of the skill `name` (in `bundle`). A redirect stub
@@ -881,9 +1274,10 @@ impl Composition {
             Some(replacement) => (replacement.name.as_str(), replacement.bundle.as_deref()),
             None => (name, bundle),
         };
+        let (choice, bundle) = self.choices.choice_of(name, bundle);
         compose_state(
-            name,
-            bundle,
+            &choice,
+            bundle.as_deref(),
             &self.expanded.disabled,
             &self.hidden_contexts,
             &self.expanded.over,
@@ -907,6 +1301,40 @@ impl Composition {
         self.redirects
             .bundles_keeping_off(name, &self.machine_disabled)
     }
+}
+
+/// What every door answers when asked to remove one link of a links bundle.
+pub fn links_member_refusal(id: &str, bundle: &str) -> String {
+    format!(
+        "`{id}` is one of the links of the skill bundle `{bundle}`. Biorouter does not remove one \
+         link of a bundle, which would look like removing the bundle. Nothing was removed; to \
+         remove the bundle, delete its links in the skills folder yourself. The folder they \
+         point to is yours and is never changed."
+    )
+}
+
+/// A plugin folder: a plugin manifest (`.claude-plugin/plugin.json` or
+/// `.codex-plugin/plugin.json`) and neither a `SKILL.md` nor a Biorouter
+/// package record at its top, either of which makes it a single skill or a
+/// package instead. The one test behind the catalog's plugin bundles and the
+/// removal refusal ([`plugin_folder_refusal`]), so the screen's `removal` and
+/// what a door does cannot disagree.
+pub(crate) fn is_plugin_folder(directory: &Path) -> bool {
+    skill_bundles::has_plugin_manifest(directory)
+        && !directory.join("SKILL.md").exists()
+        && read_package_record(directory).is_none()
+}
+
+/// What every door answers when asked to remove a plugin folder outside
+/// Biorouter's own skills root: the catalog's `removal: none` for it,
+/// enforced. Such a folder is usually someone's checkout, with `.mcp.json`,
+/// `.env` and other files a removal would take with it.
+pub fn plugin_folder_refusal(id: &str) -> String {
+    format!(
+        "`{id}` is a plugin folder that Biorouter did not install. It is often a copy of a \
+         repository with other files in it, so Biorouter does not delete it. Nothing was \
+         removed; to stop using its skills, turn them off, or delete the folder yourself."
+    )
 }
 
 /// The serialisable catalog: what `GET /skills/catalog` returns and what the

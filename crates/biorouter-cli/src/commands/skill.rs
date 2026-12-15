@@ -28,6 +28,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
+use biorouter::agents::skill_bundles::{ChoiceIndex, SwitchTarget};
 use biorouter::agents::skill_redirects::{Redirect, Redirects, Replacement, ReplacementKind};
 use biorouter::agents::skills_extension::{
     skills_root as biorouter_skills_root, Skill, SkillsClient,
@@ -235,8 +236,12 @@ struct InstalledSkill {
     /// Frontmatter `name` — the identifier the backend filters on.
     name: String,
     description: String,
-    /// Top-level bundle directory name when the skill is part of a bundle.
+    /// Top-level bundle directory name when the skill is part of a bundle, or
+    /// a links bundle's id.
     bundle: Option<String>,
+    /// The skill sits in a links bundle: links in a skills root into one
+    /// folder, whose switch saves `<id>/`.
+    links: bool,
     /// The skills root directory this skill was discovered under.
     source_root: PathBuf,
     /// When this skill is a redirect stub whose replacement is installed: the
@@ -302,6 +307,7 @@ fn installed_from_backend(skills: HashMap<String, Skill>) -> Vec<InstalledSkill>
             );
             InstalledSkill {
                 slug,
+                links: skill.links_bundle_dir.is_some(),
                 name: skill.metadata.name,
                 description: skill.metadata.description,
                 bundle: skill.bundle_name,
@@ -444,17 +450,80 @@ fn disabled_set(config: &serde_json::Value) -> HashSet<String> {
         .unwrap_or_default()
 }
 
+/// Each installed skill's and bundle's saved spelling, as the daemon reads
+/// them (`skill_bundles::ChoiceIndex`).
+fn choice_index(skills: &[InstalledSkill]) -> ChoiceIndex {
+    ChoiceIndex::from_parts(
+        skills
+            .iter()
+            .map(|skill| (skill.name.clone(), skill.bundle.clone(), skill.links)),
+    )
+}
+
+/// `disabled` in the catalog's spelling: `<id>/` and `<id>/<member>` read as
+/// what they name, and an entry nothing answers to kept as it is.
+fn canonical_disabled(skills: &[InstalledSkill], disabled: &HashSet<String>) -> HashSet<String> {
+    let index = choice_index(skills);
+    disabled
+        .iter()
+        .map(|entry| index.canonical(entry))
+        .collect()
+}
+
+/// The switch a resolved target makes, in the shared index's terms.
+fn switch_of(index: &ChoiceIndex, target: &ResolvedTarget) -> Option<SwitchTarget> {
+    match target {
+        ResolvedTarget::Skill { name, .. } => index.skill_target(name),
+        ResolvedTarget::Bundle { name, .. } => index.bundle_target_by_id(name),
+    }
+}
+
+/// Write one machine-wide switch with the rule the desktop shares
+/// (`skill_choice_cases.json`): a bundle's switch replaces its members'
+/// entries, and a member switched on while its bundle is off keeps the
+/// others off. Returns whether the config changed.
+fn write_machine_switch(
+    config: &mut serde_json::Value,
+    index: &ChoiceIndex,
+    target: &SwitchTarget,
+    on: bool,
+) -> Result<bool> {
+    let obj = config
+        .as_object_mut()
+        .ok_or_else(|| anyhow!("skills-config.json must contain a JSON object"))?;
+    let entry = obj
+        .entry("disabled")
+        .or_insert_with(|| serde_json::Value::Array(Vec::new()));
+    let arr = entry.as_array_mut().ok_or_else(|| {
+        anyhow!("the 'disabled' field in skills-config.json must be an array of skill names")
+    })?;
+    let current: Vec<String> = arr
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
+    let next = index.machine_write(&current, target, on);
+    if next == current {
+        return Ok(false);
+    }
+    // Anything that is not a name is kept where it was written.
+    let mut kept: Vec<serde_json::Value> = arr.iter().filter(|v| !v.is_string()).cloned().collect();
+    kept.extend(next.into_iter().map(serde_json::Value::String));
+    *arr = kept;
+    Ok(true)
+}
+
 /// The exact machine-wide test the backend applies (`skill_catalog::Composition`):
 /// a skill is disabled when its frontmatter name or its bundle name is listed,
 /// after an old name listed there is carried to its replacement
 /// ([`carried_disabled`]), and a redirect stub answers for its replacement.
-fn is_enabled(skill: &InstalledSkill, disabled: &HashSet<String>) -> bool {
+fn is_enabled(skill: &InstalledSkill, disabled: &HashSet<String>, index: &ChoiceIndex) -> bool {
     let (name, bundle) = match &skill.replacement {
         Some(replacement) => (replacement.name.as_str(), replacement.bundle.as_deref()),
         None => (skill.name.as_str(), skill.bundle.as_deref()),
     };
-    let name_disabled = disabled.contains(name);
-    let bundle_disabled = bundle.is_some_and(|b| disabled.contains(b));
+    let (choice, bundle_choice) = index.choice_of(name, bundle);
+    let name_disabled = disabled.contains(&choice);
+    let bundle_disabled = bundle_choice.is_some_and(|b| disabled.contains(&b));
     !(name_disabled || bundle_disabled)
 }
 
@@ -610,7 +679,7 @@ fn resolve_identifier(
             let listed: Vec<String> = candidates.iter().map(candidate_label).collect();
             Err(ResolveError::Fatal(anyhow!(
                 "'{q}' is ambiguous. It matches {} distinct targets: {}. \
-                 Use the full slug for a skill, or the exact directory name for a bundle.",
+                 Use the full slug or <bundle>/<name> for a skill, or <bundle>/ for a whole bundle.",
                 candidates.len(),
                 listed.join("; ")
             )))
@@ -628,7 +697,12 @@ fn collect_candidates(
 ) -> Vec<ResolvedTarget> {
     let mut out = Vec::new();
     for skill in skills {
-        let by_name = matches(&skill.name);
+        // `<bundle>/<name>` and `<bundle>:<name>` name one skill of a bundle.
+        let spelled = skill.bundle.as_deref().is_some_and(|bundle| {
+            matches(&format!("{bundle}/{}", skill.name))
+                || matches(&format!("{bundle}:{}", skill.name))
+        });
+        let by_name = matches(&skill.name) || spelled;
         let last = skill.slug.rsplit('/').next().unwrap_or(&skill.slug);
         let by_slug = matches(&skill.slug) || matches(last);
         if by_name || by_slug {
@@ -644,7 +718,8 @@ fn collect_candidates(
     bundles.sort_unstable();
     bundles.dedup();
     for bundle in bundles {
-        if matches(bundle) {
+        // `<id>/` always names the whole bundle.
+        if matches(bundle) || matches(&format!("{bundle}/")) {
             let count = skills
                 .iter()
                 .filter(|s| s.bundle.as_deref() == Some(bundle))
@@ -662,7 +737,9 @@ fn collect_candidates(
 fn candidate_label(target: &ResolvedTarget) -> String {
     match target {
         ResolvedTarget::Skill { name, slug, .. } => format!("skill '{name}' ({slug})"),
-        ResolvedTarget::Bundle { name, skills } => format!("bundle '{name}' ({skills} skills)"),
+        ResolvedTarget::Bundle { name, skills } => {
+            format!("bundle '{name}' ({skills} skills; type {name}/)")
+        }
     }
 }
 
@@ -752,17 +829,67 @@ fn slug_mapping_note(target: &ResolvedTarget) -> Option<String> {
 
 /// One rendered row of `skill list`: (slug, display name, enabled).
 fn list_rows(skills: &[InstalledSkill], disabled: &HashSet<String>) -> Vec<(String, String, bool)> {
-    let disabled = carried_disabled(skills, disabled);
+    let index = choice_index(skills);
+    let disabled = carried_disabled(skills, &canonical_disabled(skills, disabled));
     skills
         .iter()
         .map(|skill| {
             (
                 skill.slug.clone(),
                 skill.name.clone(),
-                is_enabled(skill, &disabled),
+                is_enabled(skill, &disabled, &index),
             )
         })
         .collect()
+}
+
+/// One line of `skill list` for a root: a skill on its own, or a bundle with
+/// its members, by the bundle's id. Indices are into the skill rows.
+enum ListEntry {
+    Single(usize),
+    Bundle {
+        id: String,
+        links: bool,
+        members: Vec<usize>,
+    },
+}
+
+/// The entries of one root, in name order: each bundle once.
+fn list_entries(skills: &[InstalledSkill], indices: &[usize]) -> Vec<(String, ListEntry)> {
+    let mut entries: Vec<(String, ListEntry)> = Vec::new();
+    let mut bundles: HashMap<String, usize> = HashMap::new();
+    for &i in indices {
+        let skill = &skills[i];
+        match &skill.bundle {
+            Some(id) => match bundles.get(id) {
+                Some(&at) => {
+                    if let ListEntry::Bundle { members, .. } = &mut entries[at].1 {
+                        members.push(i);
+                    }
+                }
+                None => {
+                    bundles.insert(id.clone(), entries.len());
+                    entries.push((
+                        id.clone(),
+                        ListEntry::Bundle {
+                            id: id.clone(),
+                            links: skill.links,
+                            members: vec![i],
+                        },
+                    ));
+                }
+            },
+            None => entries.push((skill.slug.clone(), ListEntry::Single(i))),
+        }
+    }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    for (_, entry) in &mut entries {
+        if let ListEntry::Bundle { id, members, .. } = entry {
+            // The member named after the bundle leads, then by name.
+            members.sort_by_key(|&i| (skills[i].name != *id, skills[i].name.clone()));
+        }
+    }
+    entries
 }
 
 /// `~`-shortened path for display.
@@ -799,17 +926,9 @@ pub async fn handle_list(backups: bool) -> Result<()> {
     let rows = list_rows(&skills, &disabled);
     let slug_width = rows.iter().map(|(s, _, _)| s.len()).max().unwrap_or(0);
     let name_width = rows.iter().map(|(_, n, _)| n.len()).max().unwrap_or(0);
-    // Rows are sorted by (source root, slug); print a dim root header per
-    // group so the user can tell where each skill is loaded from.
-    let mut current_root: Option<&Path> = None;
-    for ((slug, name, enabled), skill) in rows.iter().zip(&skills) {
-        if current_root != Some(skill.source_root.as_path()) {
-            current_root = Some(skill.source_root.as_path());
-            println!(
-                "    {}",
-                style(display_root(&skill.source_root)).dim().underlined()
-            );
-        }
+    let print_row = |i: usize, indent: &str| {
+        let (slug, name, enabled) = &rows[i];
+        let skill = &skills[i];
         let dot = if *enabled {
             style("●").green().to_string()
         } else {
@@ -835,7 +954,53 @@ pub async fn handle_list(backups: bool) -> Result<()> {
             Some(note) => format!("{} {}", style(note).fg(ACCENT), description),
             None => description,
         };
-        println!("    {} {}  {}  {}", dot, slug_cell, name_cell, description);
+        println!(
+            "{indent}{} {}  {}  {}",
+            dot, slug_cell, name_cell, description
+        );
+    };
+    // Rows are sorted by (source root, slug); print a dim root header per
+    // group so the user can tell where each skill is loaded from, then each
+    // bundle once with its skills under it.
+    let mut start = 0;
+    while start < skills.len() {
+        let root = skills[start].source_root.as_path();
+        let end = skills[start..]
+            .iter()
+            .position(|skill| skill.source_root != root)
+            .map_or(skills.len(), |offset| start + offset);
+        println!("    {}", style(display_root(root)).dim().underlined());
+        let indices: Vec<usize> = (start..end).collect();
+        for (_, entry) in list_entries(&skills, &indices) {
+            match entry {
+                ListEntry::Single(i) => print_row(i, "    "),
+                ListEntry::Bundle { id, links, members } => {
+                    let on = members.iter().filter(|&&i| rows[i].2).count();
+                    let dot = if on == members.len() {
+                        style("●").green().to_string()
+                    } else if on == 0 {
+                        style("○").dim().to_string()
+                    } else {
+                        style("◐").yellow().to_string()
+                    };
+                    let switch = if links { format!("{id}/") } else { id.clone() };
+                    let count = match members.len() {
+                        1 => "1 skill".to_string(),
+                        n => format!("{n} skills"),
+                    };
+                    println!(
+                        "    {} {}  {}",
+                        dot,
+                        style(&switch).bold(),
+                        style(format!("bundle · {count} · switch it with `{switch}`")).dim()
+                    );
+                    for i in members {
+                        print_row(i, "      ");
+                    }
+                }
+            }
+        }
+        start = end;
     }
     if backups {
         print_backups(&update_env);
@@ -957,8 +1122,12 @@ fn disable_with(skills: &[InstalledSkill], path: &Path, query: &str) -> Result<(
         println!("  {} {moved}", style("·").dim());
     }
 
+    let index = choice_index(skills);
+    let Some(switch) = switch_of(&index, &target) else {
+        bail!("{} is not installed", target_identifier(&target));
+    };
     let (changed, _) = mutate_skills_config(path, |config| {
-        set_disabled_state(config, target_identifier(&target), true)
+        write_machine_switch(config, &index, &switch, false)
     })?;
     if changed {
         println!(
@@ -1034,8 +1203,13 @@ fn enable_with(skills: &[InstalledSkill], path: &Path, query: &str) -> Result<Ve
         })
         .map(|skill| skill.name.clone())
         .collect();
+    let index = choice_index(skills);
+    let switch = switch_of(&index, &target);
     let (changed, config) = mutate_skills_config(path, |config| {
-        let mut changed = set_disabled_state(config, &identifier, false)?;
+        let mut changed = match &switch {
+            Some(switch) => write_machine_switch(config, &index, switch, true)?,
+            None => set_disabled_state(config, &identifier, false)?,
+        };
         for old in &old_names {
             changed |= set_disabled_state(config, old, false)?;
         }
@@ -1082,7 +1256,8 @@ fn enable_with(skills: &[InstalledSkill], path: &Path, query: &str) -> Result<Ve
         ..
     } = &target
     {
-        if disabled_set(&config).contains(bundle) {
+        let bundle_choice = index.bundle_choice(bundle).unwrap_or(bundle);
+        if canonical_disabled(skills, &disabled_set(&config)).contains(bundle_choice) {
             lines.push(format!(
                 "  {} its bundle {} is still disabled. Run `biorouter skill enable {}` to re-enable the whole bundle",
                 style("!").yellow(),
@@ -1108,6 +1283,13 @@ fn enable_with(skills: &[InstalledSkill], path: &Path, query: &str) -> Result<Ve
 /// every chat and machine-wide (`skill_package::remove_keeping_choices`), so
 /// removing a stub switches nothing back on.
 pub async fn handle_remove(slug: String) -> Result<()> {
+    // What the catalog shows as `removal: none` (one link of several into one
+    // folder, a plugin folder Biorouter did not install) is never removed,
+    // and says so in the words every door uses, without the `skill list` hint.
+    if let Some(refusal) = biorouter::agents::skill_package::removal_refusal(&skills_root(), &slug)
+    {
+        bail!("{refusal}");
+    }
     let before = biorouter::agents::skill_catalog::current().skills();
     let sessions = biorouter::session::SessionManager::instance();
     let removed = biorouter::agents::skill_package::remove_keeping_choices(
@@ -3116,5 +3298,100 @@ mod tests {
             update_question(&item(UpdateState::Failed, Some(PersonAction::Update))),
             "Try updating example-skill to 1.2.0 again?"
         );
+    }
+
+    /// A person's folder of skill folders, one named after it, beside a
+    /// private `corpus/` and a README, linked one by one into a skills root.
+    #[cfg(unix)]
+    fn linked_folder() -> (TempDir, PathBuf, Vec<InstalledSkill>) {
+        let tmp = TempDir::new().unwrap();
+        let kit = tmp.path().join("pen-kit");
+        let root = tmp.path().join("skills");
+        fs::create_dir_all(&root).unwrap();
+        for name in ["pen-kit", "pen-kit-email", "pen-kit-figure"] {
+            write_skill(&kit, name, name, "Writes.");
+            std::os::unix::fs::symlink(kit.join(name), root.join(name)).unwrap();
+        }
+        fs::create_dir_all(kit.join("corpus")).unwrap();
+        fs::write(kit.join("corpus/mail.eml"), "private").unwrap();
+        fs::write(kit.join("README.md"), "A kit.").unwrap();
+        let skills = installed_at(std::slice::from_ref(&root));
+        (tmp, root, skills)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skill_list_shows_a_links_bundle_once_and_never_its_loose_files() {
+        let (_tmp, _root, skills) = linked_folder();
+        assert_eq!(skills.len(), 3);
+        assert!(skills
+            .iter()
+            .all(|s| s.bundle.as_deref() == Some("pen-kit") && s.links));
+        assert!(skills
+            .iter()
+            .all(|s| !s.name.contains("corpus") && !s.slug.contains("corpus")));
+        let indices: Vec<usize> = (0..skills.len()).collect();
+        let entries = list_entries(&skills, &indices);
+        assert_eq!(entries.len(), 1, "one entry for the bundle");
+        match &entries[0].1 {
+            ListEntry::Bundle { id, links, members } => {
+                assert_eq!(id, "pen-kit");
+                assert!(links);
+                assert_eq!(skills[members[0]].name, "pen-kit", "the namesake leads");
+                assert_eq!(members.len(), 3);
+            }
+            ListEntry::Single(_) => panic!("expected the bundle"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_links_bundle_switches_by_its_id_with_a_slash() {
+        let (_tmp, _root, skills) = linked_folder();
+        let cfg = TempDir::new().unwrap();
+        let path = cfg.path().join("skills-config.json");
+
+        disable_with(&skills, &path, "pen-kit/").unwrap();
+        assert_eq!(
+            disabled_on_disk(&path),
+            json!(["pen-kit/", "pen-kit", "pen-kit-email", "pen-kit-figure"])
+        );
+        let rows = list_rows(&skills, &disabled_set(&load_skills_config(&path).unwrap()));
+        assert!(rows.iter().all(|(_, _, on)| !on));
+
+        enable_with(&skills, &path, "pen-kit/").unwrap();
+        assert_eq!(disabled_on_disk(&path), json!([]));
+
+        // The bare word is the skill named after the folder, not the bundle.
+        disable_with(&skills, &path, "pen-kit").unwrap_err();
+        disable_with(&skills, &path, "pen-kit/pen-kit").unwrap();
+        assert_eq!(disabled_on_disk(&path), json!(["pen-kit"]));
+        let rows = list_rows(&skills, &disabled_set(&load_skills_config(&path).unwrap()));
+        assert_eq!(rows.iter().filter(|(_, _, on)| *on).count(), 2);
+    }
+
+    #[test]
+    fn a_folder_bundle_member_named_after_it_has_its_own_switch() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        write_skill(root, "kit/kit", "kit", "The router.");
+        write_skill(root, "kit/kit-a", "kit-a", "A mode.");
+        let skills = installed_at(&[root.to_path_buf()]);
+        let cfg = TempDir::new().unwrap();
+        let path = cfg.path().join("skills-config.json");
+
+        disable_with(&skills, &path, "kit/kit").unwrap();
+        assert_eq!(disabled_on_disk(&path), json!(["kit/kit"]));
+        let rows = list_rows(&skills, &disabled_set(&load_skills_config(&path).unwrap()));
+        let on = |name: &str| rows.iter().find(|(_, n, _)| n == name).unwrap().2;
+        assert!(!on("kit") && on("kit-a"));
+
+        // A member switched on while its bundle is off keeps the rest off.
+        fs::write(&path, r#"{"disabled":["kit"]}"#).unwrap();
+        enable_with(&skills, &path, "kit-a").unwrap();
+        assert_eq!(disabled_on_disk(&path), json!(["kit/kit"]));
+
+        let err = resolve_identifier(&skills, "kit").unwrap_err().to_string();
+        assert!(err.contains("kit/"), "{err}");
     }
 }

@@ -1,7 +1,7 @@
 # The skill catalog
 
 > **What this is.** How BioRouter decides which skills exist, which of them are on, and how a per-chat choice differs from a machine-wide one. Reference for the daemon-served catalog introduced by issue #113.
-> **Status:** Current. The catalog, the `/skills/*` routes and the composer's per-chat toggles are shipped. Superseded names resolve to their replacement since 2026-11-28 (J-P06). Built-in skills are served from the binary's text, supporting files included, since 2026-12-03 (J-P01).
+> **Status:** Current. The catalog, the `/skills/*` routes and the composer's per-chat toggles are shipped. Superseded names resolve to their replacement since 2026-11-28 (J-P06). Built-in skills are served from the binary's text, supporting files included, since 2026-12-03 (J-P01). Plugin folders and links into one folder are bundles, and every row carries the `choice` its switch saves, since 2026-12-14.
 > **Audience:** contributors, and anyone debugging a skill that is installed but not usable.
 
 ## The one-sentence version
@@ -79,6 +79,182 @@ name in one root, so which of them serves the name is decided by the order
 `read_dir` lists them. A skill of that name in a later root overrides both,
 which is how a person replaces a built-in skill for one project.
 
+Two roots that are one folder (started from the home folder,
+`<cwd>/.claude/skills` is `~/.claude/skills`) are read once, under the first
+one's source. Reading it again last used to label every Claude skill
+"Project" and let it override Biorouter's own folder for a shared name.
+
+## Bundles
+
+A **bundle** is one catalog entry that holds several skills: one row on the
+Skills page with its skills under it, one switch, one entry in what the model
+sees. Each direct child of a root is read as the first of these that fits:
+
+| Child of a root | What it is | Bundle id |
+|---|---|---|
+| a folder with `biorouter-package.json` | an installed package; its record names the skills | the folder name |
+| a folder with its own `SKILL.md` | one skill | none |
+| a folder with `.claude-plugin/plugin.json` or `.codex-plugin/plugin.json` and `skills/<x>/SKILL.md` | a plugin folder | the folder name |
+| a folder of `<x>/SKILL.md` folders | a bundle folder | the folder name |
+
+Folders whose names start with `.br-` are Biorouter's own staging folders and
+are never read. Each root is read in name order, so the same tree gives the
+same catalog on every machine.
+
+### Links into one folder
+
+People who share skills between Claude Code, Codex and Biorouter often keep
+them in one folder of their own and link each skill into a skills root:
+`~/.claude/skills/kit-email -> ~/kit/kit-email`, and so on. Claude Code and
+Codex list each link as a separate skill. Biorouter groups the links of one
+root that resolve to sibling folders of one real folder P into one bundle,
+when all of these hold:
+
+1. at least two links resolve to two different skill folders in P;
+2. P shows it is one thing: it has a plugin manifest, or one of the skills is
+   named after P (its folder or its frontmatter `name`). A `README.md` is not
+   enough, since many folders have one;
+3. P has no `SKILL.md` of its own;
+4. P is not a disk root, a skills root, the home folder, or Desktop,
+   Documents or Downloads;
+5. when P is named `skills`, the folder above it is used, and only if that
+   folder has a plugin manifest;
+6. P is not a repository root (`.git`), unless it has a manifest;
+7. the id is free: no bundle folder in the same root, no links bundle of an
+   earlier root and no skill named `<id>/` holds it;
+8. the id is the manifest's `name` when it is one plain word, else P's
+   folder name.
+
+A link that resolves to the root, to a folder above it, or into any skills
+root stays a single skill. Everything else in P (a `corpus/` of private mail,
+notes, a README) is never listed, read or sent: a links bundle's supporting
+files leave out any file inside P but outside the skill's own folder, so a
+skill that links to `../corpus` does not hand its files to the model. The
+only files Biorouter opens in P are the evidence (`SKILL.md`, `.git` and the
+two manifests), each a regular file that is not a link, read without
+following links and capped at 256 KB.
+
+The catalog watches P and each piece of evidence, so adding a manifest or the
+skill named after P regroups the links at once.
+
+### What a bundle row says
+
+`description` is the plugin manifest's description, else the description of
+the skill named after the bundle, else the package's entry point's. It is safe
+to show a model. `summary` is the first sentence of the bundle folder's
+`README.md`, read (64 KB at most) only when there is no description and never
+for a links bundle; it is for the person's screen, and no model path reads it.
+
+`switchState` is `on` when every skill in it is on, `off` when none is, and
+`some` otherwise. Old-name stubs do not count.
+
+### The choice: what a switch saves
+
+Every skill and bundle row carries `choice`, the exact text its switch saves
+in `add`, `remove` and `disabled[]`:
+
+| Row | `choice` |
+|---|---|
+| a single skill | its name |
+| a bundle folder, plugin folder or package | the bare id |
+| the skill in such a bundle named after it | `<id>/<name>` |
+| any other skill in such a bundle | its name |
+| a links bundle | `<id>/` |
+| a skill in a links bundle | its name |
+
+So a bundle and the skill named after it are two switches. Before this, a
+skill named after its bundle saved its bare name, which also switched the
+whole bundle. Readers also accept `<id>/` and `<id>/<member>` for any kind of
+bundle (`skill_bundles::ChoiceIndex::canonical`), and an entry nothing
+installed answers to is kept as it is, never pruned.
+
+One function decides each write, `skill_bundles::ChoiceIndex`:
+
+- **Per chat** (`session_write`). A bundle's switch first clears its skills'
+  own entries, because a skill's own entry beats its bundle's (steps 1 and 2
+  below), then saves the bundle's choice. A links bundle switched off also
+  saves each skill's choice, so they stay off in a version that does not read
+  `<id>/`, and if the links stop being one bundle.
+- **Machine-wide** (`machine_write`). A skill on removes its choice, and if
+  its bundle's choice is listed, removes that and lists every other skill of
+  the bundle. A skill off lists its choice unless its bundle is listed. A
+  bundle on removes its choice and every skill's. A bundle off removes the
+  skills' choices and lists its own; a links bundle also lists every skill.
+  The desktop and the CLI write `skills-config.json` with this same rule; the
+  cases they share are `crates/biorouter/src/agents/skill_choice_cases.json`.
+
+`POST /skills/session` reads each entry as a choice, exact first. A name the
+model typed (`setSkillEnabled`, `workspace_set_tools`, a spawn's skills) means
+the skill of that name first, then `<id>/`, `<id>/<member>` or
+`<id>:<member>`, then a bundle by its id.
+
+### Slash commands
+
+Every skill has a command: `/name`. When a Biorouter command, a reserved word
+(such as `crew`) or one of the person's workflow commands already holds the
+name, the command is `/<bundle>:<name>` for a skill in a bundle and
+`/skill:<name>` for one outside. A name with a space, `/`, `\` or `:` in it
+has none (`slash` is null). `/<id>` of a bundle loads the bundle.
+
+Only the message's first word counts: `/`, the exact name, then a space or the
+end. So `/Users/someone/file` and `/tmp` are plain text. The message is stored
+as it was typed, and the skill loads as if it had been picked, through
+`loadSkill`, which refuses a skill the chat switched off.
+
+### What the model sees
+
+The inventory lists each bundle as one entry, `{"<bundle>": [its skills]}`,
+after the plain names; a chat with no bundle but the shipped Knowledge bundle
+gets the same bytes as before, so its prompt cache holds. ⚠ A chat that has
+another bundle gets a different inventory from the one it had before this
+change, once, the first time it runs on a build with it. `listSkills` and
+`searchSkills` list a bundle as one row with its skills. `loadSkill` takes a
+bundle too: it loads the skill named after the bundle (or the package's entry
+point) when that is on, else a short list of the bundle's skills that are on.
+
+A loaded skill in a bundle that is not a package Biorouter installed (a
+plugin folder included) is given its own folder only, never the bundle
+folder, with the line "Paths that start with ../ are the other skills in this
+bundle." So a README or any other loose file beside the skills is never named
+to the model.
+
+A workflow's `skills:` list is read the way a saved choice is read: a bundle's
+choice (`kit` for a folder, `pen/` for links) adds every skill of the bundle,
+and a skill's choice or spelling (`kit/kit`, `pen:pen-mail`) adds that one.
+For links the bare name is still the one skill it always meant.
+
+In the terminal, `/skill:` completes every skill's name and each bundle's
+choice, read from this catalog rather than from a walk of its own.
+
+### Removing
+
+Each row carries `removal`: `folder`, `link` or `none`. A shipped skill, an
+extension's skill, a skill inside a bundle, a links bundle, and a plugin folder
+outside Biorouter's own root have none. A folder that is itself a link is
+removed as a link, and only the link goes; a link whose folder is gone can be
+removed. Two of the `none` rows are also refused by every door that removes,
+because a screen is not the only door and the route takes any skills root by
+name:
+
+- one link of a links bundle, which would look like removing the bundle and
+  leave the rest;
+- a plugin folder outside Biorouter's own root, which is usually someone's
+  checkout, with `.mcp.json`, `.env` and other files a removal would take
+  with it.
+
+The `/skills/packages/remove` route answers 409, and `biorouter skill remove`
+and the model's `removeSkillPackage` refuse before the approval card, all with
+the same sentence (`skill_package::removal_refusal`). The id is read the way
+the removal reads it, so `Plug` and `plug/` name the same folder as `plug`.
+`skill_package::remove_keeping_choices` asks the same question before it writes
+anything, and the function that deletes (`remove_in`) refuses a plugin folder
+outside Biorouter's own root again, so a new door cannot skip the rule. Both
+tests are the catalog's own: a plugin folder is one with a plugin manifest and
+neither a `SKILL.md` nor a package record at its top
+(`skill_catalog::is_plugin_folder`), so a single skill that carries a manifest
+keeps its Remove. The model's `searchSkills` never offers a links member as
+removable.
+
 ## Two scopes, and why they must not be confused
 
 **Machine-wide** is `skills-config.json`. It is shared with
@@ -86,7 +262,8 @@ which is how a person replaces a built-in skill for one project.
 from a chat would change every other conversation.
 
 **Per-chat** is `workspace_skills/v1` on the session row: an `add` list and a
-`remove` list, each holding skill names or bundle names. It is a *deviation*
+`remove` list, each holding the `choice` of a skill or a bundle (see
+[The choice](#the-choice-what-a-switch-saves)). It is a *deviation*
 from the machine-wide answer, not a copy of it, so a machine-wide change still
 reaches a chat that has no opinion about that skill.
 
