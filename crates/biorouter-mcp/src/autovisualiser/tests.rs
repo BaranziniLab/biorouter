@@ -133,7 +133,7 @@ fn test_html_escape() {
 
 #[test]
 fn test_asset_html_inline_default() {
-    let html = common::asset_html(&[Asset::ChartJs]);
+    let html = common::asset_html(&[Asset::D3]);
     assert!(html.contains("<script>"));
     assert!(!html.contains("cdn.jsdelivr.net"));
 }
@@ -478,10 +478,15 @@ async fn academic_chart_defaults_preserve_labels_styles_and_script_escaping() {
 
     assert!(!html.contains("linear-gradient"));
     assert!(!html.contains("Interactive data visualization"));
-    assert!(html.contains("BioRouterViz.applyChartDefaults()"));
-    assert!(html.contains("BioRouterViz.wrapLabel"));
-    assert!(html.contains("role=\"img\""));
-    assert!(html.contains("<table"));
+    assert_figure_shell(
+        &html,
+        &[
+            "BioRouterViz.applyChartDefaults()",
+            "BioRouterViz.wrapLabel",
+            "role=\"img\"",
+            "<table",
+        ],
+    );
     assert!(html.contains("Δοκιμή 東京 — study outcome"));
     assert!(html.contains("Outcome (mg/L)"));
     assert!(html.contains("#123456"));
@@ -496,12 +501,12 @@ async fn academic_chart_defaults_preserve_labels_styles_and_script_escaping() {
 fn academic_figure_guidance_is_part_of_the_capability_prompt() {
     let router = AutoVisualiserRouter::new();
     for guidance in [
-        "clean, minimal academic figure",
-        "label axes with quantities and units",
-        "largest legible text that fits without overlap",
-        "long Unicode labels",
-        "do not smooth measured line data",
-        "Do not claim visual verification",
+        "The defaults are right for scientific work",
+        "Axes carry quantity and unit",
+        "Start bars at zero",
+        "never red with green",
+        "never invent them",
+        "do not claim you looked at it unless you did",
     ] {
         assert!(router.instructions.contains(guidance), "{guidance}");
     }
@@ -559,20 +564,18 @@ async fn test_mermaid_blob_has_escaped_code() {
 #[tokio::test]
 async fn standalone_figure_returns_self_contained_html() {
     let html = render_standalone_figure(
-        "show_chart",
-        json!({"data": {
-            "type": "bar",
-            "labels": ["A", "B"],
-            "datasets": [{"label": "S", "data": [1.0, 2.0]}]
-        }}),
+        "render_treemap",
+        json!({"data": {"name": "Reads", "children": [
+            {"name": "A", "value": 1.0}, {"name": "B", "value": 2.0}
+        ]}}),
     )
     .await
-    .expect("show_chart should render");
+    .expect("render_treemap should render");
 
     // A complete standalone document...
     assert!(html.contains("<!DOCTYPE") || html.contains("<html"));
-    // ...with the chart library inlined (not a CDN reference).
-    assert!(html.contains("Chart.js v"), "Chart.js should be inlined");
+    // ...with the library inlined (not a CDN reference).
+    assert!(html.contains("https://d3js.org v7"), "D3 should be inlined");
     assert!(html.contains("<script>"));
     assert!(!html.contains("cdn.jsdelivr.net"));
 }
@@ -724,16 +727,12 @@ fn dashboard_links_and_marker_popups_are_plain_text() {
 #[tokio::test]
 async fn standalone_figure_has_only_local_assets() {
     let html = render_standalone_figure(
-        "show_chart",
-        json!({"data": {
-            "type": "line",
-            "labels": ["A"],
-            "datasets": [{"label": "S", "data": [1.0]}]
-        }}),
+        "render_treemap",
+        json!({"data": {"name": "Reads", "children": [{"name": "A", "value": 1.0}]}}),
     )
     .await
     .unwrap();
-    assert!(html.contains("Chart.js v"));
+    assert!(html.contains("https://d3js.org v7"));
     assert!(!html.contains("cdn.jsdelivr.net"));
     assert!(!html.contains("<script src="));
 }
@@ -1125,12 +1124,8 @@ fn the_attribution_notice_lands_in_the_head_and_never_twice() {
 #[tokio::test]
 async fn a_generated_figure_carries_the_attribution_beside_the_libraries() {
     let html = render_standalone_figure(
-        "show_chart",
-        json!({"data": {
-            "type": "line",
-            "labels": ["A"],
-            "datasets": [{"label": "S", "data": [1.0]}]
-        }}),
+        "render_treemap",
+        json!({"data": {"name": "Reads", "children": [{"name": "A", "value": 1.0}]}}),
     )
     .await
     .unwrap();
@@ -1144,29 +1139,31 @@ async fn a_generated_figure_carries_the_attribution_beside_the_libraries() {
     assert!(head < at && at < body, "the notice belongs in the head");
 
     // The figure really does inline the library the notice covers.
-    assert!(html.contains("Chart.js v4.5.0"));
+    assert!(html.contains("https://d3js.org v7.9.0"));
 }
 
-/// Missing offline assets cannot be repaired by regenerating the figure.
+/// Missing offline assets cannot be repaired by regenerating the figure. Both
+/// page scripts say so: `{{COMMON}}` and `{{FIGURE}}`.
 #[test]
-fn the_common_script_names_a_missing_library_plainly() {
+fn the_page_scripts_name_a_missing_library_plainly() {
     const SENTENCE: &str =
         "A local chart library is unavailable. Reopen the figure in an updated Biorouter app.";
     const GLOBAL: &str = "__biorouterUnavailableLibraries";
-    let common = common::COMMON_JS;
-
-    assert!(
-        common.contains(&format!("'{SENTENCE}'")),
-        "the plain sentence"
-    );
-    assert!(
-        common.contains("'library-unavailable'"),
-        "the reason the panel skips"
-    );
-    assert!(
-        common.contains(&format!("window.{GLOBAL}")),
-        "reads the desktop's record"
-    );
+    let scripts = [common::COMMON_JS, common::FIGURE_JS.as_str()];
+    for script in scripts {
+        assert!(
+            script.contains(&format!("'{SENTENCE}'")),
+            "the plain sentence"
+        );
+        assert!(
+            script.contains("'library-unavailable'"),
+            "the reason the panel skips"
+        );
+        assert!(
+            script.contains(&format!("window.{GLOBAL}")),
+            "reads the desktop's record"
+        );
+    }
 
     let desktop = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../ui/desktop/src/utils/artifactCdnAssets.ts");
@@ -1181,7 +1178,56 @@ fn the_common_script_names_a_missing_library_plainly() {
     for red in [
         "#9b2c2c", "#f3c2c2", "#fff5f5", "#5b2a2a", "#2a1f22", "#f3b0b0",
     ] {
-        assert!(!common.contains(red), "the error card still paints {red}");
+        for script in scripts {
+            assert!(!script.contains(red), "the error card still paints {red}");
+        }
+    }
+}
+
+/// Templates drawn with `{{FIGURE}}` take every colour, size and font from the
+/// figure style, so a theme or a fix there reaches all of them. The list grows
+/// by itself as the older templates are rewritten.
+#[test]
+fn templates_take_their_look_from_the_figure_style() {
+    // Mermaid is styled by its own `themeCSS`, which needs the family by name.
+    const MERMAID_FONT: &str = "font-family: ${L.font}";
+    let hex = regex::Regex::new(r"#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b").unwrap();
+    let check = |name: &str, source: &str| {
+        let source = source.replace(MERMAID_FONT, "");
+        if let Some(colour) = hex.find(&source) {
+            panic!("{name} writes the colour {}", colour.as_str());
+        }
+        for own in [
+            "font-family",
+            "fontFamily: '",
+            "-apple-system",
+            "box-shadow",
+            "gradient",
+            "{{COMMON}}",
+        ] {
+            assert!(!source.contains(own), "{name} writes its own {own}");
+        }
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/autovisualiser/templates");
+    let mut checked = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !name.ends_with("_template.html") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        if source.contains("{{FIGURE}}") {
+            check(&name, &source);
+            checked.push(name);
+        }
+    }
+    for name in ["custom_template.html", "timeline_template.html"] {
+        assert!(checked.iter().any(|checked| checked == name), "{name}");
+    }
+    let map = include_str!("templates/_map.js");
+    if !map.contains("BioRouterViz.dark") {
+        check("_map.js", map);
     }
 }
 

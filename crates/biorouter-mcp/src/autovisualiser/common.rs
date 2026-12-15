@@ -10,6 +10,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rmcp::model::{CallToolResult, Content, ErrorCode, ErrorData, ResourceContents, Role};
 use serde_json::Value;
+use std::sync::LazyLock;
 
 // ---------------------------------------------------------------------------
 // Limits — guard against pathological payloads that would freeze the renderer.
@@ -308,7 +309,7 @@ fn script_src(url: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Fragment mode — how `render_dashboard` reuses the 32 single-figure tools.
+// Fragment mode — how `render_dashboard` reuses the 33 single-figure tools.
 //
 // A dashboard is a page of `<iframe srcdoc>` panels, one per figure. Naively it
 // would call each tool and embed the returned document, but each document
@@ -383,8 +384,14 @@ pub fn asset_html(assets: &[Asset]) -> String {
 }
 
 // A saved file can also be opened outside the host sandbox. The dashboard's
-// child frames are all srcdoc. Data URIs are reserved for local marker icons.
-const OFFLINE_POLICY: &str = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-src about:; connect-src 'none'; base-uri 'none'; form-action 'none'">"#;
+// child frames are all srcdoc. Data URIs are reserved for local marker icons
+// and for the app's own font, which the host writes into the page.
+const OFFLINE_POLICY: &str = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src about:; connect-src 'none'; base-uri 'none'; form-action 'none'">"#;
+
+/// How every version of the policy opens, so a figure saved with an earlier one
+/// is not given a second.
+const OFFLINE_POLICY_START: &str =
+    r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none';"#;
 
 // Old sessions pinned different releases, including a single known ESM
 // bootstrap for Mermaid. Match only generated tags and known package paths.
@@ -509,7 +516,7 @@ pub fn inline_pinned_cdn_assets(html: &str) -> String {
         } else {
             restore_basemap(&mut out);
         }
-        if !out.contains(OFFLINE_POLICY) {
+        if !out.contains(OFFLINE_POLICY_START) {
             out = out.replacen("<head>", &format!("<head>{OFFLINE_POLICY}\n"), 1);
         }
     }
@@ -522,6 +529,65 @@ pub fn inline_pinned_cdn_assets(html: &str) -> String {
 
 /// Shared client runtime (theme, palette, auto-resize, error card) injected via `{{COMMON}}`.
 pub const COMMON_JS: &str = include_str!("templates/_common.js");
+
+/// The figure runtime injected via `{{FIGURE}}`: the one style file, the drawing
+/// core the app shares, the page side, and the css. `{{COMMON}}` is the older
+/// runtime, kept for the templates that still name it.
+pub static FIGURE_JS: LazyLock<String> = LazyLock::new(|| {
+    let style: Value = serde_json::from_str(include_str!("figure/figure-style.json"))
+        .expect("bundled figure style");
+    let style = js_data(&style).expect("figure style as JSON");
+    let css = js_data(&Value::from(include_str!("figure/figure.css"))).expect("css as JSON");
+    // The app imports this file as a module; a page runs it as a plain script.
+    let core = include_str!("figure/figure-core.mjs").replacen(
+        "export const figureCore",
+        "const figureCore",
+        1,
+    );
+    let page = include_str!("figure/figure.js");
+    format!(
+        "window.__BR_VIZ_STYLE__={style};\n{core}\n{page}\n\
+         document.head.append(Object.assign(document.createElement('style'),{{textContent:{css}}}));"
+    )
+});
+
+/// The title and caption the model gave with the figure's `data`. Every kind
+/// takes both, whatever its own payload is, and the page prints them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FigureText {
+    pub title: Option<String>,
+    pub caption: Option<String>,
+}
+
+tokio::task_local! {
+    static FIGURE_TEXT: FigureText;
+}
+
+/// Run one figure tool with the words its page will print.
+pub async fn with_figure_text<F: std::future::Future>(text: FigureText, fut: F) -> F::Output {
+    FIGURE_TEXT.scope(text, fut).await
+}
+
+/// What `{{FIGURE}}` becomes. A report prints each panel's title and caption
+/// itself, so a panel is given neither.
+fn figure_runtime() -> String {
+    let mut words = serde_json::Map::new();
+    if !fragment_mode() {
+        let _ = FIGURE_TEXT.try_with(|text| {
+            for (key, value) in [("title", &text.title), ("caption", &text.caption)] {
+                if let Some(value) = value {
+                    words.insert(key.to_owned(), Value::from(value.as_str()));
+                }
+            }
+        });
+    }
+    // The page's own data is substituted next. Words that spell a placeholder
+    // must not be read as one.
+    let words = js_data(&Value::Object(words))
+        .expect("figure text as JSON")
+        .replace("{{", "{\\u007b");
+    format!("window.__BR_VIZ_TEXT__={words};\n{}", *FIGURE_JS)
+}
 
 /// Put [`ATTRIBUTION_COMMENT`] at the top of a template's `<head>`.
 ///
@@ -561,12 +627,15 @@ fn with_attribution(template: &str) -> String {
 }
 
 /// Assemble a template: inject the attribution notice and `{{ASSETS}}`,
-/// `{{COMMON}}`, then any extra `{{KEY}}` substitutions (which callers must have
-/// already escaped appropriately).
+/// `{{COMMON}}` and `{{FIGURE}}`, then any extra `{{KEY}}` substitutions (which
+/// callers must have already escaped appropriately).
 pub fn assemble(template: &str, assets: &[Asset], subs: &[(&str, &str)]) -> String {
     let mut html = with_attribution(template)
         .replace("{{ASSETS}}", &asset_html(assets))
         .replace("{{COMMON}}", COMMON_JS);
+    if template.contains("{{FIGURE}}") {
+        html = html.replace("{{FIGURE}}", &figure_runtime());
+    }
     for (key, val) in subs {
         html = html.replace(key, val);
     }

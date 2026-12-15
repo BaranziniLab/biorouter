@@ -178,6 +178,9 @@ fn inject_forced_theme(html: String, theme: &str) -> String {
 /// Parameters for `render_dashboard`.
 #[derive(Debug, Serialize, rmcp::schemars::JsonSchema)]
 pub struct RenderDashboardParams {
+    /// Only to change a report already in this chat: its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// The report's title, e.g. "Differential expression: tumour vs normal".
     pub title: String,
     /// Optional one-line standfirst under the title.
@@ -207,6 +210,8 @@ pub struct RenderDashboardParams {
 /// model's arguments into it.
 #[derive(Deserialize)]
 struct RenderDashboardParamsRaw {
+    #[serde(default)]
+    id: Option<Value>,
     title: String,
     #[serde(default)]
     subtitle: Option<String>,
@@ -247,9 +252,12 @@ fn normalize_dashboard_args(value: Value) -> Value {
                 .iter()
                 .find_map(|key| map.get(*key))
             {
-                let unwrapped = de_stringified(inner.clone());
-                if unwrapped.is_object() {
-                    value = unwrapped;
+                if let Value::Object(mut unwrapped) = de_stringified(inner.clone()) {
+                    // An id written beside the envelope still names the report.
+                    if let Some(id) = map.get("id") {
+                        unwrapped.entry("id").or_insert_with(|| id.clone());
+                    }
+                    value = Value::Object(unwrapped);
                 }
             }
         }
@@ -277,6 +285,7 @@ impl<'de> Deserialize<'de> for RenderDashboardParams {
             ))
         })?;
         Ok(RenderDashboardParams {
+            id: raw.id.and_then(id_text),
             title: raw.title,
             subtitle: raw.subtitle,
             summary: raw.summary,
@@ -304,23 +313,93 @@ fn normalize_tool_name(raw: &str) -> String {
     }
 }
 
-/// Turn a title into a URI slug: "Tumour vs Normal" -> "tumour-vs-normal".
-fn slugify(title: &str) -> String {
-    let slug: String = title
-        .trim()
+/// Lower case words joined by single hyphens, at most `max` characters: "Tumour
+/// vs Normal" -> "tumour-vs-normal". Empty when nothing usable is left.
+fn slug(text: &str, max: usize) -> String {
+    let dashed: String = text
         .to_lowercase()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect();
-    let slug = slug
+    let mut slug = dashed
         .split('-')
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join("-");
+    slug.truncate(max);
+    slug.truncate(slug.trim_end_matches('-').len());
+    slug
+}
+
+/// Turn a report's title into the end of its address.
+fn slugify(title: &str) -> String {
+    let slug = slug(title, 60);
     if slug.is_empty() {
         "report".to_string()
     } else {
-        slug.chars().take(60).collect()
+        slug
+    }
+}
+
+/// An id as the model wrote it. A number is a fair id; anything else is none.
+fn id_text(value: Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text),
+        Value::Number(number) => Some(number.to_string()),
+        _ => None,
+    }
+}
+
+/// The id a figure answers to. A later figure with the same id takes its place
+/// in the chat, so a given id is kept (made safe first) and a missing or
+/// unusable one is replaced by a new one. It is never an error.
+fn figure_id(given: Option<&str>) -> String {
+    // No i, l, o or u: the model copies these ids, and a person may read one out.
+    const LETTERS: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
+    let id = slug(given.unwrap_or_default(), 40);
+    if !id.is_empty() {
+        return id;
+    }
+    let random = uuid::Uuid::new_v4();
+    let tail = random.as_bytes()[..6]
+        .iter()
+        .map(|byte| LETTERS[usize::from(byte % 32)] as char);
+    "fig-".chars().chain(tail).collect()
+}
+
+/// The title and caption given with a figure's `data`, whatever the kind. A
+/// subtitle is printed as the start of the caption.
+fn figure_text(params: &Value) -> common::FigureText {
+    let parsed;
+    let data = match params.get("data") {
+        Some(Value::String(text)) => {
+            parsed = serde_json::from_str(text).unwrap_or_default();
+            &parsed
+        }
+        Some(data) => data,
+        // The retired Mermaid call carries its source beside its title.
+        None => params,
+    };
+    let words = |key: &str| {
+        data.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    };
+    let caption = match (words("subtitle"), words("caption")) {
+        (Some(subtitle), Some(caption)) => {
+            let stop = if subtitle.ends_with(['.', '!', '?', ':', ';', ',']) {
+                ""
+            } else {
+                "."
+            };
+            Some(format!("{subtitle}{stop} {caption}"))
+        }
+        (subtitle, caption) => subtitle.or(caption).map(str::to_owned),
+    };
+    common::FigureText {
+        title: words("title").map(str::to_owned),
+        caption,
     }
 }
 
@@ -441,8 +520,8 @@ impl A2uiRouter {
         // which is why one unwrap is always enough: `tool_name()` never returns
         // `render_figure`, so this cannot recurse.
         let (name, params) = if name == RENDER_FIGURE {
-            let (kind, data) = render_figure_call(params, vocab)?;
-            (kind.tool_name(), figure_arguments(data))
+            let call = render_figure_call(params, vocab)?;
+            (call.kind.tool_name(), figure_arguments(call.data))
         } else {
             (name, params)
         };
@@ -463,7 +542,8 @@ impl A2uiRouter {
             };
         }
 
-        dispatch! {
+        let text = figure_text(&params);
+        common::with_figure_text(text, async move { dispatch! {
             "show_chart"             => (show_chart, ShowChartParams),
             "render_sankey"          => (render_sankey, RenderSankeyParams),
             "render_radar"           => (render_radar, RenderRadarParams),
@@ -496,52 +576,20 @@ impl A2uiRouter {
             "render_state_diagram"   => (render_state_diagram, RenderStateParams),
             "render_class_diagram"   => (render_class_diagram, RenderClassParams),
             "render_choropleth"      => (render_choropleth, RenderChoroplethParams),
-        }
+            "render_custom"          => (render_custom, RenderCustomParams),
+        } })
+        .await
     }
 
     /// Combine several figures into one documented, self-contained report.
     #[tool(
         name = "render_dashboard",
-        description = r#"Combine several figures into ONE scrollable report artifact, with a title, contents, section prose and a numbered caption under each figure.
-
-Use this WHENEVER an answer needs more than one figure. Calling render_* several times leaves the user opening one artifact per figure; render_dashboard gives them a single page that tells the whole story.
-
-Each panel's `figure` is a `render_figure` call: a `kind` and that kind's payload as `data`. Call describe_figure with a kind for its exact schema.
+        description = r#"Combine two or more figures into one report, drawn in the answer: title, summary, sections and a numbered caption under each figure. Call it once for the whole answer instead of render_figure several times.
 
 Example:
-{
-  "title": "Synthetic workflow comparison",
-  "subtitle": "Illustrative observations, not research findings",
-  "summary": "Workflow B costs 20 units more per month and saves 15 more minutes per run than workflow A in this synthetic example.",
-  "sections": [
-    {
-      "title": "Cost and time, shown on separate scales",
-      "description": "Two supplied observations per quantity; no statistical inference.",
-      "panels": [
-        {
-          "title": "Monthly cost",
-          "caption": "A costs 100 units per month; B costs 120.",
-          "notes": "Synthetic inputs supplied only to demonstrate the report format.",
-          "figure": {"tool": "render_figure", "params": {"kind": "chart", "data": {"type": "bar", "labels": ["A", "B"], "yAxisLabel": "Cost (units/month)", "datasets": [{"label": "Monthly cost", "data": [100, 120]}]}}}
-        },
-        {
-          "title": "Time saved per run",
-          "width": "half",
-          "caption": "A saves 15 minutes per run; B saves 30.",
-          "figure": {"tool": "render_figure", "params": {"kind": "chart", "data": {"type": "bar", "labels": ["A", "B"], "yAxisLabel": "Time saved (minutes/run)", "datasets": [{"label": "Time saved", "data": [15, 30]}]}}}
-        }
-      ]
-    }
-  ],
-  "footer": "Replace these illustrative values with the user's actual observations."
-}
+{"title": "Cost of two workflows", "summary": "B costs 20 more a month.", "panels": [{"title": "Monthly cost", "caption": "A costs 100 and B 120.", "figure": {"tool": "render_figure", "params": {"kind": "chart", "data": {"type": "bar", "labels": ["A", "B"], "yAxisLabel": "Cost (units/month)", "datasets": [{"label": "Cost", "data": [100, 120]}]}}}}]}
 
-Panel width is `full` (default) or `half` (two per row). Use `sections` for grouped reports, or the flat `panels` shorthand for a simple one.
-Prefer full width for dense diagrams, long labels, or several series. Large diagrams retain readable text and can scroll. Captions and summaries must describe supplied values; do not invent sample sizes, provenance, statistical significance or findings.
-
-Set `theme` to `light` or `dark` if the user asks for a specific background; the default `auto` follows the app's own light/dark setting.
-
-Call this ONCE per report: the result contains the complete artifact for the side panel. Do not call it again merely to display, finalise or confirm it. Inspect the existing artifact to verify rendering; generation alone is not visual verification. Call it again only to change the report or correct figures that failed."#
+A panel's `figure` is a render_figure call. `width` is full (default) or half. Group panels with `sections`. Write captions from the supplied values only; never invent sample sizes, sources or significance. The result gives the report an id; to change it or fix a failed panel, call again with that `id` and the whole report."#
     )]
     pub async fn render_dashboard(
         &self,
@@ -734,50 +782,50 @@ Call this ONCE per report: the result contains the complete artifact for the sid
         };
 
         let rendered = total_panels - failures.len();
-        let mut label = format!(
-            "Combined report '{}' created for the artifact panel with {rendered} figure{}.",
-            p.title,
-            if rendered == 1 { "" } else { "s" }
+        let id = figure_id(p.id.as_deref());
+        let figures = |count: usize| if count == 1 { "figure" } else { "figures" };
+        let count = match failures.len() {
+            0 => format!("{rendered} {}", figures(rendered)),
+            _ => format!("{rendered} of {total_panels} figures"),
+        };
+        // Discourage duplicate generation without claiming that the client has
+        // rendered or visually verified the HTML this function returns.
+        let mut receipt = format!(
+            "Report {id} is in the answer with {count}. To change it, call render_dashboard \
+             again with id \"{id}\" and the whole report. Do not call it again to show, finalise \
+             or confirm it."
         );
-        if failures.is_empty() {
-            // Discourage duplicate generation without claiming that the client
-            // has rendered or visually verified the HTML this function returns.
-            label.push_str(
-                " The report is complete and ready for the artifact panel, so you do \
-                 not need to call render_dashboard again to display, finalise or confirm it. \
-                 Inspect the existing artifact to verify rendering. Call this tool again \
-                 only to change the report or correct a rendering failure.",
-            );
-        } else {
-            // render_dashboard is stateless and re-renders the WHOLE report, so tell
-            // the model to re-send every panel (not just the failed ones) — otherwise
-            // it drops the panels that rendered fine on the retry.
-            label.push_str(&format!(
-                "\n\n{} figure(s) could not be rendered and show an error card in the report. \
-                 Re-send the whole report with these figures' arguments fixed (keep the panels \
-                 that rendered):\n{}",
+        if !failures.is_empty() {
+            // render_dashboard is stateless and re-renders the WHOLE report, so ask
+            // for every panel, not only the failed ones: otherwise a retry drops the
+            // panels that rendered fine.
+            receipt.push_str(&format!(
+                "\n\n{} {} failed and {} an error card. Send the whole report again with the same \
+                 id, keep the figures that worked, and fix:\n{}",
                 failures.len(),
+                figures(failures.len()),
+                if failures.len() == 1 { "shows" } else { "show" },
                 failures.join("\n")
             ));
         }
 
         let uri = format!("ui://dashboard/{}", slugify(&p.title));
-        let mut result = common::finish(&uri, "dashboard", &label, html);
+        let mut result = common::finish(&uri, "dashboard", &receipt, html);
         // Keep recovery outside user-controlled titles and bounded error text.
         // Clients preferring structured content must still see partial failures.
         result.structured_content = Some(json!({
             "status": if failures.is_empty() { "created" } else { "created_with_errors" },
             "uri": uri,
             "mimeType": "text/html",
-            "summary": format!("Report artifact created with {rendered} figures; {} failed.", failures.len()),
+            "summary": format!("Report created with {rendered} figures; {} failed.", failures.len()),
             "figuresCreated": rendered,
             "figuresFailed": failures.len(),
             "failuresOmitted": failures.len().saturating_sub(failure_receipts.len()),
             "failures": failure_receipts,
             "recovery": if failures.is_empty() {
-                "Inspect the existing artifact to verify rendering; do not regenerate it merely to display or confirm it."
+                "To change the report, call render_dashboard again with this id and the whole report. Do not call it again to show or confirm it."
             } else {
-                "Inspect all error cards in the existing artifact. Re-send the whole report with failed panels corrected, retaining successful panels."
+                "Send the whole report again with this id. Keep the figures that worked and fix the ones in `failures`."
             },
         }));
 
@@ -799,6 +847,7 @@ Call this ONCE per report: the result contains the complete artifact for the sid
             "dashboard",
             Some(&p.title),
             format!("{rendered} of {total_panels} figures created. {} failed.", failures.len()),
+            &id,
         )
     }
 }
@@ -852,7 +901,7 @@ pub async fn render_standalone_figure(tool: &str, args: Value) -> Result<String,
 // The declared figure surface: one entry point, one describe tool
 // ===========================================================================
 //
-// ⚠ **Why the 32 figure tools are no longer DECLARED, and why their Rust
+// ⚠ **Why the 33 figure tools are no longer DECLARED, and why their Rust
 // methods are untouched.**
 //
 // Azure and OpenAI reject any request whose `tools` array exceeds 128 entries,
@@ -860,19 +909,19 @@ pub async fn render_standalone_figure(tool: &str, args: Value) -> Result<String,
 // tree: all built-in capabilities on and Code Execution off declared 130 tools,
 // 33 of them Auto Visualiser's — so a chat could not take a single turn. This
 // capability is where the headroom is, and it is also where consolidating is
-// nearly free, because the 32 single-figure tools are one tool with a
+// nearly free, because the 33 single-figure tools are one tool with a
 // discriminator and the codebase already said so twice:
 //
-//   1. All 32 run the same pipeline in `common.rs` — validate, `js_data`,
+//   1. All 33 run the same pipeline in `common.rs` — validate, `js_data`,
 //      `assemble`, `finish`.
-//   2. `call_figure_tool` below is ALREADY a 32-way dispatcher keyed on exactly
+//   2. `call_figure_tool` below is ALREADY a 33-way dispatcher keyed on exactly
 //      these names, and `render_dashboard` already ships a production feature
 //      where the model emits `{"tool": "render_volcano", "params": {…}}` per
 //      panel. Kind-dispatched figure calls are therefore measured to work with
 //      real models here, not a hypothesis.
 //
 // So this promotes the existing dispatcher to a declared tool. It moves no
-// rendering code, and the 32 `#[tool]` methods keep their names, schemas and
+// rendering code, and the 33 `#[tool]` methods keep their names, schemas and
 // worked-example descriptions — they are simply routed into `figure_router`,
 // which is held for metadata rather than advertised. That is what lets
 // `describe_figure` hand back each kind's REAL schema and REAL example instead
@@ -893,7 +942,7 @@ macro_rules! figure_kinds {
         /// invent a kind and a wrong guess is refused before any work happens.
         //
         // ⚠ `Deserialize` is HAND-WRITTEN, below this macro. The derive accepted
-        // the 32 slugs and nothing else, so a model that answered with a chart
+        // the 33 slugs and nothing else, so a model that answered with a chart
         // type (`"bar"`), the tool name `describe_figure`'s own guidance is
         // written in (`"show_chart"`) or a capitalised slug (`"Chart"`) was
         // refused by serde before a line of Auto Visualiser ran — with serde's
@@ -963,6 +1012,7 @@ figure_kinds! {
     ClassDiagram    => ("class_diagram",    "render_class_diagram"),
     Map             => ("map",              "render_map"),
     Choropleth      => ("choropleth",       "render_choropleth"),
+    Custom          => ("custom",           "render_custom"),
 }
 
 impl FigureKind {
@@ -1038,7 +1088,7 @@ impl<'de> Deserialize<'de> for FigureKind {
 
 /// Turn a `render_figure` payload into the arguments the underlying tool takes.
 ///
-/// All thirty-two land on `{"data": …}` — including `donut`, whose
+/// All thirty-three land on `{"data": …}` — including `donut`, whose
 /// `#[serde(flatten)]` looks irregular in Rust but flattens a struct whose only
 /// field is itself named `data`, so its wire shape is the same as the rest.
 ///
@@ -1056,7 +1106,7 @@ fn figure_arguments(data: Value) -> Value {
 
 // Keep the fallback independent of the HTML template. A typed diagram and raw
 // Mermaid share that template, but they must retain distinct catalog identities.
-fn figure_summary(kind: FigureKind, data: &Value) -> String {
+fn figure_summary(kind: FigureKind, data: &Value, caption: Option<&str>) -> String {
     use FigureKind::*;
     let fields: &[&str] = match kind {
         Chart | Radar | Bubble | Area => &["datasets", "labels"],
@@ -1094,13 +1144,19 @@ fn figure_summary(kind: FigureKind, data: &Value) -> String {
             details.push(format!("{} {noun}", items.len()));
         }
     }
-    details.join(" · ")
+    let summary = details.join(" · ");
+    // The page prints the caption; text-only readers have it here. Markup in it
+    // is harmless on the page but would refuse the whole description.
+    match caption.filter(|text| is_plain_text(text)) {
+        Some(caption) => format!("{summary}. {}", caption.chars().take(2_000).collect::<String>()),
+        None => summary,
+    }
 }
 
 /// The name of the one figure tool the model is actually offered.
 const RENDER_FIGURE: &str = "render_figure";
 
-/// Pull `{kind, data}` out of a `render_figure` call's arguments.
+/// Pull `{kind, data, id}` out of a `render_figure` call's arguments.
 ///
 /// This is the nested, model-authored half of the call, so it matches
 /// [`DashboardFigure`]'s own deserializer where that leniency is earned, and for
@@ -1120,7 +1176,7 @@ const RENDER_FIGURE: &str = "render_figure";
 fn render_figure_call(
     params: Value,
     vocab: FigureVocabulary,
-) -> Result<(FigureKind, Value), ErrorData> {
+) -> Result<RenderFigureParams, ErrorData> {
     // Some models stringify nested tool-call arguments; `DashboardFigure`
     // accepts that and this used to refuse it, so a stringified panel body
     // failed one level in with a message about `kind` rather than about the
@@ -1143,6 +1199,9 @@ fn render_figure_call(
         }
     };
 
+    // Taken off first: whatever is left on the object can become the payload.
+    let mut id = map.remove("id").and_then(id_text);
+
     // A call wrapped the way a dashboard panel writes one:
     // `{"tool": "render_figure", "params": {"kind": …, "data": …}}`. Descend
     // before hunting `kind` — and note WHY this shape reaches the declared door
@@ -1160,6 +1219,7 @@ fn render_figure_call(
             })
         {
             map = inner;
+            id = map.remove("id").and_then(id_text).or(id);
         }
     }
 
@@ -1195,7 +1255,7 @@ fn render_figure_call(
                 .or_insert_with(|| Value::String(implied.to_string()));
         }
     }
-    Ok((kind, data))
+    Ok(RenderFigureParams { id, kind, data })
 }
 
 /// The example a missing `kind` is answered with, in the caller's own vocabulary.
@@ -1245,7 +1305,7 @@ enum FigureVocabulary {
 
 /// Report a bad figure payload against a call the caller can actually make.
 ///
-/// The 32 per-figure tools still dispatch, but they left the advertised roster
+/// The 33 per-figure tools still dispatch, but they left the advertised roster
 /// when `render_figure` took over. Handing one of their names back to a CHAT
 /// agent — "`render_volcano` arguments are invalid: missing field `log2fc`" —
 /// gives it an identifier it cannot call, so it either retries the rejected
@@ -1275,7 +1335,7 @@ fn figure_argument_error(vocab: FigureVocabulary, tool: &str, detail: &str) -> S
         // `figure_kinds!` to the ROUTER, not to the hand-written dispatch table,
         // so it cannot see an extra table entry. What is pinned is the branch
         // that matters — `every_kind_reports_bad_arguments_against_render_figure`
-        // walks all 32 kinds through the real dispatcher and asserts none of
+        // walks all 33 kinds through the real dispatcher and asserts none of
         // them lands here. A table entry outside `figure_kinds!` would be a tool
         // reached only by its own name, and naming it back is then correct.
         None => by_tool_name(),
@@ -1310,6 +1370,9 @@ fn unknown_figure_error(vocab: FigureVocabulary, name: &str) -> String {
 /// Parameters for `render_figure`.
 #[derive(Debug, Serialize, rmcp::schemars::JsonSchema)]
 pub struct RenderFigureParams {
+    /// Only to change a figure already in this chat: its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// Which figure to draw.
     pub kind: FigureKind,
     /// The figure's payload. Its shape depends on `kind` — call
@@ -1341,11 +1404,42 @@ pub struct RenderFigureParams {
 impl<'de> Deserialize<'de> for RenderFigureParams {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         use serde::de::Error as DeError;
-        let (kind, data) =
-            render_figure_call(Value::deserialize(d)?, FigureVocabulary::RenderFigure)
-                .map_err(|e| DeError::custom(e.message))?;
-        Ok(RenderFigureParams { kind, data })
+        render_figure_call(Value::deserialize(d)?, FigureVocabulary::RenderFigure)
+            .map_err(|e| DeError::custom(e.message))
     }
+}
+
+/// Every kind takes a `title` and a `caption`: the page prints them whatever the
+/// payload is. Say so in the schema of a kind whose own fields do not.
+///
+/// They go beside the payload's `$ref` and not into the shared definition, which
+/// a recursive kind (a treemap's node) uses for every level.
+fn with_figure_words(mut schema: serde_json::Map<String, Value>) -> Value {
+    let own = schema
+        .get("properties")
+        .and_then(|fields| fields["data"]["$ref"].as_str())
+        .and_then(|target| target.strip_prefix("#/$defs/"))
+        .and_then(|name| schema.get("$defs")?.get(name)?.get("properties"))
+        .cloned()
+        .unwrap_or_default();
+    let mut words = serde_json::Map::new();
+    for (key, meaning) in [
+        ("title", "What the figure shows, printed above it."),
+        ("caption", "How to read it or how it was made, printed below it."),
+    ] {
+        if own.get(key).is_none() {
+            words.insert(key.into(), json!({ "type": "string", "description": meaning }));
+        }
+    }
+    if let Some(Value::Object(data)) = schema
+        .get_mut("properties")
+        .and_then(|fields| fields.get_mut("data"))
+    {
+        if !words.is_empty() {
+            data.insert("properties".into(), Value::Object(words));
+        }
+    }
+    Value::Object(schema)
 }
 
 /// Parameters for `describe_figure`.
@@ -1368,7 +1462,7 @@ impl A2uiRouter {
     // `describe_figure`, which has no such budget because it is a RESULT.
     #[tool(
         name = "render_figure",
-        description = "Draw one interactive figure. Pick `kind` from the enum, and pass that kind's payload as `data`. Example: {\"kind\": \"chart\", \"data\": {\"type\": \"bar\", \"labels\": [\"a\", \"b\", \"c\"], \"datasets\": [{\"label\": \"Value\", \"data\": [1, 2, 3]}]}}. Call describe_figure with a kind for its exact schema and a worked example. For an answer that needs more than one figure, call render_dashboard once instead of calling this repeatedly."
+        description = "Draw one figure in the answer. `kind` picks it, `data` is that kind's payload. Example: {\"kind\": \"chart\", \"data\": {\"type\": \"bar\", \"labels\": [\"a\", \"b\", \"c\"], \"datasets\": [{\"label\": \"Value\", \"data\": [1, 2, 3]}]}}. Call describe_figure with a kind for its exact schema and an example. Kind `custom` draws your own HTML, CSS and script. The result gives the figure an id; pass that `id` with the whole payload to replace the figure. For two or more figures, call render_dashboard once instead."
     )]
     pub async fn render_figure(
         &self,
@@ -1377,21 +1471,23 @@ impl A2uiRouter {
         // Resolved here, so the dispatcher is entered as e.g. `render_volcano`
         // and the `render_figure` unwrap inside it is never reached from this
         // door. It is reached from the two doors whose `tool` is model-written.
-        let title = params
-            .data
-            .get("title")
-            .and_then(Value::as_str)
-            .map(|text| text.chars().take(160).collect::<String>());
-        let summary = figure_summary(params.kind, &params.data);
-        let arguments = figure_arguments(params.data);
-        let result = self
-            .call_figure_tool(
-                params.kind.tool_name(),
-                arguments,
-                FigureVocabulary::RenderFigure,
-            )
+        let RenderFigureParams { id, kind, data } = params;
+        let id = figure_id(id.as_deref());
+        let arguments = figure_arguments(data);
+        let text = figure_text(&arguments);
+        let summary = figure_summary(kind, &arguments["data"], text.caption.as_deref());
+        let mut result = self
+            .call_figure_tool(kind.tool_name(), arguments, FigureVocabulary::RenderFigure)
             .await?;
-        attach_figure(result, params.kind.slug(), title.as_deref(), summary)
+        // `finish` puts the receipt after the page. A report writes its own.
+        if let Some(receipt) = result.content.get_mut(1) {
+            *receipt = rmcp::model::Content::text(format!(
+                "Figure {id} is in the answer. To change it, call render_figure again with id \
+                 \"{id}\" and the whole payload. Do not draw it again to show or confirm it."
+            ))
+            .with_audience(vec![rmcp::model::Role::Assistant]);
+        }
+        attach_figure(result, kind.slug(), text.title.as_deref(), summary, &id)
     }
 
     /// The per-kind schema and worked example, read off the real tool.
@@ -1418,7 +1514,7 @@ impl A2uiRouter {
             )]));
         };
 
-        // Read the REAL declaration rather than a second copy of it. The 32
+        // Read the REAL declaration rather than a second copy of it. The 33
         // tools keep their `#[tool]` attributes precisely so this cannot drift.
         let tool_name = kind.tool_name();
         let described = self
@@ -1439,11 +1535,11 @@ impl A2uiRouter {
             // tool's `data` field, so say what `data` means for it rather than
             // handing back a schema keyed on a name the caller cannot use.
             "dataIs": if kind == FigureKind::Mermaid {
-                "the Mermaid diagram source, as a string"
+                "the Mermaid diagram source as a string, or an object with `code`, `title` and `caption`"
             } else {
                 "the value of the underlying tool's `data` argument"
             },
-            "schema": Value::Object((*described.input_schema).clone()),
+            "schema": with_figure_words((*described.input_schema).clone()),
             "guidance": described.description.as_deref().unwrap_or_default(),
         });
         Ok(CallToolResult::success(vec![rmcp::model::Content::text(

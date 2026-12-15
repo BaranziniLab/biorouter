@@ -32,6 +32,24 @@ macro_rules! err_render {
     }};
 }
 
+/// Whether a page draws with `{{FIGURE}}`. Its script brings the styles, the
+/// data view and the labels of the drawing; an older template writes its own,
+/// which the assertions below read.
+fn draws_with_figure_runtime(html: &str) -> bool {
+    html.contains("const figureCore =")
+}
+
+/// The parts of an older template every scientific figure carries.
+fn assert_figure_shell(html: &str, parts: &[&str]) {
+    if draws_with_figure_runtime(html) {
+        assert!(!html.contains("BioRouterViz.applyScientificStyles()"));
+        return;
+    }
+    for part in parts {
+        assert!(html.contains(part), "the page lost {part}");
+    }
+}
+
 include!("tests_hierarchies.rs");
 include!("tests_mermaid_dashboard.rs");
 
@@ -60,11 +78,16 @@ async fn specialized_figures_keep_academic_shells_and_complete_escaped_labels() 
     ];
     for result in &results {
         let html = decode_html(result);
-        assert!(html.contains("BioRouterViz.applyPageTheme()"));
-        assert!(html.contains("BioRouterViz.palette"));
-        assert!(html.contains("id=\"figureData\""));
-        assert!(html.contains("cell.textContent = String(value"));
-        assert!(html.contains("overflow-wrap: anywhere"));
+        assert_figure_shell(
+            &html,
+            &[
+                "BioRouterViz.applyPageTheme()",
+                "BioRouterViz.palette",
+                "id=\"figureData\"",
+                "cell.textContent = String(value",
+                "overflow-wrap: anywhere",
+            ],
+        );
         assert!(html.contains("Δοκιμή 東京🧬 \\u003cimg"));
         assert!(!html.contains(label));
         assert!(!html.contains("d3.scaleOrdinal(d3.schemeCategory10)"));
@@ -101,10 +124,15 @@ async fn scientific_figures_keep_readable_data_and_escaped_labels() {
     ];
     for result in &results {
         let html = decode_html(result);
-        assert!(html.contains("BioRouterViz.applyScientificStyles()"));
-        assert!(html.contains("BioRouterViz.renderFigureData"));
-        assert!(html.contains("id=\"figureData\""));
-        assert!(html.contains("tabindex=\"0\" role=\"region\""));
+        assert_figure_shell(
+            &html,
+            &[
+                "BioRouterViz.applyScientificStyles()",
+                "BioRouterViz.renderFigureData",
+                "id=\"figureData\"",
+                "tabindex=\"0\" role=\"region\"",
+            ],
+        );
         assert!(html.contains("Δοκιμή 東京🧬 \\u003cimg"));
         assert!(!html.contains(label));
         assert!(!html.contains("font-size: 2.5em"));
@@ -424,6 +452,135 @@ async fn test_choropleth_errors() {
     err_render!(render_choropleth, RenderChoroplethParams, {"data": {"valueProperty":"v","geojson":{"type":"FeatureCollection","features":[]}}});
     // Not a geojson object.
     err_render!(render_choropleth, RenderChoroplethParams, {"data": {"valueProperty":"v","geojson":"nope"}});
+}
+
+// ===========================================================================
+// A view of the model's own
+// ===========================================================================
+
+/// Draw a custom view from its smallest form with `extra` laid over it.
+async fn custom_view(extra: Value) -> Result<String, String> {
+    let mut data = json!({ "title": "Doses", "html": "<div id=\"plot\"></div>" });
+    for (key, value) in extra.as_object().unwrap() {
+        data[key] = value.clone();
+    }
+    let params: RenderCustomParams =
+        serde_json::from_value(json!({ "data": data })).map_err(|error| error.to_string())?;
+    let result = AutoVisualiserRouter::new()
+        .render_custom(Parameters(params))
+        .await
+        .map_err(|error| error.message.to_string())?;
+    assert_resource_result(&result, "ui://custom/view");
+    Ok(decode_html(&result))
+}
+
+/// Whether a page carries a library, by a line only that library has.
+fn carries(html: &str, asset: Asset) -> bool {
+    html.contains(&common::asset_html(&[asset]))
+}
+
+#[tokio::test]
+async fn a_custom_view_carries_its_parts_and_only_the_libraries_it_names() {
+    let html = custom_view(json!({
+        "css": "#plot { height: 40px }",
+        "js": "plot.textContent = '</script><b>';",
+    }))
+    .await
+    .unwrap();
+    assert!(html.contains("#plot { height: 40px }"));
+    assert!(!html.contains("'</script><b>'"), "script text must not close its element");
+    for asset in [Asset::D3, Asset::ChartJs, Asset::Leaflet, Asset::Mermaid] {
+        assert!(!carries(&html, asset));
+    }
+
+    for (name, asset) in [
+        ("d3", Asset::D3),
+        ("D3.js", Asset::D3Sankey),
+        ("chart.js", Asset::ChartJs),
+        ("leaflet", Asset::Leaflet),
+        ("mermaid", Asset::Mermaid),
+    ] {
+        let html = custom_view(json!({ "libraries": [name] })).await.unwrap();
+        assert!(carries(&html, asset), "{name}");
+    }
+    let unknown = custom_view(json!({ "libraries": ["plotly"] })).await.unwrap_err();
+    assert!(unknown.contains("d3, chartjs, leaflet and mermaid"), "{unknown}");
+}
+
+#[tokio::test]
+async fn a_pasted_library_tag_becomes_the_bundled_library() {
+    for (tag, asset) in [
+        ("<script src=\"https://cdn.jsdelivr.net/npm/d3@7\"></script>", Asset::D3),
+        (
+            "<script src='https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.js'></script>",
+            Asset::ChartJs,
+        ),
+        (
+            "<link rel=stylesheet href=https://unpkg.com/leaflet@1.9.4/dist/leaflet.css>",
+            Asset::Leaflet,
+        ),
+    ] {
+        let html = custom_view(json!({ "html": format!("{tag}<div id=\"plot\"></div>") }))
+            .await
+            .unwrap();
+        assert!(carries(&html, asset), "{tag}");
+    }
+}
+
+#[tokio::test]
+async fn a_custom_view_that_asks_for_the_network_is_refused_by_field() {
+    for (field, text) in [
+        ("html", "<img src=\"https://example.com/a.png\">"),
+        ("html", "<img alt=x src=a.png>"),
+        ("html", "<script src=\"https://example.com/plotly.js\"></script>"),
+        ("html", "<iframe src=\"//example.com\"></iframe>"),
+        ("html", "<p>1</p><script>fetch('/data.json')</script>"),
+        ("css", "@import 'a.css';"),
+        ("css", "p { background: url( 'https://example.com/a.png' ) }"),
+        ("script", "const rows = await fetch(address);"),
+        ("script", "new WebSocket(address)"),
+        ("script", "const load = () => import('./d3.js');"),
+        ("script", "import * as d3 from \"d3\";"),
+    ] {
+        let refused = custom_view(json!({ field: text })).await.expect_err(text);
+        assert!(refused.starts_with(&format!("`{field}`")), "{text}: {refused}");
+        assert!(refused.contains("run offline"), "{refused}");
+    }
+}
+
+#[tokio::test]
+async fn a_custom_view_may_name_what_it_may_not_call() {
+    for (field, text) in [
+        ("html", "<p>Use fetch(url) or a new WebSocket to load it.</p>"),
+        ("html", "<a href=\"#plot\">Plot</a><img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\">"),
+        ("html", "<script>plot.innerHTML = '<img src=' + picture + '>';</script>"),
+        ("css", "p { fill: url(#dots) }"),
+        ("script", "const label = 'WebSocket'; // import of grain, by year"),
+    ] {
+        assert!(custom_view(json!({ field: text })).await.is_ok(), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn a_custom_view_has_limits_and_says_which_one_was_passed() {
+    for (field, limit, unit) in [
+        ("title", 160, "limit is 160"),
+        ("subtitle", 600, "limit is 600"),
+        ("caption", 600, "limit is 600"),
+        ("html", 64 * 1024, "limit is 64 KiB"),
+        ("css", 32 * 1024, "limit is 32 KiB"),
+        ("script", 256 * 1024, "limit is 256 KiB"),
+    ] {
+        let text = |length: usize| json!({ field: "x".repeat(length) });
+        assert!(custom_view(text(limit)).await.is_ok(), "{field} at its limit");
+        let refused = custom_view(text(limit + 1)).await.unwrap_err();
+        assert!(refused.contains(&format!("`{field}`")), "{refused}");
+        assert!(refused.contains(unit), "{refused}");
+    }
+    for field in ["title", "html"] {
+        let refused = custom_view(json!({ field: "  " })).await.unwrap_err();
+        assert!(refused.starts_with(&format!("`{field}` is empty")), "{refused}");
+    }
 }
 
 // ===========================================================================

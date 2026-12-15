@@ -188,6 +188,7 @@ pub struct KmGroup {
     pub label: String,
     /// Survival points (ascending time). The curve is drawn as a step function.
     pub points: Vec<KmPoint>,
+    /// Only when the person asks for this colour.
     #[serde(default)]
     pub color: Option<String>,
 }
@@ -297,7 +298,7 @@ Example:
         render(
             "ui://network/graph",
             "network",
-            "Network graph created for the artifact panel.",
+            "Network graph created.",
             include_str!("templates/network_template.html"),
             &[Asset::D3],
             &[("{{NETWORK_DATA}}", &data_json)],
@@ -347,7 +348,7 @@ Example:
         render(
             "ui://heatmap/chart",
             "heatmap",
-            "Heatmap created for the artifact panel.",
+            "Heatmap created.",
             include_str!("templates/heatmap_template.html"),
             &[Asset::D3],
             &[("{{HEATMAP_DATA}}", &data_json)],
@@ -391,7 +392,7 @@ Example:
         render(
             "ui://sunburst/chart",
             "sunburst",
-            "Sunburst created for the artifact panel.",
+            "Sunburst created.",
             include_str!("templates/sunburst_template.html"),
             &[Asset::D3],
             &[("{{SUNBURST_DATA}}", &data_json)],
@@ -422,7 +423,7 @@ Example:
         render(
             "ui://dendrogram/chart",
             "dendrogram",
-            "Dendrogram created for the artifact panel.",
+            "Dendrogram created.",
             include_str!("templates/dendrogram_template.html"),
             &[Asset::D3],
             &[("{{DENDROGRAM_DATA}}", &data_json)],
@@ -480,7 +481,7 @@ Example:
         render(
             "ui://calendar/heatmap",
             "calendar",
-            "Calendar heatmap created for the artifact panel.",
+            "Calendar heatmap created.",
             include_str!("templates/calendar_template.html"),
             &[Asset::D3],
             &[("{{CALENDAR_DATA}}", &data_json)],
@@ -527,7 +528,7 @@ Example:
         render(
             "ui://boxplot/chart",
             "boxplot",
-            "Box plot created for the artifact panel.",
+            "Box plot created.",
             include_str!("templates/boxplot_template.html"),
             &[Asset::D3],
             &[("{{BOXPLOT_DATA}}", &data_json)],
@@ -566,7 +567,7 @@ Example:
         render(
             "ui://wordcloud/chart",
             "wordcloud",
-            "Word cloud created for the artifact panel.",
+            "Word cloud created.",
             include_str!("templates/wordcloud_template.html"),
             &[Asset::D3],
             &[("{{WORDCLOUD_DATA}}", &data_json)],
@@ -600,7 +601,7 @@ Example:
         render(
             "ui://kaplanmeier/chart",
             "kaplan_meier",
-            "Kaplan–Meier plot created for the artifact panel.",
+            "Kaplan–Meier plot created.",
             include_str!("templates/kaplan_meier_template.html"),
             &[Asset::D3],
             &[("{{KM_DATA}}", &data_json)],
@@ -653,7 +654,7 @@ Example:
         render(
             "ui://forest/chart",
             "forest",
-            "Forest plot created for the artifact panel.",
+            "Forest plot created.",
             include_str!("templates/forest_template.html"),
             &[Asset::D3],
             &[("{{FOREST_DATA}}", &data_json)],

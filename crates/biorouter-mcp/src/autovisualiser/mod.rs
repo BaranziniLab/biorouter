@@ -10,14 +10,14 @@ pub use common::{html_from_result, inline_pinned_cdn_assets};
 
 /// Source compatibility for callers that still import the old router name.
 pub use crate::a2ui::tools::A2uiRouter as AutoVisualiserRouter;
-use crate::a2ui::tools::{attach_figure, A2uiRouter};
+use crate::a2ui::tools::{attach_figure, is_plain_text, A2uiRouter};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use common::{
     check_limit, html_escape, invalid, js_data, js_value, render, Asset, MAX_LABELS, MAX_LINKS,
     MAX_MARKERS, MAX_MATRIX_DIM, MAX_MERMAID_LEN, MAX_NODES, MAX_TREE_DEPTH, MAX_VALUES,
 };
-use indoc::formatdoc;
+use indoc::indoc;
 use rmcp::{
     handler::server::wrapper::Parameters,
     model::{CallToolResult, ErrorData, ResourceContents},
@@ -268,7 +268,7 @@ pub struct MapMarker {
     /// Custom popup text
     #[serde(skip_serializing_if = "Option::is_none")]
     pub popup: Option<String>,
-    /// Custom marker color
+    /// Only when the person asks for this colour.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     /// Custom marker label
@@ -343,11 +343,11 @@ pub struct ChartDataset {
     pub label: String,
     /// Data points - can be numbers or x/y points
     pub data: ChartDataValues,
-    /// Optional background color for the dataset
+    /// Only when the person asks for this colour.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "backgroundColor")]
     pub background_color: Option<String>,
-    /// Optional border color for the dataset
+    /// Only when the person asks for this colour.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "borderColor")]
     pub border_color: Option<String>,
@@ -660,110 +660,44 @@ impl<'de> Deserialize<'de> for RenderMermaidParams {
 #[tool_router(router = tool_router)]
 impl A2uiRouter {
     pub fn new() -> Self {
-        let instructions = formatdoc! {r#"
-            Prefer A2UI Express with the local biorouter:science:v1 catalog. Call
-            `describe_catalog` for components and `present_surface` with raw `express` source
-            for an interactive view of supplied data. Never include links, scripts, HTML, credentials or
-            permissions. Interactions can prepare a draft for a person to review.
-            Use the figure tools below for a standalone artifact or a combined report.
+        let instructions = indoc! {r#"
+            Put data in the answer itself, by the lightest route that fits:
+            1. A table, simple chart, graph, form or choice: an A2UI Express block in your answer, or `present_surface` with raw `express` source. `describe_catalog` lists the components.
+            2. One figure of a kind below: `render_figure`.
+            3. Two or more figures that tell one story: call `render_dashboard` once, with a caption for every figure and a summary. Never a series of `render_figure` calls.
+            4. A view no kind covers, such as linked charts or a model to explore: `render_figure` with kind `custom` and your own HTML, CSS and script.
+            5. A page the person wants as a file: write an `.html` file with the file tools.
+            6. Something with its own agent, saved data or several screens: an application, not a figure.
 
-            ## Figure design
-            Use a clean, minimal academic figure by default: neutral background, restrained
-            categorical colors, readable app-style typography, and only data-bearing decoration.
-            Do not request a gradient banner, decorative emoji, generic subtitle such as
-            "Interactive data visualization", or vivid rainbow colors unless the user asks.
-            Write an informative title, label axes with quantities and units, and name every
-            series. Use the subtitle only for meaningful context, source, sample size or uncertainty;
-            never invent these. Keep unrelated units in separate panels rather than one shared scale.
-            Prefer direct labels, distinct markers or line styles so color is not the only cue.
-            Use the largest legible text that fits without overlap. Wrap long labels, reduce tick
-            density, or choose a larger panel rather than shrinking text. Check narrow and wide
-            artifact widths, including long Unicode labels. Preserve meaningful ordering, start bar
-            charts at zero, and do not smooth measured line data unless scientifically justified.
-            The default chart colors and layout already follow this style; avoid overriding them
-            for decoration. Do not claim visual verification unless you actually inspected the figure.
-            Large diagrams retain their natural text size in a scrollable viewport; prefer a
-            full-width dashboard panel rather than compressing their labels. The diagram source
-            remains available for inspection, including when syntax fails to render. Preserve
-            explicit semantic colors and accurate node identities, relationships and ordering.
+            Figures, reports and custom views appear in the answer where you make them. Each result gives the figure an id. To change one, call the same tool again with that `id` and the whole payload: the new version takes its place. Do not draw a figure again to show or confirm it, and do not claim you looked at it unless you did.
 
-            ## Combining figures: read this first
-            **If your answer needs more than one figure, call `render_dashboard` once instead of
-            calling several `render_*` tools.** Each `render_*` call produces a separate artifact
-            that the user must open on its own; a reader faced with six of them has to click six
-            times and reassemble the story themselves. `render_dashboard` renders the same figures
-            into a single scrollable report: title, summary, contents, section prose, and a
-            numbered caption under every figure.
+            ## Style
+            The defaults are right for scientific work; override them only when asked. Title says what is shown. Axes carry quantity and unit. Start bars at zero. Few groups: label them directly. Use colour only for meaning, never red with green. Keep unrelated units in separate figures. Prefer bars to pies. Put source, sample size or uncertainty in the subtitle, and never invent them.
 
-            - Two or more figures on one topic → one `render_dashboard` call.
-            - Exactly one figure, with nothing to compare it against → `render_figure`.
-            - Always write the `caption` for each panel and a `summary` for the report. The prose is
-              what makes the figures mean something; a report of unlabelled charts is worse than one
-              good chart. Say what the figure shows and what the reader should notice in it.
-            - A panel's `figure` is a `render_figure` call, so anything you can draw on its own
-              can be a panel: `{{"tool": "render_figure", "params": {{"kind": "volcano", "data": {{…}}}}}}`.
+            ## Kinds
+            Call `describe_figure` with a kind for its exact `data` and an example.
+            - Compare and distribute: chart (line, bar, scatter), histogram, boxplot, bubble, area, radar, donut, gauge
+            - Biomedical: volcano, manhattan, kaplan_meier, forest
+            - Relations and matrices: network, sankey, chord, heatmap, treemap, sunburst, dendrogram, wordcloud, calendar_heatmap
+            - Diagrams: flowchart, sequence, gantt, timeline, mindmap, er_diagram, state_diagram, class_diagram, mermaid (source)
+            - Maps: map (points), choropleth (regions)
+            - Your own: custom
 
-            ## How to draw one figure
-            Call `render_figure` with a `kind` from the list below and that kind's payload as `data`.
-            The headings say what each kind is FOR; when you need a kind's exact argument shape, call
-            `describe_figure` with that kind — it returns the schema and a worked example.
-
-            ## Statistical & comparison charts
-            - **chart**: line, scatter, or bar charts
-            - **histogram**: distribution of a single numeric variable (auto-binned)
-            - **boxplot**: distribution/spread comparison across groups (quartiles + outliers)
-            - **bubble**: 3-variable scatter (x, y, and size)
-            - **area**: line/area chart, optionally stacked, for composition over time
-            - **radar**: multi-dimensional comparison (spider chart)
-            - **donut**: pie/donut charts for categorical proportions (single or grid)
-            - **gauge**: a single KPI value against a range
-
-            ## Scientific / biomedical
-            - **volcano**: differential-expression volcano plot (log2 fold-change vs -log10 p)
-            - **manhattan**: GWAS Manhattan plot across chromosomes
-            - **kaplan_meier**: survival curves (step functions, optional censoring)
-            - **forest**: forest plot of effect sizes with confidence intervals
-
-            ## Relationships, flows & hierarchies
-            - **network**: force-directed node-link graph (knowledge graphs, PPI, gene networks)
-            - **sankey**: flow diagrams between stages
-            - **chord**: pairwise flows between entities (square matrix)
-            - **heatmap**: matrix as a color grid (expression/correlation matrices)
-            - **treemap**: hierarchical proportional boxes
-            - **sunburst**: hierarchical radial chart
-            - **dendrogram**: hierarchical clustering / phylogenetic tree
-            - **wordcloud**: term-frequency word cloud
-            - **calendar_heatmap**: value-per-day calendar grid
-
-            ## Diagrams (Mermaid)
-            - **mermaid**: offline Mermaid source without configuration, links or callbacks
-            - **flowchart**: typed nodes/edges → flowchart
-            - **gantt**: project/experiment timelines
-            - **sequence**: sequence diagrams
-            - **mindmap**: mind maps
-            - **timeline**: chronological timelines
-            - **er_diagram**: entity-relationship diagrams
-            - **state_diagram**: state machines
-            - **class_diagram**: class/UML diagrams
-
-            ## Geographic
-            - **map**: offline coordinates, generalized coastlines, and location markers
-            - **choropleth**: value-shaded regions from GeoJSON
-
-            ## Composite
-            - **render_dashboard**: several of the above, combined into one documented report. This
-              is its own tool, not a `kind` — it composes figures rather than being one.
-        "#};
+            Views run offline in a sandbox. Never put links, remote files, credentials or permission requests in them.
+        "#}
+        .trim_end()
+        .to_owned();
 
         Self {
-            // Keep all 32 schemas available to `describe_figure` without
+            // Keep all 33 schemas available to `describe_figure` without
             // spending a provider tool slot on each underlying renderer.
             tool_router: Self::surface_router() + Self::dashboard_router() + Self::entry_router(),
             figure_router: Self::tool_router()
                 + Self::diagrams_router()
                 + Self::charts_router()
                 + Self::d3_router()
-                + Self::geo_router(),
+                + Self::geo_router()
+                + Self::custom_router(),
             instructions,
         }
     }
@@ -821,7 +755,7 @@ Example:
         render(
             "ui://sankey/diagram",
             "sankey",
-            "Sankey diagram created for the artifact panel.",
+            "Sankey diagram created.",
             include_str!("templates/sankey_template.html"),
             &[Asset::D3, Asset::D3Sankey],
             &[("{{SANKEY_DATA}}", &data_json)],
@@ -872,7 +806,7 @@ Example:
         render(
             "ui://radar/chart",
             "radar",
-            "Radar chart created for the artifact panel.",
+            "Radar chart created.",
             include_str!("templates/radar_template.html"),
             &[Asset::ChartJs],
             &[("{{RADAR_DATA}}", &data_json)],
@@ -924,7 +858,7 @@ Example multiple charts:
         render(
             "ui://donut/chart",
             "donut",
-            "Donut/pie chart created for the artifact panel.",
+            "Donut/pie chart created.",
             include_str!("templates/donut_template.html"),
             &[Asset::ChartJs],
             &[("{{CHARTS_DATA}}", &data_json)],
@@ -970,7 +904,7 @@ Example:
         render(
             "ui://treemap/visualization",
             "treemap",
-            "Treemap created for the artifact panel.",
+            "Treemap created.",
             include_str!("templates/treemap_template.html"),
             &[Asset::D3],
             &[("{{TREEMAP_DATA}}", &data_json)],
@@ -1026,7 +960,7 @@ Example:
         render(
             "ui://chord/diagram",
             "chord",
-            "Chord diagram created for the artifact panel.",
+            "Chord diagram created.",
             include_str!("templates/chord_template.html"),
             &[Asset::D3],
             &[("{{CHORD_DATA}}", &data_json)],
@@ -1081,7 +1015,7 @@ Example:
         render(
             "ui://map/visualization",
             "map",
-            "Map created for the artifact panel.",
+            "Map created.",
             include_str!("templates/map_template.html"),
             &[Asset::Leaflet],
             &[("{{MAP_DATA}}", &data_json)],
@@ -1144,7 +1078,7 @@ Example:
         render(
             &uri,
             "chart",
-            "Chart created for the artifact panel.",
+            "Chart created.",
             include_str!("templates/chart_template.html"),
             &[Asset::ChartJs],
             &[("{{CHART_DATA}}", &data_json)],
@@ -1185,7 +1119,7 @@ Example:
         render(
             "ui://mermaid/diagram",
             "mermaid",
-            "Diagram created for the artifact panel.",
+            "Diagram created.",
             include_str!("templates/mermaid_template.html"),
             &[Asset::Mermaid],
             &[
@@ -1211,6 +1145,7 @@ fn treemap_stats(node: &TreemapNode, depth: usize) -> (usize, usize) {
 }
 
 include!("tools_extra.rs");
+include!("tools_custom.rs");
 include!("tools_dashboard.rs");
 
 #[cfg(test)]

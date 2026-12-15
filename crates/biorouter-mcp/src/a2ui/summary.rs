@@ -14,10 +14,14 @@ fn inert(text: &str) -> String {
 }
 
 fn plain(value: &Value) -> String {
+    clipped(value, 240)
+}
+
+fn clipped(value: &Value, limit: usize) -> String {
     match value {
         Value::String(s) => {
             let mut chars = s.chars();
-            let mut clipped = chars.by_ref().take(240).collect::<String>();
+            let mut clipped = chars.by_ref().take(limit).collect::<String>();
             if chars.next().is_some() {
                 clipped.push('…');
             }
@@ -91,7 +95,8 @@ fn describe(c: &Value, surface: &Surface) -> String {
                 format!("{label} · {value}")
             }
         }
-        "Figure" => plain(&c["summary"]),
+        // It ends with the figure's caption, which only its page prints.
+        "Figure" => clipped(&c["summary"], 1_000),
         "Heatmap" | "DataFrameViewer" => {
             let matrix = c["component"] == "Heatmap";
             let rows = items(if matrix { &c["values"] } else { &c["rows"] });

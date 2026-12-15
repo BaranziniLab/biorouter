@@ -1,0 +1,1 @@
+{"data": {"code": "graph LR\n  A[Sample] --> B[QC]\n  B -->|pass| C[Align]\n  B -->|fail| D[Resequence]\n  C --> E[Call variants]\n  E --> F[Annotate]\n  D --> B"}, "page": "graph LR\n  A[Sample] --> B[QC]\n  B -->|pass| C[Align]\n  B -->|fail| D[Resequence]\n  C --> E[Call variants]\n  E --> F[Annotate]\n  D --> B"}

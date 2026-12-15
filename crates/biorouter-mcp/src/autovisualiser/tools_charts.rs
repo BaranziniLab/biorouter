@@ -12,7 +12,7 @@ pub struct HistogramData {
     /// Optional title
     #[serde(default)]
     pub title: Option<String>,
-    /// Optional bar color
+    /// Only when the person asks for this colour.
     #[serde(default)]
     pub color: Option<String>,
     /// Optional x-axis label
@@ -50,7 +50,7 @@ pub struct BubbleDataset {
     pub label: String,
     /// Bubble points
     pub data: Vec<BubblePoint>,
-    /// Optional color
+    /// Only when the person asks for this colour.
     #[serde(default)]
     pub color: Option<String>,
 }
@@ -81,7 +81,7 @@ pub struct AreaDataset {
     pub label: String,
     /// Y values (one per x-axis label)
     pub data: Vec<f64>,
-    /// Optional color
+    /// Only when the person asks for this colour.
     #[serde(default)]
     pub color: Option<String>,
 }
@@ -115,8 +115,9 @@ pub struct RenderAreaParams {
 pub struct GaugeThreshold {
     /// Upper bound of this band
     pub value: f64,
-    /// Color for this band
-    pub color: String,
+    /// Only when the person asks for this colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
@@ -134,7 +135,7 @@ pub struct GaugeData {
     pub label: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
-    /// Optional colored bands (ascending by value)
+    /// Optional bands, ascending by value
     #[serde(default)]
     pub thresholds: Vec<GaugeThreshold>,
 }
@@ -247,7 +248,7 @@ Example:
         render(
             "ui://histogram/chart",
             "histogram",
-            "Histogram created for the artifact panel.",
+            "Histogram created.",
             include_str!("templates/histogram_template.html"),
             &[Asset::ChartJs],
             &[("{{HISTOGRAM_DATA}}", &data_json)],
@@ -301,7 +302,7 @@ Example:
         render(
             "ui://bubble/chart",
             "bubble",
-            "Bubble chart created for the artifact panel.",
+            "Bubble chart created.",
             include_str!("templates/bubble_template.html"),
             &[Asset::ChartJs],
             &[("{{BUBBLE_DATA}}", &data_json)],
@@ -361,7 +362,7 @@ Example:
         render(
             "ui://area/chart",
             "area",
-            "Area chart created for the artifact panel.",
+            "Area chart created.",
             include_str!("templates/area_template.html"),
             &[Asset::ChartJs],
             &[("{{AREA_DATA}}", &data_json)],
@@ -376,10 +377,10 @@ Example:
 - value (required)
 - min (default 0), max (default 100)
 - label (units), title (optional)
-- thresholds (optional): [{value, color}] ascending colored bands
+- thresholds (optional): [{value}] ascending bands
 
 Example:
-{"title":"CPU","value":72,"min":0,"max":100,"label":"%","thresholds":[{"value":50,"color":"#2ecc71"},{"value":80,"color":"#f6c945"},{"value":100,"color":"#e74c3c"}]}"##
+{"title":"CPU","value":72,"min":0,"max":100,"label":"%","thresholds":[{"value":50},{"value":80}]}"##
     )]
     pub async fn render_gauge(
         &self,
@@ -398,7 +399,7 @@ Example:
         render(
             "ui://gauge/chart",
             "gauge",
-            "Gauge created for the artifact panel.",
+            "Gauge created.",
             include_str!("templates/gauge_template.html"),
             &[Asset::ChartJs],
             &[("{{GAUGE_DATA}}", &data_json)],
@@ -446,7 +447,7 @@ Example:
         render(
             "ui://volcano/chart",
             "volcano",
-            "Volcano plot created for the artifact panel.",
+            "Volcano plot created.",
             include_str!("templates/volcano_template.html"),
             &[Asset::ChartJs],
             &[("{{VOLCANO_DATA}}", &data_json)],
@@ -492,7 +493,7 @@ Example:
         render(
             "ui://manhattan/chart",
             "manhattan",
-            "Manhattan plot created for the artifact panel.",
+            "Manhattan plot created.",
             include_str!("templates/manhattan_template.html"),
             &[Asset::ChartJs],
             &[("{{MANHATTAN_DATA}}", &data_json)],

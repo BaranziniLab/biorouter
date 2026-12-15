@@ -13,12 +13,20 @@ async fn hierarchy_figures_preserve_literal_labels_and_readable_alternatives() {
         }),
     ];
     // The box plot's numeric columns must leave room for short group labels.
-    assert!(decode_html(&results[0]).contains("#figureData td:nth-child(2){min-width:10em;}"));
+    assert_figure_shell(
+        &decode_html(&results[0]),
+        &["#figureData td:nth-child(2){min-width:10em;}"],
+    );
     for result in &results {
         let html = decode_html(result);
-        assert!(html.contains("BioRouterViz.applyScientificStyles()"));
-        assert!(html.contains("BioRouterViz.renderFigureData"));
-        assert!(html.contains("tabindex=\"0\" role=\"region\""));
+        assert_figure_shell(
+            &html,
+            &[
+                "BioRouterViz.applyScientificStyles()",
+                "BioRouterViz.renderFigureData",
+                "tabindex=\"0\" role=\"region\"",
+            ],
+        );
         assert!(html.contains("Δοκιμή 東京🧬 \\u003cimg"));
         assert!(!html.contains(label));
         assert!(!html.contains(".html("));

@@ -4,7 +4,7 @@ use super::{parse_messages, summarize, validate, CATALOG, CATALOG_ID, MIME};
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{
-        CallToolResult, Content, ErrorData, Implementation, ResourceContents, Role,
+        CallToolResult, Content, ErrorData, Implementation, RawContent, ResourceContents, Role,
         ServerCapabilities, ServerInfo,
     },
     tool, tool_handler, tool_router, ServerHandler,
@@ -12,6 +12,10 @@ use rmcp::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
+
+/// Where a figure's HTML resource says which figure it is:
+/// `{"id": "fig-7k2m9q", "kind": "boxplot", "title": "Expression by stage"}`.
+pub const ARTIFACT_META: &str = "biorouter/artifact";
 
 #[derive(Clone)]
 pub struct A2uiRouter {
@@ -171,20 +175,29 @@ fn resource(id: Uuid, text: String) -> Content {
     .with_priority(0.0)
 }
 
+/// Whether a surface accepts this text: no markup and no control characters.
+pub(crate) fn is_plain_text(text: &str) -> bool {
+    validate::safe_json(&json!(text), 0, false).is_ok()
+}
+
 /// The figure slot is supplied by the host. It is never a field of a component.
 /// Preserve the original HTML, assistant receipt, dashboard metadata and order.
+///
+/// `figure` is the id a later call replaces the figure by. The client reads it,
+/// with the kind and title, from the HTML resource's `_meta`.
 pub(crate) fn attach_figure(
     mut result: CallToolResult,
     kind: &str,
     title: Option<&str>,
     summary: String,
+    figure: &str,
 ) -> Result<CallToolResult, ErrorData> {
     let id = Uuid::new_v4();
     let title = title
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| s.chars().take(160).collect::<String>())
-        .filter(|s| validate::safe_json(&json!(s), 0, false).is_ok())
+        .filter(|s| is_plain_text(s))
         .unwrap_or_else(|| {
             let mut name = kind.replace('_', " ");
             if let Some(initial) = name.get_mut(..1) {
@@ -192,6 +205,25 @@ pub(crate) fn attach_figure(
             }
             name
         });
+    let page = result
+        .content
+        .iter_mut()
+        .find_map(|content| match &mut content.raw {
+            RawContent::Resource(embedded) => match &mut embedded.resource {
+                ResourceContents::BlobResourceContents { meta, .. } => Some(meta),
+                _ => None,
+            },
+            _ => None,
+        });
+    if let Some(meta) = page {
+        meta.get_or_insert_default().0.insert(
+            ARTIFACT_META.to_owned(),
+            json!({ "id": figure, "kind": kind, "title": title }),
+        );
+    }
+    if let Some(Value::Object(receipt)) = &mut result.structured_content {
+        receipt.insert("id".to_owned(), json!(figure));
+    }
     let source = json!([{
         "version": "1.0",
         "createSurface": {
@@ -215,7 +247,7 @@ pub(crate) fn attach_figure(
 mod tests {
     use super::*;
     use crate::autovisualiser::{FigureKind, RenderDashboardParams, RenderFigureParams};
-    use rmcp::model::{ErrorCode, RawContent};
+    use rmcp::model::ErrorCode;
 
     fn read_surface(content: &Content) -> (String, Vec<Value>) {
         assert_eq!(content.audience(), Some(&vec![Role::User]));
@@ -348,6 +380,17 @@ mod tests {
         .is_err());
     }
 
+    /// What the page's own resource says about the figure.
+    fn artifact_meta(result: &CallToolResult) -> Value {
+        let RawContent::Resource(embedded) = &result.content[0].raw else {
+            panic!("missing HTML sibling");
+        };
+        let ResourceContents::BlobResourceContents { meta, .. } = &embedded.resource else {
+            panic!("expected a page");
+        };
+        meta.as_ref().expect("figure meta").0[ARTIFACT_META].clone()
+    }
+
     fn read_figure(result: &CallToolResult) -> Value {
         assert_eq!(result.content.len(), 4);
         let RawContent::Resource(embedded) = &result.content[0].raw else {
@@ -381,6 +424,7 @@ mod tests {
         let router = A2uiRouter::new();
         let figure = router
             .render_figure(Parameters(RenderFigureParams {
+                id: None,
                 kind: FigureKind::Flowchart,
                 data: json!({"title":"Example","edges":[{"from":"a","to":"b"}]}),
             }))
@@ -411,15 +455,168 @@ mod tests {
         );
     }
 
+    async fn donut(call: Value) -> (Value, CallToolResult) {
+        let params: RenderFigureParams = serde_json::from_value(call).unwrap();
+        let result = A2uiRouter::new()
+            .render_figure(Parameters(params))
+            .await
+            .unwrap();
+        (artifact_meta(&result), result)
+    }
+
+    /// A new figure gets an id, the client reads it from the page's `_meta`, the
+    /// model from the receipt, and the page itself never sees it.
+    #[tokio::test]
+    async fn a_figure_is_named_and_the_name_stays_out_of_its_payload() {
+        let data = json!({"title": "Reads", "data": [{"label": "A", "value": 1.0}]});
+        let minted = regex::Regex::new("^fig-[0-9abcdefghjkmnpqrstvwxyz]{6}$").unwrap();
+        let mut ids = std::collections::HashSet::new();
+        for _ in 0..20 {
+            let (meta, result) = donut(json!({"kind": "donut", "data": data})).await;
+            let id = meta["id"].as_str().unwrap().to_owned();
+            assert!(minted.is_match(&id), "{id}");
+            assert_eq!(meta, json!({"id": id, "kind": "donut", "title": "Reads"}));
+            read_figure(&result);
+            assert_eq!(
+                result.content[1].as_text().unwrap().text,
+                format!(
+                    "Figure {id} is in the answer. To change it, call render_figure again with id \
+                     \"{id}\" and the whole payload. Do not draw it again to show or confirm it."
+                )
+            );
+            ids.insert(id);
+        }
+        assert_eq!(ids.len(), 20);
+
+        // No payload key: what is left of the call is the payload, without the id.
+        let loose: RenderFigureParams = serde_json::from_value(json!({
+            "id": "stage", "kind": "treemap", "name": "Reads", "children": []
+        }))
+        .unwrap();
+        assert_eq!(loose.id.as_deref(), Some("stage"));
+        assert_eq!(loose.data, json!({"name": "Reads", "children": []}));
+
+        // Written beside `data` or inside a wrapped call.
+        for call in [
+            json!({"id": "Cost: By Stage!", "kind": "donut", "data": data}),
+            json!({"tool": "render_figure", "id": "other",
+                   "params": {"id": "cost by stage", "kind": "donut", "data": data}}),
+            json!({"tool": "render_figure", "id": "COST_BY_STAGE",
+                   "params": {"kind": "donut", "data": data}}),
+        ] {
+            let params: RenderFigureParams = serde_json::from_value(call.clone()).unwrap();
+            assert!(params.data.get("id").is_none(), "{call}");
+            let (meta, result) = donut(call.clone()).await;
+            assert_eq!(meta["id"], "cost-by-stage", "{call}");
+            let RawContent::Resource(page) = &result.content[0].raw else {
+                unreachable!()
+            };
+            let ResourceContents::BlobResourceContents { blob, .. } = &page.resource else {
+                unreachable!()
+            };
+            let html = {
+                use base64::Engine as _;
+                base64::engine::general_purpose::STANDARD
+                    .decode(blob)
+                    .unwrap()
+            };
+            assert!(!String::from_utf8(html).unwrap().contains("cost-by-stage"));
+        }
+
+        // An id is never a reason to refuse a figure.
+        for (given, expected) in [
+            (json!(7), Some("7".to_owned())),
+            (json!("  -- "), None),
+            (json!("東京"), None),
+            (json!({"a": 1}), None),
+            (Value::Null, None),
+            (
+                json!("long name ".repeat(40)),
+                Some("long-name-".repeat(4).trim_end_matches('-').to_owned()),
+            ),
+        ] {
+            let (meta, _) = donut(json!({"id": given, "kind": "donut", "data": data})).await;
+            let id = meta["id"].as_str().unwrap();
+            match expected {
+                Some(expected) => assert_eq!(id, expected),
+                None => assert!(minted.is_match(id), "{given}: {id}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_report_keeps_its_id_and_its_frame_size() {
+        let panels = json!([{"figure": {"kind": "donut", "data": {"data": [{"label": "A", "value": 1.0}]}}}]);
+        for call in [
+            json!({"id": "Costs", "title": "Monthly cost", "panels": panels}),
+            json!({"id": "costs", "data": {"title": "Monthly cost", "panels": panels}}),
+            json!({"data": {"id": "costs", "title": "Monthly cost", "panels": panels}}),
+        ] {
+            let params: RenderDashboardParams = serde_json::from_value(call.clone()).unwrap();
+            let report = A2uiRouter::new()
+                .render_dashboard(Parameters(params))
+                .await
+                .unwrap();
+            assert_eq!(
+                artifact_meta(&report),
+                json!({"id": "costs", "kind": "dashboard", "title": "Monthly cost"}),
+                "{call}"
+            );
+            let RawContent::Resource(page) = &report.content[0].raw else {
+                unreachable!()
+            };
+            let ResourceContents::BlobResourceContents { uri, meta, .. } = &page.resource else {
+                unreachable!()
+            };
+            assert_eq!(uri, "ui://dashboard/monthly-cost");
+            assert!(meta
+                .as_ref()
+                .unwrap()
+                .0
+                .contains_key("mcpui.dev/ui-preferred-frame-size"));
+            assert_eq!(report.structured_content.as_ref().unwrap()["id"], "costs");
+            read_figure(&report);
+        }
+    }
+
+    /// The caption is printed by the page. A reader of plain text has it in the
+    /// description, unless it holds markup the surface would refuse.
+    #[tokio::test]
+    async fn a_caption_reaches_the_description_when_it_is_plain_text() {
+        let caption = "Five runs a stage. ".repeat(20);
+        let (_, result) = donut(json!({"kind": "donut", "data": {
+            "data": [{"label": "A", "value": 1.0}], "subtitle": "Pilot cohort", "caption": caption
+        }}))
+        .await;
+        let root = read_figure(&result);
+        let expected = format!("Pilot cohort. {}", caption.trim());
+        assert!(root["summary"].as_str().unwrap().ends_with(&expected));
+        assert!(result.content[3]
+            .as_text()
+            .unwrap()
+            .text
+            .ends_with(&expected));
+
+        let (_, result) = donut(json!({"kind": "donut", "data": {
+            "data": [{"label": "A", "value": 1.0}], "caption": "<b>bold</b>"
+        }}))
+        .await;
+        assert!(!read_figure(&result)["summary"]
+            .as_str()
+            .unwrap()
+            .contains("bold"));
+    }
+
     #[test]
     fn each_legacy_kind_has_a_valid_figure_in_the_live_catalog() {
-        assert_eq!(FigureKind::ALL.len(), 32);
+        assert_eq!(FigureKind::ALL.len(), 33);
         for kind in FigureKind::ALL {
             let result = attach_figure(
                 CallToolResult::success(vec![]),
                 kind.slug(),
                 None,
                 "Example".into(),
+                "fig-1",
             )
             .unwrap();
             let (_, messages) = read_surface(&result.content[0]);

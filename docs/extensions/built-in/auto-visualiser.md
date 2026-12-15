@@ -104,7 +104,7 @@ For a full figure, call `a2ui__describe_figure` with a kind for its schema and e
 {"kind":"chart","data":{"type":"bar","labels":["North","South"],"datasets":[{"label":"Available desks","data":[4,7]}]}}
 ```
 
-Use `a2ui__render_dashboard` for a report with multiple panels. The built-in renderer packages all figure libraries locally and supplies the offline artifact alongside its A2UI description. A model-authored Figure can describe a result but cannot inject an HTML viewer. The same 32 kinds remain available.
+Use `a2ui__render_dashboard` for a report with multiple panels. The built-in renderer packages all figure libraries locally and supplies the offline artifact alongside its A2UI description. A model-authored Figure can describe a result but cannot inject an HTML viewer. The 33 kinds are listed below.
 
 | Figure family | Kind |
 | --- | --- |
@@ -114,6 +114,7 @@ Use `a2ui__render_dashboard` for a report with multiple panels. The built-in ren
 | Matrices, hierarchies and frequencies | `heatmap`, `treemap`, `sunburst`, `dendrogram`, `wordcloud`, `calendar_heatmap` |
 | Diagrams and schedules | `mermaid`, `flowchart`, `gantt`, `sequence`, `mindmap`, `timeline`, `er_diagram`, `state_diagram`, `class_diagram` |
 | Geography | `map`, `choropleth` |
+| A view of your own, in HTML, CSS and script | `custom` |
 
 ## Related documentation
 

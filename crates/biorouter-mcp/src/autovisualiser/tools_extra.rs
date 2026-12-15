@@ -710,7 +710,7 @@ Example:
     /// Timeline
     #[tool(
         name = "render_timeline",
-        description = r#"Render a chronological timeline (compiled to Mermaid).
+        description = r#"Render a chronological timeline as a list: dates on the left, events beside them.
 
 - periods (required): [{period, events: [string, ...]}]
 - title (optional)
@@ -726,25 +726,19 @@ Example:
         if d.periods.is_empty() {
             return Err(invalid("Timeline requires at least one period."));
         }
-        let mut body = String::from("timeline\n");
-        for p in &d.periods {
-            let events: Vec<String> = p
-                .events
-                .iter()
-                .map(|e| mermaid_label(e))
-                .filter(|e| !e.is_empty())
-                .collect();
-            if events.is_empty() {
-                body.push_str(&format!("    {}\n", mermaid_label(&p.period)));
-            } else {
-                body.push_str(&format!(
-                    "    {} : {}\n",
-                    mermaid_label(&p.period),
-                    events.join(" : ")
-                ));
-            }
-        }
-        self.render_mermaid_source(&body, d.title.as_deref().unwrap_or("Timeline"))
+        check_limit(d.periods.len(), MAX_LABELS, "periods")?;
+        let events: usize = d.periods.iter().map(|p| p.events.len()).sum();
+        check_limit(events, MAX_LABELS, "events")?;
+        let data_json = js_value(d)?;
+        // The address stays the one clients already accept for this kind.
+        render(
+            "ui://mermaid/diagram",
+            "timeline",
+            "Timeline created.",
+            include_str!("templates/timeline_template.html"),
+            &[],
+            &[("{{TIMELINE_DATA}}", &data_json)],
+        )
     }
 
     /// Entity-relationship diagram
