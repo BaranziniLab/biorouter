@@ -72,10 +72,10 @@ describe('MessageActions (the floating cluster)', () => {
       css.matchAll(new RegExp(`${escaped} \\{([^}]*)\\}`, 'g')),
       (match) => match[1]
     );
-    // The widest cluster (191px) and 8px of air; in the flow (no hover
-    // pointer) it rises into nothing and the row keeps its width.
+    // The widest cluster (191px) and 8px of air, less in a column that has no room for it; in the
+    // flow (no hover pointer) it rises into nothing and the row keeps its width.
     expect(rules).toHaveLength(2);
-    expect(rules[0]).toContain('padding-inline-end: 200px;');
+    expect(rules[0]).toContain('padding-inline-end: clamp(84px, 100% - 240px, 200px);');
     expect(rules[1]).toContain('padding-inline-end: 0;');
     const noHover = /@media \(hover: none\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
     expect(noHover).toContain(selector);

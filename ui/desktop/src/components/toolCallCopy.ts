@@ -718,6 +718,6 @@ export const ARTIFACT_CARD_COPY = {
   },
   fallbackTitle: 'Artifact',
   openLabel: (title: string, external: boolean) =>
-    `Open ${title} ${external ? 'in the default browser' : 'in the artifact viewer'}`,
+    `Open ${title} ${external ? 'in the default browser' : 'in the side panel'}`,
   noPreview: (title: string) => `No browser-safe preview is available for ${title}.`,
 } as const;

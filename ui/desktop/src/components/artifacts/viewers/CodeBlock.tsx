@@ -3,6 +3,7 @@ import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { useThemeFamily } from '../../../contexts/ThemeContext';
 import { artifactCodeTheme, CODE_FONT_FAMILY } from '../../../styles/codeTheme';
 import { PAPER_GUTTER_EM } from '../artifactUtils';
+import { useOpening } from './viewerEntry';
 
 // Enough rows to see the shape of the data; a 200k-row CSV must not lock up the
 // renderer just because the agent wrote it.
@@ -55,13 +56,15 @@ export function CodeBlock({
     lineCount <= MAX_LINE_NUMBERED_LINES
       ? sourceLine
       : undefined;
+  // Once for each opening that names the line. New content in the same file, and a tab that is
+  // shown again, keep the reader's own place.
+  const { openedAt, fresh } = useOpening();
   useEffect(() => {
-    if (selectedLine) {
-      codeRef.current
-        ?.querySelector(`[data-source-line="${selectedLine}"]`)
-        ?.scrollIntoView?.({ block: 'center' });
-    }
-  }, [selectedLine, text]);
+    if (!selectedLine || !fresh) return;
+    codeRef.current
+      ?.querySelector(`[data-source-line="${selectedLine}"]`)
+      ?.scrollIntoView?.({ block: 'center' });
+  }, [selectedLine, openedAt, fresh]);
   return (
     <div
       ref={codeRef}

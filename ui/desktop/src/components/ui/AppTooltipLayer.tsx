@@ -266,6 +266,7 @@ export function AppTooltipLayer() {
       role="tooltip"
       data-slot="tooltip-content"
       data-side={tooltip.side}
+      data-one-line={tooltip.target.dataset.tooltipOneLine}
       className={cn(
         TOOLTIP_SURFACE_CLASS_NAME,
         'pointer-events-none fixed max-h-[calc(100vh-16px)] overflow-hidden whitespace-pre-line br-tooltip-motion animate-in fade-in-0'

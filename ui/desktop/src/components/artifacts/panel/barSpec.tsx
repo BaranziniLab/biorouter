@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import type { MenuAction } from '../../../shortcuts/menuKeys';
 
 /**
  * CONTENT DECLARES, THE BAR DRAWS (panel.md 8.1). A viewer says what its bar
@@ -28,13 +29,21 @@ export interface BarSpec {
     onChange(value: string): void;
   };
   /** 'Copy text', 'Copy picture', 'Copy address'. True when it copied. */
-  copy?: { label: string; run(): boolean | Promise<boolean> };
+  copy?: {
+    label: string;
+    /** `host` is the bar: where a refused clipboard write may copy through the document. */
+    run(host?: HTMLElement | null): boolean | Promise<boolean>;
+    /** Its letter while it is in the `⋯` menu; an address has its own. */
+    action?: 'copy' | 'copy-link';
+  };
   /** Always in `⋯`. */
   more?: BarAction[];
 }
 
 export interface BarAction {
   id: string;
+  /** Names its letter in the menu (`shortcuts/menuKeys.ts`); null has none on purpose. */
+  action: MenuAction | null;
   label: string;
   run(): void;
   /** The visible reason; the item stays and is disabled. */

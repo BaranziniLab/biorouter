@@ -23,12 +23,12 @@ import {
   figureDo,
   figureFile,
   registerFrame,
+  type ArtifactRenderError,
   type FigureAction,
   type FigureFileKind,
   type FigureState,
   type FrameHandlers,
 } from './frameMessages';
-import type { ArtifactRenderError } from './panel/useRenderErrors';
 import { markRenderedHtmlLoaded, registerRenderedHtmlFrame } from './renderedHtmlReview';
 
 export interface ArtifactFrameHandle {
@@ -46,6 +46,8 @@ export interface ArtifactFrameProps {
   html: string;
   /** Already through `prepareArtifactHtml` (the panel's loader did it). Never twice. */
   prepared?: boolean;
+  /** Markup a document brought with it (`inertHtml.ts`): no script runs in it but Biorouter's own. */
+  inert?: boolean;
   place: 'chat' | 'panel';
   /** The host shows a trusted title, so the document's own is hidden. */
   hideTitle: boolean;
@@ -100,6 +102,7 @@ export function ArtifactFrame({
   title,
   html,
   prepared = false,
+  inert = false,
   place,
   hideTitle,
   description,
@@ -126,13 +129,16 @@ export function ArtifactFrame({
     source: string;
     out: string;
   } | null>(null);
+  // Looked up once: the shared list keeps only the newest few, and a frame that is drawn must not
+  // lose its document because other figures were.
+  const cached = useMemo(() => preparedFrameHtml(artifactKey, html), [artifactKey, html]);
   const ready = prepared
     ? html
     : preparedHtml && preparedHtml.key === artifactKey && preparedHtml.source === html
       ? preparedHtml.out
-      : (preparedFrameHtml(artifactKey, html) ?? null);
+      : (cached ?? null);
   useEffect(() => {
-    if (prepared || preparedFrameHtml(artifactKey, html) !== undefined) return;
+    if (prepared || cached !== undefined) return;
     let current = true;
     void prepareFrameHtml(artifactKey, html).then((out) => {
       if (current) setPreparedHtml({ key: artifactKey, source: html, out });
@@ -140,7 +146,7 @@ export function ArtifactFrame({
     return () => {
       current = false;
     };
-  }, [artifactKey, html, prepared]);
+  }, [artifactKey, html, prepared, cached]);
 
   // Read when a document is built, never a reason to build one. A change of theme
   // or Text size rebuilds this artifact without the caller rendering, so where
@@ -165,6 +171,7 @@ export function ArtifactFrame({
         quick: quickKey ? (quickKey.split(' ') as QuickLook[]) : undefined,
       },
       review: tracksReview ? { path: reviewPath, revision: reviewRevision } : undefined,
+      inert,
       scroll:
         place === 'panel'
           ? {
@@ -179,6 +186,7 @@ export function ArtifactFrame({
     artifactKey,
     ready,
     look,
+    inert,
     place,
     ask,
     hideTitle,

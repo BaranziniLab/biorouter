@@ -101,6 +101,92 @@ describe('a new chat (2.2)', () => {
     expect(panelStore.get('tab:home').tabs).toEqual([]);
     expect(moved).toHaveBeenCalledWith('tab:home', 'chat:s9');
   });
+
+  it('keeps Home’s tabs when the new chat has an id an older chat had', () => {
+    const old = '2026-12-01T00:00:00Z';
+    const now = '2026-12-14T00:00:00Z';
+    const detach = panelStore.attach('chat:s9', { createdAt: old });
+    panelStore.openPlace('chat:s9', file('/old'), 'old');
+    detach();
+    const { tabId } = panelStore.openPlace('tab:home', file('/x'), 'x');
+    panelStore.adopt('tab:home', 's9');
+    expect(panelStore.get('chat:s9').tabs.map((tab) => tab.id)).toEqual([tabId]);
+    panelStore.attach('chat:s9', { createdAt: now });
+    expect(panelStore.get('chat:s9').tabs.map((tab) => tab.id)).toEqual([tabId]);
+  });
+
+  it('keeps Home’s tabs when only the older chat’s date is left', () => {
+    panelStore.attach('chat:s9', { createdAt: '2026-12-01T00:00:00Z' })();
+    const { tabId } = panelStore.openPlace('tab:home', file('/x'), 'x');
+    panelStore.adopt('tab:home', 's9');
+    panelStore.attach('chat:s9', { createdAt: '2026-12-14T00:00:00Z' });
+    expect(panelStore.get('chat:s9').tabs.map((tab) => tab.id)).toEqual([tabId]);
+  });
+
+  it('adds Home’s tabs to a chat that is already on screen', () => {
+    panelStore.attach('chat:s9', { createdAt: '2026-12-14T00:00:00Z' });
+    const own = panelStore.openPlace('chat:s9', file('/own'), 'own').tabId;
+    const { tabId } = panelStore.openPlace('tab:home', file('/x'), 'x');
+    panelStore.adopt('tab:home', 's9');
+    expect(panelStore.get('chat:s9').tabs.map((tab) => tab.id)).toEqual([own, tabId]);
+  });
+
+  it('keeps a new tab’s panel when its first message gets an id an older chat had', () => {
+    const detach = panelStore.attach('chat:s1', { createdAt: '2026-12-01T00:00:00Z' });
+    panelStore.openPlace('chat:s1', file('/old'), 'old');
+    detach();
+    const { tabId } = panelStore.openPlace('tab:t1', file('/x'), 'x');
+    expect(panelStore.keyFor('s1', 't1')).toBe('chat:s1');
+    const moved = vi.fn();
+    panelStore.onMoved(moved);
+    panelStore.attach('chat:s1', { createdAt: '2026-12-14T00:00:00Z' });
+    expect(panelStore.get('chat:s1').tabs.map((tab) => tab.id)).toEqual([tabId]);
+    expect(moved).toHaveBeenCalledWith('tab:t1', 'chat:s1');
+  });
+
+  it('leaves an existing chat its own panel when a new tab is switched to it', () => {
+    const created = '2026-12-01T00:00:00Z';
+    const detach = panelStore.attach('chat:s1', { createdAt: created });
+    const own = panelStore.openPlace('chat:s1', file('/own'), 'own').tabId;
+    detach();
+    panelStore.openPlace('tab:t1', file('/x'), 'x');
+    panelStore.keyFor('s1', 't1');
+    panelStore.attach('chat:s1', { createdAt: created });
+    expect(panelStore.get('chat:s1').tabs.map((tab) => tab.id)).toEqual([own]);
+  });
+
+  it('adopt says the panel moved before Home’s panel is seen empty', () => {
+    panelStore.openPlace('tab:home', file('/x'), 'x');
+    const told: string[] = [];
+    panelStore.onMoved((from, to) => told.push(`${from} is ${to}`));
+    panelStore.subscribe('tab:home', () => told.push('home'));
+    panelStore.subscribe('chat:s9', () => told.push('chat'));
+    panelStore.adopt('tab:home', 's9');
+    expect(told).toEqual(['tab:home is chat:s9', 'home', 'chat']);
+  });
+
+  it('a chat Home has just started is open here before the chat strip has it', () => {
+    panelStore.retainOpenChats(['old'], ['t1']);
+    panelStore.openPlace('tab:home', file('/x'), 'x');
+    expect(isLiveKey('chat:s9')).toBe(false);
+    panelStore.adopt('tab:home', 's9');
+    expect(isLiveKey('chat:s9')).toBe(true);
+    // The strip changes for another reason, then has the chat, then loses it.
+    panelStore.retainOpenChats(['old'], ['t1']);
+    expect(isLiveKey('chat:s9')).toBe(true);
+    panelStore.retainOpenChats(['old', 's9'], ['t1', 't2']);
+    expect(isLiveKey('chat:s9')).toBe(true);
+    panelStore.retainOpenChats(['old'], ['t1']);
+    expect(isLiveKey('chat:s9')).toBe(false);
+  });
+
+  it('a chat Home started is not open here any more once it is deleted', () => {
+    panelStore.retainOpenChats(['old'], ['t1']);
+    panelStore.openPlace('tab:home', file('/x'), 'x');
+    panelStore.adopt('tab:home', 's9');
+    panelStore.forgetChat('s9');
+    expect(isLiveKey('chat:s9')).toBe(false);
+  });
 });
 
 describe('the agent and the hidden mark', () => {
@@ -141,6 +227,20 @@ describe('the agent and the hidden mark', () => {
     expect(panelStore.get('chat:a').revision).toBe(revision);
   });
 
+  it('goTo drops the kept scroll for a line, a page or a sheet, and keeps it for a zoom', () => {
+    const { tabId } = panelStore.openPlace('chat:a', file('/doc.pdf'), 'doc.pdf');
+    const { id } = currentEntry(panelStore.get('chat:a').tabs[0])!;
+    const scroll = { top: 900, left: 0 };
+    panelStore.noteView(id, { scroll });
+    panelStore.goTo('chat:a', tabId, { zoom: 2 });
+    expect(panelStore.view(id)).toEqual({ zoom: 2, scroll });
+    for (const spot of [{ line: 4 }, { page: 2 }, { sheet: 'Doses' }]) {
+      panelStore.noteView(id, { scroll });
+      panelStore.goTo('chat:a', tabId, spot);
+      expect(panelStore.view(id)).not.toHaveProperty('scroll');
+    }
+  });
+
   it('the snapshot sends a hidden tab as its id and the latched page', () => {
     const { tabId } = panelStore.openPlace('chat:a', file('/doc.pdf'), 'doc.pdf');
     const entry = currentEntry(panelStore.get('chat:a').tabs[0])!;
@@ -149,6 +249,21 @@ describe('the agent and the hidden mark', () => {
     const snapshot = panelStore.snapshot('chat:a');
     expect(snapshot.tabs[0]).toMatchObject({ kind: 'file', path: '/doc.pdf', page: 3 });
     expect(snapshot.selection?.text).toHaveLength(400);
+  });
+
+  it('keeps the latched words and page with the file they came from, not with its tab', () => {
+    const { tabId } = panelStore.openPlace('chat:a', file('/w/.env'), '.env');
+    const entry = currentEntry(panelStore.get('chat:a').tabs[0])!;
+    panelStore.noteView(entry.id, { page: 3 });
+    panelStore.latchForSend('chat:a', { tabId, entryId: entry.id, text: 'PASSWORD=x' });
+    panelStore.navigate('chat:a', tabId, file('/w/notes.pdf'), 'notes.pdf');
+    const moved = panelStore.snapshot('chat:a');
+    expect(moved.tabs[0].path).toBe('/w/notes.pdf');
+    expect(moved.selection).toBeNull();
+    expect(moved.tabs[0].page).toBeUndefined();
+    // Nor when the tab had already moved on while a website was asked what is selected in it.
+    panelStore.latchForSend('chat:a', { tabId, entryId: entry.id, text: 'PASSWORD=x' });
+    expect(panelStore.snapshot('chat:a').selection).toBeNull();
   });
 });
 

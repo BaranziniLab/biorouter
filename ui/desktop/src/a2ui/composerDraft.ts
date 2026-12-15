@@ -1,7 +1,8 @@
-import { createRef, useMemo } from 'react';
+import { createRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
+import type { QuickLook } from '../components/artifacts/frameDocument';
 import { toastWarning } from '../toasts';
-import type { Prompt, RendererAction } from './protocol';
+import { VERSION, type Prompt, type RendererAction } from './protocol';
 
 export interface AnswerEditor {
   sessionId: string | null;
@@ -22,6 +23,141 @@ export function literal(value: string) {
     .replace(/\/(skill|ext|kb):/gi, '∕$1:')
     .trim()
     .replace(/^\//, '∕');
+}
+
+/** A title as it stands in a sentence: one line, at most 80 characters. */
+export function spokenTitle(title: string) {
+  return [...literal(title).replace(/\s+/g, ' ')].slice(0, 80).join('').trim();
+}
+
+const ASK_FIGURE = 'askFigure';
+/** The words Ask opens the composer with. */
+const aboutFigure = (name: string) => `About “${name}”:`;
+
+function figureAction(
+  name: string,
+  surfaceId: string,
+  context: Record<string, unknown> = {}
+): RendererAction {
+  return {
+    version: VERSION,
+    action: {
+      name,
+      surfaceId,
+      sourceComponentId: 'root',
+      timestamp: new Date().toISOString(),
+      context,
+    },
+  };
+}
+
+/** **Ask about it**: the composer is opened on the figure's name. The person writes the question. */
+export function askAboutFigure(
+  onPrompt: Prompt,
+  { id, key, title, looks }: { id: string; key: string; title: string; looks: boolean }
+) {
+  const name = spokenTitle(title);
+  return onPrompt(
+    `${aboutFigure(name)} `,
+    figureAction(ASK_FIGURE, key, { figure: id, title: name, looks }),
+    'draft'
+  );
+}
+
+/** What a custom view offers after a press in it. It is written in the composer and never sent. */
+export function draftedByFigure(onPrompt: Prompt, key: string, title: string, text: string) {
+  return onPrompt(
+    literal(`In “${spokenTitle(title)}”\n${text}`),
+    figureAction('draft', key),
+    'draft'
+  );
+}
+
+/** The figure a chat's composer was last opened on, for the chips above the field. */
+export interface AskedFigure {
+  id: string;
+  title: string;
+  /** It can be drawn with larger text, fewer labels or other colors. */
+  looks: boolean;
+}
+
+const askedFigures = new Map<string, AskedFigure>();
+const quickLooks = new Map<string, readonly QuickLook[]>();
+const listeners = new Set<() => void>();
+const NO_LOOKS: readonly QuickLook[] = [];
+const tell = () => listeners.forEach((listener) => listener());
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+};
+
+export function useAskedFigure(sessionId: string | null | undefined): AskedFigure | undefined {
+  return useSyncExternalStore(
+    subscribe,
+    useCallback(() => (sessionId ? askedFigures.get(sessionId) : undefined), [sessionId])
+  );
+}
+
+/** The quick looks a person chose for one figure. They last as long as the figure is on screen. */
+export function useQuickLooks(id: string): readonly QuickLook[] {
+  return useSyncExternalStore(
+    subscribe,
+    useCallback(() => quickLooks.get(id) ?? NO_LOOKS, [id])
+  );
+}
+
+export function toggleQuickLook(id: string, look: QuickLook) {
+  const known = quickLooks.get(id) ?? NO_LOOKS;
+  quickLooks.set(
+    id,
+    known.includes(look) ? known.filter((each) => each !== look) : [...known, look]
+  );
+  tell();
+}
+
+/** The figure left the screen: nothing is asked about it any more. */
+export function forgetFigure(id: string) {
+  const known = quickLooks.delete(id);
+  const chats = [...askedFigures].filter(([, figure]) => figure.id === id);
+  for (const [sessionId] of chats) askedFigures.delete(sessionId);
+  if (known || chats.length) tell();
+}
+
+const EXPLAIN = 'Explain what this figure shows and how to read it.';
+
+/**
+ * The draft with the question written for the person, after the words that name the figure. Null
+ * when the draft no longer names it, or asks this already.
+ */
+export function explainFigure(draft: string, { title }: AskedFigure): string | null {
+  const lead = aboutFigure(title);
+  const at = draft.lastIndexOf(lead);
+  if (at < 0 || draft.includes(EXPLAIN, at)) return null;
+  const rest = draft.slice(at + lead.length);
+  return `${draft.slice(0, at)}${lead} ${EXPLAIN}${rest.trim() ? ` ${rest.trimStart()}` : ''}`;
+}
+
+/** Whether the draft is still about the figure, so its chips stand above the field. */
+export const namesFigure = (draft: string, { title }: AskedFigure) =>
+  draft.includes(aboutFigure(title));
+
+function rememberAsked(sessionId: string | null, { action }: RendererAction) {
+  const { figure, title, looks } = action.context;
+  if (action.name !== ASK_FIGURE || !sessionId) return;
+  if (typeof figure !== 'string' || typeof title !== 'string') return;
+  askedFigures.set(sessionId, { id: figure, title, looks: looks === true });
+  tell();
+}
+
+/** The caret goes where the person writes on: after the words, when those wait for more. */
+function writeOn(text: string) {
+  if (!text.endsWith(' ') || typeof requestAnimationFrame !== 'function') return;
+  requestAnimationFrame(() => {
+    const field = document.activeElement;
+    if (!(field instanceof HTMLTextAreaElement)) return;
+    const at = field.value.lastIndexOf(text);
+    if (at >= 0) field.setSelectionRange(at + text.length, at + text.length);
+  });
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -115,7 +251,9 @@ export function useAnswerDraft(
       )
         return false;
       const text = mode === undefined ? followUpText(message, event) : message;
-      if (!text || text !== literal(text)) {
+      // Words that wait for more end in the space the person goes on after.
+      const words = mode === 'draft' ? text.replace(/ $/, '') : text;
+      if (!words || words !== literal(words)) {
         toastWarning({
           title: 'Check the follow-up',
           msg: 'Use plain text without commands or reference tags.',
@@ -141,6 +279,10 @@ export function useAnswerDraft(
           msg: 'Use an available message field without a slash command, then try again.',
         });
         return false;
+      }
+      if (mode === 'draft') {
+        writeOn(text);
+        rememberAsked(sessionId, event);
       }
       if (mode === 'submit' && !(submit && editor.current?.requestSubmit(text))) {
         toastWarning({

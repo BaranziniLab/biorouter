@@ -123,6 +123,7 @@ export function Note({
   details,
   detailsLabel = NOTE_DETAILS_LABEL,
   className,
+  style,
   children,
   ...props
 }: NoteProps) {
@@ -162,7 +163,7 @@ export function Note({
     <div
       role={role}
       data-testid={testId}
-      style={{ ['--note-fade-ground' as string]: toneFadeGround[tone] }}
+      style={{ ['--note-fade-ground' as string]: toneFadeGround[tone], ...style }}
       className={cn(
         'br-fill-surface flex items-start gap-2 rounded-element px-3 py-2.5 text-supporting',
         toneClass[tone],

@@ -6,6 +6,7 @@ import { Select } from '../components/ui/Select';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import type { Component } from './protocol';
+import { usePartStyle } from './science/useLook';
 
 export type Draft = (
   message: string,
@@ -103,6 +104,7 @@ export function DraftButton({
   fields,
 }: ControlProps & { child: Component; fields: DraftField[] }) {
   const fieldNoteId = useId();
+  const style = usePartStyle(item);
   const label = child.text as string;
   const { event } = item.action as {
     event: { name: string; context?: Record<string, string | number | boolean> };
@@ -117,7 +119,7 @@ export function DraftButton({
     draft?.(lines.join('\n'), event.name, context);
   }
   return (
-    <div className="br-a2ui-proposal">
+    <div className="br-a2ui-proposal" style={style}>
       <p dir="auto">{label}</p>
       {values.length > 0 && (
         <dl className="br-a2ui-context">

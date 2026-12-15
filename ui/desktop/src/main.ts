@@ -256,7 +256,6 @@ import { PanelReadGrants, agentPanelRequestFields } from './utils/panelReadGrant
 import { admitPanelWatch, createPanelWatcher, type PanelWatchTarget } from './utils/panelWatcher';
 import { listPanelFolder, resolveTypedPanelPath } from './utils/panelFolder';
 import {
-  captureEmbeddedBrowser,
   claimEmbeddedBrowser,
   clearEmbeddedBrowserData,
   controlEmbeddedBrowser,
@@ -272,7 +271,6 @@ import {
   forgetChatSiteAnswers,
   navigateEmbeddedBrowser,
   openExternalBrowserNavigation,
-  readEmbeddedBrowserText,
   registerEmbeddedBrowserOwnerTeardown,
   releaseEmbeddedBrowser,
   setEmbeddedBrowserBookmark,
@@ -7136,45 +7134,6 @@ ipcMain.handle(
   }
 );
 
-/**
- * Text and pixels from the embedded browser.
- *
- * ⚠ These exist *separately* from `capture-region` because a `WebContentsView`
- * is its own `WebContents`, a sibling native layer rather than part of the host
- * page. `capturePage` on the window composites the window's own document —
- * including sandboxed iframes, which is verified — but **not** a child view. A
- * live page therefore has to be captured through its own contents.
- */
-ipcMain.handle(
-  'embedded-browser:read-text',
-  async (event, payload: { viewId: string; maxChars?: number }) => {
-    const window = browserOwnerWindow(event);
-    if (!window || !isViewId(payload?.viewId)) return null;
-    const requested = payload.maxChars ?? 20_000;
-    const limit = Number.isFinite(requested)
-      ? Math.min(40_000, Math.max(0, Math.floor(requested)))
-      : 20_000;
-    return readEmbeddedBrowserText(window, payload.viewId, limit);
-  }
-);
-
-ipcMain.handle('embedded-browser:capture', async (event, payload: { viewId: string }) => {
-  const window = browserOwnerWindow(event);
-  if (!window || !isViewId(payload?.viewId)) return null;
-  const shot = await captureEmbeddedBrowser(window, payload.viewId);
-  if (!shot) return null;
-  // Only `workspace_read_panel` asks for this, so it goes where the daemon reads it.
-  const dir = await ensureAgentCaptureDir();
-  const filePath = path.join(dir, `capture-page-${crypto.randomBytes(6).toString('hex')}.png`);
-  await fs.writeFile(filePath, shot.png, { mode: 0o600 });
-  return {
-    path: filePath,
-    width: shot.width,
-    height: shot.height,
-    sourceRevision: shot.sourceRevision,
-  };
-});
-
 ipcMain.handle('embedded-browser:clear-data', async (event, payload: { viewId: string }) => {
   const window = browserOwnerWindow(event);
   return window && isViewId(payload?.viewId)
@@ -9878,10 +9837,10 @@ function installSessionHooks(ses: Electron.Session, appEntryUrl: URL): void {
         "img-src 'self' data: blob:;" +
         `connect-src ${buildConnectSrc()};` +
         "object-src 'none';" +
-        // Every frame this document creates is `srcdoc`: the artifact preview
-        // (`components/artifacts/ArtifactViewer.tsx`), a workbook sheet
-        // (`DocumentPreview.tsx`) and a notebook's HTML output
-        // (`NotebookPreview.tsx`). `permissionPolicy.ts`'s
+        // Every frame this document creates is `srcdoc`: every preview, a workbook
+        // sheet and a notebook's HTML output included, is drawn by
+        // `components/artifacts/ArtifactFrame.tsx`, and a figure saved as a file
+        // out of sight by `figureFile.ts`. `permissionPolicy.ts`'s
         // `isAllowedArtifactFrameNavigation` then admits nothing but
         // `about:srcdoc` and `about:blank` on `will-frame-navigate`.
         //

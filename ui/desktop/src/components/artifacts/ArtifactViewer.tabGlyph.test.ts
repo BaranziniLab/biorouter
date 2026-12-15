@@ -11,7 +11,7 @@ import {
 } from '../icons/app-icons';
 import { ENTITY_ICONS } from '../icons/entity-icons';
 import type { ArtifactSource } from './artifactTypes';
-import { iconForArtifact } from './ArtifactViewer';
+import { iconForArtifact } from './artifactIdentity';
 
 const file = (path: string): ArtifactSource => ({ kind: 'file', title: 'x', path });
 

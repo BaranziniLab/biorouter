@@ -8,51 +8,12 @@ import type { ArtifactFilePreview, ArtifactSource } from './artifactTypes';
 import { PREVIEW_COPY } from './copy';
 import { onQuotedText } from '../../utils/quotedText';
 import { menuKeys } from '../../test/menuKeys';
-import {
-  StrictMode,
-  useLayoutEffect as useShimLayoutEffect,
-  useState as useShimState,
-  type ComponentProps as ShimProps,
-} from 'react';
-import { beforeEach as beforeEachShim } from 'vitest';
-import type { ArtifactSource as ShimSource } from './artifactTypes';
+import { StrictMode } from 'react';
+import { resetContentCacheForTests } from './panel/contentCache';
 import { flushPanelStore, panelStore, resetPanelStoreForTests } from './panel/panelStore';
 import type { PanelKey } from './panel/panelTypes';
 import { openSourceInPanel } from './panel/usePanel';
-import { resetPageHostForTests } from './web/pageHost';
-
-/**
- * The chat whose side panel this test draws: a new chat for each test, so a viewer an earlier
- * test left mounted (one that timed out) draws its own chat and not this one.
- */
-let TEST_PANEL: `chat:${string}` = 'chat:viewer-test-0';
-let testPanelSerial = 0;
-
-/**
- * The panel as a chat shows it: `artifact` opened in the chat's panel the way BaseChat opens a
- * card from the transcript, and the viewer drawing that panel's tabs from the store.
- */
-function ArtifactViewer({
-  artifact,
-  onOpenArtifact: _onOpenArtifact,
-  ...props
-}: Omit<ShimProps<typeof PanelViewer>, 'panelKey'> & {
-  artifact: ShimSource | null;
-  onOpenArtifact?: (artifact: ShimSource) => void;
-}) {
-  // The chat this viewer mounted with stays its chat.
-  const [panelKey] = useShimState(() => TEST_PANEL);
-  useShimLayoutEffect(() => {
-    if (artifact) openSourceInPanel(panelKey, artifact);
-  }, [artifact, panelKey]);
-  return <PanelViewer panelKey={panelKey} {...props} />;
-}
-
-beforeEachShim(() => {
-  resetPanelStoreForTests();
-  resetPageHostForTests();
-  TEST_PANEL = `chat:viewer-test-${++testPanelSerial}`;
-});
+import { ArtifactViewer, TEST_PANEL } from './panel/panelTestKit';
 
 /**
  * What a tab switch looks like from the bar and from the strip (spec 3.8):
@@ -106,7 +67,7 @@ const file = (title: string): ArtifactSource => ({
 const viewer = (artifact: ArtifactSource) => (
   <ThemeProvider>
     <AppTooltipLayer />
-    <ArtifactViewer artifact={artifact} onClose={vi.fn()} onOpenArtifact={vi.fn()} />
+    <ArtifactViewer artifact={artifact} onClose={vi.fn()} />
   </ThemeProvider>
 );
 
@@ -119,8 +80,15 @@ function deferred() {
   return { promise, resolve };
 }
 
+/** A window reload: it keeps session storage and nothing that was read. */
+function reload() {
+  flushPanelStore();
+  resetPanelStoreForTests({ keepStorage: true });
+  resetContentCacheForTests();
+}
+
 const barCopyButtons = () =>
-  document.querySelectorAll('.br-preview-bar [data-testid="artifact-copy"]');
+  document.querySelectorAll('.br-panel-bar [data-testid="artifact-copy"]');
 
 describe('ArtifactViewer: switching tabs', () => {
   beforeEach(() => {
@@ -149,7 +117,7 @@ describe('ArtifactViewer: switching tabs', () => {
     expect(screen.getByText('Preview of a.txt', { exact: false })).toBeInTheDocument();
     expect(document.querySelector('[data-preview-loading]')).toBeNull();
     // The bar still names what is shown.
-    expect(document.querySelector('.br-preview-bar__name')).toHaveTextContent('a.txt');
+    expect(screen.getByTestId('panel-location')).toHaveTextContent('a.txt');
     await act(async () => {
       slow.resolve(textPreview('/work/a.txt'));
     });
@@ -180,7 +148,7 @@ describe('ArtifactViewer: switching tabs', () => {
     await screen.findByText('Preview of b.txt', { exact: false });
   });
 
-  it('puts only the shown tab’s Copy and counts in the bar while the old tab fades out', async () => {
+  it('puts only the shown tab’s Copy in the bar while the old tab fades out', async () => {
     // A real engine animates the switch; jsdom has no Web Animations API, so give
     // it one. That is what turns the outgoing layer on.
     Object.defineProperty(Element.prototype, 'animate', {
@@ -210,19 +178,13 @@ describe('ArtifactViewer: switching tabs', () => {
     expect(oldText.isConnected).toBe(true);
     expect(oldText.closest('[data-preview-layer="outgoing"]')).not.toBeNull();
     // …but the bar is already the new tab's: it names it and holds nothing of a.txt's.
-    expect(document.querySelector('.br-preview-bar__name')).toHaveTextContent('b.txt');
+    expect(screen.getByTestId('panel-location')).toHaveTextContent('b.txt');
     expect(barCopyButtons()).toHaveLength(0);
-    expect(
-      document.querySelectorAll('.br-preview-bar [data-testid="artifact-strip-count"]')
-    ).toHaveLength(0);
 
     await act(async () => {
       slow.resolve(textPreview('/work/b.txt'));
     });
     await waitFor(() => expect(barCopyButtons()).toHaveLength(1));
-    expect(
-      document.querySelectorAll('.br-preview-bar [data-testid="artifact-strip-count"]')
-    ).toHaveLength(1);
   });
 });
 
@@ -250,12 +212,7 @@ describe('ArtifactViewer: the tab strip and the header menu', () => {
     try {
       render(
         <ThemeProvider>
-          <ArtifactViewer
-            artifact={file('notes.txt')}
-            quoteScope="draft-tab"
-            onClose={vi.fn()}
-            onOpenArtifact={vi.fn()}
-          />
+          <ArtifactViewer artifact={file('notes.txt')} quoteScope="draft-tab" onClose={vi.fn()} />
         </ThemeProvider>
       );
       const text = await screen.findByText('Preview of notes.txt', { exact: false });
@@ -287,46 +244,6 @@ describe('ArtifactViewer: the tab strip and the header menu', () => {
       window.getSelection()?.removeAllRanges();
     }
   });
-
-  it('offers Ask about it in the More actions menu only while text is selected', async () => {
-    const user = userEvent.setup();
-    render(
-      <ThemeProvider>
-        <ArtifactViewer
-          artifact={file('notes.txt')}
-          sessionId="session-1"
-          onClose={vi.fn()}
-          onOpenArtifact={vi.fn()}
-        />
-      </ThemeProvider>
-    );
-    const text = await screen.findByText('Preview of notes.txt', { exact: false });
-
-    await user.click(screen.getByRole('button', { name: PREVIEW_COPY.moreActions }));
-    expect(screen.queryByTestId('artifact-quote-menu-item')).toBeNull();
-    await user.keyboard('{Escape}');
-
-    // Select the text inside the preview, as a pointer drag or the keyboard would.
-    const range = document.createRange();
-    range.selectNodeContents(text);
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-    await act(async () => {
-      document.dispatchEvent(new Event('selectionchange'));
-    });
-
-    // The header icon appears with the selection, and so does the menu's item.
-    expect(await screen.findByTestId('artifact-quote')).toBeInTheDocument();
-    fireEvent.pointerDown(screen.getByRole('button', { name: PREVIEW_COPY.moreActions }), {
-      button: 0,
-      ctrlKey: false,
-    });
-    expect(await screen.findByTestId('artifact-quote-menu-item')).toHaveTextContent(
-      PREVIEW_COPY.quoteSelection
-    );
-    selection?.removeAllRanges();
-  });
 });
 
 /**
@@ -353,7 +270,7 @@ describe('ArtifactViewer: a tab keeps where it was scrolled', () => {
 
   const draw = (key: PanelKey) => (
     <ThemeProvider>
-      <PanelViewer panelKey={key} onClose={vi.fn()} />
+      <PanelViewer panelKey={key} surface="chat" onClose={vi.fn()} />
     </ThemeProvider>
   );
 
@@ -388,10 +305,8 @@ describe('ArtifactViewer: a tab keeps where it was scrolled', () => {
     await screen.findByText('Preview of a.txt', { exact: false });
     await waitFor(() => expect(scroller().scrollTop).toBe(300));
 
-    // A reload: the window keeps session storage and nothing else.
     unmount();
-    flushPanelStore();
-    resetPanelStoreForTests({ keepStorage: true });
+    reload();
     render(draw(TEST_PANEL));
     await screen.findByText('Preview of a.txt', { exact: false });
     await waitFor(() => expect(scroller().scrollTop).toBe(300));
@@ -422,8 +337,7 @@ describe('ArtifactViewer: a tab keeps where it was scrolled', () => {
     await screen.findByText('Preview of a.txt', { exact: false });
     scrollFrontTo(250);
     first.unmount();
-    flushPanelStore();
-    resetPanelStoreForTests({ keepStorage: true });
+    reload();
 
     // After the reload the file answers late: the place is put back when its text arrives.
     let slow = deferred();
@@ -433,14 +347,13 @@ describe('ArtifactViewer: a tab keeps where it was scrolled', () => {
     await screen.findByText('Preview of a.txt', { exact: false });
     await waitFor(() => expect(scroller().scrollTop).toBe(250));
     second.unmount();
-    flushPanelStore();
-    resetPanelStoreForTests({ keepStorage: true });
+    reload();
 
     // Here the person turns the wheel before it arrives: their place wins.
     slow = deferred();
     installElectron(() => slow.promise);
     render(draw(TEST_PANEL));
-    fireEvent.wheel(screen.getByTestId('artifact-preview-content'));
+    fireEvent.wheel(document.querySelector('[data-preview-layer="current"]')!);
     await act(async () => slow.resolve(textPreview('/work/a.txt')));
     await screen.findByText('Preview of a.txt', { exact: false });
     expect(scroller().scrollTop).toBe(0);

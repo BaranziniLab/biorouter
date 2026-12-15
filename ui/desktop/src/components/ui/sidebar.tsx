@@ -261,11 +261,12 @@ function SidebarProvider({
   // Adds a keyboard shortcut to toggle the sidebar.
   React.useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      // Alt with the same key is the side panel's chord (Option+Cmd+B, Ctrl+Alt+B).
+      // Alt or Shift with the same key is the side panel's chord (Option+Cmd+B, Ctrl+Shift+B).
       if (
         event.key === SIDEBAR_KEYBOARD_SHORTCUT &&
         (event.metaKey || event.ctrlKey) &&
-        !event.altKey
+        !event.altKey &&
+        !event.shiftKey
       ) {
         event.preventDefault();
         // The panel acts on this in the layout effect of the render the toggle causes, which

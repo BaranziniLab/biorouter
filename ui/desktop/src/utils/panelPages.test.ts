@@ -25,6 +25,7 @@ vi.mock('./biorouterPaths', () => ({ agentCaptureDir: () => h.captureDir }));
 vi.mock('./embeddedBrowser', () => ({
   answerEmbeddedBrowserSite: vi.fn(),
   bindEmbeddedBrowser: vi.fn(),
+  chatMovedToProvider: vi.fn(),
   embeddedBrowserSelection: vi.fn(async () => 'selected'),
   embeddedBrowserStill: vi.fn(async () => null),
   panelAgentPages: vi.fn(() => [{ tab: 'p-1' }]),
@@ -221,7 +222,12 @@ describe('registerPanelPages', () => {
       openedBy: 'page',
     });
     expect(embedded.bindEmbeddedBrowser).toHaveBeenCalledTimes(2);
-    await call('embedded-browser:answer-site', { viewId: 'v1', site: 'ucsf.edu', answer: 'yes' });
+    await call('embedded-browser:answer-site', {
+      viewId: 'v1',
+      site: 'ucsf.edu',
+      answer: 'yes',
+      provider: 'codex',
+    });
     await call('embedded-browser:answer-site', {
       viewId: 'v1',
       site: 'ucsf.edu',
@@ -231,8 +237,16 @@ describe('registerPanelPages', () => {
       window,
       'v1',
       'ucsf.edu',
-      'yes'
+      'yes',
+      'codex'
     );
+  });
+
+  it('takes a move to another provider as it is said, and nothing half said', async () => {
+    await call('embedded-browser:chat-moved', { sessionId: 'chat-a', provider: 'versa_azure' });
+    await call('embedded-browser:chat-moved', { sessionId: 'chat-a' });
+    await call('embedded-browser:chat-moved', { sessionId: 7, provider: 'codex' });
+    expect(embedded.chatMovedToProvider).toHaveBeenCalledExactlyOnceWith('chat-a', 'versa_azure');
   });
 });
 

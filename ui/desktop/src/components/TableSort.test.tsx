@@ -9,51 +9,7 @@ import { selectionSort, sourceWithSort } from './tableSortSelection';
 import { onQuotedText, quoteReference } from '../utils/quotedText';
 import { PREVIEW_SELECTION_MESSAGE_TYPE } from '../utils/previewTextSelection';
 import DelimitedTable from './artifacts/DelimitedTable';
-import PanelViewer from './artifacts/ArtifactViewer';
-import { PREVIEW_COPY } from './artifacts/copy';
-import {
-  useLayoutEffect as useShimLayoutEffect,
-  useState as useShimState,
-  type ComponentProps as ShimProps,
-} from 'react';
-import { beforeEach as beforeEachShim } from 'vitest';
-import type { ArtifactSource as ShimSource } from './artifacts/artifactTypes';
-import { resetPanelStoreForTests } from './artifacts/panel/panelStore';
-import { openSourceInPanel } from './artifacts/panel/usePanel';
-import { resetPageHostForTests } from './artifacts/web/pageHost';
-
-/**
- * The chat whose side panel this test draws: a new chat for each test, so a viewer an earlier
- * test left mounted (one that timed out) draws its own chat and not this one.
- */
-let TEST_PANEL: `chat:${string}` = 'chat:viewer-test-0';
-let testPanelSerial = 0;
-
-/**
- * The panel as a chat shows it: `artifact` opened in the chat's panel the way BaseChat opens a
- * card from the transcript, and the viewer drawing that panel's tabs from the store.
- */
-function ArtifactViewer({
-  artifact,
-  onOpenArtifact: _onOpenArtifact,
-  ...props
-}: Omit<ShimProps<typeof PanelViewer>, 'panelKey'> & {
-  artifact: ShimSource | null;
-  onOpenArtifact?: (artifact: ShimSource) => void;
-}) {
-  // The chat this viewer mounted with stays its chat.
-  const [panelKey] = useShimState(() => TEST_PANEL);
-  useShimLayoutEffect(() => {
-    if (artifact) openSourceInPanel(panelKey, artifact);
-  }, [artifact, panelKey]);
-  return <PanelViewer panelKey={panelKey} {...props} />;
-}
-
-beforeEachShim(() => {
-  resetPanelStoreForTests();
-  resetPageHostForTests();
-  TEST_PANEL = `chat:viewer-test-${++testPanelSerial}`;
-});
+import { ArtifactViewer } from './artifacts/panel/panelTestKit';
 
 afterEach(() => {
   document.getSelection()?.removeAllRanges();
@@ -148,7 +104,7 @@ describe('sorting a table without changing its source', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('copies the original CSV including its quoting and line endings from the preview bar', async () => {
+  it('copies the original CSV including its quoting and line endings from the side panel’s bar', async () => {
     const text = 'Item,Score\r\n"Z, Y",10\r\nA,-2\r\n';
     const artifact = { kind: 'file', path: '/work/results.csv', title: 'results.csv' } as const;
     vi.stubGlobal('electron', {
@@ -171,18 +127,15 @@ describe('sorting a table without changing its source', () => {
     try {
       render(
         <ThemeProvider>
-          <ArtifactViewer
-            artifact={artifact}
-            sessionId="sorted-preview"
-            onClose={vi.fn()}
-            onOpenArtifact={vi.fn()}
-          />
+          <ArtifactViewer artifact={artifact} sessionId="sorted-preview" onClose={vi.fn()} />
         </ThemeProvider>
       );
       fireEvent.click(await screen.findByRole('button', { name: 'Sort by Score ascending' }));
       expect(displayed(1)).toEqual(['A', 'Z, Y']);
       selectContents(screen.getByRole('cell', { name: 'Z, Y' }));
-      fireEvent.click(await screen.findByTestId('artifact-quote'));
+      const cell = screen.getByRole('cell', { name: 'Z, Y' });
+      fireEvent.contextMenu(cell);
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
       expect(receive).toHaveBeenCalledExactlyOnceWith({
         text: 'Z, Y',
         source: expect.objectContaining({
@@ -192,7 +145,7 @@ describe('sorting a table without changing its source', () => {
           sessionId: 'sorted-preview',
         }),
       });
-      fireEvent.click(screen.getByRole('button', { name: PREVIEW_COPY.copy }));
+      fireEvent.click(screen.getByRole('button', { name: 'Copy text' }));
       await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(text));
     } finally {
       off();

@@ -6,51 +6,10 @@ import PanelViewer from './ArtifactViewer';
 import type { ArtifactSource } from './artifactTypes';
 import { withLinkClickOrigin } from './browserLinks';
 import type { EmbeddedBrowserOpened, EmbeddedBrowserState } from '../../browser/types';
-import {
-  useLayoutEffect as useShimLayoutEffect,
-  useState as useShimState,
-  type ComponentProps as ShimProps,
-} from 'react';
-import { beforeEach as beforeEachShim } from 'vitest';
-import type { ArtifactSource as ShimSource } from './artifactTypes';
-import { panelStore, resetPanelStoreForTests } from './panel/panelStore';
+import { panelStore } from './panel/panelStore';
 import { registerPanelCommands, resetPanelCommands } from './panel/panelToggleRegistry';
-import { openSourceInPanel } from './panel/usePanel';
-import { resetPageHostForTests } from './web/pageHost';
 import { handleShowTab, startPageEvents, stopPageEvents } from './web/pageEvents';
-
-/**
- * The chat whose side panel this test draws: a new chat for each test, so a viewer an earlier
- * test left mounted (one that timed out) draws its own chat and not this one.
- */
-let TEST_PANEL: `chat:${string}` = 'chat:viewer-test-0';
-let testPanelSerial = 0;
-
-/**
- * The panel as a chat shows it: `artifact` opened in the chat's panel the way BaseChat opens a
- * card from the transcript, and the viewer drawing that panel's tabs from the store.
- */
-function ArtifactViewer({
-  artifact,
-  onOpenArtifact: _onOpenArtifact,
-  ...props
-}: Omit<ShimProps<typeof PanelViewer>, 'panelKey'> & {
-  artifact: ShimSource | null;
-  onOpenArtifact?: (artifact: ShimSource) => void;
-}) {
-  // The chat this viewer mounted with stays its chat.
-  const [panelKey] = useShimState(() => TEST_PANEL);
-  useShimLayoutEffect(() => {
-    if (artifact) openSourceInPanel(panelKey, artifact);
-  }, [artifact, panelKey]);
-  return <PanelViewer panelKey={panelKey} {...props} />;
-}
-
-beforeEachShim(() => {
-  resetPanelStoreForTests();
-  resetPageHostForTests();
-  TEST_PANEL = `chat:viewer-test-${++testPanelSerial}`;
-});
+import { ArtifactViewer, TEST_PANEL } from './panel/panelTestKit';
 
 /**
  * The Biorouter Browser in the panel (docs/desktop-ui/built-in-browser.md):
@@ -120,11 +79,11 @@ function installBrowser() {
   };
 }
 
-function renderViewer(artifact: ArtifactSource, onOpenArtifact = vi.fn()) {
+function renderViewer(artifact: ArtifactSource) {
   const onClose = vi.fn();
   const view = (next: ArtifactSource) => (
     <ThemeProvider>
-      <ArtifactViewer artifact={next} onClose={onClose} onOpenArtifact={onOpenArtifact} />
+      <ArtifactViewer artifact={next} onClose={onClose} />
     </ThemeProvider>
   );
   const result = render(view(artifact));
@@ -194,10 +153,8 @@ describe('links into the Biorouter Browser (BB-02)', () => {
 describe('tabs a page opens (BB-04) and the tabs’ lives (BB-01)', () => {
   it('shows a page’s new tab as a panel tab of its own and keeps it', async () => {
     const { browser, open } = installBrowser();
-    const onOpenArtifact = vi.fn();
     renderViewer(
-      withLinkClickOrigin({ kind: 'externalUrl', title: 'Docs', url: 'https://example.com/docs' }),
-      onOpenArtifact
+      withLinkClickOrigin({ kind: 'externalUrl', title: 'Docs', url: 'https://example.com/docs' })
     );
     await waitFor(() => expect(browser.create).toHaveBeenCalled());
     const opener = browser.create.mock.calls[0][0];
@@ -296,7 +253,7 @@ describe('tabs the agent opened (BB-15)', () => {
     const { browser } = installBrowser();
     const { unmount } = render(
       <ThemeProvider>
-        <PanelViewer panelKey={TEST_PANEL} onClose={vi.fn()} />
+        <PanelViewer panelKey={TEST_PANEL} surface="chat" onClose={vi.fn()} />
       </ThemeProvider>
     );
     // Main asks the chat's panel to show the tab its agent opened.

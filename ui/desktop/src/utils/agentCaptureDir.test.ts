@@ -49,7 +49,7 @@ describe('the agent capture folder', () => {
 
   it('names the folder the daemon trusts, and main writes agent captures there', () => {
     const rust = readFileSync(
-      path.join(process.cwd(), '..', '..', 'crates/biorouter/src/agents/workspace_extension.rs'),
+      path.join(process.cwd(), '..', '..', 'crates/biorouter/src/agents/panel_context.rs'),
       'utf8'
     );
     expect(rust).toMatch(/Paths::in_state_dir\("captures"\)/);

@@ -1,4 +1,8 @@
-import type { EmbeddedBrowserOpened } from '../../../browser/types';
+import type { EmbeddedBrowserOpened, EmbeddedBrowserShortcut } from '../../../browser/types';
+import type { PageAsk } from '../../../preload';
+import { toastError } from '../../../toasts';
+import { sendArtifactAnnotation } from '../../../utils/annotationChannel';
+import { sendQuotedText } from '../../../utils/quotedText';
 import { hostTitle } from '../artifactIdentity';
 import { currentEntry, findEntry } from '../panel/panelHistory';
 import { panelKeys, panelStore } from '../panel/panelStore';
@@ -122,6 +126,120 @@ export function handleCloseTab(closed: { sessionId: string; viewId: string }): v
   }
 }
 
+/** The person typed in a page the agent opened: the tab is theirs from now on (context.md 4.2). */
+export function handleTakenOver({ viewId }: { viewId: string }): void {
+  pageHost.takenOver(viewId);
+}
+
+const addressFields = new Map<PanelKey, Set<() => void>>();
+
+/**
+ * Cmd or Ctrl L was pressed while a page of this panel had the keyboard: the location field puts
+ * the keyboard in itself. Returns the function that stops listening.
+ */
+export function onFocusAddress(key: PanelKey, focus: () => void): () => void {
+  const set = addressFields.get(key) ?? new Set();
+  addressFields.set(key, set);
+  set.add(focus);
+  return () => {
+    set.delete(focus);
+    if (set.size === 0 && addressFields.get(key) === set) addressFields.delete(key);
+  };
+}
+
+/** A browser key pressed while the page had the keyboard, which main mapped (panel.md 13.2). */
+export function handleShortcut({ viewId, action }: EmbeddedBrowserShortcut): void {
+  const found = findPage(viewId, true);
+  if (!found) return;
+  if (action === 'close-tab') panelStore.closeTab(found.key, found.tab.id);
+  else if (action === 'find') pageHost.openFind(viewId);
+  else for (const focus of [...(addressFields.get(found.key) ?? [])]) focus();
+}
+
+/** Where what a page asks about goes: the composer beside the panel that shows the page. */
+export interface PageComposer {
+  /** None on Home, where the chat has not started. */
+  sessionId?: string;
+  /** The composer's own `quoteScope`. */
+  scope?: string;
+}
+
+const composers = new Map<PanelKey, PageComposer>();
+
+/** The panel on screen says which composer is its own. Returns the function that takes it back. */
+export function setPageComposer(key: PanelKey, composer: PageComposer): () => void {
+  composers.set(key, composer);
+  return () => {
+    if (composers.get(key) === composer) composers.delete(key);
+  };
+}
+
+export const ASK_COPY = {
+  textFailed: 'Could not attach selected text',
+  pictureFailed: 'Could not attach the picture',
+  openChat: 'Open the chat this page is in, then try again.',
+} as const;
+
+/** A page's address without what may name a person or a session in it. */
+function reducedAddress(url: string): string {
+  return url.replace(/[?#].*$/, '');
+}
+
+/**
+ * **Ask about it** in a page's own menu (context.md 8): the selected text, or the picture, goes to
+ * the composer of the chat the page is in, as text the person selected from another source. It is
+ * never sent, and it answers nothing about the site. The same on an agent's tab and a hidden one.
+ */
+export function handleAsk(ask: PageAsk): void {
+  const picture = ask.kind === 'image' ? ask.path : null;
+  const found = findPage(ask.viewId, true) ?? findPage(ask.viewId, false);
+  const key = found?.key;
+  const composer = key ? composers.get(key) : undefined;
+  const sessionId = composer?.sessionId ?? (key?.startsWith('chat:') ? key.slice(5) : undefined);
+  const title = ask.title || hostTitle(ask.url);
+  const locator = reducedAddress(ask.url) || undefined;
+
+  if (ask.kind === 'text') {
+    try {
+      if (!found || (!sessionId && !composer)) throw new Error(ASK_COPY.openChat);
+      sendQuotedText({
+        source: { sessionId: sessionId ?? '', scope: composer?.scope, title, locator },
+        text: ask.text,
+      });
+    } catch (error) {
+      toastError({
+        title: ASK_COPY.textFailed,
+        msg: error instanceof Error ? error.message : ASK_COPY.openChat,
+      });
+    }
+    return;
+  }
+  if (!sessionId || !picture) {
+    if (picture) window.electron?.deleteTempFile(picture);
+    toastError({ title: ASK_COPY.pictureFailed, msg: ASK_COPY.openChat });
+    return;
+  }
+  sendArtifactAnnotation({
+    sessionId,
+    imagePath: picture,
+    sourceTitle: title,
+    sourceLocator: locator,
+    sourceTrust: 'untrusted_external',
+    // One picture of the page, not an area of the panel.
+    whole: true,
+    region: {
+      x: 0,
+      y: 0,
+      width: ask.width,
+      height: ask.height,
+      surfaceWidth: ask.width,
+      surfaceHeight: ask.height,
+    },
+    width: ask.width,
+    height: ask.height,
+  });
+}
+
 let stops: (() => void)[] | null = null;
 
 /** Starts listening, once per window. Returns the function that stops. */
@@ -131,6 +249,11 @@ export function startPageEvents(): () => void {
   const browser = window.electron?.embeddedBrowser;
   const agent = window.electron?.browserAgent;
   if (typeof browser?.onOpened === 'function') stops.push(browser.onOpened(handleOpened));
+  if (typeof browser?.onTakenOver === 'function') {
+    stops.push(browser.onTakenOver(handleTakenOver));
+  }
+  if (typeof browser?.onShortcut === 'function') stops.push(browser.onShortcut(handleShortcut));
+  if (typeof browser?.onAsk === 'function') stops.push(browser.onAsk(handleAsk));
   if (typeof agent?.onShowTab === 'function') stops.push(agent.onShowTab(handleShowTab));
   if (typeof agent?.onCloseTab === 'function') stops.push(agent.onCloseTab(handleCloseTab));
   return stopPageEvents;

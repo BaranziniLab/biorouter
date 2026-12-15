@@ -93,11 +93,11 @@ describe('every consumer shares the one list', () => {
   });
 
   it('prose discovery is generated from the shared list', () => {
-    const baseChat = read('components/BaseChat.tsx');
-    expect(baseChat).toContain('imageExtensionAlternation()');
+    const index = read('components/artifacts/artifactIndex.ts');
+    expect(index).toContain('imageExtensionAlternation()');
     // The old literal alternation must be gone, or adding a format silently
     // leaves discovery behind again.
-    expect(baseChat).not.toContain('png|jpe?g|gif|webp|svg');
+    expect(index).not.toContain('png|jpe?g|gif|webp|svg');
   });
 
   it('the tab icon asks the shared predicate rather than its own array', () => {
@@ -123,8 +123,7 @@ describe('every consumer shares the one list', () => {
 });
 
 describe('prose discovery actually matches the formats it advertises', () => {
-  // Rebuilt exactly as BaseChat builds it, so this asserts the shape of the
-  // real regex rather than a convenient approximation of it.
+  // Built the way artifactIndex.ts builds its own, with fewer extensions and a simpler end.
   const proseRe = () =>
     new RegExp(
       String.raw`(?<![\w:/\\@])(?:file://|~[\\/]|\.{1,2}[\\/]|[a-z]:[\\/]|/|\\\\)[^\s)\]}\x60"'<>]+\.(?:` +

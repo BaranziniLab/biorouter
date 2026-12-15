@@ -104,6 +104,8 @@ export type BrowserAgentResult = {
   detail: string;
   data?: {
     tab?: string;
+    /** Who opened that tab: the daemon shortens the address of one that is not the agent's. */
+    opened_by?: 'agent' | 'person';
     url?: string;
     title?: string;
     navigated?: boolean;

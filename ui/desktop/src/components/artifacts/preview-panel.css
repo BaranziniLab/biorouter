@@ -54,7 +54,7 @@
 }
 
 .br-preview-panel[data-preview-motion='open'] > .br-tabstrip,
-.br-preview-panel[data-preview-motion='open'] > .br-preview-bar {
+.br-preview-panel[data-preview-motion='open'] > .br-panel-bar {
   animation: br-preview-fade-in var(--dur-med) var(--ease-out) both;
 }
 
@@ -64,7 +64,7 @@
 }
 
 .br-preview-panel[data-panel-open='false'] > .br-tabstrip,
-.br-preview-panel[data-panel-open='false'] > .br-preview-bar {
+.br-preview-panel[data-panel-open='false'] > .br-panel-bar {
   opacity: 0;
   transition: opacity var(--dur-fast) var(--ease-out);
 }
@@ -97,8 +97,8 @@
   );
 }
 
-/* ── The header's actions ── two always (Open externally, Close), the rest when
-   wanted. Muted ink at rest like the chat header's; default ink on hover. A
+/* ── The strip's and the bar's buttons ── muted ink at rest like the chat header's; default ink
+   on hover. A
    trigger whose menu is open holds the kept step (H4, only a click leaves a
    mark): `--background-fill-strong` with `--text-default`, whether or not the
    pointer is on it, as every ghost trigger whose surface a click opened does
@@ -138,132 +138,6 @@
    pressed fill every band toggle uses, not coral. */
 .br-preview-icon-button--pressed {
   background: var(--background-medium);
-  color: var(--text-default);
-}
-
-/* The waiting update: one accent dot on the refresh glyph (principle 7, "New"
-   or unread marks); the sentence is the tooltip. */
-.br-preview-update-dot {
-  position: absolute;
-  top: 7px;
-  right: 7px;
-  width: 6px;
-  height: 6px;
-  border-radius: 0;
-  background: var(--accent-bar);
-  box-shadow: 0 0 0 1.5px var(--sidebar);
-}
-
-.br-preview-update-dot--compact {
-  top: 3px;
-  right: 3px;
-  box-shadow: 0 0 0 1.5px var(--background-default);
-}
-
-/* ── The preview bar (PreviewBar.tsx) ── 32px, one hairline, paper. Its inline
-   padding is the paper inset — the gutter (`clamp(16px, 4.5%, 32px)`, the same
-   4.5% of the panel the content's `--paper-gutter` takes in `cqw`) or the
-   column's centring margin, whichever is larger — so the name starts on the
-   left edge the prose, the code text and a table's first column share. It
-   refines `.br-preview-measure-strip` (main.css), which floors at 14px.
-   `--pane` is the same inset for a bar over one pane of the panel (the file
-   beside a directory's rail), whose content measures against that pane. */
-.br-preview-bar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  min-width: 0;
-  height: var(--tab-height);
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--background-default);
-  font-size: var(--text-secondary);
-  line-height: var(--text-secondary--line-height);
-}
-
-.br-preview-bar.br-preview-measure-strip,
-.br-preview-bar.br-preview-bar--pane {
-  padding-inline: max(clamp(16px, 4.5%, 32px), calc((100% - var(--measure-chat)) / 2));
-}
-
-/* Over content that uses the panel's whole width (a figure, an image, a
-   document, a folder) the name keeps to the gutter instead of the column. */
-.br-preview-bar.br-preview-bar--gutter {
-  padding-inline: clamp(16px, 4.5%, 32px);
-}
-
-/* A live page's toolbar (WebPagePreview) is the bar for that kind: the same
-   row, holding the page's navigation and its address. */
-.br-preview-bar--browser {
-  gap: 4px;
-  padding-inline: 6px;
-}
-
-.br-preview-bar__name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--text-default);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* The meta yields before the name: the huge shrink factor makes it give way
-   first, and the count inside it leaves whole (`.br-paper-strip-count`). */
-.br-preview-bar__meta {
-  display: flex;
-  flex: 0 100000 auto;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--text-muted);
-  font-size: var(--text-supporting);
-  line-height: var(--text-supporting--line-height);
-  white-space: nowrap;
-}
-
-.br-preview-bar__meta:empty {
-  display: none;
-}
-
-.br-preview-bar__actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-}
-
-.br-preview-bar__actions:empty {
-  display: none;
-}
-
-/* A git ref: the one machine string the bar shows, so it is mono, at the code role's size
-   (`text-code`, 12/20) like every other code surface rather than the bar's 13px. */
-.br-preview-bar__ident {
-  min-width: 0;
-  max-width: 160px;
-  overflow: hidden;
-  font-family: var(--font-mono);
-  font-size: var(--text-code);
-  line-height: var(--text-code--line-height);
-  text-overflow: ellipsis;
-}
-
-.br-preview-bar__notice {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* The bar's controls are dense: the copy glyph's 24px square and the
-   segmented track (28px) both sit inside the 32px bar. */
-.br-preview-bar .br-preview-icon-button {
-  color: var(--text-muted);
-}
-
-.br-preview-bar .br-preview-icon-button:hover {
   color: var(--text-default);
 }
 
@@ -404,64 +278,6 @@
 
 .br-preview-image > img[data-loaded='true'] {
   opacity: 1;
-}
-
-/* ── Directories ── the rail's header is the filter, one 32px row, so its
-   hairline meets the file side's at the seam. The hairline is the band's edge
-   (structural); the filter in it is a filled field, not a ruled one (R-27). */
-.br-preview-rail {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  width: 42%;
-  min-width: 205px;
-  max-width: 280px;
-  border-right: 1px solid var(--border-subtle);
-}
-
-.br-preview-rail__filter {
-  position: relative;
-  display: flex;
-  flex: none;
-  align-items: center;
-  height: var(--tab-height);
-  box-sizing: border-box;
-  padding: 0 8px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-/* The field is `.br-field` (main.css, layered): the fill at rest, the strong step
-   under the pointer, `--border-focus` only while focused, a transparent border
-   otherwise. What is written here is its size and type: 24px, the compact rung,
-   in the 32px row, with the glyph inside its left edge. */
-.br-preview-rail__input {
-  flex: 1;
-  min-width: 0;
-  block-size: var(--control-compact);
-  padding-inline: 28px 8px;
-  border-radius: var(--radius-element);
-  color: var(--text-default);
-  font-size: var(--text-secondary);
-  line-height: var(--text-secondary--line-height);
-}
-
-.br-preview-rail__input::placeholder {
-  color: var(--text-muted);
-}
-
-.br-preview-rail__input::-webkit-search-cancel-button,
-.br-preview-rail__input::-webkit-search-decoration {
-  -webkit-appearance: none;
-  appearance: none;
-}
-
-.br-preview-rail__glyph {
-  position: absolute;
-  inset-inline-start: 16px;
-  width: 14px;
-  height: 14px;
-  color: var(--text-muted);
-  pointer-events: none;
 }
 
 /* ── Documents ── pages are white sheets on the paper with a hairline edge, not
@@ -618,7 +434,7 @@ canvas.br-preview-page[data-rendered='true'] {
   transition: opacity var(--dur-fast-max) var(--ease-out);
 }
 
-/* The workbook's sheet picker: a menu trigger in the bar, named by the sheet. A
+/* The workbook's sheet picker: a menu trigger on the sheet, named by it. A
    select is a filled control (R-27): the fill at rest, the strong step under the
    pointer and while its menu is open, no outline. The 1px border stays but
    transparent, so nothing moves and forced colours still draw an edge. */
@@ -679,3 +495,297 @@ canvas.br-preview-page[data-rendered='true'] {
   }
 }
 /* @ws WS-PREVIEW end: preview panel */
+
+/* ── The bar (PanelBar.tsx, panel.md 8) ── one 36px row on paper with one hairline under it, the
+   same for every kind. Buttons are 28px, 2px apart in a group; groups are 8px apart. */
+.br-panel-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  height: var(--dock-height);
+  padding-inline: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--background-default);
+  color: var(--text-default);
+}
+
+.br-panel-bar__group {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+/* The tree is shown: the app's selected fill, as its own selected row has. */
+.br-panel-bar .br-preview-icon-button--pressed {
+  background: var(--background-fill-strong);
+  color: var(--text-default);
+}
+
+.br-panel-bar .br-preview-icon-button:disabled {
+  color: var(--text-muted);
+}
+
+.br-panel-bar__measured {
+  display: flex;
+  flex: none;
+}
+
+/* ── The location ── text on paper until it is clicked. The folders give way before the name. */
+.br-panel-location {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 28px;
+  padding-inline: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-element);
+  background: none;
+  color: var(--text-default);
+  text-align: start;
+  white-space: pre;
+}
+
+.br-panel-location--edit {
+  cursor: text;
+}
+
+.br-panel-location--edit:hover {
+  background: var(--background-fill);
+}
+
+.br-panel-location__rest {
+  flex: 0 100000 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+}
+
+/* A stub of a folder says nothing: with no room for 4em of them the folders go and the name stays.
+   They are then a line of their own under the name's, outside the box (`wrap-reverse` puts the
+   second line, the name's, first). */
+.br-panel-location[data-location='path'] {
+  position: relative;
+  flex-wrap: wrap-reverse;
+  align-content: flex-end;
+  overflow: hidden;
+}
+
+.br-panel-location__folders {
+  display: flex;
+  flex: 1 1 4em;
+  align-items: center;
+  min-width: 0;
+  max-width: max-content;
+  height: 26px;
+  color: var(--text-muted);
+}
+
+.br-panel-location[data-location='path'] > .br-panel-location__name {
+  align-content: center;
+  max-width: 100%;
+  height: 26px;
+}
+
+.br-panel-location__name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.br-panel-location__input {
+  flex: 1 1 0;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 28px;
+  padding-inline: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-element);
+  background: var(--background-fill);
+  color: var(--text-default);
+}
+
+.br-panel-location__input::placeholder {
+  color: var(--text-muted);
+}
+
+.br-panel-location__input:focus {
+  border-color: var(--border-focus);
+  outline: none;
+}
+
+.br-panel-refusal {
+  flex: none;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 4px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--background-default);
+  color: var(--text-muted);
+  font-size: var(--text-supporting);
+  line-height: 20px;
+}
+
+/* ── An empty tab (StartPage.tsx, panel.md 10) ── the folder listing's rows on the reading column:
+   a row's wash reaches 8px past it, its words do not. */
+.br-start {
+  position: relative;
+  height: 100%;
+  overflow: auto;
+}
+
+/* Over the tab's own content, which stays as it was under it. */
+.br-start-over {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--background-default);
+}
+
+.br-start__body {
+  padding-block: 16px 24px;
+}
+
+.br-start__group + .br-start__group {
+  margin-top: 16px;
+}
+
+.br-start__heading {
+  color: var(--text-muted);
+  font-size: var(--text-supporting);
+  line-height: 24px;
+}
+
+.br-start__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 32px;
+  margin-inline: -8px;
+  padding-inline: 8px;
+  border-radius: var(--radius-element);
+  color: var(--text-default);
+  cursor: default;
+  font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
+}
+
+.br-start__row:hover,
+.br-start__row[aria-selected='true'] {
+  background-color: var(--overlay-hover);
+}
+
+.br-start__row[aria-selected='true'] {
+  outline: 1px solid var(--border-focus);
+  outline-offset: -1px;
+}
+
+.br-start__glyph {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.br-start__title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Where it is, or what it is. It gives way before the name does. */
+.br-start__detail {
+  flex: 0 100 auto;
+  min-width: 48px;
+  margin-inline-start: auto;
+  overflow: hidden;
+  color: var(--text-muted);
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.br-start__all {
+  margin-inline-start: -8px;
+}
+
+.br-start__note {
+  margin: 16px 0 0;
+  color: var(--text-muted);
+  font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
+}
+
+.br-start__note:first-child {
+  margin: 0 0 16px;
+}
+
+/* ── The strip's own parts ── the tabs take the room they need, so `+` stands after the last one
+   and moves before the empty space when they overflow. */
+.br-panel-tabs {
+  flex: 0 1 auto;
+}
+
+[data-br-panel-artifact] .br-preview-actions {
+  margin-left: auto;
+}
+
+/* A name has the close button's room until the tab is pointed at: at the narrowest, that room is the
+   difference between "config.json" and "config.j…". The name then fades out under the button, so no
+   tab changes its width. A tab with the crossed eye keeps both, side by side. */
+.br-panel-tabs .br-tab:not(:has(> .br-panel-tab__eye)) > .br-tab__close {
+  position: absolute;
+  right: 6px;
+}
+
+.br-panel-tabs .br-tab:not(:has(> .br-panel-tab__eye)):is(:hover, :focus-within) > [role='tab'] {
+  -webkit-mask-image: linear-gradient(to left, transparent 14px, #000 30px);
+  mask-image: linear-gradient(to left, transparent 14px, #000 30px);
+}
+
+.br-panel-tab__folder {
+  flex: 0 100 auto;
+  min-width: 0;
+  color: var(--text-muted);
+}
+
+.br-panel-tab__eye {
+  display: flex;
+  flex: none;
+  color: var(--text-muted);
+}
+
+/* The strip's hints hang into the bar and the bar's stand over the strip, each in one line: a second
+   line would lie on a website, which is painted over everything this window draws. */
+[data-slot='tooltip-content'][data-one-line] {
+  max-width: min(480px, calc(100vw - 16px));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── A drop ── the whole panel takes it. */
+.br-panel-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  border: 2px solid transparent;
+  color: var(--text-default);
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+}
+
+.br-panel-drop[data-over] {
+  border-color: var(--border-accent);
+  background: color-mix(in oklab, var(--background-default) 92%, transparent);
+}

@@ -199,7 +199,3 @@ export type ArtifactFilePreview =
       code?: string;
       found: false;
     };
-
-export type PreparedArtifactHtml = {
-  html: string;
-};

@@ -1,4 +1,4 @@
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DelimitedTable from './DelimitedTable';
 
@@ -176,5 +176,57 @@ describe('DelimitedTable layout flags', () => {
     } finally {
       restore();
     }
+  });
+});
+
+describe('a table in the panel', () => {
+  const table = (text: string[][], more: object = {}) =>
+    render(<DelimitedTable rows={text} maxRows={500} {...more} />);
+
+  it('keeps a quoted field whole, under its own header', () => {
+    table([
+      ['gene', 'log2fc'],
+      ['MYC', '2.4'],
+      ['TP53, alias', '-1.8'],
+    ]);
+    expect(screen.getByRole('columnheader', { name: 'log2fc' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: 'TP53, alias' })).toBeInTheDocument();
+    expect(screen.getAllByRole('row')).toHaveLength(3);
+  });
+
+  // Paper: a data table reads by column. Numbers are marked so they right-align in tabular
+  // figures, a sentence column is clipped to one line, and a missing value recedes.
+  it('marks numbers, sentences and what is missing', () => {
+    const description = 'MYC proto-oncogene, bHLH transcription factor; master regulator';
+    table([
+      ['gene', 'padj', 'description'],
+      ['MYC', '1.264e-03', description],
+      ['CDK4', 'NA', 'cyclin dependent kinase 4 regulator of the G1 phase'],
+    ]);
+    expect(screen.getByRole('columnheader', { name: 'padj' })).toHaveAttribute('data-numeric');
+    expect(screen.getByRole('columnheader', { name: 'gene' })).not.toHaveAttribute('data-numeric');
+    expect(screen.getByRole('cell', { name: 'NA' })).toHaveAttribute('data-missing');
+    expect(screen.getByTitle(description)).toHaveClass('br-paper-cell-clip');
+    // A quiet row index hangs in the margin, and a trailing filler cell takes the slack.
+    const [head, first] = screen.getAllByRole('row');
+    expect(first.firstElementChild).toHaveClass('br-paper-rownum');
+    expect(first.firstElementChild).toHaveTextContent('1');
+    expect(first.lastElementChild).toHaveClass('br-paper-fill');
+    expect(first.lastElementChild).toBeEmptyDOMElement();
+    expect(head.lastElementChild).toHaveClass('br-paper-fill');
+    expect(head.lastElementChild).toBeEmptyDOMElement();
+  });
+
+  // It scrolls inside the panel's own scroller, so only it can say where it is.
+  it('starts where it was left, and says where it is', () => {
+    const scrollTo = vi.fn();
+    Object.defineProperty(Element.prototype, 'scrollTo', { configurable: true, value: scrollTo });
+    const onScroll = vi.fn();
+    const { container } = table(rows, { initialScroll: { top: 220, left: 40 }, onScroll });
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 220, left: 40 });
+    const scroller = container.querySelector<HTMLElement>('.br-paper-table-scroll')!;
+    scroller.scrollTop = 300;
+    fireEvent.scroll(scroller);
+    expect(onScroll).toHaveBeenLastCalledWith({ top: 300, left: 0 });
   });
 });

@@ -1,0 +1,116 @@
+/* A website or an application in the side panel (panel.md 8.5, 13): the rows above the page, its
+   slot, and the still picture that stands in for it. Authored rules, never new utilities. */
+
+/* ── The rows under the bar ── one at a time, 28px, one line of text and at most two things to
+   press. In the flow: a row pushes the page down, it never covers it. A long site name or a note
+   the person has to read in full runs onto a second line rather than being cut. */
+.br-page-row {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4px;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 4px 0 12px;
+  background: var(--background-fill);
+  color: var(--text-default);
+  font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
+}
+
+/* The sentence, and the help beside it. Less room than this and what to press goes under it. */
+.br-page-row__say {
+  display: flex;
+  flex: 1 1 172px;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.br-page-row__text {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}
+
+/* What stands at the end of the row: everything after it keeps to the right edge. */
+.br-page-row__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+/* The find field is as tall as the row to press, and draws a 24px field inside it. */
+.br-page-row__find {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  min-width: 0;
+  min-height: 28px;
+  margin-left: -8px;
+}
+
+.br-page-row__find > input {
+  width: 100%;
+  min-width: 0;
+  height: 24px;
+  padding-inline: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--shape-control);
+  background: var(--background-default);
+  color: var(--text-default);
+  font: inherit;
+}
+
+.br-page-row__find > input::placeholder {
+  color: var(--text-muted);
+}
+
+.br-page-row__find > input:focus {
+  border-color: var(--border-focus);
+  outline: none;
+}
+
+.br-page-row__count {
+  flex: none;
+  padding-inline: 4px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* ── The slot ── the box the native page is painted over. Nothing scrolls it and nothing in it is
+   the page: it is paper, and while something needs the page's place it holds the page's picture. */
+.br-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.br-page-slot {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--background-default);
+}
+
+/* The page is painted over the slot, so the edge that says the agent works in it sits outside. */
+.br-page-slot[data-agent-active] {
+  outline: 2px solid var(--border-accent);
+  outline-offset: 0;
+}
+
+.br-page-still {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  pointer-events: none;
+}

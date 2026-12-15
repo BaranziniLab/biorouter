@@ -597,7 +597,10 @@ describe('the look of an interface part', () => {
   });
 
   it('keeps a relative size relative to the part, and an absolute one absolute', () => {
-    expect(style({ look: { text: '150%' } })).toEqual({ fontSize: '1.5em' });
-    expect(style({ look: { text: 20 } })).toEqual({ fontSize: '20px' });
+    expect(style({ look: { text: '150%' } })).toEqual({
+      fontSize: '1.5em',
+      '--br-part-text': 'calc(var(--text-prose) * 1.5)',
+    });
+    expect(style({ look: { text: 20 } })).toEqual({ fontSize: '20px', '--br-part-text': '20px' });
   });
 });

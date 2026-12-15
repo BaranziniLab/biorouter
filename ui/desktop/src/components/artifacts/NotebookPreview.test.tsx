@@ -1,12 +1,15 @@
 import { readFileSync } from 'node:fs';
-import { render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../../contexts/ThemeContext';
 import { GENERATED_THEMES, THEME_FAMILY_IDS } from '../../styles/themes.generated';
 import NotebookPreview from './NotebookPreview';
 import type { ArtifactFilePreview } from './artifactTypes';
 import { PREVIEW_COPY } from './copy';
-import { PreviewBar, PreviewBarScope } from './PreviewBar';
+import { installViewerElectron, resetViewersForTests, showFile } from './viewers/viewerTestKit';
+
+const { copied } = vi.hoisted(() => ({ copied: vi.fn(async (_text: string) => true) }));
+vi.mock('../../utils/clipboard', () => ({ copyToClipboard: copied }));
 
 function notebookFile(text: string) {
   return {
@@ -39,34 +42,54 @@ describe('NotebookPreview', () => {
       ],
     });
 
-    render(
-      <ThemeProvider>
-        {/* The panel's one bar names the file; the notebook adds to it. */}
-        <PreviewBarScope>
-          <PreviewBar name="analysis.ipynb" path="/work/analysis.ipynb" />
-          <NotebookPreview file={notebookFile(text)} resolvedTheme="light" />
-        </PreviewBarScope>
-      </ThemeProvider>
-    );
+    resetViewersForTests();
+    installViewerElectron();
+    showFile(notebookFile(text));
 
-    // The bar: the name, the cell count, and the kernel as the count's help
-    // (spec 3.8) rather than a second label.
-    const bar = screen.getByTestId('artifact-status-strip');
-    expect(within(bar).getByText('analysis.ipynb')).toBeInTheDocument();
-    expect(within(bar).getByText('2 cells')).toBeInTheDocument();
-    expect(
-      within(bar).getByRole('button', { name: `About ${PREVIEW_COPY.kernel}` })
-    ).toHaveAccessibleDescription(PREVIEW_COPY.kernelHelp('Python 3'));
     expect(screen.getByRole('heading', { name: 'Expression analysis' })).toBeInTheDocument();
     expect(screen.getByText('ready')).toBeInTheDocument();
     expect(screen.getByAltText('Notebook output')).toHaveAttribute(
       'src',
       'data:image/png;base64,aGVsbG8='
     );
-    const htmlOutput = screen.getByTitle('HTML notebook output');
-    expect(htmlOutput).toHaveAttribute('sandbox', '');
+    const htmlOutput = screen.getByLabelText('HTML notebook output');
+    expect(htmlOutput).toHaveAttribute('sandbox', 'allow-scripts allow-downloads');
     expect(htmlOutput.getAttribute('srcdoc')).toContain('<strong>HTML result</strong>');
     expect(htmlOutput.getAttribute('srcdoc')).toContain("default-src 'none'");
+  });
+
+  // panel.md 8.2: Preview and Raw, Copy of what is read, and no count or kernel in the bar.
+  it('is read as cells or as its file, and copies the one that shows', async () => {
+    resetViewersForTests();
+    installViewerElectron();
+    const text = JSON.stringify({
+      cells: [
+        { cell_type: 'markdown', source: ['# Expression analysis'] },
+        { cell_type: 'code', source: ['x <- 1\n', 'x\n'], outputs: [] },
+        { cell_type: 'code', source: [], outputs: [] },
+      ],
+    });
+    const shown = showFile(notebookFile(text));
+    expect(shown.bar()?.view?.options.map((option) => option.label)).toEqual([
+      PREVIEW_COPY.preview,
+      PREVIEW_COPY.raw,
+    ]);
+    await shown.bar()!.copy!.run();
+    expect(copied).toHaveBeenLastCalledWith('# Expression analysis\n\nx <- 1\nx', null);
+    shown.choose('raw');
+    expect(screen.queryByRole('heading', { name: 'Expression analysis' })).toBeNull();
+    await shown.bar()!.copy!.run();
+    expect(copied).toHaveBeenLastCalledWith(text, null);
+  });
+
+  it('shows the line a link names, in its file', () => {
+    resetViewersForTests();
+    installViewerElectron();
+    const shown = showFile(notebookFile('{\n  "cells": []\n}'), {}, 2);
+    expect(shown.bar()?.view?.value).toBe('raw');
+    expect(
+      shown.container.querySelector('[data-source-line="2"][aria-current="location"]')
+    ).toHaveTextContent('"cells"');
   });
 
   // IRkernel declares its language as `R`; Prism's registry is case-sensitive,
@@ -117,7 +140,7 @@ describe('NotebookPreview', () => {
         />
       </ThemeProvider>
     );
-    const srcdoc = screen.getByTitle('HTML notebook output').getAttribute('srcdoc') ?? '';
+    const srcdoc = screen.getByLabelText('HTML notebook output').getAttribute('srcdoc') ?? '';
     expect(srcdoc).toContain('::selection{background:rgba(207,109,71,0.24)}');
   });
 
@@ -152,7 +175,7 @@ describe('NotebookPreview HTML output theming', () => {
         <NotebookPreview file={notebookFile(text)} resolvedTheme={resolvedTheme} />
       </ThemeProvider>
     );
-    const srcdoc = screen.getByTitle('HTML notebook output').getAttribute('srcdoc') ?? '';
+    const srcdoc = screen.getByLabelText('HTML notebook output').getAttribute('srcdoc') ?? '';
     view.unmount();
     return srcdoc;
   }
@@ -185,6 +208,32 @@ describe('NotebookPreview HTML output theming', () => {
     }
   });
 
+  it('takes out of an output what would run, load or link, and keeps what is drawn', () => {
+    const output = [
+      '<style scoped>.dataframe td{vertical-align:top}</style>',
+      '<table onclick="go()"><tr><td>APOE</td></tr></table><script>go()</script>',
+      '<img src="https://track.test/p.png" onerror="go()" alt="plot"><img src="data:image/png;base64,AA==">',
+      '<a href="javascript:go()">Report</a><svg><a xlink:href="javascript:go()"><text>GFAP</text></a></svg>',
+      '<noscript><p title="</noscript><img src=x onerror=go()>">x</p></noscript>',
+      '<iframe srcdoc="<script>go()</script>"></iframe><form action="https://track.test"><input></form>',
+    ].join('');
+    const srcdoc = srcdocFor(
+      'parchment',
+      'light',
+      JSON.stringify({
+        cells: [{ cell_type: 'code', source: [], outputs: [{ data: { 'text/html': output } }] }],
+      })
+    );
+    const shown = new DOMParser().parseFromString(srcdoc, 'text/html').querySelector('.output')!;
+    expect(shown.innerHTML).not.toMatch(/go\(|track\.test|javascript:/);
+    expect(shown.querySelector('script, iframe, form, input, noscript')).toBeNull();
+    expect(shown.textContent).toContain('APOE');
+    expect(shown.textContent).toContain('Report');
+    expect(shown.textContent).toContain('GFAP');
+    expect(shown.querySelector('style')?.textContent).toContain('vertical-align:top');
+    expect(shown.querySelectorAll('img')[1].getAttribute('src')).toBe('data:image/png;base64,AA==');
+  });
+
   it('renders a distinct dark notebook for every family', () => {
     const rendered = THEME_FAMILY_IDS.map((family) => srcdocFor(family, 'dark'));
     expect(new Set(rendered).size).toBe(THEME_FAMILY_IDS.length);
@@ -203,15 +252,17 @@ describe('NotebookPreview HTML output theming', () => {
           <NotebookPreview file={notebookFile(htmlOutputNotebook)} resolvedTheme="dark" />
         </ThemeProvider>
       );
-      return screen.getByTitle('HTML notebook output');
+      return screen.getByLabelText('HTML notebook output');
     })();
 
-    expect(frame).toHaveAttribute('sandbox', '');
+    // Scripts run there for Biorouter's own reporters (its text can be selected), never the
+    // output's, which are gone ("takes out of an output what would run"). No origin, no network.
+    expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-downloads');
     const srcdoc = frame.getAttribute('srcdoc') ?? '';
     expect(srcdoc).toContain("default-src 'none'");
     expect(srcdoc).toContain("style-src 'unsafe-inline'");
     expect(srcdoc).toContain('font-src data:');
-    expect(srcdoc).not.toContain('script-src');
+    expect(srcdoc).toContain("connect-src 'none'");
     // A separate document: the renderer's orange selection and the app's one
     // table (spec section 0, filled under R-27: a subtle fill with a transparent
     // border, top rules only between rows) are restated inside it, since it

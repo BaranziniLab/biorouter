@@ -14,7 +14,6 @@ import {
   isMissingCell,
   languageForText,
   languageFromPath,
-  languageLabel,
   looksLikeLog,
   looksLikePreviewableFile,
   normalizeCodeLanguage,
@@ -44,7 +43,7 @@ describe('basenameFromPath', () => {
   it('does NOT throw on a literal percent sign in a real filename', () => {
     // A file named with a stray `%` (common: "results 100%.csv") is not valid
     // percent-encoding, so decodeURIComponent throws URIError: "URI malformed".
-    // basenameFromPath runs during chat render (collectArtifactsFromMessages),
+    // basenameFromPath runs during chat render (buildArtifactIndex),
     // so an unguarded throw crashes the whole app into the error boundary.
     expect(() => basenameFromPath('/work/results 100%.csv')).not.toThrow();
     expect(basenameFromPath('/work/results 100%.csv')).toBe('results 100%.csv');
@@ -517,54 +516,6 @@ describe('analyzeDelimitedColumns', () => {
       expect(isMissingCell(value), value).toBe(true);
     }
     expect(isMissingCell('0')).toBe(false);
-  });
-});
-
-describe('languageLabel', () => {
-  it('names languages the way people write them', () => {
-    expect(languageLabel('/w/analysis.R')).toBe('R');
-    expect(languageLabel('/w/report.Rmd')).toBe('R Markdown');
-    expect(languageLabel('/w/a.cpp')).toBe('C++');
-    expect(languageLabel('/w/q.sql')).toBe('SQL');
-    expect(languageLabel('/w/x.py')).toBe('Python');
-    expect(languageLabel('/w/notes.txt')).toBe('Text');
-  });
-
-  it('names the languages the panel added grammars or rows for', () => {
-    expect(languageLabel('/w/run.bat')).toBe('Batch');
-    expect(languageLabel('/w/Dockerfile')).toBe('Dockerfile');
-    expect(languageLabel('/w/paper.tex')).toBe('LaTeX');
-    expect(languageLabel('/w/Makefile')).toBe('Makefile');
-    expect(languageLabel('/w/build.ps1')).toBe('PowerShell');
-    expect(languageLabel('/w/salmon-quant.log')).toBe('Log');
-    expect(languageLabel('/w/rnaseq.nf')).toBe('Nextflow');
-    expect(languageLabel('/w/rules.smk')).toBe('Snakemake');
-    expect(languageLabel('/w/Snakefile')).toBe('Snakemake');
-    // The label is the FILE's: a .txt the preview highlights as a log is still Text.
-    expect(languageLabel('/w/pipeline-run.txt')).toBe('Text');
-  });
-
-  it('keeps acronyms uppercase rather than title-casing them', () => {
-    expect(languageLabel('/w/genes.csv')).toBe('CSV');
-    expect(languageLabel('/w/genes.tsv')).toBe('TSV');
-    expect(languageLabel('/w/a.json')).toBe('JSON');
-    expect(languageLabel('/w/a.yaml')).toBe('YAML');
-    expect(languageLabel('/w/a.yml')).toBe('YAML');
-    expect(languageLabel('/w/a.xml')).toBe('XML');
-    expect(languageLabel('/w/a.toml')).toBe('TOML');
-    expect(languageLabel('/w/a.css')).toBe('CSS');
-    expect(languageLabel('/w/a.html')).toBe('HTML');
-  });
-
-  it('spells camel-cased language names correctly', () => {
-    expect(languageLabel('/w/app.ts')).toBe('TypeScript');
-    expect(languageLabel('/w/app.tsx')).toBe('TSX');
-    expect(languageLabel('/w/app.js')).toBe('JavaScript');
-    expect(languageLabel('/w/app.jsx')).toBe('JSX');
-    expect(languageLabel('/w/run.sh')).toBe('Shell');
-    expect(languageLabel('/w/notes.md')).toBe('Markdown');
-    expect(languageLabel('/w/lib.rs')).toBe('Rust');
-    expect(languageLabel('/w/main.go')).toBe('Go');
   });
 });
 

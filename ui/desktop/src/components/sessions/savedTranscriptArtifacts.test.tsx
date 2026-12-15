@@ -1,19 +1,11 @@
 /**
- * ONE display surface for a generated artifact, on EVERY transcript surface.
+ * A saved chat and a shared one show a figure as the live chat does (artifacts.md 3): drawn in the
+ * answer where it was made, by the same frame the side panel uses, and opened in the panel only when
+ * the reader asks.
  *
- * A `ui://` figure or app card is shown as a click-to-open card in the
- * transcript and rendered only in the artifact side panel — in the live chat,
- * in a saved session replay, and in a shared read-only session alike. The two
- * read-only surfaces used to differ: they passed no `onOpenArtifact`, so
- * `MCPUIResourceRenderer` fell back to an inline `@mcp-ui/client` frame served
- * through `/mcp-ui-proxy`. The same figure therefore looked like two different
- * things depending on where you opened it, with a second CSP, a second action
- * channel and a second resize behaviour that nothing kept in step with the
- * panel's.
- *
- * These specs are the regression guard for that divergence: on each read-only
- * surface, a figure must be a card, must never be an inline frame, and clicking
- * the card must mount the real panel on that surface.
+ * The two read-only surfaces once had a renderer of their own (an inline `@mcp-ui/client` frame
+ * served through `/mcp-ui-proxy`), with a second CSP, action channel and resize behaviour that
+ * nothing kept in step. These specs hold both to the one renderer, with nothing to ask or repair.
  */
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -22,6 +14,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SessionHistoryView from './SessionHistoryView';
 import SharedSessionView from './SharedSessionView';
 import { ThemeProvider } from '../../contexts/ThemeContext';
+import { useArtifactChat, type ArtifactChatContextValue } from '../artifacts/ArtifactChatContext';
+import { PREVIEW_COPY } from '../artifacts/copy';
+import { panelStore } from '../artifacts/panel/panelStore';
+import type { PanelKey } from '../artifacts/panel/panelTypes';
 import { ARTIFACT_PANEL_ATTR } from '../../utils/tabCycle';
 import type { Message, Session } from '../../api';
 import type { SharedSessionDetails } from '../../sharedSessions';
@@ -31,10 +27,10 @@ import type { SharedSessionDetails } from '../../sharedSessions';
 // "no iframe rendered" would pass whether or not the inline path came back.
 //
 // `isUIResource` is re-exported from the REAL module via `importOriginal`
-// rather than hand-rolled: ToolCallWithResponse routes a tool result to
-// MCPUIResourceRenderer only when that predicate says yes, so a hand-rolled
-// stand-in that happened to be more permissive than the shipped one would make
-// this whole file assert against a card the app never actually draws.
+// rather than hand-rolled: ToolCallWithResponse draws a tool result only when
+// that predicate says yes, so a hand-rolled stand-in that happened to be more
+// permissive than the shipped one would make this whole file assert against a
+// figure the app never actually draws.
 vi.mock('@mcp-ui/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@mcp-ui/client')>();
   return {
@@ -49,6 +45,7 @@ vi.mock('@mcp-ui/client', async (importOriginal) => {
 });
 
 const listSpy = vi.hoisted(() => vi.fn<(chat: { sessionId: string }) => void>());
+const artifactChat = vi.hoisted(() => ({ current: null as ArtifactChatContextValue | null }));
 
 // A transparent spy, NOT a replacement. SessionHistoryView used to hand the
 // transcript the literal string 'session-preview' — nobody's session — so every
@@ -68,22 +65,33 @@ vi.mock('../ProgressiveMessageList', async (importOriginal) => {
   };
 });
 
+// What a tool's card reads from its transcript, on both surfaces.
+vi.mock('../ToolCallWithResponse', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../ToolCallWithResponse')>();
+  const Real = actual.default;
+  return {
+    ...actual,
+    default: function ToolCall(props: React.ComponentProps<typeof Real>) {
+      artifactChat.current = useArtifactChat();
+      return React.createElement(Real, props);
+    },
+  };
+});
+
 vi.mock('../../utils/userAction', () => ({
   userActionHeaders: async () => ({ 'X-User-Action': 'test-key' }),
 }));
 
 const FIGURE_HTML = '<!doctype html><html><body><h1>Volcano</h1></body></html>';
 
-// Copied from MCPUIResourceRenderer.test.tsx rather than invented: this exact
-// shape is what `isUIResource` recognises and what `artifactSourceFromResource`
-// turns into a `kind: 'html'` source titled "Chart Visualization".
+// A figure of an old chat: this exact shape is what `isUIResource` recognises and
+// what `artifactSourceFromResource` turns into a `kind: 'html'` source titled
+// "Chart Visualization".
 const FIGURE_RESOURCE = {
   uri: 'ui://chart/visualization',
   mimeType: 'text/html',
   blob: btoa(FIGURE_HTML),
 };
-
-const CARD_LABEL = 'Open Chart Visualization in the artifact viewer';
 
 const assistantWithFigureCall = {
   id: 'assistant-1',
@@ -120,6 +128,38 @@ const figureToolResponse = {
 } as unknown as Message;
 
 const transcript: Message[] = [assistantWithFigureCall, figureToolResponse];
+
+/** An application built, then launched: two calls, two cards, one application. */
+const appTranscript: Message[] = ['build_app', 'launch_app'].flatMap((tool, n) => {
+  const metadata = { userVisible: true, agentVisible: true };
+  const resource = {
+    uri: 'ui://agent-drafter/desk-planner',
+    mimeType: 'text/html',
+    blob: btoa(`<!doctype html><p>${tool}</p>`),
+  };
+  const row = (id: string, role: string, content: unknown) => ({
+    id,
+    role,
+    created: 1_700_000_010 + n,
+    metadata,
+    content: [content],
+  });
+  return [
+    row(`app-call-${n}`, 'assistant', {
+      type: 'toolRequest',
+      id: `app-${n}`,
+      toolCall: { status: 'success', value: { name: `agent_drafter__${tool}`, arguments: {} } },
+    }),
+    row(`app-result-${n}`, 'user', {
+      type: 'toolResponse',
+      id: `app-${n}`,
+      toolResult: {
+        status: 'success',
+        value: { content: [{ type: 'resource', resource }] },
+      },
+    }),
+  ] as unknown as Message[];
+});
 function linkedFileTranscript(fromSessionId?: string): Message[] {
   return [
     {
@@ -204,8 +244,57 @@ function savedSession(over: Partial<Session> = {}): Session {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  artifactChat.current = null;
   installElectronMock();
 });
+
+/** The figure, drawn in the answer: its one frame, once it has been made. */
+async function figureInAnswer(): Promise<HTMLElement> {
+  const block = document.querySelector<HTMLElement>('[data-inline-artifact]');
+  expect(block).toHaveAttribute('data-inline-artifact', 'call:tool-1');
+  await waitFor(() => expect(block?.querySelectorAll('iframe')).toHaveLength(1));
+  return block as HTMLElement;
+}
+
+async function expectOnlyTheFigure() {
+  const frame = (await figureInAnswer()).querySelector('iframe');
+  expect(frame?.getAttribute('sandbox')).not.toContain('allow-same-origin');
+  expect(document.querySelectorAll('iframe')).toHaveLength(1);
+  expect(screen.queryByTestId('mcp-ui-frame')).not.toBeInTheDocument();
+  // Nobody is there to answer.
+  expect(screen.queryByRole('button', { name: 'Ask about it' })).not.toBeInTheDocument();
+}
+
+/** Nothing opens because a chat was opened; the figure opens because the reader asked for it. */
+async function expectPanelOnlyWhenAsked() {
+  await figureInAnswer();
+  expect(artifactPanel()).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Open in the side panel' }));
+
+  await waitFor(() => expect(artifactPanel()?.querySelectorAll('iframe')).toHaveLength(1));
+  expect(screen.getByRole('tab', { name: /Chart Visualization/ })).toBeInTheDocument();
+  expect(screen.queryByTestId('mcp-ui-frame')).not.toBeInTheDocument();
+}
+
+/** Every card of an application opens the one tab it has, under the key the chat knows it by. */
+async function expectOneTabPerApp(key: PanelKey) {
+  const cards = screen.getAllByRole('button', { name: /Desk Planner/ });
+  expect(cards).toHaveLength(2);
+  for (const card of cards) fireEvent.click(card);
+  await waitFor(() => expect(artifactPanel()).not.toBeNull());
+  expect(panelStore.get(key).tabs.map((tab) => tab.entries[tab.index].place)).toEqual([
+    { kind: 'artifact', key: 'app:desk-planner' },
+  ]);
+}
+
+/** The chat's index, by which a figure knows whether it is the current version, and no repair. */
+function expectReadOnlyIndex() {
+  expect(artifactChat.current?.index.get().ordered).toMatchObject([
+    { callId: 'tool-1', title: 'Chart Visualization' },
+  ]);
+  expect(artifactChat.current?.onRenderError).toBeUndefined();
+}
 
 describe('a shared transcript', () => {
   function sharedView(messages: Message[] = transcript, shareToken = 'token-1') {
@@ -227,28 +316,24 @@ describe('a shared transcript', () => {
     return render(sharedView(messages, shareToken));
   }
 
-  it('shows a figure as a card and never as an inline frame', () => {
+  it('draws a figure in the answer, with the one renderer there is', async () => {
     renderShared();
-
-    // The shared transcript is the one that leaves the machine, so it is the
-    // highest-stakes place for a second renderer of the same document.
-    expect(screen.queryByTestId('mcp-ui-frame')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: CARD_LABEL })).toBeInTheDocument();
+    await expectOnlyTheFigure();
   });
 
-  it('opens the artifact panel on this read-only surface when the card is clicked', async () => {
+  it('gives its figures and its panel the chat’s index, and nothing to repair with', () => {
     renderShared();
+    expectReadOnlyIndex();
+  });
 
-    // Nothing auto-opens on a read-only surface: the panel appears because the
-    // reader asked for it, never because the page loaded.
-    expect(artifactPanel()).toBeNull();
+  it('opens nothing by itself, and the figure in the side panel when the reader asks', async () => {
+    renderShared();
+    await expectPanelOnlyWhenAsked();
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: CARD_LABEL }));
-
-    await waitFor(() => expect(artifactPanel()).not.toBeNull());
-    // The panel renders the document in its own sandboxed srcdoc frame, so the
-    // inline path stays absent even once the figure is on screen.
-    expect(screen.queryByTestId('mcp-ui-frame')).not.toBeInTheDocument();
+  it('opens one tab for an application, whichever of its cards is clicked', async () => {
+    renderShared(appTranscript, 'token-app');
+    await expectOneTabPerApp('view:shared:token-app');
   });
 
   it('resolves a basename link from earlier same-session file provenance', async () => {
@@ -279,7 +364,7 @@ describe('a shared transcript', () => {
       )
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close preview panel' }));
+    fireEvent.click(screen.getByRole('button', { name: PREVIEW_COPY.closePanel }));
     await waitFor(() => expect(artifactPanel()).toBeNull());
     vi.mocked(window.electron.readArtifactFile).mockClear();
     rerender(sharedView(messages, 'token-2'));
@@ -308,22 +393,24 @@ describe('a saved transcript', () => {
     );
   }
 
-  it('shows a figure as a card and never as an inline frame', () => {
+  it('draws a figure in the answer, with the one renderer there is', async () => {
     renderSaved();
-
-    expect(screen.queryByTestId('mcp-ui-frame')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: CARD_LABEL })).toBeInTheDocument();
+    await expectOnlyTheFigure();
   });
 
-  it('opens the artifact panel on this read-only surface when the card is clicked', async () => {
+  it('gives its figures and its panel the chat’s index, and nothing to repair with', () => {
     renderSaved();
+    expectReadOnlyIndex();
+  });
 
-    expect(artifactPanel()).toBeNull();
+  it('opens nothing by itself, and the figure in the side panel when the reader asks', async () => {
+    renderSaved();
+    await expectPanelOnlyWhenAsked();
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: CARD_LABEL }));
-
-    await waitFor(() => expect(artifactPanel()).not.toBeNull());
-    expect(screen.queryByTestId('mcp-ui-frame')).not.toBeInTheDocument();
+  it('opens one tab for an application, whichever of its cards is clicked', async () => {
+    renderSaved({ id: 'saved-app', conversation: appTranscript });
+    await expectOneTabPerApp('view:history:saved-app');
   });
 
   it('gives the transcript the real session id instead of a fabricated one', () => {

@@ -62,9 +62,7 @@ describe('withFrameHost', () => {
     for (const family of THEME_FAMILIES) {
       for (const mode of ['light', 'dark'] as const) {
         const out = withFrameHost(LEGACY, host({ family, mode }));
-        expect(out.startsWith('<!DOCTYPE html><html><head><script>window.__BR_VIZ_HOST')).toBe(
-          true
-        );
+        expect(out.startsWith('<!DOCTYPE html><head><script>window.__BR_VIZ_HOST')).toBe(true);
         expect(out.indexOf('__BR_VIZ_HOST_THEME__')).toBeLessThan(out.indexOf('/*common*/'));
         expect(globals(out)).toMatchObject({
           __BR_VIZ_HOST_THEME__: mode,
@@ -76,13 +74,19 @@ describe('withFrameHost', () => {
     }
   });
 
-  it('makes a head where the document has none', () => {
-    expect(withFrameHost('<html><body>a</body></html>', host())).toMatch(
-      /^<html><head><script>[^<]*<\/script><\/head><body>a<\/body><\/html>$/
-    );
-    expect(withFrameHost('<!doctype html><p>a</p>', host())).toMatch(
-      /^<!doctype html><head><script>[^<]*<\/script><\/head><p>a<\/p>$/
-    );
+  it('writes into the one head, whether the document has its own or none', () => {
+    for (const html of [
+      '<html lang="en"><body>a</body></html>',
+      '<!doctype html><p>a</p>',
+      '<!doctype html><html lang="en"><head><title>T</title></head><body class="b">a</body></html>',
+    ]) {
+      const page = new DOMParser().parseFromString(withFrameHost(html, host()), 'text/html');
+      const own = new DOMParser().parseFromString(html, 'text/html');
+      expect(page.head.firstElementChild?.textContent).toContain('__BR_VIZ_HOST_THEME__');
+      page.head.firstElementChild?.remove();
+      expect(page.documentElement.outerHTML).toBe(own.documentElement.outerHTML);
+      expect(page.compatMode).toBe(own.compatMode);
+    }
   });
 
   it('writes only values it knows', () => {
@@ -182,6 +186,19 @@ describe('buildFrameDocument', () => {
     const { srcDoc } = buildFrameDocument({ html: LEGACY, host: host() });
     expect(srcDoc.match(/http-equiv="Content-Security-Policy"/gi)).toHaveLength(1);
     expect(srcDoc.indexOf('biorouter-preview-size')).toBeLessThan(srcDoc.indexOf('/*common*/'));
+  });
+
+  it('lets only its own scripts run in a page of a document, by a nonce of that page', () => {
+    const build = () => buildFrameDocument({ html: PAGE, host: host(), inert: true }).srcDoc;
+    const [first, second] = [build(), build()];
+    const nonce = (srcDoc: string) => /script-src 'nonce-([0-9a-f]{32})'/.exec(srcDoc)?.[1];
+    expect(first.match(/<script[^>]*>/g)).toEqual(
+      Array.from({ length: 2 }, () => `<script nonce="${nonce(first)}">`)
+    );
+    expect(first).not.toMatch(/script-src[^;"]*unsafe/);
+    expect(first).toContain("default-src 'none'");
+    expect(nonce(second)).not.toBe(nonce(first));
+    expect(buildFrameDocument({ html: PAGE, host: host() }).srcDoc).not.toContain('nonce');
   });
 
   it('centres a page or a stored figure, never a figure that fills its frame', () => {

@@ -6,8 +6,8 @@
  *
  *   Scheduler → New schedule (a workflow that asks the Auto Visualiser for one
  *   bar chart) → Run now → open the run's read-only transcript → the figure is
- *   a click-to-open CARD and nothing else → click it → the figure opens in the
- *   artifact side panel.
+ *   drawn there and nothing else → its Open in the side panel button → the figure
+ *   opens in the side panel.
  *
  * The "and nothing else" step is the point of the test rather than decoration.
  * `docs/desktop-ui/artifact-display-surfaces.md` makes the panel the only
@@ -40,8 +40,9 @@ import {
 import { dismissFirstRunModals } from './helpers/app';
 import { createSandbox, type Sandbox } from './helpers/sandbox';
 
-/** The card `MCPUIResourceRenderer` renders for a `ui://` resource. */
-const ARTIFACT_CARD = 'button[aria-label^="Open "][aria-label$="in the artifact viewer"]';
+/** The figure `InlineFigure` draws in the answer, and its own button. */
+const FIGURE = '[data-figure-block]';
+const ARTIFACT_CARD = `${FIGURE} button[aria-label="Open in the side panel"]`;
 
 /**
  * How long a real GPT-5.5 turn plus a figure render is allowed to take. Measured
@@ -145,7 +146,7 @@ for (const variant of VARIANTS) {
 
       const card = await openRunTranscriptOnceTheFigureExists(page, RUN_BUDGET_MS);
 
-      // The contract: a saved transcript shows a card and opens nothing.
+      // The contract: a saved transcript shows the figure and opens nothing.
       const label = (await card.getAttribute('aria-label')) ?? '(no aria-label)';
       testInfo.annotations.push({ type: 'artifact-card', description: label });
       await expect(
@@ -153,6 +154,9 @@ for (const variant of VARIANTS) {
         'a read-only transcript must not open the artifact panel by itself'
       ).toHaveCount(0);
 
+      // The row of buttons is there while the pointer is over the figure. The title, because a
+      // move that Playwright sends into the page of the figure is not told to the block around it.
+      await page.locator(`${FIGURE} .br-figure-title`).first().hover();
       await card.click();
 
       const viewer = page.getByTestId('artifact-viewer');
@@ -162,17 +166,17 @@ for (const variant of VARIANTS) {
       // artifact resolves to HTML, so asserting only that the panel exists would
       // pass for a figure that never arrives. The named iframe is the branch
       // that means "resolved to renderable HTML" (`ArtifactViewer.tsx:1400`).
-      const frame = page.locator('iframe[name="biorouter-artifact-preview"]');
+      const frame = viewer.locator('iframe[name="biorouter-artifact-preview"]');
       await expect(frame).toBeAttached({ timeout: 60_000 });
 
-      // And the figure itself: Chart.js draws into a canvas inside the sandboxed
-      // frame. This is what separates "the panel opened" from "the figure drew",
+      // And the figure itself, drawn inside the sandboxed frame. This is what
+      // separates "the panel opened" from "the figure drew",
       // which is a real failure mode — a report whose libraries did not load
       // renders an empty card.
-      const canvas = page
+      const plot = viewer
         .frameLocator('iframe[name="biorouter-artifact-preview"]')
-        .locator('canvas');
-      await expect(canvas.first()).toBeVisible({ timeout: 60_000 });
+        .locator('.fig svg');
+      await expect(plot.first()).toBeVisible({ timeout: 60_000 });
 
       await captureEvidence(page, testInfo, variant.name);
       scenarioPassed = true;
@@ -283,7 +287,7 @@ async function openRunTranscriptOnceTheFigureExists(
     } catch {
       if (Date.now() >= deadline) {
         throw new Error(
-          `No artifact card in the run transcript after ${attempts} attempts within ${Math.round(
+          `No figure in the run transcript after ${attempts} attempts within ${Math.round(
             budgetMs / 1000
           )}s. The scheduled run either did not call render_figure or did not finish.`
         );

@@ -1,15 +1,21 @@
 import {
+  type ComponentType,
+  type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
   type RefObject,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
+import { shortcutAria } from '../../../shortcuts/format';
+import { shortcutSurface, shortcutSystem } from '../../../shortcuts/platform';
+import { shortcut } from '../../../shortcuts/registry';
 import { prefersReducedMotion } from '../../../styles/motion';
-import { TAB_CLOSE_CLASS } from '../../chatGroups/tabClasses';
-import { Check, ChevronDown, X } from '../../icons/app-icons';
+import { TAB_CLOSE_CLASS, TAB_NEW_CLASS } from '../../chatGroups/tabClasses';
+import { Check, ChevronDown, EyeOff, Plus, Search, X } from '../../icons/app-icons';
 import {
   tabEdgeFadeOf,
   tabRevealScrollLeft,
@@ -17,22 +23,36 @@ import {
   useTabStripScrolledEdges,
 } from '../../Layout/useTabStripOverflow';
 import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from '../../ui/context-menu';
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
   MENU_ROW_TRAILING_CLASS_NAME,
 } from '../../ui/dropdown-menu';
-import { artifactHoverTitle, iconForArtifact } from '../artifactIdentity';
-import type { ArtifactFilePreview, ArtifactSource } from '../artifactTypes';
+import { isContextMenuKey, openContextMenuFromKeyboard } from '../../ui/keyboardContextMenu';
 import { PREVIEW_COPY } from '../copy';
 
-/** A tab as the strip draws it: what its entry shows now, if anything yet. */
+/** A tab as the strip draws it. */
 export type StripTab = {
   id: string;
-  /** Null for an empty tab, and for a figure not loaded yet after a reload. */
-  artifact: ArtifactSource | null;
+  name: string;
+  /** The folder that tells it from another tab with the same name. */
+  folder?: string;
+  /** The whole path or address. */
+  hover: string;
+  icon: ComponentType<{ className?: string }>;
+  /** The agent does not see it (context.md 4.1). */
+  hidden: boolean;
 };
+
+/** From this many tabs the menu of all of them opens with a filter field, as the chat strip's. */
+const FILTER_FROM = 8;
 
 /** The strip's tabs and the one in front. */
 export type StripState = {
@@ -73,7 +93,7 @@ export function useTabStripPointer({
   onReorder: (draggedTabId: string, targetTabId: string) => void;
   tabListRef: RefObject<HTMLDivElement | null>;
   showTabOverflowMenu: boolean;
-  activateTab: (tab: StripTab) => void;
+  activateTab: (tabId: string) => void;
 }) {
   const onReorderRef = useRef(onReorder);
   onReorderRef.current = onReorder;
@@ -212,14 +232,14 @@ export function useTabStripPointer({
     };
   };
 
-  const activateTabFromPointer = (tab: StripTab) => {
+  const activateTabFromPointer = (tabId: string) => {
     if (suppressTabClickRef.current) {
       suppressTabClickRef.current = false;
       window.clearTimeout(suppressTabClickTimerRef.current ?? undefined);
       suppressTabClickTimerRef.current = null;
       return;
     }
-    activateTab(tab);
+    activateTab(tabId);
   };
 
   return {
@@ -233,8 +253,6 @@ export function useTabStripPointer({
 
 export function PanelTabStrip({
   tabState,
-  tabLabel,
-  loadedKindOf,
   measures: { tabListRef, showTabOverflowMenu, tabListScrolled },
   pointer: {
     activeTabButtonRef,
@@ -245,24 +263,26 @@ export function PanelTabStrip({
   },
   activateTab,
   closeTab,
+  onNewTab,
+  onHide,
   previewContentId,
   folded,
   onUnfold,
-  onOverflowOpenChange,
   actions,
 }: {
   tabState: StripState;
-  tabLabel: (tab: StripTab) => string;
-  loadedKindOf: (tab: StripTab) => ArtifactFilePreview['kind'] | undefined;
   measures: ReturnType<typeof useTabStripMeasures>;
   pointer: ReturnType<typeof useTabStripPointer>;
-  activateTab: (tab: StripTab) => void;
+  activateTab: (tabId: string) => void;
   closeTab: (tabId: string) => void;
+  /** Absent in a replay, which opens nothing of its own. */
+  onNewTab?: () => void;
+  /** Absent where no agent sees the panel. */
+  onHide?: (tabId: string, hidden: boolean) => void;
   /** The element the tabs control. */
   previewContentId: string;
   folded: boolean;
   onUnfold?: () => void;
-  onOverflowOpenChange: (open: boolean) => void;
   /** The controls at the strip's right end. */
   actions: ReactNode;
 }) {
@@ -283,58 +303,99 @@ export function PanelTabStrip({
         ref={tabListRef}
         role="tablist"
         aria-label={PREVIEW_COPY.tabList}
-        aria-keyshortcuts="Meta+W Control+W Control+Tab Control+Shift+Tab"
+        aria-keyshortcuts={tabKeys()}
         // Rung 3 of the yield ladder (D-32): shrink to the floor, then SCROLL,
         // then collapse into a ▾ — never wrap. The edge that has tabs scrolled
         // past it fades (preview-panel.css), so a cut-off tab reads as more.
         data-scrolled-start={tabListScrolled.start ? '' : undefined}
         data-scrolled-end={tabListScrolled.end ? '' : undefined}
-        className="br-tabstrip__scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+        className="br-tabstrip__scroll br-panel-tabs flex min-w-0 items-center gap-1 overflow-x-auto"
       >
         {tabState.tabs.map((tab) => {
-          const TabIcon = iconForArtifact(tab.artifact, loadedKindOf(tab));
           const isActive = tab.id === tabState.activeTabId;
           return (
-            // `br-tab` (shared) paints the tab, and its drag rules do the
-            // feedback: `data-dragging` dims the tab being carried and
-            // `data-dropbefore` draws the insertion hairline on the tab it will
-            // land on — the same two attributes ChatTabStrip writes.
-            <div
-              key={tab.id}
-              data-artifact-tab-id={tab.id}
-              data-active={isActive ? 'true' : undefined}
-              data-dragging={draggedTabId === tab.id ? 'true' : undefined}
-              data-dropbefore={dragOverTabId === tab.id ? 'true' : undefined}
-              className="br-tab group"
-            >
-              <button
-                ref={isActive ? activeTabButtonRef : undefined}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                aria-controls={previewContentId}
-                onPointerDown={(event) => beginTabPointerDrag(event, tab.id)}
-                onClick={() => activateTabFromPointer(tab)}
-                // The path is the tooltip (`title`), and the app's tooltip layer
-                // would copy a `title` into the aria-label of a control that has
-                // none, naming every tab by its full path. The name is the file.
-                aria-label={tabLabel(tab)}
-                title={tab.artifact ? artifactHoverTitle(tab.artifact) : tabLabel(tab)}
-                className="flex h-full min-w-0 flex-1 cursor-grab items-center gap-1.5 text-left active:cursor-grabbing"
-              >
-                <TabIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="br-tab__label min-w-0 flex-1 truncate">{tabLabel(tab)}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => closeTab(tab.id)}
-                aria-label={PREVIEW_COPY.closeTab(tabLabel(tab))}
-                title={PREVIEW_COPY.closeTab(tabLabel(tab))}
-                className={TAB_CLOSE_CLASS}
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
+            <ContextMenu key={tab.id}>
+              {/* `br-tab` (shared) paints the tab, and its drag rules do the
+                  feedback: `data-dragging` dims the tab being carried and
+                  `data-dropbefore` draws the insertion hairline on the tab it will
+                  land on — the same two attributes ChatTabStrip writes. */}
+              <ContextMenuTrigger asChild>
+                <div
+                  data-artifact-tab-id={tab.id}
+                  data-active={isActive ? 'true' : undefined}
+                  data-dragging={draggedTabId === tab.id ? 'true' : undefined}
+                  data-dropbefore={dragOverTabId === tab.id ? 'true' : undefined}
+                  className="br-tab group"
+                >
+                  <button
+                    ref={isActive ? activeTabButtonRef : undefined}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    aria-controls={previewContentId}
+                    onPointerDown={(event) => beginTabPointerDrag(event, tab.id)}
+                    onClick={() => activateTabFromPointer(tab.id)}
+                    // A middle click closes it, as in a browser.
+                    onAuxClick={(event) => {
+                      if (event.button !== 1) return;
+                      event.preventDefault();
+                      closeTab(tab.id);
+                    }}
+                    onKeyDown={(event) => {
+                      // Shift+F10 and the Menu key open the tab's menu, as a right-click does.
+                      if (!isContextMenuKey(event)) return;
+                      event.preventDefault();
+                      openContextMenuFromKeyboard(event.currentTarget);
+                    }}
+                    // The path is the tooltip (`title`), and the app's tooltip layer
+                    // would copy a `title` into the aria-label of a control that has
+                    // none, naming every tab by its full path. The name is the file.
+                    aria-label={tabName(tab)}
+                    title={tab.hover}
+                    data-tooltip-one-line=""
+                    className="flex h-full min-w-0 flex-1 cursor-grab items-center gap-1.5 text-left active:cursor-grabbing"
+                  >
+                    <tab.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span className="br-tab__label min-w-0 truncate">{tab.name}</span>
+                    {tab.folder && (
+                      <span className="br-panel-tab__folder truncate">{tab.folder}</span>
+                    )}
+                  </button>
+                  {tab.hidden && (
+                    <span
+                      className="br-panel-tab__eye"
+                      title={PREVIEW_COPY.hiddenFromAgent}
+                      data-testid="artifact-tab-hidden"
+                      aria-hidden="true"
+                    >
+                      <EyeOff size={12} />
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => closeTab(tab.id)}
+                    aria-label={PREVIEW_COPY.closeTab(tab.name)}
+                    title={PREVIEW_COPY.close}
+                    className={TAB_CLOSE_CLASS}
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </ContextMenuTrigger>
+              <ContextMenuContent>
+                {onHide && (
+                  <ContextMenuItem
+                    action="hide-from-agent"
+                    onSelect={() => onHide(tab.id, !tab.hidden)}
+                  >
+                    {tab.hidden ? PREVIEW_COPY.showToAgent : PREVIEW_COPY.hideFromAgent}
+                  </ContextMenuItem>
+                )}
+                <ContextMenuItem action="close-tab" onSelect={() => closeTab(tab.id)}>
+                  {PREVIEW_COPY.close}
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
           );
         })}
       </div>
@@ -342,50 +403,185 @@ export function PanelTabStrip({
         // Outside the scroll box, for the reason ChatTabStrip's wrap documents:
         // inside it, the button's own width would keep alive the overflow that
         // summoned it.
-        // A native page paints over this menu, so the page hides while it is open.
-        <DropdownMenu onOpenChange={onOverflowOpenChange}>
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              aria-label={PREVIEW_COPY.overflow}
-              data-testid="artifact-tab-overflow-trigger"
-              className="br-tabstrip__overflow"
-            >
-              <ChevronDown className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="max-h-[60vh] w-56 overflow-y-auto">
-            {tabState.tabs.map((tab) => {
-              const TabIcon = iconForArtifact(tab.artifact, loadedKindOf(tab));
-              const isCurrent = tab.id === tabState.activeTabId;
-              return (
-                <DropdownMenuItem
-                  key={tab.id}
-                  data-testid={`artifact-tab-overflow-item-${tab.id}`}
-                  aria-current={isCurrent ? 'true' : undefined}
-                  onSelect={() => activateTab(tab)}
-                  className="gap-2"
-                >
-                  <TabIcon className="h-4 w-4 flex-none" aria-hidden="true" />
-                  <span className="min-w-0 flex-1 truncate">{tabLabel(tab)}</span>
-                  {isCurrent && (
-                    // The menus' one selection mark is a trailing check (spec 2.6);
-                    // a heavier weight is not one, because Arial draws 500 as 400.
-                    <span className={MENU_ROW_TRAILING_CLASS_NAME}>
-                      <Check
-                        role="img"
-                        className="size-4 text-text-default"
-                        aria-label={PREVIEW_COPY.currentTab}
-                      />
-                    </span>
-                  )}
-                </DropdownMenuItem>
-              );
-            })}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <AllTabsMenu tabState={tabState} activateTab={activateTab} />
+      )}
+      {onNewTab && (
+        <button
+          type="button"
+          onClick={onNewTab}
+          aria-label={PREVIEW_COPY.newTab}
+          title={PREVIEW_COPY.newTab}
+          data-testid="artifact-tab-new"
+          className={TAB_NEW_CLASS}
+        >
+          <Plus className="h-4 w-4" aria-hidden="true" />
+        </button>
       )}
       <div className="br-preview-actions">{actions}</div>
+    </div>
+  );
+}
+
+const tabKeys = () =>
+  (['tab.close', 'tab.next', 'tab.previous'] as const)
+    .map((id) => shortcutAria(shortcut(id), shortcutSystem(), shortcutSurface()))
+    .filter(Boolean)
+    .join(' ') || undefined;
+
+const tabName = (tab: StripTab) =>
+  tab.hidden ? `${tab.name}, ${PREVIEW_COPY.hiddenFromAgent.toLowerCase()}` : tab.name;
+
+/** Every tab by name, when the strip hides some. From eight tabs it opens with a filter. */
+function AllTabsMenu({
+  tabState,
+  activateTab,
+}: {
+  tabState: StripState;
+  activateTab: (tabId: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState('');
+  const fieldRef = useRef<HTMLInputElement | null>(null);
+  const showFilter = tabState.tabs.length >= FILTER_FROM;
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const visible = showFilter
+    ? tabState.tabs.filter((tab) => {
+        const text = `${tab.name} ${tab.hover}`.toLowerCase();
+        return words.every((word) => text.includes(word));
+      })
+    : tabState.tabs;
+
+  const onOpenChange = (next: boolean) => {
+    setOpen(next);
+    if (!next) setFilter('');
+  };
+  const firstRow = (from: HTMLElement) =>
+    from
+      .closest('[data-radix-menu-content]')
+      ?.querySelector<HTMLElement>('[role="menuitem"]:not([data-disabled])') ?? null;
+
+  const onFieldKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      firstRow(event.currentTarget)?.focus();
+    } else if (event.key === 'Enter') {
+      if (event.nativeEvent.isComposing) return;
+      event.preventDefault();
+      if (!visible[0]) return;
+      activateTab(visible[0].id);
+      onOpenChange(false);
+    } else if (event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      // A letter is the field's; the menu's own typing must not jump to a row with it.
+      event.stopPropagation();
+    }
+  };
+  // A letter typed while a row has the focus goes back into the field.
+  const onRowKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const field = fieldRef.current;
+    if (!field || event.target === field || event.key === ' ') return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.key.length === 1) setFilter((current) => current + event.key);
+    else if (event.key === 'Backspace') setFilter((current) => current.slice(0, -1));
+    else if (event.key !== 'ArrowUp' || event.target !== firstRow(field)) return;
+    event.preventDefault();
+    field.focus();
+  };
+
+  return (
+    <DropdownMenu open={open} onOpenChange={onOpenChange}>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={PREVIEW_COPY.overflow}
+          data-testid="artifact-tab-overflow-trigger"
+          className="br-tabstrip__overflow"
+        >
+          <ChevronDown className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        className="br-tabstrip__menu max-h-[60vh] w-56 overflow-y-auto"
+        onKeyDown={showFilter ? onRowKeyDown : undefined}
+      >
+        {showFilter && (
+          <TabFilterField
+            fieldRef={fieldRef}
+            value={filter}
+            onChange={setFilter}
+            onKeyDown={onFieldKeyDown}
+          />
+        )}
+        {visible.map((tab) => {
+          const isCurrent = tab.id === tabState.activeTabId;
+          return (
+            <DropdownMenuItem
+              key={tab.id}
+              // A tab is a value, not an action: typing its name finds it, so it has no letter.
+              action={null}
+              data-testid={`artifact-tab-overflow-item-${tab.id}`}
+              aria-current={isCurrent ? 'true' : undefined}
+              onSelect={() => activateTab(tab.id)}
+              className="gap-2"
+            >
+              <tab.icon className="h-4 w-4 flex-none" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">
+                {tab.name}
+                {tab.folder && <span className="text-text-muted"> {tab.folder}</span>}
+              </span>
+              {isCurrent && (
+                // The menus' one selection mark is a trailing check (spec 2.6);
+                // a heavier weight is not one, because Arial draws 500 as 400.
+                <span className={MENU_ROW_TRAILING_CLASS_NAME}>
+                  <Check
+                    role="img"
+                    className="size-4 text-text-default"
+                    aria-label={PREVIEW_COPY.currentTab}
+                  />
+                </span>
+              )}
+            </DropdownMenuItem>
+          );
+        })}
+        {visible.length === 0 && (
+          <p role="status" className="br-tabstrip__menu-empty">
+            {PREVIEW_COPY.noMatchingTabs}
+          </p>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Takes the focus as it mounts, before the menu decides where to put it. */
+function TabFilterField({
+  fieldRef,
+  value,
+  onChange,
+  onKeyDown,
+}: {
+  fieldRef: RefObject<HTMLInputElement | null>;
+  value: string;
+  onChange: (value: string) => void;
+  onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
+}) {
+  useLayoutEffect(() => fieldRef.current?.focus({ preventScroll: true }), [fieldRef]);
+  return (
+    <div className="br-tabstrip__menu-filter">
+      <Search aria-hidden="true" focusable="false" className="br-tabstrip__menu-filter-icon" />
+      <input
+        ref={fieldRef}
+        type="search"
+        role="searchbox"
+        aria-label={PREVIEW_COPY.filterTabs}
+        placeholder={PREVIEW_COPY.filterTabs}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={onKeyDown}
+        spellCheck={false}
+        autoComplete="off"
+        className="br-tabstrip__menu-filter-field"
+      />
     </div>
   );
 }

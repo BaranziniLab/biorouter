@@ -5,9 +5,4 @@
  * meet here, keep both removals. When the list is empty this folder goes, and `action` becomes
  * required in `RowActionItem`.
  */
-export const MENUS_TODO: readonly string[] = [
-  'components/BioRouterSidebar/RecentChats.tsx',
-  'components/artifacts/ArtifactViewer.tsx',
-  'components/artifacts/WebPagePreview.tsx',
-  'components/artifacts/panel/PanelTabStrip.tsx',
-];
+export const MENUS_TODO: readonly string[] = ['components/BioRouterSidebar/RecentChats.tsx'];

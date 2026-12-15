@@ -180,6 +180,9 @@
       }
     }
   },
+  "places": {
+    "chat": { "type": { "text": 15 }, "quick": { "larger": { "type": { "text": 18 } } } }
+  },
   "quick": {
     "larger": {
       "type": {

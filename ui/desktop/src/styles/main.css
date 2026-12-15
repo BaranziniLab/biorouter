@@ -1473,7 +1473,6 @@
 }
 /* THEMES:GENERATED:FAMILIES:END */
 
-
 @theme inline {
   --color-background-canvas: var(--background-canvas);
   --color-background-default: var(--background-default);
@@ -2741,7 +2740,6 @@ body:has(.biorouter-modal-surface [data-slot='select-content'][data-state='open'
   z-index: var(--z-modal);
 }
 /* @ws WS-PRIMITIVES end: nested modal stacking */
-
 
 .biorouter-modal-surface {
   background: var(--background-default);
@@ -5820,7 +5818,6 @@ body:has(.biorouter-modal-surface [data-slot='select-content'][data-state='open'
   white-space: nowrap;
 }
 
-
 .br-setting-row-value {
   min-inline-size: 0;
   max-inline-size: 40%;
@@ -7650,16 +7647,26 @@ body.biorouter-sidebar-resizing [data-slot='sidebar-gap'] {
   border-radius: 0;
   overflow: visible;
   background-color: transparent;
+  /* A table reads as the words around it do (DataTools.css has the same for a drawn table). */
+  font-size: var(--text-prose);
+  line-height: 1.45;
+  font-variant-numeric: lining-nums;
 }
 
 .biorouter-markdown[data-variant='chat'] .br-md-table thead :where(th, td),
 .biorouter-markdown[data-variant='chat'] .br-md-table th[data-head] {
   background-color: transparent;
+  font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
   border-block-end: 1px solid var(--border-strong);
 }
 
 .biorouter-markdown[data-variant='chat'] .br-md-table tbody tr:first-child > td {
   border-block-start: 0;
+}
+
+.biorouter-markdown[data-variant='chat'] [data-narrow] .br-md-table :where(th, td) {
+  padding-inline: 8px;
 }
 
 .biorouter-markdown[data-variant='chat'] .br-md-table :where(th, td):first-child {
@@ -8090,11 +8097,17 @@ code [class~='token'] {
   font-variant-numeric: lining-nums;
 }
 
-html:not([data-theme='alma-mater']) .br-paper .br-md-table td:is([data-numeric], [align='right']) {
+html:not([data-theme='alma-mater'])
+  :is(.br-paper, .biorouter-markdown[data-variant='chat'])
+  .br-md-table
+  td:is([data-numeric], [align='right']) {
   font-family: 'Schibsted Grotesk Digits', var(--font-body);
 }
 
-html[data-theme='alma-mater'] .br-paper .br-md-table td:is([data-numeric], [align='right']) {
+html[data-theme='alma-mater']
+  :is(.br-paper, .biorouter-markdown[data-variant='chat'])
+  .br-md-table
+  td:is([data-numeric], [align='right']) {
   font-variant-numeric: tabular-nums;
 }
 
@@ -8108,42 +8121,6 @@ html[data-theme='alma-mater'] .br-paper .br-md-table td:is([data-numeric], [alig
 
 .br-paper-doc {
   padding-block: 40px 88px;
-}
-
-.br-paper-empty {
-  padding-block: 40px;
-  color: var(--text-muted);
-  font-size: var(--text-body);
-  line-height: var(--text-body--line-height);
-}
-
-/* The status strip's count — `88 lines`, `70 rows · 11 columns` — is the first
-   thing to give way when the strip is narrow. The label and the controls never
-   shrink, and the file name gives up nothing until the count has gone.
-
-   The count leaves WHOLE, never as a clipped half ("70 rows · 11 co"): it is a
-   one-line-tall wrapping flex row whose first item is an empty, line-tall
-   `::before`, so the moment the text no longer fits beside it, it wraps onto a
-   second line that `overflow: hidden` cuts away. The huge shrink factor is what
-   makes it yield before the name: flex shrinks items in proportion to
-   `flex-shrink × base size`. It stays in the DOM, so it is still read aloud.
-   (A `shrink-0` count once squeezed the name to nothing and then pushed Table /
-   Raw out past the panel's edge.) */
-.br-paper-strip-count {
-  display: flex;
-  flex: 0 100000 auto;
-  flex-wrap: wrap;
-  min-width: 0;
-  height: 1lh;
-  position: relative;
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.br-paper-strip-count::before {
-  content: '';
-  width: 0;
-  height: 1lh;
 }
 
 /* Overflow hint for the code view. Long lines used to clip at the panel edge
@@ -8617,19 +8594,20 @@ html[data-theme='alma-mater'] .br-paper .br-md-table td:is([data-numeric], [alig
 }
 /* @ws WS-PREVIEW end: notebook figure tile */
 
-/* A `sandbox=""` frame cannot be measured from here, so a short DataFrame
-   keeps the frame's floor and leaves some air under it. The floor holds a
-   header and three rows at the panel's 14/22 table size whole, and follows
-   Text size with them. Sizing the frame itself would need `allow-same-origin`,
-   a sandbox relaxation this surface does not make.
+/* An output written as HTML is a frame as tall as what it holds, which the frame itself says
+   (`NotebookPreview.tsx`). Until it has, the box is a header and three rows at the panel's 14/22
+   table size; a table longer than the tallest box scrolls in it.
 
    The frame spans the cell's width: the DataFrame is a filled box (R-27) like the
    source well and the figure tile, so its box starts on their left edge, and the
    text inside it sits in its own 12px cell padding. */
-.br-paper-nb-output > iframe {
+.br-paper-nb-frame {
+  height: calc(168px * var(--app-font-scale, 1));
+  max-height: min(640px, 80vh);
+}
+
+.br-paper-nb-frame > iframe {
   display: block;
-  width: 100%;
-  min-height: calc(168px * var(--app-font-scale, 1));
 }
 
 .br-paper-nb-output > .br-paper-prose {
@@ -8942,10 +8920,6 @@ html[data-theme='alma-mater'] .br-paper .br-md-table td:is([data-numeric], [alig
 /* The grid settles immediately; only the existing content layer animates. */
 [data-preview-open='false'] {
   opacity: 0;
-}
-
-.br-preview-measure-strip {
-  padding-inline: max(14px, calc((100% - var(--measure-chat)) / 2));
 }
 
 /* ── Shared primitives: CopyField, StatusDot, Disclosure, Avatar ──────────

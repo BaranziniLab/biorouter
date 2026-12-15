@@ -62,7 +62,8 @@ export const figureCore = (S, measure) => {
   // One number of decimals for a table column, so its points line up.
   const places = (values) => Math.min(3, Math.max(0, ...values.map((v) => (String(Number((v ?? 0).toPrecision(3))).split('.')[1] || '').length)));
 
-  // Size. One text size for everything in a plot: ticks, axis titles, key, names and the reading. It steps with the width.
+  // Size. One text size for everything in a plot: ticks, axis titles, key, names and the reading. It steps with the width,
+  // and in the answer it is the size of the words around it (`places.chat`, which a reader merges into `S` first).
   const step = (steps, width) => (Array.isArray(steps) ? steps.find((t) => width <= (t.upTo ?? Infinity)).size : steps);
   const textSize = (width) => step(S.type.text, width);
   const titleSize = (width) => step(S.type.title ?? S.type.text, width);

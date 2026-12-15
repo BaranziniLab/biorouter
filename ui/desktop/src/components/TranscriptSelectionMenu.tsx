@@ -81,7 +81,8 @@ export function TranscriptSelectionMenu({
   const read = (event: MouseEvent<HTMLElement>) => {
     const origin = event.currentTarget;
     const hit = event.target;
-    const figure = hit instanceof Element && hit.closest<HTMLElement>('.br-a2ui-inspect');
+    const figure =
+      hit instanceof Element && hit.closest<HTMLElement>('.br-a2ui-inspect, [data-artifact-frame]');
     const selection =
       !(hit instanceof Element) ||
       !origin.contains(hit) ||

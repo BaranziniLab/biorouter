@@ -16,6 +16,7 @@ import { agentCaptureDir } from './biorouterPaths';
 import {
   answerEmbeddedBrowserSite,
   bindEmbeddedBrowser,
+  chatMovedToProvider,
   embeddedBrowserSelection,
   embeddedBrowserStill,
   panelAgentPages,
@@ -35,6 +36,7 @@ export interface PanelPagesDeps {
 export const PANEL_PAGES_CHANNELS = [
   'embedded-browser:bind',
   'embedded-browser:answer-site',
+  'embedded-browser:chat-moved',
   'embedded-browser:selection',
   'embedded-browser:still',
   'panel-agent:pages',
@@ -170,7 +172,14 @@ export function registerPanelPages(deps: PanelPagesDeps): void {
     const p = (payload ?? {}) as Record<string, unknown>;
     if (!text(p.viewId) || !text(p.site, 300)) return undefined;
     if (p.answer !== 'yes' && p.answer !== 'no') return undefined;
-    answerEmbeddedBrowserSite(window, p.viewId, p.site, p.answer);
+    const provider = text(p.provider) ? p.provider : null;
+    answerEmbeddedBrowserSite(window, p.viewId, p.site, p.answer, provider);
+    return undefined;
+  });
+  // Only takes answers away: nothing the window says here opens a page to a model.
+  owned('embedded-browser:chat-moved', undefined, (_window, payload) => {
+    const p = (payload ?? {}) as Record<string, unknown>;
+    if (text(p.sessionId) && text(p.provider)) chatMovedToProvider(p.sessionId, p.provider);
     return undefined;
   });
   owned('embedded-browser:selection', null, (window, payload) => {

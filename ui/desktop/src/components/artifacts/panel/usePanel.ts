@@ -69,9 +69,7 @@ export const SCROLL_SETTLE_MS = 250;
 /** The front layer's scroller, or null while it has none or shows a folder. */
 function entryScroller(body: HTMLElement): HTMLElement | null {
   const layer = body.querySelector<HTMLElement>('[data-preview-layer="current"]');
-  // A folder keeps a file's preview beside its tree; neither is the folder's own scroll.
-  if (!layer || layer.querySelector('[data-preview-opaque]')) return null;
-  return layer.querySelector<HTMLElement>(ENTRY_SCROLLER_SELECTOR);
+  return layer?.querySelector<HTMLElement>(ENTRY_SCROLLER_SELECTOR) ?? null;
 }
 
 const near = (a: number, b: number) => Math.abs(a - b) <= 1;

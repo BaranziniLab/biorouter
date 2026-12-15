@@ -230,7 +230,7 @@ async function bundle() {
       'import.meta.env': '{}',
     },
     external: ['*.woff2'],
-    loader: { '.svg': 'dataurl', '.png': 'dataurl' },
+    loader: { '.svg': 'dataurl', '.png': 'dataurl', '.woff2': 'empty' },
     logLevel: 'silent',
   });
   const text = (end: string) => out.outputFiles.find((f) => f.path.endsWith(end))?.text ?? '';
@@ -339,8 +339,7 @@ async function stage(host: Host = {}) {
       contentType: 'text/html',
       body: `<!doctype html><html data-theme="${family}" class="${mode}" data-font-size="${SIZES[scale]}" style="--app-font-scale:${scale}">
         <head><meta charset="utf-8"><link rel="stylesheet" href="/fonts/Field.css"><link rel="stylesheet" href="/app.css">
-        <style>html,body{height:auto;overflow:visible;background:var(--background-canvas)}body{margin:0;padding:8px}
-          .br-a2ui-frame{border:0!important;padding:0!important;background:none!important}</style></head>
+        <style>html,body{height:auto;overflow:visible;background:var(--background-canvas)}body{margin:0;padding:8px}</style></head>
         <body><script>for(const [k,v] of Object.entries(${json({
           theme: mode,
           use_system_theme: 'false',

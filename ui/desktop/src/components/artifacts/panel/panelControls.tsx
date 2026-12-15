@@ -17,11 +17,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../../ui
 import { closeShowingTooltips } from '../../ui/surfaceTriggerHint';
 import { Tooltip, TooltipContent, TooltipTrigger, isFocusFromTabKey } from '../../ui/Tooltip';
 
-/**
- * THE PANEL'S CONTROLS (panel.md 8.1): the parts of the old preview bar that every
- * bar keeps, whatever draws it. `PreviewBar.tsx` re-exports them until step 3
- * deletes it, so an importer of either file gets the same component.
- */
+/** THE PANEL'S CONTROLS (panel.md 8.1): the parts every one of its bars is made of. */
 
 /**
  * Whether the panel is open. `ArtifactViewer` provides its `isOpen`, which turns false the moment
@@ -59,15 +55,19 @@ export const PreviewPanelPresence = PreviewPanelPresenceContext.Provider;
  * showing when the surface opens closes through Radix, and a focus a script handed back (Escape
  * closing the menu) is refused at the trigger, so the provider keeps the next tooltip's delay.
  *
- * Takes one trigger element; the tooltip says `content`.
+ * Takes one trigger element; the tooltip says `content`. The bar's open upward, in one line: a
+ * website under the bar is painted over everything the app draws, so nothing may hang below it,
+ * and two lines have no room above.
  */
 export function PreviewTip({
   content,
   children,
   surfaceOpen,
+  side = 'bottom',
 }: {
   content: ReactNode;
   children: ReactElement;
+  side?: 'top' | 'bottom';
   /** Set on a trigger that opens a menu or popover: whether that surface is open now. */
   surfaceOpen?: boolean;
 }) {
@@ -118,41 +118,55 @@ export function PreviewTip({
       >
         {children}
       </TooltipTrigger>
-      <TooltipContent side="bottom">{content}</TooltipContent>
+      <TooltipContent side={side} data-one-line={side === 'top' ? '' : undefined}>
+        {content}
+      </TooltipContent>
     </Tooltip>
   );
 }
 
 /**
- * The header's `⋯` and its menu. The menu's open state lives here so its label tooltip can stay
+ * The bar's `⋯` and its menu. The menu's open state lives here so its label tooltip can stay
  * shut over the open menu (`PreviewTip`'s `surfaceOpen`), and so a header that stops offering the
  * menu unmounts it closed. The open look is `preview-panel.css`'s `aria-expanded` rule.
  */
 export function PreviewMoreMenu({
   label,
   children,
+  side,
+  icon,
+  compact = false,
   'data-testid': testId,
 }: {
   label: string;
   /** The menu's items. */
   children: ReactNode;
+  /** Where its tooltip opens. */
+  side?: 'top' | 'bottom';
+  /** In place of the dots, for a moment after an item has run. */
+  icon?: ReactNode;
+  compact?: boolean;
   'data-testid'?: string;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   return (
     <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-      <PreviewTip content={label} surfaceOpen={menuOpen}>
+      <PreviewTip content={label} surfaceOpen={menuOpen} side={side}>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
             aria-label={label}
             data-testid={testId}
             className={cn(
-              buttonVariants({ variant: 'ghost', shape: 'round' }),
+              buttonVariants({
+                variant: 'ghost',
+                shape: 'round',
+                size: compact ? 'xs' : 'default',
+              }),
               'br-preview-icon-button no-drag'
             )}
           >
-            <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+            {icon ?? <MoreHorizontal className="h-4 w-4" aria-hidden="true" />}
           </button>
         </DropdownMenuTrigger>
       </PreviewTip>
@@ -165,8 +179,8 @@ export function PreviewMoreMenu({
 
 /**
  * One icon control for the panel: a ghost square `Button` with an app tooltip
- * carrying its name. 32px in the 44px header band (the size of every band's
- * actions), 24px inside the 32px bar.
+ * carrying its name. 32px in the 44px strip (the size of every band's
+ * actions), 28px (`compact`) in the 36px bar.
  */
 export const PreviewIconButton = forwardRef<
   HTMLButtonElement,
@@ -174,9 +188,11 @@ export const PreviewIconButton = forwardRef<
     label: string;
     /** The tooltip, when it should say more than the name. */
     hint?: string;
+    /** Where its tooltip opens. */
+    side?: 'top' | 'bottom';
     compact?: boolean;
   }
->(function PreviewIconButton({ label, hint, compact = false, className, ...props }, ref) {
+>(function PreviewIconButton({ label, hint, side, compact = false, className, ...props }, ref) {
   const button = (
     <Button
       ref={ref}
@@ -192,7 +208,11 @@ export const PreviewIconButton = forwardRef<
   // A disabled button takes no pointer events, so a tooltip on it never opens;
   // the name is still read aloud.
   if (props.disabled) return button;
-  return <PreviewTip content={hint ?? label}>{button}</PreviewTip>;
+  return (
+    <PreviewTip content={hint ?? label} side={side}>
+      {button}
+    </PreviewTip>
+  );
 });
 
 /**

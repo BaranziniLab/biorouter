@@ -234,10 +234,11 @@ describe('inspect a response', () => {
     expect(screen.queryByRole('textbox', { name: 'Ask about it' })).toBeNull();
   });
 
-  it('retains the inline question when the session rejects delivery and never executes commands', () => {
+  it('retains the inline question when the session rejects delivery and never executes commands', async () => {
     const prompt = vi.fn<Prompt>(() => false);
     render(<SurfaceView surface={data} onPrompt={prompt} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Ask about Temperatures' }));
+    fireEvent.contextMenu(screen.getByText('South'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
     const input = screen.getByRole('textbox', { name: 'Ask about it' });
     fireEvent.change(input, { target: { value: '/clear' } });
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();

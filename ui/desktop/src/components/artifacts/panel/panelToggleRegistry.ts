@@ -1,10 +1,12 @@
 import { useEffect, useRef } from 'react';
+import { matches } from '../../../shortcuts/match';
 import { isWithinArtifactPanel } from '../../../utils/tabCycle';
 import { panelStore } from './panelStore';
 import type { PanelKey } from './panelTypes';
 
 /**
- * Show or Hide Side Panel (Option+Cmd+B, Ctrl+Alt+B) and Cmd+W inside the panel (panel.md 11).
+ * Show or Hide Side Panel (`panel.toggle` in shortcuts/registry.ts) and Cmd+W inside the panel
+ * (panel.md 11).
  *
  * The keys arrive at the app root (App.tsx: the desktop menu's `toggle-side-panel` event, or one
  * keydown listener in `biorouter serve`; Cmd+W through the close ladder), and the panel that
@@ -47,12 +49,9 @@ export function activePanelKey(): PanelKey | null {
   return handler?.key ?? null;
 }
 
-/** Whether a key event is the side panel's chord: Option+Cmd+B on a Mac, Ctrl+Alt+B elsewhere. */
+/** Whether a key event is the side panel's key on this system. */
 export function isPanelToggleChord(event: KeyboardEvent): boolean {
-  // `code`, not `key`: Option changes the character a key types.
-  return (
-    event.code === 'KeyB' && event.altKey && (event.metaKey || event.ctrlKey) && !event.shiftKey
-  );
+  return matches(event, 'panel.toggle');
 }
 
 /**
@@ -78,9 +77,7 @@ export function usePanelCommands({
       closeFocusedTab: () => {
         const panel = panelStore.get(key);
         if (!panel.open || !panel.activeTabId) return false;
-        if (typeof document === 'undefined' || !isWithinArtifactPanel(document.activeElement)) {
-          return false;
-        }
+        if (!isWithinArtifactPanel(document.activeElement, key)) return false;
         panelStore.closeTab(key, panel.activeTabId);
         return true;
       },

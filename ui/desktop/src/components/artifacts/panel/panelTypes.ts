@@ -112,13 +112,26 @@ export interface EntryFacts {
   unsaved?: boolean;
 }
 
+/** Words the person selected in a tab, with what the tab showed when they did. */
+export interface PanelSelection {
+  tabId: string;
+  text: string;
+  /** Left out, the place the tab shows at the send. */
+  entryId?: string;
+  /** A website: its address when it was asked what is selected in it. */
+  url?: string;
+}
+
 /** A panel as the model-facing side reads it. */
 export interface PanelSnapshot {
   open: boolean;
   revision: number;
   activeTabId: string | null;
-  /** Latched when the person sends a message; at most 400 characters. */
-  selection: { tabId: string; text: string } | null;
+  /**
+   * Latched when the person sends a message; at most 400 characters. Null once its tab shows
+   * another place: the words were never of that one. `url` is the website they were selected in.
+   */
+  selection: { tabId: string; text: string; url?: string } | null;
   tabs: {
     id: string;
     kind: 'start' | 'file' | 'folder' | 'website' | 'app' | 'artifact' | 'decisions';
@@ -212,7 +225,7 @@ export interface PanelStore {
   /** Silent; never saved. */
   noteFacts(entryId: string, patch: EntryFacts): void;
   /** The person sent a message. */
-  latchForSend(key: PanelKey, selection: { tabId: string; text: string } | null): void;
+  latchForSend(key: PanelKey, selection: PanelSelection | null): void;
 
   /** The chat was deleted. */
   forgetChat(sessionId: string): void;

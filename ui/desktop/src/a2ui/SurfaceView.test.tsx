@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { SurfaceView } from './SurfaceView';
 import styles from './a2ui.css?raw';
 import { foldMessages } from './engine';
+import { FigurePlaceContext } from './figurePlace';
 import { CATALOG_ID, type Component, type Prompt } from './protocol';
 
 function surface(components: Component[], dataModel: Record<string, unknown> = {}) {
@@ -140,7 +141,7 @@ describe('assistant-authored surfaces', () => {
     );
   });
 
-  it('groups repeated follow-up hints without hiding form or read-only guidance', () => {
+  it('says one thing under a form, and nothing under a choice or a view that is only read', () => {
     const onPrompt = vi.fn<Prompt>();
     const view = surface([
       {
@@ -163,13 +164,39 @@ describe('assistant-authored surfaces', () => {
         <SurfaceView surface={view} onPrompt={onPrompt} />
       </>
     );
-    const hints = screen.getAllByText('Follow-ups open as drafts for you to review.');
-    expect(hints).toHaveLength(3);
-    expect(hints[0]).toBeVisible();
-    expect(hints[1]).not.toBeVisible();
-    expect(screen.getByText(/Never enter passwords/)).toBeVisible();
-    expect(screen.getByText('Read-only response')).toBeVisible();
-    expect(hints[2]).toBeVisible();
+    expect(screen.getAllByText(/Never enter passwords/)).toHaveLength(1);
+    expect(document.querySelectorAll('p.br-a2ui-guide')).toHaveLength(1);
+    expect(document.body).not.toHaveTextContent(/Read-only|Follow-ups open/);
+  });
+
+  it('gives its words, notes and boxes the look they ask for, and nothing without one', () => {
+    const parts = (look?: Record<string, unknown>) =>
+      surface([
+        { id: 'root', component: 'Card', child: 'body', ...(look && { look: { width: 420 } }) },
+        { id: 'body', component: 'Column', children: ['words', 'note', 'line', 'pair'] },
+        { id: 'words', component: 'Text', text: 'Read this first.', ...(look && { look }) },
+        { id: 'note', component: 'Notice', text: 'Counts are rounded.', ...(look && { look }) },
+        { id: 'line', component: 'Divider', ...(look && { look: { width: 300 } }) },
+        { id: 'pair', component: 'Row', children: ['last'], ...(look && { look }) },
+        { id: 'last', component: 'Text', text: 'Then this.' },
+      ]);
+    const { container, rerender } = render(<SurfaceView surface={parts()} />);
+    expect(container.querySelector('.br-a2ui [style]:not(.br-fill-surface)')).toBeNull();
+    rerender(
+      <SurfaceView surface={parts({ text: 20, rules: [{ marks: 'all', color: 'grey' }] })} />
+    );
+    const part = (selector: string) => container.querySelector<HTMLElement>(selector)!.style;
+    expect(part('.br-a2ui-card').maxWidth).toBe('420px');
+    expect(part('.br-a2ui-divider').maxWidth).toBe('300px');
+    expect(part('.br-a2ui-text')).toMatchObject({ fontSize: '20px', color: 'var(--text-muted)' });
+    expect(part('.br-fill-surface')).toMatchObject({
+      fontSize: '20px',
+      color: 'var(--text-muted)',
+    });
+    expect(part('.br-fill-surface').getPropertyValue('--note-fade-ground')).not.toBe('');
+    // Words inside a part that was asked to be larger read its size, through a2ui.css.
+    expect(part('.br-a2ui-row').getPropertyValue('--br-part-text')).toBe('20px');
+    expect(styles).toContain('font-size: var(--br-part-text, var(--text-prose))');
   });
 
   it('offers a reply for a decision without lending model text runtime authority', () => {
@@ -215,7 +242,35 @@ describe('assistant-authored surfaces', () => {
     expect(onPrompt).not.toHaveBeenCalled();
   });
 
-  it('uses only a host-supplied root preview and keeps caption questions distinct', () => {
+  it('shows one view of a surface alone, with the room of the side panel', () => {
+    const table = {
+      id: 'table',
+      component: 'DataFrameViewer',
+      title: 'Plates',
+      columns: ['Plate'],
+      rows: Array.from({ length: 20 }, (_, i) => [i + 1]),
+    };
+    const data = surface([
+      { id: 'root', component: 'Column', children: ['words', 'table'] },
+      { id: 'words', component: 'Text', text: 'Twenty plates.' },
+      table,
+    ]);
+    const { container, rerender } = render(<SurfaceView surface={data} />);
+    expect(screen.getByText('Twenty plates.')).toBeVisible();
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(12);
+    rerender(<SurfaceView surface={data} only="table" place="panel" />);
+    expect(screen.queryByText('Twenty plates.')).toBeNull();
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(20);
+    // A tab that says where it is says so for every view in it.
+    rerender(
+      <FigurePlaceContext.Provider value="panel">
+        <SurfaceView surface={data} only="table" />
+      </FigurePlaceContext.Provider>
+    );
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(20);
+  });
+
+  it('puts a page in the root figure only, and asks by opening the composer on its name', () => {
     const onPrompt = vi.fn<Prompt>();
     const chart = {
       id: 'root',
@@ -232,13 +287,18 @@ describe('assistant-authored surfaces', () => {
     const frame = screen.getByRole('figure', { name: 'Visits' });
     expect(frame).toHaveAccessibleDescription('Week one.');
     expect(within(frame).getByText('Host preview')).toBeVisible();
-    fireEvent.click(
-      within(frame).getByRole('button', { name: 'Ask about the caption for Visits' })
+    expect(within(frame).queryByText('Three observations.')).toBeNull();
+    fireEvent.click(within(frame).getByRole('button', { name: 'Ask about it' }));
+    expect(onPrompt).toHaveBeenCalledExactlyOnceWith(
+      'About “Visits”: ',
+      expect.objectContaining({
+        action: expect.objectContaining({
+          name: 'askFigure',
+          context: expect.objectContaining({ title: 'Visits', looks: false }),
+        }),
+      }),
+      'draft'
     );
-    expect(onPrompt.mock.calls[0][1].action).toMatchObject({
-      name: 'askCaption',
-      context: { title: 'Visits', caption: 'Week one.' },
-    });
     rerender(
       <SurfaceView
         surface={surface([
@@ -249,7 +309,10 @@ describe('assistant-authored surfaces', () => {
       />
     );
     expect(screen.queryByText('Host preview')).toBeNull();
-    expect(screen.queryByRole('button')).toBeNull();
+    // A saved chat asks nothing; its figures can still be copied.
+    expect(
+      screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))
+    ).toEqual(['Copy']);
     expect(screen.getByText('Three observations.')).toBeVisible();
   });
 

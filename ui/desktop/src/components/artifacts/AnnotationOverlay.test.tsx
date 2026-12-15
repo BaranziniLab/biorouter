@@ -1,9 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import AnnotationOverlay, {
-  ANNOTATION_MODIFIERS_HINT,
-  ANNOTATION_PROMPT,
-} from './AnnotationOverlay';
+import { ARTIFACT_PANEL_ATTR } from '../../utils/tabCycle';
+import AnnotationOverlay, { ANNOTATION_KEYS_PROMPT, ANNOTATION_PROMPT } from './AnnotationOverlay';
 
 /**
  * The interaction is lifted from `Cmd+Shift+4`, and these tests pin the parts
@@ -129,21 +127,140 @@ describe('the modifiers', () => {
   });
 });
 
+// With `chosen` the caller holds the rectangle: it stays while the menu at it is open.
+describe('a rectangle the caller holds', () => {
+  const region = { x: 100, y: 120, width: 240, height: 180 };
+
+  it('is reported at once, and the overlay stays up', () => {
+    const onSelect = vi.fn();
+    const onStart = vi.fn();
+    render(
+      <AnnotationOverlay onSelect={onSelect} onCancel={vi.fn()} onStart={onStart} chosen={null} />
+    );
+    const overlay = screen.getByTestId('annotation-overlay');
+    drag(overlay, [100, 120], [340, 300]);
+    expect(onStart).toHaveBeenCalledOnce();
+    fireEvent.pointerUp(overlay, { pointerId: 1 });
+    expect(onSelect).toHaveBeenCalledWith(region);
+    expect(overlay).not.toHaveClass('invisible');
+  });
+
+  it('stays drawn, and leaves the picture when it is taken', () => {
+    const props = { onSelect: vi.fn(), onCancel: vi.fn(), chosen: region };
+    const view = render(<AnnotationOverlay {...props} />);
+    const overlay = screen.getByTestId('annotation-overlay');
+    const box = [...overlay.querySelectorAll<HTMLElement>('*')].find(
+      (element) => element.style.width === '240px'
+    );
+    expect(box).toHaveStyle({ left: '100px', top: '120px', height: '180px' });
+    view.rerender(<AnnotationOverlay {...props} hidden />);
+    expect(overlay).toHaveClass('invisible');
+  });
+});
+
+describe('without a pointer', () => {
+  function inPanel(props: Partial<Parameters<typeof AnnotationOverlay>[0]> = {}) {
+    const onSelect = vi.fn();
+    const onToggle = vi.fn();
+    const panel = (shown: boolean) => (
+      <div {...{ [ARTIFACT_PANEL_ATTR]: '' }}>
+        <div role="toolbar">
+          <button onClick={onToggle}>Select an area</button>
+        </div>
+        <input aria-label="Elsewhere" />
+        {shown && (
+          <AnnotationOverlay onSelect={onSelect} onCancel={vi.fn()} chosen={null} {...props} />
+        )}
+      </div>
+    );
+    const view = render(panel(false));
+    const button = screen.getByRole('button', { name: 'Select an area' });
+    button.focus();
+    view.rerender(panel(true));
+    return { onSelect, onToggle, button, overlay: screen.getByTestId('annotation-overlay') };
+  }
+
+  // The surface is 1000 by 800.
+  it('an arrow draws a rectangle, the arrows move and size it, and Enter chooses it', () => {
+    const { onSelect, overlay } = inPanel();
+    expect(overlay).toHaveFocus();
+    expect(overlay).toHaveAccessibleDescription(ANNOTATION_PROMPT);
+
+    fireEvent.keyDown(overlay, { key: 'ArrowRight' });
+    expect(screen.getByTestId('annotation-marquee')).toHaveStyle({ left: '250px', width: '500px' });
+    expect(screen.getByRole('status')).toHaveTextContent(ANNOTATION_KEYS_PROMPT);
+
+    fireEvent.keyDown(overlay, { key: 'ArrowRight' });
+    fireEvent.keyDown(overlay, { key: 'ArrowUp' });
+    fireEvent.keyDown(overlay, { key: 'ArrowRight', shiftKey: true });
+    fireEvent.keyDown(overlay, { key: 'ArrowUp', shiftKey: true });
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.keyDown(overlay, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ x: 258, y: 192, width: 508, height: 392 });
+  });
+
+  it('keeps the rectangle inside the surface, and at least one selection wide', () => {
+    const { onSelect, overlay } = inPanel();
+    const press = (key: string, times: number, shiftKey = false) => {
+      for (let i = 0; i < times; i++) fireEvent.keyDown(overlay, { key, shiftKey });
+    };
+    press('ArrowLeft', 60);
+    press('ArrowLeft', 100, true);
+    press('ArrowDown', 100, true);
+    fireEvent.keyDown(overlay, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledWith({ x: 0, y: 200, width: 8, height: 600 });
+  });
+
+  it('answers from the bar it was started from, whose button keeps nothing of the keys', () => {
+    const { onSelect, onToggle, button } = inPanel();
+    button.focus();
+    expect(fireEvent.keyDown(button, { key: 'ArrowDown' })).toBe(false);
+    expect(fireEvent.keyDown(button, { key: 'Enter' })).toBe(false);
+    expect(onSelect).toHaveBeenCalledOnce();
+    expect(onToggle).not.toHaveBeenCalled();
+  });
+
+  it('leaves the keys alone anywhere else, with nothing drawn, and once one is chosen', () => {
+    const { overlay } = inPanel();
+    expect(fireEvent.keyDown(screen.getByLabelText('Elsewhere'), { key: 'ArrowDown' })).toBe(true);
+    // Enter with no rectangle is the button's: it cancels.
+    expect(fireEvent.keyDown(overlay, { key: 'Enter' })).toBe(true);
+    expect(screen.queryByTestId('annotation-marquee')).not.toBeInTheDocument();
+  });
+
+  it('a drag takes over from the rectangle the keys drew', () => {
+    const { onSelect, overlay } = inPanel();
+    fireEvent.keyDown(overlay, { key: 'ArrowRight' });
+    drag(overlay, [10, 10], [110, 90]);
+    fireEvent.pointerUp(overlay, { pointerId: 1 });
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({ x: 10, y: 10, width: 100, height: 80 });
+  });
+});
+
+it('takes no focus from a person who is writing in the chat', () => {
+  const chat = (shown: boolean) => (
+    <>
+      <input aria-label="Message" />
+      <div {...{ [ARTIFACT_PANEL_ATTR]: '' }}>
+        {shown && <AnnotationOverlay onSelect={vi.fn()} onCancel={vi.fn()} chosen={null} />}
+      </div>
+    </>
+  );
+  const view = render(chat(false));
+  const message = screen.getByLabelText('Message');
+  message.focus();
+  view.rerender(chat(true));
+  expect(message).toHaveFocus();
+  expect(fireEvent.keyDown(message, { key: 'ArrowDown' })).toBe(true);
+  expect(screen.queryByTestId('annotation-marquee')).not.toBeInTheDocument();
+});
+
 describe('the pill over the preview', () => {
-  /**
-   * One line: the action and the way out (owner, 2026-11-13). The modifier keys moved to the
-   * camera button's tooltip, because the overlay takes no pointer events and so cannot hold a
-   * hover of its own.
-   */
-  it('says the action and the way out, and leaves the modifier keys to the camera button', () => {
+  it('is one line: how to choose an area, and the way out', () => {
     setup();
-    const pill = screen.getByText(ANNOTATION_PROMPT);
-    expect(pill).toHaveTextContent('Drag to select a region');
+    const pill = screen.getByRole('status');
+    expect(pill).toHaveTextContent(ANNOTATION_PROMPT);
     expect(pill).toHaveTextContent('Esc to cancel');
     expect(pill).not.toHaveTextContent(/Shift|Option|Space/);
-    // Nothing is lost: every key the overlay honours is still said, on the trigger.
-    for (const key of ['Shift', 'Option', 'Space']) {
-      expect(ANNOTATION_MODIFIERS_HINT).toContain(key);
-    }
   });
 });

@@ -28,6 +28,7 @@ import type {
   PanelEntry,
   PanelKey,
   PanelPlace,
+  PanelSelection,
   PanelSnapshot,
   PanelStore,
   PanelTab,
@@ -65,10 +66,13 @@ const views = new Map<string, EntryView>();
 const facts = new Map<string, EntryFacts>();
 const chatMeta = new Map<PanelKey, { created?: string; used: number }>();
 const attached = new Map<PanelKey, number>();
+/** A new chat's panel whose id already had a record: it moves once that record proves to be an older chat's. */
+const waiting = new Map<PanelKey, PanelKey>();
 const latches = new Map<
   PanelKey,
   {
-    selection: { tabId: string; text: string } | null;
+    selection: (PanelSelection & { entryId: string }) | null;
+    /** By the id of the entry, so that a page number never goes with another file. */
     spots: Map<string, { page?: number; sheet?: string }>;
   }
 >();
@@ -83,6 +87,8 @@ let pagehideBound = false;
 /** The sessions and chat tabs open in this window; null until the chat strip first says. */
 let liveSessions: Set<string> | null = null;
 let liveTabs: Set<string> | null = null;
+/** Chats Home has just started, until the chat strip first says they are open here. */
+const starting = new Set<string>();
 let pageFacts: (entry: PanelEntry) => PageFacts | null = () => null;
 
 const ids: HistoryIds = {
@@ -270,6 +276,7 @@ export const panelStore: PanelStore = {
         // Runs in render: nothing is told now. The new key has no listener yet; `onMoved` is told
         // once the render has committed.
         if (moveRecord(tabKey, chatKey)) setTimeout(() => fireMoved(tabKey, chatKey), 0);
+        else if (records.has(tabKey)) waiting.set(chatKey, tabKey);
       }
       return chatKey;
     }
@@ -281,6 +288,14 @@ export const panelStore: PanelStore = {
     const to: PanelKey = `chat:${sessionId}`;
     const source = records.get(from);
     if (!source || from === to) return;
+    starting.add(sessionId);
+    // Home always starts a new chat and session ids are reissued: what is kept under this id from a
+    // dated chat that is not on screen is another chat's. Left there, its date would make `attach`
+    // drop Home's tabs.
+    if (!attached.has(to) && chatMeta.get(to)?.created) {
+      drop(to);
+      chatMeta.delete(to);
+    }
     const target = records.get(to);
     if (!target) {
       moveRecord(from, to);
@@ -295,9 +310,10 @@ export const panelStore: PanelStore = {
         width: target.width ?? source.width,
       });
     }
+    // First: its pages must be the chat's before anyone reads the old key as empty.
+    fireMoved(from, to);
     notify(from);
     notify(to);
-    fireMoved(from, to);
   },
 
   onMoved(listener) {
@@ -310,8 +326,17 @@ export const panelStore: PanelStore = {
     attached.set(key, (attached.get(key) ?? 0) + 1);
     if (key.startsWith('chat:') && info.createdAt) {
       const meta = chatMeta.get(key);
-      // Session ids are reissued on this app: a record from another chat with this id goes.
-      if (meta?.created && meta.created !== info.createdAt) drop(key);
+      // Session ids are reissued on this app: a record from another chat with this id goes, and the
+      // panel this chat had before it had an id takes its place.
+      if (meta?.created && meta.created !== info.createdAt) {
+        drop(key);
+        const from = waiting.get(key);
+        if (from && moveRecord(from, key)) {
+          fireMoved(from, key);
+          notify(key);
+        }
+      }
+      waiting.delete(key);
       chatMeta.set(key, { created: info.createdAt, used: meta?.used ?? Date.now() });
     }
     let detached = false;
@@ -344,13 +369,15 @@ export const panelStore: PanelStore = {
     const spot = clampSpot(at);
     const result = goToIn(panel, tabId, spot, ids);
     if (!result.entryId) return;
-    const patch: EntryView = {};
-    if (spot.page !== undefined) patch.page = spot.page;
-    if (spot.sheet !== undefined) patch.sheet = spot.sheet;
-    if (spot.zoom !== undefined) patch.zoom = spot.zoom;
-    if (Object.keys(patch).length > 0) {
-      views.set(result.entryId, { ...views.get(result.entryId), ...patch });
+    const view: EntryView = { ...views.get(result.entryId) };
+    if (spot.page !== undefined) view.page = spot.page;
+    if (spot.sheet !== undefined) view.sheet = spot.sheet;
+    if (spot.zoom !== undefined) view.zoom = spot.zoom;
+    // Where the person last was gives way to the place asked for. A new zoom alone keeps it.
+    if (spot.line !== undefined || spot.page !== undefined || spot.sheet !== undefined) {
+      delete view.scroll;
     }
+    views.set(result.entryId, view);
     commit(key, result.panel);
   },
 
@@ -451,14 +478,15 @@ export const panelStore: PanelStore = {
       if (!entry) continue;
       const view = views.get(entry.id);
       if (view?.page !== undefined || view?.sheet !== undefined) {
-        spots.set(tab.id, { page: view.page, sheet: view.sheet });
+        spots.set(entry.id, { page: view.page, sheet: view.sheet });
       }
     }
-    const hidden = panel.tabs.find((tab) => tab.id === selection?.tabId)?.hidden;
+    const tab = panel.tabs.find((each) => each.id === selection?.tabId);
+    const entryId = selection?.entryId ?? currentEntry(tab)?.id;
     latches.set(key, {
       selection:
-        selection && !hidden
-          ? { tabId: selection.tabId, text: selection.text.slice(0, LATCHED_SELECTION_CHARS) }
+        selection && entryId && !tab?.hidden
+          ? { ...selection, entryId, text: selection.text.slice(0, LATCHED_SELECTION_CHARS) }
           : null,
       spots,
     });
@@ -468,6 +496,7 @@ export const panelStore: PanelStore = {
     restoreOnce();
     const key: PanelKey = `chat:${sessionId}`;
     chatMeta.delete(key);
+    starting.delete(sessionId);
     drop(key);
     scheduleSave();
   },
@@ -479,6 +508,7 @@ export const panelStore: PanelStore = {
     const wasLive = (key: PanelKey) => isLiveKey(key);
     const previous = new Map([...records.keys()].map((key) => [key, wasLive(key)] as const));
     liveSessions = sessions;
+    for (const id of sessions) starting.delete(id);
     liveTabs = tabs;
     for (const key of [...records.keys()]) {
       // Home's panel and a chat shown without a tab strip are not a tab of a group.
@@ -501,6 +531,7 @@ export const panelStore: PanelStore = {
     const panel = records.get(key) ?? emptyFor(key);
     const latch = latches.get(key);
     const tabs: PanelSnapshot['tabs'] = [];
+    let selection: PanelSnapshot['selection'] = null;
     for (const tab of panel.tabs) {
       const entry = currentEntry(tab);
       if (!entry) continue;
@@ -520,19 +551,23 @@ export const panelStore: PanelStore = {
       if (entry.place.kind === 'artifact') item.artifactKey = entry.place.key;
       if (known?.format) item.format = known.format;
       if (tab.tree.root && treeShown(tab, entry)) item.treeRoot = tab.tree.root;
-      const spot = latch?.spots.get(tab.id);
+      const spot = latch?.spots.get(entry.id);
       if (spot?.page !== undefined) item.page = spot.page;
       if (spot?.sheet !== undefined) item.sheet = spot.sheet;
       if (tab.hidden) item.hidden = true;
       if (known?.unsaved) item.unsaved = true;
       if (known?.missing) item.missing = true;
+      if (latch?.selection?.tabId === tab.id && latch.selection.entryId === entry.id) {
+        const { text, url } = latch.selection;
+        selection = { tabId: tab.id, text, ...(url ? { url } : {}) };
+      }
       tabs.push(item);
     }
     return {
       open: panel.open,
       revision: panel.revision,
       activeTabId: panel.activeTabId,
-      selection: latch?.selection ?? null,
+      selection,
       tabs,
     };
   },
@@ -543,7 +578,10 @@ export const panelStore: PanelStore = {
  * is. A replay is live while its host is mounted.
  */
 export function isLiveKey(key: PanelKey): boolean {
-  if (key.startsWith('chat:')) return !liveSessions || liveSessions.has(key.slice(5));
+  if (key.startsWith('chat:')) {
+    const id = key.slice(5);
+    return !liveSessions || liveSessions.has(id) || starting.has(id);
+  }
   if (key.startsWith('tab:')) {
     return key === 'tab:home' || key === 'tab:untitled' || !liveTabs || liveTabs.has(key.slice(4));
   }
@@ -585,6 +623,7 @@ export function resetPanelStoreForTests(options: { keepStorage?: boolean } = {})
   facts.clear();
   chatMeta.clear();
   attached.clear();
+  waiting.clear();
   latches.clear();
   beforeNavigation.clear();
   tabCounter = 0;
@@ -592,6 +631,7 @@ export function resetPanelStoreForTests(options: { keepStorage?: boolean } = {})
   restored = false;
   liveSessions = null;
   liveTabs = null;
+  starting.clear();
   pageFacts = () => null;
   if (!options.keepStorage) {
     try {

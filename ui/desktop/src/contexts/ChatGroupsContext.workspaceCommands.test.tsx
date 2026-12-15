@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { render, screen, act, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ChatGroupsProvider, useChatGroups } from './ChatGroupsContext';
+import { startPanelCommands } from '../components/chatGroups/panelCommands';
 import {
   applyWorkspaceCommand,
-  BROWSER_CHAT_NOT_ON_SCREEN,
   resetWorkspaceCommandRegistry,
   type WorkspaceCommand,
   type WorkspaceCommandResult,
@@ -52,7 +52,11 @@ vi.mock('../hooks/chatStreamStore', () => ({
     // `peek`, not `get`: the detach path must never CREATE a controller for a
     // session this window has no tab for — that is the leak `getController` is
     // guarded against on the attach side too.
-    peekController: () => ({ releaseOwnership: mocks.releaseOwnership }),
+    peekController: () => ({
+      releaseOwnership: mocks.releaseOwnership,
+      // What the side panel's frames read of a chat: here none has a transcript.
+      getSnapshot: () => undefined,
+    }),
   },
 }));
 vi.mock('../utils/sessionNameSync', () => ({ subscribeSessionNameChanges: () => () => undefined }));
@@ -502,8 +506,8 @@ describe('ChatGroupsProvider — the workspace command executor', () => {
 /**
  * A browser frame reaches main with what only this window knows (context.md 4.1): the tab in
  * front of the chat's panel, read from the panel store, so it answers for a chat open here but
- * behind another tab. `tier` and `provider` go as the frame has them. With another page such as
- * Settings in front the provider is not mounted, and the operation is refused before main.
+ * behind another tab, and with another page such as Settings in front. `tier` and `provider` go as
+ * the frame has them. Whether the chat is on screen comes from this provider, while it is mounted.
  */
 describe('ChatGroupsProvider — browser frames', () => {
   const run = vi.fn();
@@ -535,10 +539,12 @@ describe('ChatGroupsProvider — browser frames', () => {
       electron: {
         createChatWindow: mocks.createChatWindow,
         browserAgent: { run, cancel: vi.fn() },
-        panelAgent: { copy },
+        panelAgent: { copy, pages: async () => [] },
         embeddedBrowser: { forgetChat },
       },
     });
+    // The app root answers these frames (`App.tsx`), not the provider.
+    startPanelCommands();
   });
 
   it('tells main the tab in front of the chat’s panel, and none once the panel is closed', async () => {
@@ -568,7 +574,7 @@ describe('ChatGroupsProvider — browser frames', () => {
     expect(run.mock.calls[1][0]).toMatchObject({ front: null });
   });
 
-  it('makes no copy yet: a figure in front is passed over for the agent’s own tabs', async () => {
+  it('passes a figure that is no longer in the chat over, for the agent’s own tabs', async () => {
     mount();
     const { tabId } = panelStore.openPlace(
       'chat:s-a',
@@ -629,23 +635,32 @@ describe('ChatGroupsProvider — browser frames', () => {
     });
   });
 
-  it('refuses before main while another page such as Settings is in front', async () => {
-    // No provider is mounted: it mounts with /pair only.
-    panelStore.openPlace(
+  it('answers while another page such as Settings is in front, and says no chat is on screen', async () => {
+    const { unmount } = mount();
+    act(() => {
+      applyWorkspaceCommand({ ...openTab('s-a'), focus: true });
+    });
+    await waitFor(() => expect(screen.getByTestId('panes').textContent).toBe('s-a'));
+    const { tabId } = panelStore.openPlace(
       'chat:s-a',
       { kind: 'web', url: 'https://example.org/', origin: 'person' },
       'example.org'
     );
-    let result: WorkspaceCommandResult | undefined;
     await act(async () => {
-      result = await applyWorkspaceCommand(browserFrame());
+      await applyWorkspaceCommand(browserFrame());
     });
-    expect(run).not.toHaveBeenCalled();
-    expect(result).toMatchObject({
-      ok: false,
-      detail: BROWSER_CHAT_NOT_ON_SCREEN,
-      data: { error_kind: 'chat_not_on_screen' },
+    expect(run.mock.calls[0][0]).toMatchObject({ front: tabId, onScreen: true });
+
+    // The provider is mounted with /pair only.
+    unmount();
+    await act(async () => {
+      await applyWorkspaceCommand(browserFrame({ request_id: 'wsreq-2' }));
     });
+    expect(run.mock.calls[1][0]).toMatchObject({ front: tabId, onScreen: false });
+    const listed = (await applyWorkspaceCommand(
+      browserFrame({ cmd: 'read_panel', request_id: 'wsreq-3', want: 'list' })
+    )) as WorkspaceCommandResult;
+    expect(listed).toMatchObject({ ok: true, data: { open: true, front: tabId } });
   });
 
   it('tells main a deleted chat is gone on any page, so its site answers go with its panel', () => {

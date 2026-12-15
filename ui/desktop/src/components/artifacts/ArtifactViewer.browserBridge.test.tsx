@@ -7,61 +7,13 @@ import {
   onArtifactAnnotation,
   resetAnnotationChannelForTests,
 } from '../../utils/annotationChannel';
-import PanelViewer from './ArtifactViewer';
 import { ANNOTATE_NEEDS_DESKTOP_REASON } from './captureOnBrowser';
 import { PREVIEW_COPY } from './copy';
-import {
-  useLayoutEffect as useShimLayoutEffect,
-  useState as useShimState,
-  type ComponentProps as ShimProps,
-} from 'react';
-import { beforeEach as beforeEachShim } from 'vitest';
-import type { ArtifactSource as ShimSource } from './artifactTypes';
-import { resetPanelStoreForTests } from './panel/panelStore';
-import { openSourceInPanel } from './panel/usePanel';
-import { resetPageHostForTests } from './web/pageHost';
+import { ArtifactViewer } from './panel/panelTestKit';
+import { AREA_COPY } from './panel/useAreaSelection';
 
 /**
- * The chat whose side panel this test draws: a new chat for each test, so a viewer an earlier
- * test left mounted (one that timed out) draws its own chat and not this one.
- */
-let TEST_PANEL: `chat:${string}` = 'chat:viewer-test-0';
-let testPanelSerial = 0;
-
-/**
- * The panel as a chat shows it: `artifact` opened in the chat's panel the way BaseChat opens a
- * card from the transcript, and the viewer drawing that panel's tabs from the store.
- */
-function ArtifactViewer({
-  artifact,
-  onOpenArtifact: _onOpenArtifact,
-  ...props
-}: Omit<ShimProps<typeof PanelViewer>, 'panelKey'> & {
-  artifact: ShimSource | null;
-  onOpenArtifact?: (artifact: ShimSource) => void;
-}) {
-  // The chat this viewer mounted with stays its chat.
-  const [panelKey] = useShimState(() => TEST_PANEL);
-  useShimLayoutEffect(() => {
-    if (artifact) openSourceInPanel(panelKey, artifact);
-  }, [artifact, panelKey]);
-  return <PanelViewer panelKey={panelKey} {...props} />;
-}
-
-beforeEachShim(() => {
-  resetPanelStoreForTests();
-  resetPageHostForTests();
-  TEST_PANEL = `chat:viewer-test-${++testPanelSerial}`;
-});
-
-/** "Send a region to the chat" lives in the header's ⋯ menu (spec 3.8). */
-async function annotateItem() {
-  await userEvent.click(screen.getByRole('button', { name: PREVIEW_COPY.moreActions }));
-  return screen.findByTestId('artifact-annotate');
-}
-
-/**
- * "Send a region to the chat" against a bridge with no `captureRegion`.
+ * "Select an area" against a bridge with no `captureRegion`.
  *
  * A `biorouter serve` browser has no Electron. `renderer.tsx` installs a bridge
  * of browser-safe stand-ins in its place, and a compositor grab has no stand-in,
@@ -113,7 +65,6 @@ const mount = () =>
       <ArtifactViewer
         artifact={{ kind: 'file', title: 'figure.png', path: '/tmp/figure.png' }}
         onClose={vi.fn()}
-        onOpenArtifact={vi.fn()}
         sessionId="session-1"
       />
     </ThemeProvider>
@@ -156,7 +107,7 @@ describe('a selection against a bridge without captureRegion', () => {
   ])('ends the selection on %s instead of leaving the overlay up', async (_name, bridge) => {
     // The call has to survive a missing method on its own, whatever else guards
     // the control — so this runs on the DESKTOP surface, where the camera is
-    // offered and the drag really reaches the capture.
+    // offered and the menu really reaches the capture.
     installBridge(bridge());
     const rejections: unknown[] = [];
     const onRejection = (reason: unknown) => rejections.push(reason);
@@ -167,20 +118,21 @@ describe('a selection against a bridge without captureRegion', () => {
     try {
       mount();
       expect(await screen.findByRole('img', { name: 'figure.png' })).toBeInTheDocument();
-      await userEvent.click(await annotateItem());
+      await userEvent.click(screen.getByRole('button', { name: PREVIEW_COPY.selectArea }));
       expect(screen.getByTestId('annotation-overlay')).toBeInTheDocument();
-      // While a region is being picked, the pressed tool shows in the header.
-      expect(screen.getByTestId('artifact-annotate-cancel')).toHaveAttribute(
+      // While an area is being picked its button is pressed, and is how to stop.
+      expect(screen.getByRole('button', { name: PREVIEW_COPY.cancelArea })).toHaveAttribute(
         'aria-pressed',
         'true'
       );
 
       await dragARegion();
+      await userEvent.click(await screen.findByRole('menuitem', { name: AREA_COPY.ask }));
 
       await waitFor(() =>
         expect(screen.queryByTestId('annotation-overlay')).not.toBeInTheDocument()
       );
-      expect(screen.queryByTestId('artifact-annotate-cancel')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: PREVIEW_COPY.cancelArea })).toBeNull();
       // Nothing was captured, so nothing may be sent as though it had been.
       expect(received).not.toHaveBeenCalled();
       // Let a rejection that escaped the handler reach the process before asking.
@@ -193,26 +145,27 @@ describe('a selection against a bridge without captureRegion', () => {
   });
 });
 
-describe('the camera control on a browser surface (SD-8)', () => {
-  it('is not offered in a browser, and says why before it is touched', async () => {
+describe('selecting an area on a browser surface (SD-8)', () => {
+  it('says why it cannot, in the menu, before it is touched', async () => {
     document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
     installBridge(browserShapedBridge());
     mount();
     expect(await screen.findByRole('img', { name: 'figure.png' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: PREVIEW_COPY.selectArea })).toBeNull();
 
-    const item = await annotateItem();
+    await userEvent.click(screen.getByRole('button', { name: PREVIEW_COPY.moreActions }));
+    const item = await screen.findByRole('menuitem', { name: PREVIEW_COPY.selectArea });
     expect(item).toHaveAttribute('aria-disabled', 'true');
     // The reason is visible and is the item's description, not its name: a
     // screen reader still announces what the control is.
     expect(item).toHaveTextContent(ANNOTATE_NEEDS_DESKTOP_REASON);
     expect(item).toHaveAccessibleDescription(ANNOTATE_NEEDS_DESKTOP_REASON);
-    expect(item).toHaveAccessibleName(PREVIEW_COPY.annotate);
 
-    await userEvent.click(item);
+    fireEvent.click(item);
     expect(screen.queryByTestId('annotation-overlay')).not.toBeInTheDocument();
   });
 
-  it('is offered on the desktop, where the bridge can capture', async () => {
+  it('is in the bar on the desktop, where the bridge can capture', async () => {
     installBridge({
       ...browserShapedBridge(),
       captureRegion: vi.fn(async () => ({ path: '/tmp/region.png', width: 200, height: 120 })),
@@ -220,10 +173,7 @@ describe('the camera control on a browser surface (SD-8)', () => {
     mount();
     expect(await screen.findByRole('img', { name: 'figure.png' })).toBeInTheDocument();
 
-    const item = await annotateItem();
-    expect(item).not.toHaveAttribute('aria-disabled');
-    expect(item).toHaveAccessibleName(PREVIEW_COPY.annotate);
-    await userEvent.click(item);
+    await userEvent.click(screen.getByRole('button', { name: PREVIEW_COPY.selectArea }));
     expect(screen.getByTestId('annotation-overlay')).toBeInTheDocument();
   });
 });

@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { renderHook } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { createArtifactIndexStore, useOpenFromTranscript } from './artifacts/ArtifactChatContext';
 
 /**
  * Rung 0's wiring in BaseChat (spec 3.5).
@@ -230,12 +232,24 @@ describe('BaseChat: the transcript does not re-render for the rail or the previe
     }
   });
 
-  it('opens an artifact through a stable wrapper, since the panel rebuilds its own on every open', () => {
+  it('opens an artifact through one stable function', () => {
     expect(element).toContain('onOpenArtifact={openArtifactFromTranscript}');
-    expect(code).toMatch(/openArtifactRef\.current = handleOpenArtifact;/);
-    expect(code).toMatch(
-      /const openArtifactFromTranscript = useCallback\(\s*\([^)]*\) => openArtifactRef\.current\(artifact\),\s*\[\]\s*\)/
+    expect(code).toContain(
+      'const openArtifactFromTranscript = useOpenFromTranscript(artifactIndexStore, handleOpenArtifact);'
     );
+    // The function is the same for as long as the store is, whatever it is given to call.
+    const store = createArtifactIndexStore();
+    const opens = [vi.fn(), vi.fn()];
+    const { result, rerender } = renderHook(({ open }) => useOpenFromTranscript(store, open), {
+      initialProps: { open: opens[0] },
+    });
+    const first = result.current;
+    rerender({ open: opens[1] });
+    expect(result.current).toBe(first);
+    const file = { kind: 'file', title: 'a.csv', path: '/work/a.csv' } as const;
+    first(file);
+    expect(opens[0]).not.toHaveBeenCalled();
+    expect(opens[1]).toHaveBeenCalledWith(file);
   });
 });
 

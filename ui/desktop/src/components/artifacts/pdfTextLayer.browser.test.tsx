@@ -102,7 +102,7 @@ const APP_CSS = `
   .flex { display: flex; } .flex-col { flex-direction: column; } .w-full { width: 100%; }
   .shrink-0 { flex-shrink: 0; } .justify-center { justify-content: center; }
   .items-center { align-items: center; } .gap-4 { gap: 16px; } .p-4 { padding: 16px; }
-  .mx-auto { margin-inline: auto; } .overflow-y-auto { overflow-y: auto; }
+  .mx-auto { margin-inline: auto; } .overflow-auto { overflow: auto; }
   .relative { position: relative; } .hidden { display: none; } .bg-white { background: #fff; }
   .artifact-document-scroll { position: relative; }
   [role='menu'] { background: #fff; border: 1px solid #ccc; }
@@ -161,9 +161,13 @@ afterAll(async () => {
   await browser?.close();
 });
 
-async function open(pdf: Uint8Array, options: { chromium?: string } = {}): Promise<Page> {
+async function open(
+  pdf: Uint8Array,
+  options: { chromium?: string; deviceScaleFactor?: number } = {}
+): Promise<Page> {
   const page = await browser!.newPage({
     viewport: { width: 640, height: 720 },
+    deviceScaleFactor: options.deviceScaleFactor,
   });
   if (options.chromium) {
     // pdf.js's selection helper moves its end marker in a Chromium before 148,
@@ -510,6 +514,32 @@ describe('the PDF text layer', () => {
       expect(await page.locator('[data-pdf-page="1"] .textLayer').boundingBox()).toEqual(canvasBox);
       const line = (await spansOn(page, 1).first().boundingBox())!;
       expect(line.x - canvasBox.x).toBeCloseTo((36 / 400) * canvasBox.width, 0);
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
+  // A large page on a dense screen asks for more dots than one canvas may hold.
+  it('draws a page at its largest zoom, its words over it', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const page = await open(writePdf(1, 400, 600), { deviceScaleFactor: 2 });
+    try {
+      await expect.poll(() => spansOn(page, 1).count(), { timeout: 20_000 }).toBeGreaterThan(1);
+      await page.evaluate(() => (document.getElementById('body')!.style.width = '1000px'));
+      await page.getByRole('region', { name: 'report.pdf PDF preview' }).focus();
+      for (let press = 0; press < 12; press++) await page.keyboard.press('+');
+      const canvas = page.locator('[data-pdf-page="1"] canvas');
+      await expect.poll(async () => (await canvas.boundingBox())!.width).toBe((1000 - 32) * 4);
+      await expect
+        .poll(() => canvas.getAttribute('data-rendered'), { timeout: 30_000 })
+        .toBe('true');
+      expect(await page.getByText('Could not render page 1').count()).toBe(0);
+      expect(
+        await canvas.evaluate((drawn: HTMLCanvasElement) => drawn.width * drawn.height)
+      ).toBeLessThanOrEqual(32_000_000);
+      const box = (await canvas.boundingBox())!;
+      const line = (await spansOn(page, 1).first().boundingBox())!;
+      expect(line.x - box.x).toBeCloseTo((36 / 400) * box.width, 0);
     } finally {
       await page.close();
     }

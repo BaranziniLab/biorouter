@@ -1,7 +1,8 @@
 import type { EmbeddedBrowserState } from '../../../browser/types';
-import { findEntry } from '../panel/panelHistory';
+import { subscribeSessionBindingChanges } from '../../../utils/sessionBindingSync';
+import { currentEntry, findEntry } from '../panel/panelHistory';
 import { isLiveKey, panelStore, setPageFacts, type PageFacts } from '../panel/panelStore';
-import type { PanelEntry, PanelKey } from '../panel/panelTypes';
+import type { PanelEntry, PanelKey, PanelTab } from '../panel/panelTypes';
 
 /**
  * Every Biorouter Browser page in this window, kept outside React (panel.md 13.1 and 13.3). A page
@@ -12,6 +13,10 @@ import type { PanelEntry, PanelKey } from '../panel/panelTypes';
  *
  * Only `show` makes a page or loads one again: the agent asking for a page that ended loads
  * nothing. `bind` tells main whose each page is, so main answers the agent by the same rule.
+ *
+ * What the panel's parts share about a page lives here too, because they are drawn apart (the bar,
+ * the rows above the page, the page itself): its state, whether the agent is working in it, and
+ * whether its find row is open.
  */
 
 /** Hidden pages kept per window, over every chat: the person's only. */
@@ -25,13 +30,7 @@ export interface PageBinding {
   openedBy: 'person' | 'agent';
 }
 
-/** What main's `embeddedBrowser` gains in step 2 (panel.md 20); absent until main has it. */
-interface BrowserAdditions {
-  bind?: (viewId: string, to: PageBinding) => Promise<void>;
-  answerSite?: (viewId: string, site: string, answer: 'yes' | 'no') => Promise<void>;
-}
-
-type Browser = NonNullable<Window['electron']>['embeddedBrowser'] & BrowserAdditions;
+type Browser = NonNullable<Window['electron']>['embeddedBrowser'];
 
 interface PageRecord {
   viewId: string;
@@ -46,18 +45,32 @@ interface PageRecord {
   alive: boolean;
   onScreen: boolean;
   shownAt: number;
+  /** An agent operation is running in it. */
   working: boolean;
   bound: string | null;
+  /** The entry's `openedAt` the page has acted on; a newer one is a second click on its link. */
+  openedAt: number | null;
+  /** The find row above the page: 0 is closed, and each request to open it is a higher number. */
+  find: number;
 }
 
 const pages = new Map<string, PageRecord>();
 const states = new Map<string, EmbeddedBrowserState>();
 const subscribers = new Map<string, Set<(state: EmbeddedBrowserState | null) => void>>();
+const watchers = new Map<string, Set<() => void>>();
+const versions = new Map<string, number>();
 const keySubscriptions = new Map<PanelKey, () => void>();
 let listeningTo: Browser | null = null;
 let stopListening: (() => void) | null = null;
 let stopMoved: (() => void) | null = null;
 let clock = 0;
+let findRequests = 0;
+
+/** Anything the panel draws about a page changed. */
+function changed(viewId: string) {
+  versions.set(viewId, (versions.get(viewId) ?? 0) + 1);
+  for (const listener of [...(watchers.get(viewId) ?? [])]) listener();
+}
 
 function browser(): Browser | null {
   const found = (typeof window === 'undefined' ? undefined : window.electron?.embeddedBrowser) as
@@ -80,6 +93,7 @@ function listen(found: Browser) {
         const record = pages.get(viewId);
         if (record && state.url) record.url = state.url;
         for (const listener of [...(subscribers.get(viewId) ?? [])]) listener(state);
+        changed(viewId);
       })
     );
   }
@@ -88,7 +102,17 @@ function listen(found: Browser) {
     stops.push(
       agent.onActivity((activity) => {
         const record = pages.get(activity.viewId);
-        if (record) record.working = activity.active;
+        if (!record) return;
+        record.working = activity.active;
+        changed(activity.viewId);
+      })
+    );
+  }
+  // The site answers are for one provider: main hears of a move at once, not at the next turn.
+  if (typeof found.chatMoved === 'function') {
+    stops.push(
+      subscribeSessionBindingChanges(({ sessionId, provider }) => {
+        void found.chatMoved(sessionId, provider).catch(() => undefined);
       })
     );
   }
@@ -104,13 +128,20 @@ export function pageIdFor(entry: PanelEntry): string | null {
   return entry.place.viewId ?? `browser-${entry.id}`;
 }
 
+/**
+ * What main is told of a page. A page in no tab (`tab: null`) is one the agent cannot use, and that
+ * is what the person's pages are while their panel is closed: a closed panel is never read
+ * (context.md 3.6). The agent's own pages go on answering.
+ */
 function bindingFor(record: PageRecord): PageBinding | null {
   if (!record.key || !record.entryId) return null;
-  const found = findEntry(panelStore.get(record.key), record.entryId);
+  const panel = panelStore.get(record.key);
+  const found = findEntry(panel, record.entryId);
   if (!found) return null;
+  const usable = found.current && (panel.open || found.tab.openedBy === 'agent');
   return {
     sessionId: record.key.startsWith('chat:') ? record.key.slice(5) : null,
-    tab: found.current ? found.tab.id : null,
+    tab: usable ? found.tab.id : null,
     hidden: found.tab.hidden,
     openedBy: found.tab.openedBy,
   };
@@ -197,6 +228,8 @@ function recordFor(viewId: string): PageRecord {
       shownAt: 0,
       working: false,
       bound: null,
+      openedAt: null,
+      find: 0,
     };
     pages.set(viewId, record);
   }
@@ -230,6 +263,7 @@ function evict() {
     const bridge = browser();
     record.alive = false;
     record.bound = null;
+    record.find = 0;
     if (typeof bridge?.destroy === 'function') void bridge.destroy(record.viewId);
     over -= 1;
   }
@@ -251,14 +285,14 @@ export const pageHost = {
   }): void {
     browser();
     const record = recordFor(page.viewId);
-    const changed = record.key !== page.key || record.entryId !== page.entryId;
+    const moved = record.key !== page.key || record.entryId !== page.entryId;
     record.key = page.key;
     record.entryId = page.entryId;
     if (!record.url) record.url = page.url;
     record.managedOnly = page.managedOnly ?? record.managedOnly;
     record.agent = page.agent ?? record.agent;
     if (page.alive) record.alive = true;
-    if (changed) record.bound = null;
+    if (moved) record.bound = null;
     watchKey(page.key);
     bind(record);
   },
@@ -269,7 +303,7 @@ export const pageHost = {
    */
   async show(
     viewId: string,
-    how: { url: string; managedOnly?: boolean }
+    how: { url: string; managedOnly?: boolean; openedAt?: number }
   ): Promise<EmbeddedBrowserState | null> {
     const bridge = browser();
     const record = recordFor(viewId);
@@ -278,8 +312,11 @@ export const pageHost = {
     record.onScreen = true;
     record.shownAt = ++clock;
     if (!bridge) return null;
+    // The person clicked the link again while the page was elsewhere or out of sight.
+    const again = opensAgain(record, how.openedAt);
+    const attached = record.alive;
     // A page that ended loads its last address again; one that lives is attached.
-    const target = record.alive ? how.url : record.url || how.url;
+    const target = record.alive || again ? how.url : record.url || how.url;
     const initial = record.managedOnly
       ? await bridge.create(viewId, target, true)
       : await bridge.create(viewId, target);
@@ -287,8 +324,46 @@ export const pageHost = {
       record.alive = true;
       states.set(viewId, initial);
       bind(record);
+      changed(viewId);
+      if (again && attached && initial.url !== how.url) void bridge.navigate(viewId, how.url);
     }
     return initial;
+  },
+
+  /** The link this page was opened for was clicked again while the page is shown: back to it. */
+  openAgain(viewId: string, how: { url: string; openedAt: number }): void {
+    const record = pages.get(viewId);
+    if (!record?.alive || record.openedAt === null) return;
+    if (opensAgain(record, how.openedAt) && states.get(viewId)?.url !== how.url) {
+      void browser()?.navigate(viewId, how.url);
+    }
+  },
+
+  /**
+   * The person typed an address, or chose one, while this tab shows a page that lives: the page
+   * goes there and the tab's history gains nothing (panel.md 3.2). False when there is no such
+   * page; the caller then opens the address as a place (`panelStore.navigate`).
+   */
+  navigate(key: PanelKey, tabId: string, url: string): boolean {
+    const tab = panelStore.get(key).tabs.find((item) => item.id === tabId);
+    const entry = currentEntry(tab);
+    const viewId = entry ? pageIdFor(entry) : null;
+    const record = viewId ? pages.get(viewId) : undefined;
+    if (!tab || !entry || !record?.alive) return false;
+    takeOver(key, tab, entry);
+    void browser()?.navigate(record.viewId, url);
+    return true;
+  },
+
+  /**
+   * The person typed in a page the agent opened, or sent it somewhere: the tab is theirs from now
+   * on, so a public model is asked about for its sites like any other tab (context.md 4.2).
+   */
+  takenOver(viewId: string): void {
+    const record = pages.get(viewId);
+    if (!record?.key || !record.entryId) return;
+    const found = findEntry(panelStore.get(record.key), record.entryId);
+    if (found) takeOver(record.key, found.tab, found.entry);
   },
 
   /** The panel stopped showing it: main hides it and it keeps running, under the cap. */
@@ -296,6 +371,8 @@ export const pageHost = {
     const record = pages.get(viewId);
     const bridge = browser();
     if (record) record.onScreen = false;
+    // A search is for the page in front: coming back to the tab does not bring its row back.
+    pageHost.closeFind(viewId);
     if (bridge) void (bridge.release ?? bridge.destroy)(viewId);
     evict();
   },
@@ -315,6 +392,53 @@ export const pageHost = {
     return pages.get(viewId)?.alive === true;
   },
 
+  /** Whether an agent operation is running in it now. */
+  isWorking(viewId: string): boolean {
+    return pages.get(viewId)?.working === true;
+  },
+
+  /** The find row above the page: 0 while closed, a higher number at each request to open it. */
+  findRequest(viewId: string): number {
+    return pages.get(viewId)?.find ?? 0;
+  },
+
+  /** Opens the find row, or puts the keyboard back in it. */
+  openFind(viewId: string): void {
+    const record = pages.get(viewId);
+    if (!record) return;
+    record.find = ++findRequests;
+    changed(viewId);
+  },
+
+  closeFind(viewId: string): void {
+    const record = pages.get(viewId);
+    if (!record || record.find === 0) return;
+    record.find = 0;
+    const bridge = browser();
+    if (typeof bridge?.stopFind === 'function') void bridge.stopFind(viewId);
+    changed(viewId);
+  },
+
+  /** One more at each change `watch` tells of, for `useSyncExternalStore`. */
+  version(viewId: string): number {
+    return versions.get(viewId) ?? 0;
+  },
+
+  /** Told at any change to what the panel draws about a page: its state, the agent, find, its end. */
+  watch(viewId: string, listener: () => void): () => void {
+    browser();
+    let set = watchers.get(viewId);
+    if (!set) {
+      set = new Set();
+      watchers.set(viewId, set);
+    }
+    set.add(listener);
+    return () => {
+      set?.delete(listener);
+      if (set && set.size === 0) watchers.delete(viewId);
+    };
+  },
+
   subscribe(viewId: string, listener: (state: EmbeddedBrowserState | null) => void): () => void {
     browser();
     let set = subscribers.get(viewId);
@@ -329,12 +453,40 @@ export const pageHost = {
     };
   },
 
-  /** The person's answer for a site (context.md 4.2): main records it. */
-  async answerSite(viewId: string, site: string, answer: 'yes' | 'no'): Promise<void> {
+  /**
+   * The person's answer for a site (context.md 4.2): main records it, for the provider the line
+   * named and no other.
+   */
+  async answerSite(
+    viewId: string,
+    site: string,
+    answer: 'yes' | 'no',
+    provider: string | null
+  ): Promise<void> {
     const bridge = browser();
-    if (typeof bridge?.answerSite === 'function') await bridge.answerSite(viewId, site, answer);
+    if (typeof bridge?.answerSite !== 'function') return;
+    await bridge.answerSite(viewId, site, answer, provider);
   },
 };
+
+/** Whether `openedAt` is newer than the one the page acted on; it has acted on it from now on. */
+function opensAgain(record: PageRecord, openedAt: number | undefined): boolean {
+  if (openedAt === undefined || record.openedAt === openedAt) return false;
+  const before = record.openedAt;
+  record.openedAt = openedAt;
+  return before !== null;
+}
+
+/** The agent's tab becomes the person's, on the page it shows. Nothing is loaded. */
+function takeOver(key: PanelKey, tab: PanelTab, entry: PanelEntry) {
+  if (tab.openedBy !== 'agent' || entry.place.kind !== 'web') return;
+  if (currentEntry(tab)?.id !== entry.id) return;
+  panelStore.navigate(key, tab.id, { ...entry.place, origin: 'person' }, entry.title);
+  const record = pages.get(pageIdFor(entry) ?? '');
+  const raised = findEntry(panelStore.get(key), entry.id)?.entry;
+  // Raised by us, not by a click on its link.
+  if (record && raised) record.openedAt = raised.openedAt;
+}
 
 function end(viewId: string) {
   const record = pages.get(viewId);
@@ -345,6 +497,7 @@ function end(viewId: string) {
     void bridge.destroy(viewId);
   }
   for (const listener of [...(subscribers.get(viewId) ?? [])]) listener(null);
+  changed(viewId);
   unwatchUnusedKeys();
 }
 
@@ -377,6 +530,9 @@ export function resetPageHostForTests(): void {
   pages.clear();
   states.clear();
   subscribers.clear();
+  watchers.clear();
+  versions.clear();
   clock = 0;
+  findRequests = 0;
   setPageFacts(pageFactsFor);
 }

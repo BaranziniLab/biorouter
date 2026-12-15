@@ -1,4 +1,4 @@
-import { artifactKey, hostTitle } from '../artifactIdentity';
+import { artifactKey, fileKey, hostTitle } from '../artifactIdentity';
 import type { ArtifactSource } from '../artifactTypes';
 import { resolveArtifact } from './artifactBodies';
 import type { PanelPlace } from './panelTypes';
@@ -107,7 +107,7 @@ export function placeKey(place: PanelPlace): string {
     case 'start':
       return 'start';
     case 'file':
-      return `file:${place.path}`;
+      return fileKey(place.path);
     case 'web':
       return `web:${place.viewId ?? place.url}`;
     case 'artifact':

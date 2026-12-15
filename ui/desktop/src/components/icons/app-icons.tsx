@@ -118,6 +118,7 @@ import {
   Sliders as _Sliders,
   SlidersHorizontal as _SlidersHorizontal,
   Sparkles as _Sparkles,
+  SquareDashedMousePointer as _SquareDashedMousePointer,
   Square as _Square,
   SquareCheck as _SquareCheck,
   SquarePause as _SquarePause,
@@ -334,6 +335,8 @@ export const Save = light(_Save);
 export const ScrollText = light(_ScrollText);
 export const Search = light(_Search);
 export const SearchIcon = Search;
+/** Drag a rectangle over the content to ask about it or copy it. */
+export const SelectArea = light(_SquareDashedMousePointer);
 export const Send = light(_Send);
 /** A server path or a remote machine (Crew's server-path rows and hosting). */
 export const Server = light(_Server);

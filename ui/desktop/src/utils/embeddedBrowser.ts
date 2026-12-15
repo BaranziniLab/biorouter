@@ -179,8 +179,11 @@ type Entry = {
    * when the launch answer did not say (the stricter side each way, 4.6). Unused for a website.
    */
   appPrivateModel: boolean | null;
-  /** Answers the person gave before the chat had an id; they go to the chat on `bind`. */
-  pendingAnswers: Map<string, SiteAnswer>;
+  /**
+   * Answers the person gave before the chat had an id, with the provider the line named; they go to
+   * the chat on `bind`.
+   */
+  pendingAnswers: Map<string, { answer: SiteAnswer; provider: string | null }>;
   /** Agent operations running on this page: a visit made meanwhile is not the person's history. */
   agentOps: number;
   /** While an agent operation dispatches input, input events are the agent's, not the person's. */
@@ -333,7 +336,7 @@ export class SiteAnswerBook {
       return changed;
     }
     if (chat.provider === null) {
-      // Answers given before the first frame belong to the provider that frame names.
+      // Only a "no" is kept without a provider (`record`): it stays a no for the one that speaks.
       chat.provider = provider;
       return false;
     }
@@ -349,13 +352,36 @@ export class SiteAnswerBook {
     return this.chats.get(sessionId)?.sites.get(site) ?? null;
   }
 
-  record(sessionId: string, site: string, answer: SiteAnswer): void {
+  /**
+   * `provider` is the one the line named, and the answer is for that one and no other: the chat's
+   * answers for another provider go first, and a frame of another provider will not adopt this
+   * one. A yes that names nobody is not recorded.
+   */
+  record(sessionId: string, site: string, answer: SiteAnswer, provider: string | null): void {
+    if (provider === null && answer === 'yes') return;
     let chat = this.chats.get(sessionId);
     if (!chat) {
-      chat = { provider: null, sites: new Map() };
+      chat = { provider, sites: new Map() };
       this.chats.set(sessionId, chat);
+    } else if (provider !== null && chat.provider !== provider) {
+      chat.sites.clear();
+      chat.provider = provider;
     }
     chat.sites.set(site, answer);
+  }
+
+  /**
+   * The person moved the chat to `provider` in the window. Answers for another one go at once, so
+   * moving away and back asks again although the daemon never spoke in between. This never adds an
+   * answer. True when some went.
+   */
+  movedTo(sessionId: string, provider: string): boolean {
+    const chat = this.chats.get(sessionId);
+    if (!chat || chat.provider === provider) return false;
+    const changed = chat.sites.size > 0;
+    chat.provider = provider;
+    chat.sites.clear();
+    return changed;
   }
 
   forget(sessionId: string): void {
@@ -803,6 +829,14 @@ export function siteAnswersHeard(sessionId: string, tier: AgentTier, provider: s
   }
 }
 
+/** The person gave the chat another model in the window: answers for another provider go. */
+export function chatMovedToProvider(sessionId: string, provider: string): void {
+  if (!siteAnswers.movedTo(sessionId, provider)) return;
+  for (const entry of views.values()) {
+    if (entry.chat === sessionId) pushState(entry);
+  }
+}
+
 /** A chat was deleted: its answers go. */
 export function forgetChatSiteAnswers(sessionId: string): void {
   siteAnswers.forget(sessionId);
@@ -815,7 +849,7 @@ export function forgetChatSiteAnswers(sessionId: string): void {
 function answerOfEntry(entry: Entry): SiteAnswer | null {
   const site = siteOfEntry(entry);
   if (!site) return null;
-  if (entry.chat === null) return entry.pendingAnswers.get(site) ?? null;
+  if (entry.chat === null) return entry.pendingAnswers.get(site)?.answer ?? null;
   return siteAnswers.answer(entry.chat, site);
 }
 
@@ -914,6 +948,37 @@ function sendShortcut(entry: Entry, action: EmbeddedBrowserShortcut['action']): 
     entry.window.webContents.focus();
   }
   sendToOwner(entry, 'embedded-browser:shortcut', { viewId: entry.viewId, action });
+}
+
+/** A key that writes in a page or submits it; Space and the arrows only scroll one. */
+export function typesIntoPage(
+  input: Pick<Electron.Input, 'key' | 'meta' | 'control' | 'alt'>
+): boolean {
+  if (input.meta || input.control || input.alt) return false;
+  return input.key === 'Enter' || (input.key !== ' ' && [...input.key].length === 1);
+}
+
+/**
+ * The person typed in a tab the agent opened: it is theirs from now on (context.md 4.2), so a
+ * public model is asked about for its sites like in any other tab of theirs. The panel's own record
+ * of the tab follows, and binds the page again as the person's.
+ */
+function takenOver(entry: Entry): void {
+  if (entry.openedBy !== 'agent') return;
+  entry.openedBy = 'person';
+  sendToOwner(entry, 'embedded-browser:taken-over', { viewId: entry.viewId });
+  pushState(entry);
+}
+
+/**
+ * The person's own press in a page the agent opened sends it to another site. The agent chose the
+ * site its tab was on, not this one, so the tab is the person's from here on. Within the site the
+ * tab stays the agent's, and what an operation of the agent does is never the person's.
+ */
+function personLeavesSite(entry: Entry, url: string): boolean {
+  if (entry.openedBy !== 'agent' || entry.agentOps > 0 || entry.agentInputDepth > 0) return false;
+  if (Date.now() - entry.personInputAt > USER_GESTURE_WINDOW_MS) return false;
+  return siteOfUrl(url) !== siteOfEntry(entry);
 }
 
 const HARDENED_PREFERENCES = {
@@ -1287,6 +1352,7 @@ function registerEntry(
     // address bar, so it never carries the person's local access.
     entry.record.personNavigation = false;
     guardNavigation(event, url);
+    if (!event.defaultPrevented && personLeavesSite(entry, url)) takenOver(entry);
   });
   contents.on('will-redirect', guardNavigation);
 
@@ -1409,6 +1475,7 @@ function registerEntry(
   // application menu, so these also win over its accelerators.
   contents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return;
+    if (entry.agentInputDepth === 0 && typesIntoPage(input)) takenOver(entry);
     const mod = process.platform === 'darwin' ? input.meta : input.control;
     const key = input.key.toLowerCase();
     const take = () => event.preventDefault();
@@ -1760,12 +1827,17 @@ export function dismissEmbeddedBrowserNotice(window: BrowserWindow, viewId: stri
   pushState(entry);
 }
 
+/**
+ * Show downloads: the file this tab just saved, in its folder, else the person's Downloads folder.
+ * The renderer names neither path.
+ */
 export function showEmbeddedBrowserDownload(window: BrowserWindow, viewId: string): boolean {
   const entry = entryFor(window, viewId);
-  const id = entry?.download?.id;
+  if (!entry) return false;
+  const id = entry.download?.id;
   const saved = id ? completedDownloadPath(id) : null;
-  if (!saved) return false;
-  shell.showItemInFolder(saved);
+  if (saved) shell.showItemInFolder(saved);
+  else void shell.openPath(app.getPath('downloads'));
   return true;
 }
 
@@ -1844,87 +1916,6 @@ async function reloadManagedAppIfIdle(
   } finally {
     clearTimeout(timer);
   }
-}
-
-export function embeddedBrowserState(
-  window: BrowserWindow,
-  viewId: string
-): EmbeddedBrowserState | null {
-  const entry = entryFor(window, viewId);
-  return entry ? readState(entry) : null;
-}
-
-/**
- * The visible text of the embedded page, for the agent.
- *
- * Runs in the page's own world via `executeJavaScript`, which is the only way
- * in: the view shares no origin with the renderer and has no preload. The
- * expression interpolates only a main-process-clamped integer limit, and the
- * result remains untrusted page content.
- */
-export async function readEmbeddedBrowserText(
-  window: BrowserWindow,
-  viewId: string,
-  maxChars: number
-): Promise<{
-  url: string;
-  title: string;
-  sourceRevision: string;
-  text: string;
-  truncated: boolean;
-} | null> {
-  const entry = entryFor(window, viewId);
-  if (!entry) return null;
-  const contents = entry.view.webContents;
-  const limit = Number.isFinite(maxChars) ? Math.min(40_000, Math.max(0, Math.floor(maxChars))) : 0;
-  // Never return the previous document while a navigation is visibly in
-  // progress. A caller can retry once the toolbar reports the committed state.
-  if (contents.isLoadingMainFrame()) return null;
-
-  // A navigation can commit while executeJavaScript is crossing the process
-  // boundary. Retry once so text, URL and revision always describe one document.
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const revision = entry.revision;
-    const url = contents.getURL();
-    const snapshot = (await contents.executeJavaScript(
-      `(() => { const text = (document.body && document.body.innerText) || ""; const limit = ${limit}; return { text: text.slice(0, limit), truncated: text.length > limit }; })()`
-    )) as { text?: unknown; truncated?: unknown };
-    if (revision !== entry.revision || url !== contents.getURL()) continue;
-    return {
-      url: shownUrl(entry, url).slice(0, MAX_PAGE_URL_CHARS),
-      title: contents.getTitle().slice(0, MAX_PAGE_TITLE_CHARS),
-      sourceRevision: sourceRevision(entry),
-      text: typeof snapshot?.text === 'string' ? snapshot.text : '',
-      truncated: snapshot?.truncated === true,
-    };
-  }
-  return null;
-}
-
-/**
- * A PNG of the embedded page.
- *
- * `capturePage` grabs the compositor's current surface rather than forcing a
- * render, so it works while the view is occluded or off-screen, but returns the
- * *last painted frame* for a hidden window and an **empty image** if the view
- * was hidden and then navigated. Callers must check for the empty case — the
- * failure mode is a zero-byte buffer, not a rejection.
- */
-export async function captureEmbeddedBrowser(
-  window: BrowserWindow,
-  viewId: string
-): Promise<{ png: Buffer; width: number; height: number; sourceRevision: string } | null> {
-  const entry = entryFor(window, viewId);
-  if (!entry) return null;
-  const contents = entry.view.webContents;
-  if (contents.isLoadingMainFrame()) return null;
-  const revision = sourceRevision(entry);
-  const url = contents.getURL();
-  const image = await contents.capturePage();
-  if (image.isEmpty()) return null;
-  if (revision !== sourceRevision(entry) || url !== contents.getURL()) return null;
-  const size = image.getSize();
-  return { png: image.toPNG(), width: size.width, height: size.height, sourceRevision: revision };
 }
 
 /** Everything a page stores, except cookies: see `clearManagedAppSiteData`. */
@@ -2294,8 +2285,8 @@ export function bindEmbeddedBrowser(
   entry.hidden = to.hidden;
   entry.openedBy = to.openedBy;
   if (to.sessionId !== null && entry.pendingAnswers.size > 0) {
-    for (const [site, answer] of entry.pendingAnswers)
-      siteAnswers.record(to.sessionId, site, answer);
+    for (const [site, { answer, provider }] of entry.pendingAnswers)
+      siteAnswers.record(to.sessionId, site, answer, provider);
     entry.pendingAnswers.clear();
   }
   if (wasOpen && (entry.hidden || entry.panelTab === null)) closedToAgent(entry);
@@ -2306,13 +2297,14 @@ export function bindEmbeddedBrowser(
 /**
  * Allow, Hide and Show to the agent (context.md 4.2, 4.3): `answer` for the site the line named.
  * Recorded only while the page is still on that site; otherwise nothing is recorded and the line
- * is drawn again for the site the page is on now.
+ * is drawn again for the site the page is on now. `provider` is the one the line was about.
  */
 export function answerEmbeddedBrowserSite(
   window: BrowserWindow,
   viewId: string,
   site: string,
-  answer: SiteAnswer
+  answer: SiteAnswer,
+  provider: string | null
 ): boolean {
   const entry = entryFor(window, viewId);
   if (!entry) return false;
@@ -2321,11 +2313,11 @@ export function answerEmbeddedBrowserSite(
     return false;
   }
   if (entry.chat === null) {
-    entry.pendingAnswers.set(site, answer);
+    entry.pendingAnswers.set(site, { answer, provider });
     pushState(entry);
     return true;
   }
-  siteAnswers.record(entry.chat, site, answer);
+  siteAnswers.record(entry.chat, site, answer, provider);
   // Every page of that site in this chat draws its line again, and a "no" stops what runs there.
   for (const other of views.values()) {
     if (other.chat !== entry.chat || siteOfEntry(other) !== site) continue;
@@ -2499,7 +2491,7 @@ export async function panelAgentPageText(
   if (first !== 'yes') return { ok: false, why: first };
   const contents = entry.view.webContents;
   if (contents.isLoadingMainFrame()) return { ok: false, why: 'loading' };
-  const limit = Math.min(40_000, Math.max(1, Math.floor(Number(p.maxChars) || 20_000)));
+  const limit = Math.min(48_000, Math.max(1, Math.floor(Number(p.maxChars) || 20_000)));
   const revision = sourceRevision(entry);
   let value: { text?: unknown; total?: unknown } | null = null;
   try {
@@ -2524,22 +2516,6 @@ export async function panelAgentPageText(
     text: typeof value.text === 'string' ? value.text : '',
     totalChars: typeof value.total === 'number' ? value.total : 0,
   };
-}
-
-/** Whether a page is still what it was: the same entry, document and answer. */
-export function panelPageStillUsable(
-  window: BrowserWindow,
-  viewId: string,
-  revision: string,
-  sessionId: string,
-  tier: AgentTier,
-  provider: string
-): AgentUse | 'moved' {
-  const entry = entryFor(window, viewId);
-  if (!entry) return 'gone';
-  const use = agentMayUseEntry(entry, sessionId, tier, provider);
-  if (use !== 'yes') return use;
-  return sourceRevision(entry) === revision ? 'yes' : 'moved';
 }
 
 export function panelPageRevision(window: BrowserWindow, viewId: string): string | null {

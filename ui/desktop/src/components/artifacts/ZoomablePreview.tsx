@@ -1,11 +1,27 @@
-import { useLayoutEffect, useRef, useState, type ReactElement } from 'react';
-import { Button } from '../ui/button';
-import { PreviewBarActions, PreviewIconButton } from './PreviewBar';
+import { useLayoutEffect, useRef, type ReactElement, type ReactNode } from 'react';
 import { PREVIEW_COPY } from './copy';
+import { ContentCorner } from './viewers/ContentCorner';
+import type { FrameZoom } from './viewers/useFrameZoom';
+import { ZoomPill, zoomKeys } from './viewers/ZoomPill';
 
-export function ZoomablePreview({ children }: { children: ReactElement }) {
+/**
+ * A framed document at a zoom: a figure, a report, an HTML file, a sheet of a workbook. The zoom is
+ * in the bar's `⋯`, as a website's is; nothing stands over the document until it is zoomed, and
+ * then one pill says by how much and goes on from there.
+ */
+export function ZoomablePreview({
+  zoom,
+  corner,
+  children,
+}: {
+  /** `useFrameZoom()`, whose `actions` the viewer puts in its bar. */
+  zoom: FrameZoom;
+  /** What else the viewer says in its corner, after the zoom (a workbook's sheet). */
+  corner?: ReactNode;
+  children: ReactElement;
+}) {
   const viewport = useRef<HTMLDivElement>(null);
-  const [percent, setPercent] = useState(100);
+  const { percent } = zoom;
   const previous = useRef(percent);
   useLayoutEffect(() => {
     const box = viewport.current;
@@ -17,47 +33,14 @@ export function ZoomablePreview({ children }: { children: ReactElement }) {
     box.scrollTop =
       percent <= 100 ? 0 : (box.scrollTop + box.clientHeight / 2) * ratio - box.clientHeight / 2;
   }, [percent]);
-  function adjust(delta: number) {
-    setPercent((value) => Math.max(50, Math.min(400, value + delta)));
-  }
   // Below 100%, give the document more layout space before scaling it to the panel.
   // Clip only the pre-transform overflow, so there is no empty area to pan into.
   const scale = percent / 100;
   const extent = scale < 1 ? 100 / scale + '%' : undefined;
   return (
-    <>
-      <PreviewBarActions>
-        <span role="group" aria-label={PREVIEW_COPY.zoomControls} className="flex items-center">
-          <PreviewIconButton
-            compact
-            label={PREVIEW_COPY.zoomOut}
-            disabled={percent === 50}
-            onClick={() => adjust(-25)}
-          >
-            −
-          </PreviewIconButton>
-          <Button
-            type="button"
-            variant="ghost"
-            size="xs"
-            aria-label={PREVIEW_COPY.resetZoom}
-            title={PREVIEW_COPY.resetZoom}
-            onClick={() => setPercent(100)}
-          >
-            <span aria-live="polite" className="tabular-nums">
-              {percent}%
-            </span>
-          </Button>
-          <PreviewIconButton
-            compact
-            label={PREVIEW_COPY.zoomIn}
-            disabled={percent === 400}
-            onClick={() => adjust(25)}
-          >
-            +
-          </PreviewIconButton>
-        </span>
-      </PreviewBarActions>
+    // A frame fades in by itself once its document has painted, so the panel's entrance, which
+    // moves a layer's content, leaves it alone (preview-panel.css).
+    <div className="br-viewer" style={{ animation: 'none' }}>
       <div
         ref={viewport}
         data-preview-zoom={percent}
@@ -66,21 +49,7 @@ export function ZoomablePreview({ children }: { children: ReactElement }) {
         tabIndex={percent > 100 ? 0 : -1}
         className="br-preview-zoom h-full w-full overflow-auto"
         style={{ overflow: scale < 1 ? 'clip' : undefined }}
-        onKeyDown={(event) => {
-          if (
-            event.target !== event.currentTarget ||
-            event.ctrlKey ||
-            event.metaKey ||
-            event.altKey
-          )
-            return;
-          if (event.key === '+' || event.key === '=') adjust(25);
-          else if (event.key === '-') adjust(-25);
-          else if (event.key === '0') setPercent(100);
-          else return;
-          event.preventDefault();
-          event.stopPropagation();
-        }}
+        onKeyDown={zoomKeys(zoom)}
       >
         <div
           className="h-full w-full"
@@ -94,6 +63,12 @@ export function ZoomablePreview({ children }: { children: ReactElement }) {
           {children}
         </div>
       </div>
-    </>
+      {(percent !== 100 || corner) && (
+        <ContentCorner>
+          <ZoomPill zoom={zoom} viewportRef={viewport} />
+          {corner}
+        </ContentCorner>
+      )}
+    </div>
   );
 }

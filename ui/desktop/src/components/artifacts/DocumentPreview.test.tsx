@@ -1,14 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../../contexts/ThemeContext';
 import { GENERATED_THEMES, THEME_FAMILY_IDS } from '../../styles/themes.generated';
 import userEvent from '@testing-library/user-event';
-import DocumentPreview, { pdfPageLocator } from './DocumentPreview';
-import type { ArtifactDocumentFormat, ArtifactFilePreview } from './artifactTypes';
+import DocumentPreview, { drawsWhole, prepareSpreadsheetHtml } from './DocumentPreview';
 import { PREVIEW_COPY } from './copy';
-import { PreviewBar, PreviewBarScope } from './PreviewBar';
+import { pdfPageLocator } from './pdfLocator';
+import type { ArtifactDocumentFormat, ArtifactFilePreview } from './artifactTypes';
+import { panelStore } from './panel/panelStore';
+import { VIEWER_COPY } from './viewers/viewerCopy';
+import { installViewerElectron, resetViewersForTests, showFile } from './viewers/viewerTestKit';
 
 const renderDocx = vi.fn(async (_data: ArrayBuffer, container: HTMLElement) => {
   const wrapper = document.createElement('div');
@@ -159,6 +162,29 @@ describe('DocumentPreview', () => {
       }
     );
   });
+
+  // The type of a page drawn to a narrow panel is too small to read (measured in a real browser by
+  // viewers/documentSelection.browser.test.tsx).
+  it.each(['pdf', 'docx', 'pptx'] as const)(
+    'zooms a %s from the items every page has in the ⋯ menu, and keeps its zoom',
+    async (format) => {
+      installViewerElectron();
+      resetViewersForTests();
+      const shown = showFile(documentFile(format));
+      const items = [PREVIEW_COPY.zoomOut, VIEWER_COPY.fitWidth(100), PREVIEW_COPY.zoomIn];
+      await waitFor(() => expect(shown.more().slice(-3)).toEqual(items));
+      await act(async () => shown.item(PREVIEW_COPY.zoomIn).run());
+      const pill = await screen.findByRole('group', { name: PREVIEW_COPY.zoomControls });
+      expect(pill).toHaveTextContent('125%');
+      shown.unmount();
+
+      const again = showFile(documentFile(format));
+      expect(await screen.findByRole('group', { name: PREVIEW_COPY.zoomControls })).toBeVisible();
+      await act(async () => again.item(VIEWER_COPY.fitWidth(125)).run());
+      expect(screen.queryByRole('group', { name: PREVIEW_COPY.zoomControls })).toBeNull();
+      Reflect.deleteProperty(window, 'electron');
+    }
+  );
 
   it('renders PDF pages without the embedded Chromium controls', async () => {
     render(<DocumentPreview file={documentFile('pdf')} resolvedTheme="light" isResizing={false} />);
@@ -434,47 +460,57 @@ describe('DocumentPreview', () => {
     expect(renderDocx).toHaveBeenCalledOnce();
   });
 
-  it('renders workbook sheets in a script-free frame', async () => {
+  it('draws a sheet in the frame every figure has, with nothing of the workbook’s that runs', async () => {
     render(<DocumentPreview file={documentFile('xlsx')} resolvedTheme="dark" isResizing={false} />);
 
     const frame = await screen.findByLabelText('preview.xlsx, Sheet 1');
     await waitFor(() => expect(frame.getAttribute('srcdoc')).toContain('Gene'));
-    expect(frame.getAttribute('srcdoc')).not.toContain('<script');
-    expect(frame.getAttribute('srcdoc')).toContain('color: rgb(255, 255, 255)');
-    expect(frame.getAttribute('srcdoc')).toContain('background-color: rgb(23, 59, 87)');
-    expect(frame).toHaveAttribute('sandbox', '');
+    const srcdoc = frame.getAttribute('srcdoc') ?? '';
+    expect(srcdoc).not.toContain('window.bad');
+    expect(srcdoc).toContain('color: rgb(255, 255, 255)');
+    expect(srcdoc).toContain('background-color: rgb(23, 59, 87)');
+    // Biorouter's own reporters are the only script, and the policy lets no other run: they are what
+    // lets its text be selected.
+    const nonce = /script-src 'nonce-([0-9a-f]{32})'/.exec(srcdoc)?.[1];
+    expect(srcdoc.match(/<script[^>]*>/g)).toEqual([
+      `<script nonce="${nonce}">`,
+      `<script nonce="${nonce}">`,
+    ]);
+    expect(srcdoc).not.toMatch(/script-src[^;"]*unsafe/);
+    // No origin and no popup. `allow-downloads` is what the one frame has for every figure.
+    const sandbox = frame.getAttribute('sandbox')?.split(/\s+/) ?? [];
+    expect(sandbox).toContain('allow-scripts');
+    for (const open of ['allow-same-origin', 'allow-popups', 'allow-forms', 'allow-top-navigation'])
+      expect(sandbox).not.toContain(open);
   });
 
   /**
-   * The workbook's sheets are picked in the panel's bar, by the names the
-   * workbook gives them (spec 3.8), not from a "Sheet 1 / Sheet 2" strip under
-   * the sheet. The fidelity sentence is the format's InfoTip there too.
+   * The sheets are picked beside the sheet (panel.md 8.2), by the names the workbook gives them,
+   * not from the bar or a "Sheet 1 / Sheet 2" strip. The fidelity sentence is an InfoTip there too.
    */
-  it('picks a sheet by its name from the bar, with the fidelity note as help', async () => {
+  it('picks a sheet by its name over the corner of the sheet, with the fidelity note as help', async () => {
     renderWorkbook.mockResolvedValueOnce([
       '<html><head></head><body><table><tr><td>Counts sheet</td></tr></table></body></html>',
       '<html><head></head><body><table><tr><td>Notes sheet</td></tr></table></body></html>',
     ]);
     readSheetNames.mockResolvedValueOnce(['Counts', 'Q&A notes']);
     render(
-      <PreviewBarScope>
-        <PreviewBar name="preview.xlsx" />
-        <DocumentPreview file={documentFile('xlsx')} resolvedTheme="light" isResizing={false} />
-      </PreviewBarScope>
+      <DocumentPreview file={documentFile('xlsx')} resolvedTheme="light" isResizing={false} />
     );
 
-    const bar = screen.getByTestId('artifact-status-strip');
-    const picker = await within(bar).findByTestId('artifact-sheet-picker');
-    await waitFor(() => expect(picker).toHaveTextContent('Counts'));
-    expect(within(bar).getByTestId('document-fidelity-note')).toHaveAccessibleDescription(
+    const picker = await screen.findByTestId('artifact-sheet-picker');
+    expect(picker).toHaveTextContent('Counts');
+    expect(picker.closest('.br-content-corner')).not.toBeNull();
+    expect(screen.getByTestId('document-fidelity-note')).toHaveAccessibleDescription(
       /formulas show their last computed value/
     );
-    expect(within(bar).getByText(PREVIEW_COPY.documentFormat.xlsx)).toBeInTheDocument();
 
     await userEvent.click(picker);
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Q&A notes' }));
     const frame = await screen.findByLabelText('preview.xlsx, Q&A notes');
     await waitFor(() => expect(frame.getAttribute('srcdoc')).toContain('Notes sheet'));
+    // Converted once: another sheet is drawn from what was read.
+    expect(renderWorkbook).toHaveBeenCalledOnce();
   });
 
   it('revokes workbook blob URLs discovered after the preview unmounts', async () => {
@@ -505,35 +541,29 @@ describe('DocumentPreview', () => {
     );
   });
 
-  it('revokes blob URLs from a workbook conversion invalidated by a theme change', async () => {
-    let resolveWorkbook!: (sheets: string[]) => void;
-    renderWorkbook.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          resolveWorkbook = resolve;
-        })
-    );
+  it('paints a new theme from the workbook it read, without reading it again', async () => {
+    renderWorkbook.mockResolvedValueOnce([
+      '<html><head></head><body><img src="blob:https://preview.test/picture">Gene</body></html>',
+    ]);
     const revokeObjectURL = vi.fn();
     Object.defineProperty(URL, 'revokeObjectURL', {
       configurable: true,
       value: revokeObjectURL,
     });
-    const view = render(
-      <DocumentPreview file={documentFile('xlsx')} resolvedTheme="light" isResizing={false} />
-    );
-    await waitFor(() => expect(renderWorkbook).toHaveBeenCalledOnce());
+    const file = documentFile('xlsx');
+    const view = render(<DocumentPreview file={file} resolvedTheme="light" isResizing={false} />);
+    const srcdoc = () => screen.getByLabelText('preview.xlsx, Sheet 1').getAttribute('srcdoc');
+    await screen.findByLabelText('preview.xlsx, Sheet 1');
+    await waitFor(() => expect(srcdoc()).toContain('color-scheme: light'));
 
-    view.rerender(
-      <DocumentPreview file={documentFile('xlsx')} resolvedTheme="dark" isResizing={false} />
-    );
-    await waitFor(() => expect(renderWorkbook).toHaveBeenCalledTimes(2));
-    resolveWorkbook([
-      '<html><head></head><body><img src="blob:https://preview.test/late-theme"></body></html>',
-    ]);
-
-    await waitFor(() =>
-      expect(revokeObjectURL).toHaveBeenCalledWith('blob:https://preview.test/late-theme')
-    );
+    view.rerender(<DocumentPreview file={file} resolvedTheme="dark" isResizing={false} />);
+    await waitFor(() => expect(srcdoc()).toContain('color-scheme: dark'));
+    expect(renderWorkbook).toHaveBeenCalledOnce();
+    // Its pictures are still the ones that were read, and go when the preview does.
+    expect(srcdoc()).toContain('blob:https://preview.test/picture');
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    view.unmount();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:https://preview.test/picture');
   });
 
   it('renders PowerPoint slides and disposes the viewer on unmount', async () => {
@@ -687,11 +717,146 @@ describe('workbook sheet theming', () => {
     expect(new Set(rendered).size).toBe(THEME_FAMILY_IDS.length);
   });
 
-  // Theming must not have loosened the sandbox that makes this safe to render.
-  it('keeps the strict CSP and script stripping', async () => {
-    const srcdoc = await srcdocFor('alma-mater', 'dark');
-    expect(srcdoc).toContain("default-src 'none'");
-    expect(srcdoc).toContain('font-src data:');
-    expect(srcdoc).not.toContain('<script');
+  // Theming must not have loosened what makes this safe to render: nothing of the workbook's runs,
+  // loads, links or submits, whatever the frame's policy says.
+  it('strips the sheet of everything that runs or leaves it', () => {
+    const html = prepareSpreadsheetHtml(
+      '<html><head><meta http-equiv="refresh" content="0;url=https://x.test"><base href="https://x.test">' +
+        '<link rel="stylesheet" href="https://x.test/a.css"><script>window.bad = 1</script></head>' +
+        '<body onload="window.bad = 2"><a href="https://x.test" target="_blank">Gene</a>' +
+        '<iframe srcdoc="<script>window.bad = 3</script>"></iframe><form action="https://x.test"><input></form>' +
+        '<img src="https://x.test/p.png" onerror="window.bad = 4"><img src="data:image/png;base64,AA=="></body></html>',
+      'dark',
+      'alma-mater',
+      1
+    );
+    const page = new DOMParser().parseFromString(html, 'text/html');
+    // Its policy is the frame's to write, and there is one.
+    expect(page.querySelector('meta[http-equiv]')).toBeNull();
+    expect(html).not.toMatch(/<script|window\.bad|x\.test|<iframe|<form|<input|\son\w+=/i);
+    expect(page.querySelector('a')?.textContent).toBe('Gene');
+    expect([...page.images].map((image) => image.getAttribute('src'))).toEqual([
+      null,
+      'data:image/png;base64,AA==',
+    ]);
+  });
+});
+
+/** Where a document is, beside it (panel.md 8.2), and what its tab keeps of that (14.4). */
+describe('a document in a tab', () => {
+  const PAGE = 800;
+  const scroller = () => document.querySelector<HTMLElement>('.artifact-document-scroll')!;
+
+  /** jsdom has no layout: pages 800px tall, 16 apart, in a view 600px tall. */
+  function layOut(pages: string) {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element
+    ) {
+      const box = (top: number, height: number) =>
+        ({ top, height, bottom: top + height, left: 0, right: 600, width: 600 }) as DOMRect;
+      const at = [...document.querySelectorAll(pages)].indexOf(this);
+      return at < 0 ? box(0, 600) : box(at * (PAGE + 16) - scroller().scrollTop, PAGE);
+    });
+  }
+  const scrollTo = async (top: number) => {
+    scroller().scrollTop = top;
+    await act(async () => {
+      scroller().dispatchEvent(new Event('scroll'));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+  };
+  const position = () => screen.getByTestId('document-position').textContent;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetViewersForTests();
+    installViewerElectron();
+    vi.stubGlobal('IntersectionObserver', undefined);
+    getPdfDocument.mockReturnValue({
+      promise: Promise.resolve({ numPages: 5, getPage: getPdfPage, destroy: destroyPdf }),
+      destroy: destroyPdf,
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('has nothing in the bar but its menu: a selection copies', async () => {
+    const shown = showFile(documentFile('pdf'));
+    await screen.findByLabelText('Page 1 of 5');
+    expect(shown.bar()?.view).toBeUndefined();
+    expect(shown.bar()?.copy).toBeUndefined();
+    expect(shown.more()).toContain('Copy path');
+  });
+
+  it('says which page is read, goes to one it is sent to, and keeps it', async () => {
+    layOut('[data-pdf-page]');
+    const file = documentFile('pdf');
+    const shown = showFile(file);
+    await screen.findByLabelText('Page 1 of 5');
+    await waitFor(() => expect(position()).toBe('Page 1 of 5'));
+    await scrollTo(816 * 2 + 100);
+    expect(position()).toBe('Page 3 of 5');
+    expect(panelStore.view(shown.entryId).page).toBe(3);
+
+    shown.goTo({ page: 4 });
+    await waitFor(() => expect(position()).toBe('Page 4 of 5'));
+    expect(scroller().scrollTop).toBe(816 * 3 - 12);
+    // A page the document does not have is its last one (context.md 4).
+    shown.goTo({ page: 40 });
+    await waitFor(() => expect(position()).toBe('Page 5 of 5'));
+    expect(panelStore.view(shown.entryId).page).toBe(5);
+
+    // The tab was left and comes back: the same page, and nothing moves it.
+    shown.unmount();
+    showFile(file);
+    await waitFor(() => expect(position()).toBe('Page 5 of 5'));
+  });
+
+  it('opens on the sheet it is sent to, whatever its case, and keeps it', async () => {
+    renderWorkbook.mockResolvedValue(
+      ['Counts sheet', 'Notes sheet', 'Last sheet'].map(
+        (text) => `<html><head></head><body><table><tr><td>${text}</td></tr></table></body></html>`
+      )
+    );
+    readSheetNames.mockResolvedValue(['Counts', 'Q&A notes', 'Last']);
+    const file = documentFile('xlsx');
+    const shown = showFile(file);
+    await screen.findByLabelText('preview.xlsx, Counts');
+    // The chat can say which sheet is in front before anyone picked one.
+    await waitFor(() => expect(panelStore.view(shown.entryId).sheet).toBe('Counts'));
+
+    shown.goTo({ sheet: 'q&a NOTES' });
+    await screen.findByLabelText('preview.xlsx, Q&A notes');
+    await waitFor(() => expect(panelStore.view(shown.entryId).sheet).toBe('Q&A notes'));
+    shown.goTo({ sheet: 'No such sheet' });
+    await screen.findByLabelText('preview.xlsx, Last');
+    // A page means nothing to a workbook.
+    shown.goTo({ page: 2 });
+    expect(screen.getByLabelText('preview.xlsx, Last')).toBeInTheDocument();
+
+    shown.unmount();
+    showFile(file);
+    expect(await screen.findByLabelText('preview.xlsx, Last')).toBeInTheDocument();
+    renderWorkbook.mockReset();
+    readSheetNames.mockReset().mockResolvedValue(null);
+  });
+});
+
+// A slide that is not drawn has no text, so a selection running over it would lose its words.
+describe('a deck drawn whole', () => {
+  const deck = (slides: number, padding = 0) => {
+    const names = Array.from({ length: slides }, (_, i) => `ppt/slides/slide${i + 1}.xml`);
+    // Each part is named twice in a zip: where it is, and in the list at the end.
+    const index = new TextEncoder().encode([...names, ...names].join('PK'));
+    const bytes = new Uint8Array(padding + index.length);
+    bytes.set(index, padding);
+    return bytes.buffer;
+  };
+  it('is one of an ordinary length and size', () => {
+    expect(drawsWhole(deck(1))).toBe(true);
+    expect(drawsWhole(deck(60))).toBe(true);
+    expect(drawsWhole(deck(61))).toBe(false);
+    expect(drawsWhole(deck(10, 41 * 1024 * 1024))).toBe(false);
+    // Nothing that reads as a deck: draw it in windows, which is the cheaper mistake.
+    expect(drawsWhole(new Uint8Array([1, 2, 3]).buffer)).toBe(false);
   });
 });

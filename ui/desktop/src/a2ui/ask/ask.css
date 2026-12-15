@@ -1,0 +1,627 @@
+/* The one input family: what an answer asks, the answers above the composer and the controls under a
+   figure. No card, no line around a block and no tint: air and one bold line set it apart. */
+
+.br-ask {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+  width: 100%;
+  color: var(--text-default);
+  font-family: var(--font-body);
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+  overflow-wrap: anywhere;
+}
+.br-ask[data-kind='question'] {
+  max-width: 560px;
+}
+.br-ask[data-kind='form'] {
+  max-width: 420px;
+  gap: 20px;
+}
+/* A table takes the column. The fields beside it keep their measure. */
+.br-ask[data-wide] {
+  max-width: none;
+}
+.br-ask[data-wide] > .br-ask-field:not([data-type='table']) {
+  max-width: 420px;
+}
+.br-ask-head {
+  display: grid;
+  gap: 2px;
+}
+.br-ask-title {
+  margin: 0;
+}
+.br-ask-title,
+.br-ask[data-kind='question'] .br-ask-field > legend {
+  font-size: var(--text-body);
+  font-weight: 600;
+  line-height: calc(var(--text-body) + 8px);
+  text-wrap: pretty;
+}
+.br-ask-note,
+.br-ask-error {
+  margin: 0;
+  font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
+  text-wrap: pretty;
+}
+.br-ask-note {
+  color: var(--text-muted);
+}
+
+/* A field: its label, its control, and one line that is its help or what is wrong. */
+.br-ask-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.br-ask-field > label,
+.br-ask-field > legend,
+.br-ask-number > label {
+  padding: 0;
+  font-size: var(--text-label);
+  font-weight: 500;
+  line-height: var(--text-label--line-height);
+}
+/* A legend stands outside its fieldset's grid, so the gap under it is drawn here. */
+.br-ask-field > legend:not(.sr-only) {
+  margin-bottom: 8px;
+}
+.br-ask-field > legend + .br-ask-note {
+  margin-top: -6px;
+}
+/* Several questions in one block: each is spaced as it would be alone, and they stand apart. */
+.br-ask[data-kind='question'] > .br-ask-field + .br-ask-field {
+  margin-top: 16px;
+}
+.br-ask[data-kind='question'] .br-ask-field > legend:not(.sr-only) {
+  margin-bottom: 16px;
+}
+.br-ask[data-kind='question'] .br-ask-field > legend + .br-ask-note {
+  margin: -14px 0 8px;
+}
+/* A field that comes with another answer, or with More options. */
+.br-ask-field {
+  animation: br-fade-in var(--dur-fast) var(--ease-out);
+}
+
+/* One accent in the family: the button that sends. What is chosen is drawn in ink, and what is cut
+   out around it is the ground of the conversation. */
+:is(.br-ask, .br-ask-controls) :is(.br-ask-option, .br-ask-look, .br-slider, .br-ask-table) {
+  --background-default: var(--background-canvas);
+  --background-accent: var(--text-default);
+  --border-accent: var(--text-default);
+  --text-on-accent: var(--background-canvas);
+}
+
+/* Rows: a mark, the words, a quiet second line. Hover and focus are drawn on the mark, so nothing
+   leaves the column. */
+.br-ask-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+.br-ask-option {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: start;
+  min-height: var(--control-md);
+  padding: 6px 0;
+  cursor: pointer;
+}
+.br-ask-option > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  appearance: none;
+  cursor: pointer;
+}
+.br-ask-option small,
+.br-ask-look small {
+  display: block;
+  color: var(--text-muted);
+  font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
+}
+.br-ask-option em {
+  margin-inline-start: 8px;
+  color: var(--text-muted);
+  font-size: var(--text-supporting);
+  font-style: normal;
+}
+.br-ask-other {
+  color: var(--text-muted);
+}
+.br-ask-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-inline-end: 8px;
+  border-radius: var(--shape-inner);
+}
+.br-ask-mark {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-top: calc((var(--text-body--line-height) - 16px) / 2);
+  border: 1px solid var(--border-control);
+  border-radius: var(--shape-inner);
+  color: var(--text-on-accent);
+  pointer-events: none;
+}
+.br-ask-mark[data-round] {
+  border-width: 1.5px;
+  border-radius: 50%;
+}
+.br-ask-option:hover .br-ask-mark,
+.br-ask-table tr:hover .br-ask-mark {
+  border-color: var(--text-default);
+}
+input:is(:checked, :indeterminate):not([type='radio']) + .br-ask-mark {
+  border-color: var(--background-accent);
+  background: var(--background-accent);
+}
+input:checked + .br-ask-mark[data-round] {
+  border-color: var(--background-accent);
+}
+input:checked + .br-ask-mark[data-round]::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--background-accent);
+}
+input:not(:checked, :indeterminate) + .br-ask-mark svg {
+  visibility: hidden;
+}
+input:focus-visible + .br-ask-mark,
+.br-ask-look:has(input:focus-visible) {
+  box-shadow:
+    0 0 0 2px var(--background-default),
+    0 0 0 4px var(--border-focus);
+}
+/* Something else, chosen: its words become the field, in place. */
+.br-ask-option:has(textarea) {
+  align-items: center;
+}
+.br-ask-option:has(textarea) .br-ask-mark {
+  margin-top: 0;
+}
+.br-ask-option textarea {
+  position: relative;
+  margin: -6px 0;
+}
+
+/* Small drawings to choose between. */
+.br-ask-looks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 8px;
+}
+.br-ask[data-kind='question'] .br-ask-looks {
+  max-width: 420px;
+}
+.br-ask-look {
+  --br-ask-look-ground: var(--background-fill);
+  position: relative;
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--shape-block);
+  padding: 14px 2px 10px;
+  background: var(--br-ask-look-ground);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
+  overflow-wrap: break-word;
+  hyphens: auto;
+  text-align: center;
+  transition: background-color var(--dur-fast-min) var(--ease-out);
+}
+.br-ask-look:hover {
+  --br-ask-look-ground: var(--background-fill-strong);
+}
+.br-ask-look:has(input:checked) {
+  border-color: var(--text-default);
+  color: var(--text-default);
+}
+.br-ask-look input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  appearance: none;
+  cursor: pointer;
+}
+.br-ask-look svg {
+  width: 56px;
+  max-width: 100%;
+  height: 36px;
+}
+
+/* A number: the label and the exact value on one line, the track under them. */
+.br-ask-number {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+}
+/* The thumb is moved by a slot as wide as the track, which would reach past the column. */
+:is(.br-ask, .br-ask-controls) .br-slider {
+  position: relative;
+  block-size: var(--control-sm);
+  overflow: clip;
+  overflow-clip-margin: 6px;
+}
+/* The exact number stands beside it, so the stops need no marks of their own. */
+:is(.br-ask, .br-ask-controls) .br-slider-mark {
+  display: none;
+}
+/* The track is inset for its thumb. Here its ends stand on the edges of the text. */
+.br-ask-number > .br-slider,
+.br-ask-control > .br-slider {
+  grid-column: 1 / -1;
+  width: calc(100% + 16px);
+  margin-inline: -8px;
+}
+.br-ask-value {
+  display: inline-flex;
+  box-sizing: border-box;
+  align-items: center;
+  justify-self: start;
+  min-width: 64px;
+  height: var(--control-md);
+  border-width: 1px;
+  border-style: solid;
+  border-radius: var(--shape-control);
+  padding-inline: 10px;
+  cursor: text;
+}
+/* The edge of a wrong value is the shared field's own, focused or not. */
+.br-ask-value:focus-within:not([aria-invalid='true']) {
+  border-color: var(--border-focus);
+}
+.br-ask-value input {
+  field-sizing: content;
+  min-width: 1ch;
+  max-width: 12ch;
+  border: 0;
+  outline: none;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.br-ask-value > span {
+  padding-inline-start: 4px;
+  color: var(--text-muted);
+}
+.br-ask-pair {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-muted);
+}
+.br-ask-pair .br-ask-value {
+  color: var(--text-default);
+}
+
+/* Digits of one width, so a number does not move its unit while it changes. */
+:is(.br-ask-value input, .br-ask-date, .br-ask-cell, .br-ask-table .num, .br-ask-control > output) {
+  font-family: 'Schibsted Grotesk Digits', var(--font-body);
+  font-variant-numeric: lining-nums;
+}
+html[data-theme='alma-mater']
+  :is(
+    .br-ask-value input,
+    .br-ask-date,
+    .br-ask-cell,
+    .br-ask-table .num,
+    .br-ask-control > output
+  ) {
+  font-family: inherit;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+/* One growing box for every text. It is as tall as its words and never scrolls inside. */
+.br-ask-text {
+  field-sizing: content;
+  min-block-size: var(--control-md);
+  /* One line is as tall as every other field, at each text size. */
+  padding-block: calc((var(--control-md) - var(--text-body--line-height)) / 2 - 1px);
+  position: relative;
+  overflow: hidden;
+  resize: none;
+  overflow-wrap: anywhere;
+}
+.br-ask-text[data-long] {
+  min-block-size: calc(2 * var(--text-body--line-height) + var(--control-md));
+}
+.br-ask-date {
+  width: 132px;
+}
+.br-ask-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.br-ask-file > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.br-ask-file > span > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
+}
+.br-ask-field > [data-slot='button'],
+.br-ask-field > .br-segmented {
+  justify-self: start;
+}
+
+/* Rows to pick and cells to fix. Columns are as wide as their words and the last takes the rest, so
+   short values stay near their row. */
+.br-ask-table {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  container-type: inline-size;
+}
+.br-ask-find {
+  max-width: 240px;
+}
+.br-ask-table-scroll {
+  position: relative;
+  max-height: 320px;
+  overflow: auto;
+}
+.br-ask-table table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+}
+.br-ask-table :is(th, td) {
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 8px 0;
+  overflow-wrap: normal;
+  text-align: start;
+  vertical-align: top;
+  white-space: nowrap;
+}
+.br-ask-table :is(th, td):not(:last-child) {
+  width: 1%;
+  padding-inline-end: 32px;
+}
+.br-ask-table th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--background-default);
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.br-ask-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+/* Long words in the last column wrap; a name or a number never does. */
+.br-ask-table td:last-child:not(.num) {
+  min-width: 12ch;
+  white-space: normal;
+}
+.br-ask-table[data-pick] tbody tr {
+  cursor: pointer;
+}
+.br-ask-table[data-pick] :is(th, td):first-child {
+  width: 28px;
+  min-width: 28px;
+  padding-inline-end: 12px;
+}
+.br-ask-table .num {
+  text-align: end;
+}
+.br-ask-table label {
+  position: relative;
+  display: block;
+  width: 16px;
+  cursor: pointer;
+}
+/* The target is the cell, not the 16px box. */
+.br-ask-table label input {
+  position: absolute;
+  inset: -8px -12px -8px 0;
+  width: 28px;
+  height: 36px;
+  margin: 0;
+  opacity: 0;
+  appearance: none;
+  cursor: pointer;
+}
+.br-ask-table .br-ask-cell {
+  field-sizing: content;
+  width: auto;
+  min-width: 88px;
+  max-width: 320px;
+  height: var(--control-sm);
+  margin: -4px 0 -4px -8px;
+  padding-inline: 8px;
+}
+.br-ask-table-scroll > .br-ask-note {
+  padding-block: 8px;
+}
+
+.br-ask-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.br-ask-actions > .br-ask-note {
+  padding-inline: 8px;
+}
+:is(.br-ask, .br-ask-controls, .br-answer-chips) .br-ask-quiet {
+  color: var(--text-muted);
+}
+.br-ask-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: max-content;
+  min-height: var(--control-sm);
+  border: 0;
+  border-radius: var(--shape-inner);
+  padding: 0;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
+}
+.br-ask-more:hover {
+  color: var(--text-default);
+}
+.br-ask-more:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+.br-ask-more svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Controls that move a figure: a name with its value, and what moves it under them. */
+.br-ask-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 16px 32px;
+  min-width: 0;
+  color: var(--text-default);
+  font-family: var(--font-body);
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+  container-type: inline-size;
+}
+.br-ask-control {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 12px;
+  min-width: 0;
+}
+.br-ask-control[data-track] {
+  width: 200px;
+}
+.br-ask-control > :is(span:not(.br-field), label:not(.br-ask-option)) {
+  color: var(--text-muted);
+  font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
+}
+.br-ask-control > output {
+  font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
+}
+.br-ask-control > :not(:first-child, output) {
+  grid-column: 1 / -1;
+}
+.br-ask-control-list {
+  width: 200px;
+}
+.br-ask-use {
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.br-ask-use[data-off] {
+  visibility: hidden;
+  opacity: 0;
+}
+
+/* Likely answers, above the message field or under their question. */
+.br-answer-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  animation: br-fade-in var(--dur-fast) var(--ease-out);
+}
+.br-answer-chips [data-slot='button'] {
+  max-width: 100%;
+  font-weight: 400;
+}
+
+@container (max-width: 400px) {
+  .br-ask-control[data-track] {
+    width: 100%;
+  }
+}
+
+/* A narrow column: closer columns, and what still does not fit scrolls inside the table. */
+@container (max-width: 520px) {
+  .br-ask-table :is(th, td):not(:last-child) {
+    padding-inline-end: 12px;
+  }
+  .br-ask-table[data-pick] :is(th, td):first-child {
+    width: 26px;
+    min-width: 26px;
+    padding-inline-end: 10px;
+  }
+  .br-ask-table td:last-child:not(.num) {
+    min-width: 0;
+    white-space: nowrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .br-ask-field,
+  .br-answer-chips {
+    animation: none;
+  }
+  .br-ask-look,
+  .br-ask-use {
+    transition: none;
+  }
+}
+
+/* System colors drop every ground and shadow, so a choice keeps its edge and its dot. */
+@media (forced-colors: active) {
+  input:is(:checked, :indeterminate):not([type='radio']) + .br-ask-mark,
+  input:checked + .br-ask-mark[data-round]::after {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .br-ask-look:has(input:checked) {
+    border-color: Highlight;
+  }
+  input:focus-visible + .br-ask-mark,
+  .br-ask-look:has(input:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

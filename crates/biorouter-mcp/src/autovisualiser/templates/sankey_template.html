@@ -59,8 +59,8 @@
                     const height = given ?? Math.round(Math.max(width < 480 ? 340 : 360, Math.min(1600, top + most * (pad + 16)))), { nodes, links } = lay([[beside ? left : 0, top], [width - (beside ? right : 0), height - 4]], pad, held);
                     const reach = columns.map((c) => level * Math.max(0, ...c.map((n) => (out(n) ? 0 : wide(lines[n.index]) / (outer(n) ? 1 : 2) + 6))));
                     const parts = links.map((l) => { const [x0, x1] = [l.source.x1, l.target.x0], [a, b] = [reach[l.source.layer], reach[l.target.layer]], by = Math.min(1, (0.6 * (x1 - x0)) / (a + b || 1)); return { ...l, x0, x1: l.target.pass ? l.target.x1 : x1, from: x0 + a * by, to: x1 - b * by }; });
-                    // How much of a box's width a flow runs through.
-                    const crossed = (b) => { const xs = [...d3.range(b[0], b[2], 4), b[2]]; return xs.filter((x) => parts.some((f) => { if (x < f.x0 || x > f.x1) return false; const y = middle(f, x), h = f.width / 2; return y + h > b[1] && y - h < b[3]; })).length / xs.length; };
+                    // How much of a box's width a flow runs through. Each step counts from the one before it, so that a thin steep flow is not missed between two.
+                    const crossed = (b) => { const xs = [...d3.range(b[0], b[2], 4), b[2]]; return xs.filter((x, i) => parts.some((f) => { if (x < f.x0 || x > f.x1) return false; const y = [middle(f, Math.max(f.x0, xs[i - 1] ?? x)), middle(f, x)], h = f.width / 2; return Math.max(...y) + h > b[1] && Math.min(...y) - h < b[3]; })).length / xs.length; };
                     // Names choose in turn and then once more, so that one gives way to a neighbor that has nowhere else to stand.
                     const real = nodes.filter((n) => !n.pass), spot = new Map(), order = [...real.filter(out), ...real.filter((n) => !out(n))].filter((n) => wide(lines[n.index]));
                     for (const n of [...order, ...order]) {

@@ -28,6 +28,7 @@ import { ChatType } from '../types/chat';
 import TurnActivityIndicator from './TurnActivityIndicator';
 import { deriveTrailingActivity, type PendingSteer } from '../utils/trailingActivity';
 import { ChatState } from '../types/chatState';
+import { matches } from '../shortcuts/match';
 import type { ArtifactSource } from './artifacts/artifactTypes';
 import { cn } from '../utils';
 import {
@@ -341,11 +342,8 @@ export default function ProgressiveMessageList({
       return;
     }
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const isMac = window.electron.platform === 'darwin';
-      const isSearchShortcut = (isMac ? e.metaKey : e.ctrlKey) && e.key === 'f';
-
-      if (isSearchShortcut) {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (matches(event, 'find.open')) {
         // Immediately render all messages when search is triggered (the batch
         // timer is cleared by the effect above when `hidden` changes).
         rememberEnd();

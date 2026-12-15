@@ -243,7 +243,7 @@ describe('how the panel and composer are wired', () => {
   const src = (relative: string) => readFileSync(join(__dirname, '..', relative), 'utf8');
 
   it('captures through the main process, not a DOM screenshot library', () => {
-    const viewer = src('components/artifacts/panel/useAreaSelection.ts');
+    const viewer = src('components/artifacts/panel/useAreaSelection.tsx');
     // `capturePage` is a compositor grab and is the only thing that can see
     // into the sandboxed `srcdoc` frames most artifacts render in. Every
     // DOM-walking alternative returns an empty box for a figure.
@@ -252,7 +252,7 @@ describe('how the panel and composer are wired', () => {
       recursive: true,
       encoding: 'utf8',
     }).filter((file) => /\.tsx?$/.test(file));
-    expect(artifacts).toContain(join('panel', 'useAreaSelection.ts'));
+    expect(artifacts).toContain(join('panel', 'useAreaSelection.tsx'));
     for (const library of ['html2canvas', 'html-to-image', 'modern-screenshot', 'snapdom']) {
       for (const file of artifacts) {
         expect(src(join('components', 'artifacts', file)), file).not.toContain(library);

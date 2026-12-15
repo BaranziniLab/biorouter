@@ -1,317 +1,320 @@
-import { UIResourceRenderer } from '@mcp-ui/client';
+import { useCallback, useMemo, type ReactElement } from 'react';
+import type { Prompt } from '../../../a2ui/protocol';
+import { useResolvedTheme } from '../../../contexts/ThemeContext';
 import { artifactFileErrorMessage } from '../../../utils/artifactFileErrors';
 import { describeUnsupportedFormat } from '../../../utils/formatSupport';
-import { openInBrowser } from '../../../utils/openInBrowser';
-import { ExternalLink, File, Globe } from '../../icons/app-icons';
-import { artifactCardKind } from '../../MCPUIResourceRenderer';
-import { ARTIFACT_CARD_COPY } from '../../toolCallCopy';
+import DecisionHistory from '../../decisions/DecisionHistory';
+import { ExternalLink, File } from '../../icons/app-icons';
 import { Button } from '../../ui/button';
 import { InfoTip } from '../../ui/info-tip';
-import { ArtifactFrame } from '../ArtifactFrame';
-import { artifactKey, artifactResourceUri, formatBytes } from '../artifactIdentity';
-import type { ArtifactSource } from '../artifactTypes';
-import { basenameFromPath, extensionFromPath } from '../artifactUtils';
+import { formatBytes } from '../artifactIdentity';
+import type { ArtifactFilePreview, ArtifactSource } from '../artifactTypes';
+import {
+  basenameFromPath,
+  dirnameFromPath,
+  extensionFromPath,
+  resolveArtifactPath,
+} from '../artifactUtils';
 import { PREVIEW_COPY } from '../copy';
-import type { ArtifactPreviewBodyProps } from '../panel/previewState';
-import { PreviewBarMeta, PreviewSkeleton } from '../PreviewBar';
-import { ZoomablePreview } from '../ZoomablePreview';
-import { ArtifactErrorState } from './StateMessage';
-// Each viewer brings its own stylesheet, so the order here is their order in the page.
-import { ImageFilePreview } from './ImageFile';
-import { TextFilePreview } from './TextFile';
-import { DirectoryTreePreview } from '../files/FileTree';
 import DocumentPreview from '../DocumentPreview';
-import WebPagePreview from '../WebPagePreview';
+import { FolderListing } from '../files/FolderListing';
+import type { ArtifactRenderError } from '../frameMessages';
 import NotebookPreview from '../NotebookPreview';
-import DecisionHistory from '../../decisions/DecisionHistory';
+import { PreviewSkeleton } from '../panel/panelControls';
+import type { PanelEntry, PanelKey, PanelPlace } from '../panel/panelTypes';
+import { placeFromArtifact } from '../panel/placeFromArtifact';
+import type { PreviewState } from '../panel/previewState';
+import { ArtifactBody } from './ArtifactBody';
+import { ImageFilePreview } from './ImageFile';
+import { ArtifactErrorState } from './StateMessage';
+import { TextFilePreview } from './TextFile';
+import { FileMenuProvider, PlainBar, fileActions } from './viewerBar';
+import { ViewerEntryProvider, useShownRevision } from './viewerEntry';
+
+/** Goes to a place: in this tab, or in a new one. */
+export type OpenPlace = (place: PanelPlace, how: { newTab: boolean }) => void;
+
+export interface PreviewBodyProps {
+  panelKey: PanelKey;
+  entry: PanelEntry;
+  /** What the loader read for this entry (`usePanelContent`). */
+  state: PreviewState;
+  /** A tab that fades out is only looked at. */
+  role: 'current' | 'outgoing';
+  surface: 'chat' | 'replay';
+  sessionId?: string;
+  workingDir?: string;
+  readOnly?: boolean;
+  isResizing: boolean;
+  onOpenPlace: OpenPlace;
+  onDirty(): void;
+  onRenderError?: (error: ArtifactRenderError) => void;
+  /** A live chat only: what an answer's view asks goes to its composer (artifacts.md 3.8). */
+  onPrompt?: Prompt;
+}
 
 /**
- * What a `ui://` artifact is, in the word its transcript card uses (Figure,
- * Report, App), as the bar's meta. Without it the bar only repeated the tab's
- * title under the tab (principle 2: no repeated labels), and a figure has no
- * line count, row count or page count to say instead. One classifier, the
- * card's own (`artifactCardKind`), so the two never name a thing differently.
+ * What a panel tab shows: every place except a website (`web/WebPageView.tsx`) and the start page.
+ *
+ * A viewer says what its bar holds as data (`useBarSpec`), keeps how it was looked at in the entry
+ * (`useEntryView`), and goes to the line, page, sheet or zoom an opening names
+ * (`panelStore.goTo`). The panel draws the bar, the tabs and the fade around it.
  */
-function ArtifactKindMeta({ artifact }: { artifact: ArtifactSource }) {
+export function PreviewBody(props: PreviewBodyProps): ReactElement {
   return (
-    <PreviewBarMeta>
-      <span data-testid="artifact-kind-meta">
-        {ARTIFACT_CARD_COPY.kind[artifactCardKind(artifact, artifactResourceUri(artifact))]}
-      </span>
-    </PreviewBarMeta>
+    <ViewerEntryProvider key={props.entry.id} entry={props.entry}>
+      <PlaceBody {...props} />
+    </ViewerEntryProvider>
   );
 }
 
-/** Draws the folder tree's selected file, which is this component again. */
-const renderSelectedFile = (props: ArtifactPreviewBodyProps) => <ArtifactPreviewBody {...props} />;
-
-export function ArtifactPreviewBody({
-  preview,
-  artifact,
-  resolvedTheme,
+function PlaceBody({
+  entry,
+  state,
+  role,
+  surface,
+  sessionId,
+  workingDir,
+  readOnly = false,
   isResizing,
-  trustedFrameRef,
-  onOpenArtifactInTab,
-  isBrowsingUrl,
-  onStartBrowsing,
-  browserViewId,
-  onOpenInNewTab,
-  onCloseBrowserTab,
-  onLiveState,
-  isMenuCovering = false,
-  onLiveBrowserViewChange = () => {},
-  onLiveBrowserShareChange,
-  onStopAgent,
-  isAnnotating = false,
-  annotationSnapshotDataUrl = null,
-  refreshRevision = 0,
-  renderedReviewPath,
-}: ArtifactPreviewBodyProps) {
-  if (preview.kind === 'loading') {
-    // A first visit only (a tab that has been seen shows its last preview). It
-    // shows nothing for 200ms — most reads land sooner — then three quiet lines
-    // on the paper (preview-panel.css). No word: the bar above already names
-    // what is coming.
-    return <PreviewSkeleton />;
-  }
+  onOpenPlace,
+  onDirty,
+  onRenderError,
+  onPrompt,
+}: PreviewBodyProps): ReactElement | null {
+  const { place } = entry;
+  const live = surface === 'chat' && !readOnly && role === 'current';
+  const path =
+    place.kind === 'file' ? (resolveArtifactPath(place.path, workingDir) ?? place.path) : null;
+  const file = state.kind === 'file' ? state.preview : null;
+  const fileKind =
+    !file || file.kind === 'error'
+      ? 'missing'
+      : file.kind === 'directory' || file.kind === 'gitDirectory'
+        ? 'folder'
+        : 'file';
+  const menuPath = file?.path ?? path;
+  const loading = state.kind === 'loading';
+  const menu = useMemo(
+    () => (loading || menuPath === null ? [] : fileActions(menuPath, fileKind)),
+    [fileKind, loading, menuPath]
+  );
+  useShownRevision(entry.id, file && 'revision' in file ? file.revision : undefined);
 
-  if (preview.kind === 'error') {
-    return <ArtifactErrorState message={preview.message} />;
-  }
-
-  if (preview.kind === 'html') {
-    // The loader has already prepared the document (offline libraries), so the
-    // frame does not do it again. Render errors are still heard by the panel's
-    // own listener, through `trustedFrameRef`.
-    return (
-      <>
-        <ArtifactKindMeta artifact={artifact} />
-        <ZoomablePreview key={preview.html}>
-          <ArtifactFrame
-            artifactKey={artifactKey(artifact)}
-            title={artifact.title}
-            html={preview.html}
-            prepared
-            place="panel"
-            hideTitle={false}
-            isResizing={isResizing}
-            frameRef={trustedFrameRef}
-          />
-        </ZoomablePreview>
-      </>
-    );
-  }
-
-  if (preview.kind === 'externalUrl') {
-    // Ordinary live pages open **only** on a person's click (BB-02): a link
-    // clicked in a message (`openedBy: 'click'`), Open here on this card, or a
-    // tab a page in the browser opened under the person's gesture (BB-04). The
-    // sole automatic case is a main-process-approved app served by this
-    // window's active BioRouter daemon; WebPagePreview creation independently
-    // rechecks that same scope before granting its managed-app request policy.
-    //
-    // This card is the whole boundary between "the user browsed somewhere" and
-    // "something else navigated the user's app". An MCP resource link with an
-    // http(s) URI already becomes an artifact with no transcript card and can
-    // auto-open; if that path rendered a live view directly, any extension
-    // could make an arbitrary site load and execute here. Such an artifact never
-    // carries `openedBy` (only the transcript's click handler sets it), so it
-    // still waits for the person.
-    if (preview.managedApp || isBrowsingUrl) {
+  const body = () => {
+    if (state.kind === 'loading') return <PreviewSkeleton />;
+    if (state.kind === 'error') {
       return (
-        <WebPagePreview
-          key={browserViewId ?? preview.url}
-          url={preview.url}
-          viewId={browserViewId}
-          navigateRevision={artifact.kind === 'externalUrl' ? artifact.openedAt : undefined}
-          requireManagedApp={preview.managedApp}
-          refreshRevision={refreshRevision}
-          // The native view has no shared z-index with the DOM, so it has to be
-          // hidden while the resize shield is up or it paints straight over it.
-          isSuspended={isResizing || isAnnotating || isMenuCovering}
-          onOpenInNewTab={onOpenInNewTab}
-          onCloseTab={onCloseBrowserTab}
-          onStateChange={
-            browserViewId && onLiveState ? (state) => onLiveState(browserViewId, state) : undefined
-          }
-          snapshotDataUrl={annotationSnapshotDataUrl}
-          onViewIdChange={onLiveBrowserViewChange}
-          onStopAgent={onStopAgent}
-          onAgentShareChange={onLiveBrowserShareChange}
-          onOpenExternal={(url) => void openInBrowser(url)}
-          // BB-21: only a page the person opened offers the Chrome import.
-          allowChromeImport={
-            !preview.managedApp &&
-            !(artifact.kind === 'externalUrl' && artifact.openedBy === 'agent')
-          }
-        />
+        <>
+          <PlainBar />
+          <ArtifactErrorState message={state.message} path={path ?? undefined} />
+        </>
       );
     }
+    switch (place.kind) {
+      case 'start':
+      case 'web':
+        return null;
+      case 'decisions':
+        // The one place individual decision calls are listed. Keyed by the opening, so a row
+        // pressed in the summary applies its filter even to an open tab.
+        return (
+          <DecisionHistory
+            key={place.sessionId}
+            sessionId={place.sessionId}
+            filter={place.filter}
+            filterKey={entry.openedAt}
+          />
+        );
+      case 'artifact':
+        if (state.kind !== 'html' && state.kind !== 'mcpResource') return null;
+        return (
+          <ArtifactBody
+            artifactKey={place.key}
+            title={entry.title}
+            state={state}
+            isResizing={isResizing}
+            onPrompt={live ? onPrompt : undefined}
+            onDirty={role === 'current' ? onDirty : undefined}
+            onRenderError={live ? onRenderError : undefined}
+          />
+        );
+      case 'file':
+        if (!file) return null;
+        return (
+          <FileBody
+            file={file}
+            line={place.line}
+            mentionedOnly={place.mentionedOnly === true}
+            isResizing={isResizing}
+            sessionId={live ? sessionId : undefined}
+            onOpenPlace={onOpenPlace}
+            onDirty={role === 'current' ? onDirty : undefined}
+          />
+        );
+    }
+  };
+  return <FileMenuProvider actions={menu}>{body()}</FileMenuProvider>;
+}
 
-    // On the paper, no card and no shadow (spec 3.8): the URL and two choices.
-    return (
-      <div data-testid="artifact-external-page" className="br-preview-state">
-        <Globe className="h-5 w-5 text-text-muted" aria-hidden="true" />
-        <div className="br-preview-state__line break-all text-body text-text-default">
-          {preview.url}
-        </div>
-        <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+/** A file or a folder, by what its bytes are. */
+function FileBody({
+  file,
+  line,
+  mentionedOnly,
+  isResizing,
+  sessionId,
+  onOpenPlace,
+  onDirty,
+}: {
+  file: ArtifactFilePreview;
+  line?: number;
+  mentionedOnly: boolean;
+  isResizing: boolean;
+  /** A live chat: what may be asked about, and what may review a page it wrote. */
+  sessionId?: string;
+  onOpenPlace: OpenPlace;
+  onDirty?: () => void;
+}): ReactElement | null {
+  const resolvedTheme = useResolvedTheme();
+  const openLink = useCallback(
+    (artifact: ArtifactSource, newTab: boolean) =>
+      onOpenPlace(placeFromArtifact(artifact), { newTab }),
+    [onOpenPlace]
+  );
+  switch (file.kind) {
+    case 'error':
+      return (
+        <>
+          <PlainBar />
+          <FileErrorState file={file} mentionedOnly={mentionedOnly} onOpenPlace={onOpenPlace} />
+        </>
+      );
+    case 'directory':
+    case 'gitDirectory':
+      return (
+        <>
+          <PlainBar />
+          <FolderListing key={file.path} path={file.path} onOpenPlace={onOpenPlace} />
+        </>
+      );
+    case 'image':
+      return <ImageFilePreview file={file} sessionId={sessionId} />;
+    case 'document':
+      return <DocumentPreview file={file} resolvedTheme={resolvedTheme} isResizing={isResizing} />;
+    case 'binary':
+      return (
+        <>
+          <PlainBar />
+          <UnsupportedFile file={file} />
+        </>
+      );
+    case 'text':
+    case 'html':
+      return extensionFromPath(file.path) === 'ipynb' ? (
+        <NotebookPreview file={file} resolvedTheme={resolvedTheme} sourceLine={line} />
+      ) : (
+        <TextFilePreview
+          file={file}
+          resolvedTheme={resolvedTheme}
+          onOpenArtifact={openLink}
+          sourceLine={line}
+          reviewPath={sessionId ? file.path : undefined}
+          isResizing={isResizing}
+          onDirty={onDirty}
+        />
+      );
+  }
+}
+
+function FileErrorState({
+  file,
+  mentionedOnly,
+  onOpenPlace,
+}: {
+  file: Extract<ArtifactFilePreview, { kind: 'error' }>;
+  mentionedOnly: boolean;
+  onOpenPlace: OpenPlace;
+}) {
+  // Main says these two the same way on purpose: it never tells whether a path outside the chat's
+  // folders exists. Choosing the file in the system's own window is what lets this window read it.
+  const notReadable =
+    !mentionedOnly && (file.code === 'ENOENT' || file.error.startsWith('Access denied'));
+  const files = window.electron?.panelFiles;
+  return (
+    <ArtifactErrorState
+      // A path the assistant only NAMED never existed, so this does not say it was moved or
+      // deleted. `mentionedOnly` survives only when nothing confirmed the path.
+      message={
+        notReadable
+          ? PREVIEW_COPY.couldNotOpenPath
+          : artifactFileErrorMessage(file, { mentionedOnly })
+      }
+      path={file.path}
+      code={file.code}
+      action={
+        notReadable &&
+        files && (
           <Button
             type="button"
             variant="secondary"
             size="sm"
-            data-testid="artifact-open-here"
-            onClick={() => onStartBrowsing?.(preview.url)}
+            className="mt-2"
+            onClick={() => {
+              void files.choose('file', dirnameFromPath(file.path)).then((path) => {
+                if (path) onOpenPlace({ kind: 'file', path }, { newTab: false });
+              });
+            }}
           >
-            <Globe className="h-4 w-4" aria-hidden="true" />
-            {PREVIEW_COPY.openHere}
+            {PREVIEW_COPY.chooseIt}
           </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => void openInBrowser(preview.url)}
-          >
-            <ExternalLink className="h-4 w-4" aria-hidden="true" />
-            {PREVIEW_COPY.openInBrowser}
-          </Button>
-        </div>
+        )
+      }
+    />
+  );
+}
+
+/**
+ * Text-decodable files are drawn as text (see isTextArtifact in the main process). Reaching here
+ * means the bytes are genuinely binary (or the file is too large), so there is nothing to show.
+ *
+ * Where we know *which* format this is and why we decline it, say so. One generic sentence for a
+ * .doc, a .heic and a .key leaves the user unable to tell whether their file is broken, the app is
+ * broken, or the format was never supported.
+ */
+function UnsupportedFile({ file }: { file: Extract<ArtifactFilePreview, { kind: 'binary' }> }) {
+  const unsupported = describeUnsupportedFormat(extensionFromPath(file.path));
+  const name = basenameFromPath(file.path);
+  // The name, `DOC · 24 KB` and one button (spec 3.8). Why it is not shown,
+  // and what to do instead, is the InfoTip beside the format: one hover, one
+  // Tab, and read aloud with the format line.
+  const reason = [
+    unsupported ? unsupported.reason : PREVIEW_COPY.binaryFallbackReason,
+    unsupported?.suggestion,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return (
+    <div data-testid="artifact-binary-file" className="br-preview-state">
+      <File className="h-5 w-5 text-text-muted" aria-hidden="true" />
+      <div className="text-label text-text-default">{name}</div>
+      <div className="flex items-center gap-1 text-supporting text-text-muted">
+        <span className="br-viewer-count">
+          {unsupported ? `${unsupported.label} · ` : ''}
+          {formatBytes(file.size)}
+        </span>
+        <InfoTip label={name} help={reason} />
       </div>
-    );
-  }
-
-  if (preview.kind === 'mcpResource' && artifact.kind === 'mcpResource') {
-    return (
-      <>
-        <ArtifactKindMeta artifact={artifact} />
-        <UIResourceRenderer
-          resource={artifact.resource}
-          supportedContentTypes={['rawHtml']}
-          htmlProps={{
-            autoResizeIframe: { height: false, width: false },
-            style: { width: '100%', height: '100%', minHeight: '100%', border: 'none' },
-            iframeRenderData: { host: 'biorouter', theme: resolvedTheme },
-          }}
-        />
-      </>
-    );
-  }
-
-  if (preview.kind === 'decisions' && artifact.kind === 'decisions') {
-    // The one place individual decision calls are listed. Keyed by the open, so
-    // a row clicked in the summary applies its filter even to an open tab.
-    return (
-      <DecisionHistory
-        key={artifact.sessionId}
-        sessionId={artifact.sessionId}
-        filter={artifact.filter}
-        filterKey={artifact.openedAt}
-      />
-    );
-  }
-
-  if (preview.kind !== 'file') return null;
-  const file = preview.preview;
-
-  if (file.kind === 'error') {
-    return (
-      <ArtifactErrorState
-        // A path the assistant only NAMED never existed, so the generic ENOENT
-        // copy ("moved, renamed, or deleted") would assert a history it does not
-        // have. `mentionedOnly` survives only when nothing confirmed the path.
-        message={artifactFileErrorMessage(file, {
-          mentionedOnly: artifact.kind === 'file' && artifact.mentionedOnly === true,
-        })}
-        path={file.path}
-        code={file.code}
-      />
-    );
-  }
-
-  if (file.kind === 'image') {
-    return <ImageFilePreview key={file.path} file={file} />;
-  }
-
-  if (file.kind === 'document') {
-    return <DocumentPreview file={file} resolvedTheme={resolvedTheme} isResizing={isResizing} />;
-  }
-
-  if ((file.kind === 'text' || file.kind === 'html') && extensionFromPath(file.path) === 'ipynb') {
-    return <NotebookPreview file={file} resolvedTheme={resolvedTheme} />;
-  }
-
-  if (file.kind === 'gitDirectory' || file.kind === 'directory') {
-    return (
-      <DirectoryTreePreview
-        key={file.path}
-        directory={file}
-        resolvedTheme={resolvedTheme}
-        isResizing={isResizing}
-        onOpenArtifactInTab={onOpenArtifactInTab}
-        renderBody={renderSelectedFile}
-      />
-    );
-  }
-
-  if (file.kind === 'binary') {
-    // Text-decodable files already fall through to the plain-text preview below
-    // (see isTextArtifact in the main process). Reaching here means the bytes are
-    // genuinely binary (or the file is too large), so there is nothing to show.
-    //
-    // Where we know *which* format this is and why we decline it, say so. One
-    // generic sentence for a .doc, a .heic and a .key leaves the user unable to
-    // tell whether their file is broken, the app is broken, or the format was
-    // never supported.
-    const unsupported = describeUnsupportedFormat(extensionFromPath(file.path));
-    const name = basenameFromPath(file.path);
-    // The name, `DOC · 24 KB` and one button (spec 3.8). Why it is not shown,
-    // and what to do instead, is the InfoTip beside the format: one hover, one
-    // Tab, and read aloud with the format line.
-    const reason = [
-      unsupported ? unsupported.reason : PREVIEW_COPY.binaryFallbackReason,
-      unsupported?.suggestion,
-    ]
-      .filter(Boolean)
-      .join(' ');
-    return (
-      <div data-testid="artifact-binary-file" className="br-preview-state">
-        <File className="h-5 w-5 text-text-muted" aria-hidden="true" />
-        <div className="text-label text-text-default">{name}</div>
-        <div className="flex items-center gap-1 text-supporting text-text-muted">
-          <span className="tabular-nums">
-            {unsupported ? `${unsupported.label} · ` : `${file.mimeType} · `}
-            {formatBytes(file.size)}
-          </span>
-          <InfoTip label={name} help={reason} />
-        </div>
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          className="mt-2"
-          onClick={() => window.electron.openDirectoryInExplorer(file.path)}
-        >
-          <ExternalLink className="h-4 w-4" aria-hidden="true" />
-          {PREVIEW_COPY.openFile}
-        </Button>
-      </div>
-    );
-  }
-
-  // Keyed by path so the Preview/Raw toggle resets when a different file opens —
-  // the panel stays mounted across artifacts, so the state would otherwise stick
-  // and show a CSV as raw text just because the last markdown was.
-  if (file.kind === 'text' || file.kind === 'html') {
-    return (
-      <TextFilePreview
-        key={file.path}
-        file={file}
-        resolvedTheme={resolvedTheme}
-        onOpenArtifact={onOpenArtifactInTab}
-        sourceLine={artifact.kind === 'file' ? artifact.line : undefined}
-        reviewPath={renderedReviewPath}
-      />
-    );
-  }
-  return null;
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        className="mt-2"
+        onClick={() => window.electron.openDirectoryInExplorer(file.path)}
+      >
+        <ExternalLink className="h-4 w-4" aria-hidden="true" />
+        {PREVIEW_COPY.openFile}
+      </Button>
+    </div>
+  );
 }

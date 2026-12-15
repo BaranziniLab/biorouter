@@ -5,13 +5,15 @@
   // The host only names them; the values are the style file's, so a frame never takes a look from outside.
   const merge = (a, b) => (b && typeof b === 'object' && !Array.isArray(b) && a && typeof a === 'object' && !Array.isArray(a)
     ? Object.fromEntries([...new Set([...Object.keys(a), ...Object.keys(b)])].map((k) => [k, k in b ? merge(a[k], b[k]) : a[k]])) : b ?? a);
-  const base = window.__BR_VIZ_STYLE__, chosen = [window.__BR_VIZ_HOST_LOOK__].flat().filter((n) => typeof n === 'string' && Object.hasOwn(base.quick ?? {}, n));
+  // 'chat' and 'panel' are said by Biorouter, 'page' by Open in browser. Framed with nothing said ('embed') is an application's figure.
+  const place = window.__BR_VIZ_HOST_PLACE__ || (parent === window ? 'page' : 'embed');
+  // What the style says of one place: in the answer a word in a plot is the size of the words around it.
+  const base = merge(window.__BR_VIZ_STYLE__, window.__BR_VIZ_STYLE__.places?.[place]), chosen = [window.__BR_VIZ_HOST_LOOK__].flat().filter((n) => typeof n === 'string' && Object.hasOwn(base.quick ?? {}, n));
   const S = (window.__BR_VIZ_STYLE__ = chosen.reduce((s, n) => merge(s, base.quick[n]), base)); // later readers (custom, timeline) see the look in force
   const mode = window.__BR_VIZ_THEME__ || query.get('theme') || window.__BR_VIZ_HOST_THEME__ || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   const family = window.__BR_VIZ_HOST_FAMILY__ || query.get('family') || 'parchment';
   const scale = Math.min(1.5, Math.max(0.8, Number(window.__BR_VIZ_HOST_SCALE__) || 1));
-  // 'chat' and 'panel' are said by Biorouter, 'page' by Open in browser. Framed with nothing said ('embed') is an application's figure.
-  const place = window.__BR_VIZ_HOST_PLACE__ || (parent === window ? 'page' : 'embed'), given = window.__BR_VIZ_TEXT__ || {}, inReport = !!window.__BR_VIZ_IN_REPORT__;
+  const given = window.__BR_VIZ_TEXT__ || {}, inReport = !!window.__BR_VIZ_IN_REPORT__;
   // Biorouter's own row offers the data and the pictures. Where there is none (a browser, an application, a report) the word "Data" stays under the figure.
   const hosted = (place === 'chat' || place === 'panel') && !inReport, asks = hosted && !!window.__BR_VIZ_HOST_ASK__;
   const D = S.dim, pen = document.createElement('canvas').getContext('2d');
@@ -446,7 +448,7 @@
       for (const t of svg.querySelectorAll('text[data-tick="x"]')) { const b = t.getBBox(); t.toggleAttribute('data-under', b.x < fl + foot.offsetWidth + 4 && b.x + b.width > fl - 4); } // a tick the foot would half hide is hidden whole
       for (const { o, at: to } of C.spread(here.map((o) => ({ o, y: o.y })), size * 1.28, p.bottom - size * 0.6)) {
         const d = html(box, 'i', 'fig-dot'); d.style.cssText = `left:${o.x}px;top:${o.y}px;background:${L.lineOf(o.color)}`;
-        const t = rich(html(box, 'span', 'fig-at'), o.value); t.toggleAttribute('data-near', o === m);
+        const t = rich(html(box, 'span', 'fig-at'), o.value); t.toggleAttribute('data-near', o === m); if (o.name) t.dataset.name = o.name; // the name a right click gives with the value
         t.style.top = to - t.offsetHeight / 2 + 'px'; t.style.left = (left ? o.x - 10 - t.offsetWidth : o.x + 10) + 'px';
       }
       // A name at a line's end that a value would half cover is hidden whole while the values show.

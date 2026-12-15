@@ -804,9 +804,16 @@ type ElectronAPI = {
     bind: (viewId: string, to: EmbeddedBrowserBinding) => Promise<void>;
     /**
      * Allow, Hide and Show to the agent for the site the line names (context.md 4.2). Main records
-     * it only while the page is still on `site`.
+     * it only while the page is still on `site`, and for `provider` alone: the one the line named.
      */
-    answerSite: (viewId: string, site: string, answer: 'yes' | 'no') => Promise<void>;
+    answerSite: (
+      viewId: string,
+      site: string,
+      answer: 'yes' | 'no',
+      provider?: string | null
+    ) => Promise<void>;
+    /** The person moved a chat to another provider: main drops its answers for any other one. */
+    chatMoved: (sessionId: string, provider: string) => Promise<void>;
     /** A chat was deleted: main drops the person's site answers for it (context.md 4.1). */
     forgetChat: (sessionId: string) => Promise<void>;
     /** The page's selected text, read when the person sends a message. */
@@ -830,22 +837,6 @@ type ElectronAPI = {
       action: 'back' | 'forward' | 'reload' | 'stop' | 'reload-if-idle'
     ) => Promise<boolean>;
     destroy: (viewId: string) => Promise<void>;
-    readText: (
-      viewId: string,
-      maxChars: number
-    ) => Promise<{
-      url: string;
-      title: string;
-      sourceRevision: string;
-      text: string;
-      truncated: boolean;
-    } | null>;
-    capture: (viewId: string) => Promise<{
-      path: string;
-      width: number;
-      height: number;
-      sourceRevision: string;
-    } | null>;
     clearData: (viewId: string) => Promise<boolean>;
     onState: (
       callback: (payload: { viewId: string; state: EmbeddedBrowserState }) => void
@@ -862,6 +853,7 @@ type ElectronAPI = {
     ) => Promise<boolean>;
     stopFind: (viewId: string) => Promise<void>;
     dismissNotice: (viewId: string) => Promise<void>;
+    /** The file this tab just saved, in its folder; the Downloads folder when there is none. */
     showDownload: (viewId: string) => Promise<boolean>;
     setBookmark: (viewId: string, bookmarked: boolean) => Promise<boolean>;
     bookmarks: () => Promise<EmbeddedBrowserBookmark[]>;
@@ -869,6 +861,8 @@ type ElectronAPI = {
     /** The address field's search engine once Chrome's was imported; `null` for Google. */
     searchEngine?: () => Promise<SearchEngine | null>;
     onOpened: (callback: (payload: EmbeddedBrowserOpened) => void) => () => void;
+    /** The person typed in a page the agent opened: the tab is theirs now (context.md 4.2). */
+    onTakenOver: (callback: (payload: { viewId: string }) => void) => () => void;
     onShortcut: (callback: (payload: EmbeddedBrowserShortcut) => void) => () => void;
   };
   /**
@@ -1531,8 +1525,10 @@ const electronAPI: ElectronAPI = {
         hidden: to.hidden,
         openedBy: to.openedBy,
       }),
-    answerSite: (viewId: string, site: string, answer: 'yes' | 'no') =>
-      ipcRenderer.invoke('embedded-browser:answer-site', { viewId, site, answer }),
+    answerSite: (viewId: string, site: string, answer: 'yes' | 'no', provider?: string | null) =>
+      ipcRenderer.invoke('embedded-browser:answer-site', { viewId, site, answer, provider }),
+    chatMoved: (sessionId: string, provider: string) =>
+      ipcRenderer.invoke('embedded-browser:chat-moved', { sessionId, provider }),
     forgetChat: (sessionId: string) =>
       ipcRenderer.invoke('embedded-browser:forget-chat', { sessionId }),
     selection: (viewId: string) => ipcRenderer.invoke('embedded-browser:selection', { viewId }),
@@ -1556,9 +1552,6 @@ const electronAPI: ElectronAPI = {
     control: (viewId: string, action: 'back' | 'forward' | 'reload' | 'stop' | 'reload-if-idle') =>
       ipcRenderer.invoke('embedded-browser:control', { viewId, action }),
     destroy: (viewId: string) => ipcRenderer.invoke('embedded-browser:destroy', { viewId }),
-    readText: (viewId: string, maxChars: number) =>
-      ipcRenderer.invoke('embedded-browser:read-text', { viewId, maxChars }),
-    capture: (viewId: string) => ipcRenderer.invoke('embedded-browser:capture', { viewId }),
     clearData: (viewId: string) => ipcRenderer.invoke('embedded-browser:clear-data', { viewId }),
     onState: (callback: (payload: { viewId: string; state: EmbeddedBrowserState }) => void) => {
       const wrapped = (_event: unknown, payload: { viewId: string; state: EmbeddedBrowserState }) =>
@@ -1589,6 +1582,13 @@ const electronAPI: ElectronAPI = {
       ipcRenderer.on('embedded-browser:opened', wrapped);
       return () => {
         ipcRenderer.removeListener('embedded-browser:opened', wrapped);
+      };
+    },
+    onTakenOver: (callback: (payload: { viewId: string }) => void) => {
+      const wrapped = (_event: unknown, payload: { viewId: string }) => callback(payload);
+      ipcRenderer.on('embedded-browser:taken-over', wrapped);
+      return () => {
+        ipcRenderer.removeListener('embedded-browser:taken-over', wrapped);
       };
     },
     onShortcut: (callback: (payload: EmbeddedBrowserShortcut) => void) => {

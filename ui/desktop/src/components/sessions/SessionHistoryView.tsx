@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Share2, Copy, Check, AlertCircle, Globe, ArrowRight } from '../icons/app-icons';
 import { ENTITY_ICONS } from '../icons/entity-icons';
 import { resumeSession } from '../../sessions';
@@ -12,6 +12,11 @@ import { formatChatTimestamp } from '../../utils/dateUtils';
 import { createSharedSession } from '../../sharedSessions';
 import { billedSessionTokenEstimate, formatBilledTokenEstimate } from '../../utils/billedTokens';
 import ProgressiveMessageList from '../ProgressiveMessageList';
+import {
+  ArtifactChatProvider,
+  useOpenFromTranscript,
+  useSavedArtifactChat,
+} from '../artifacts/ArtifactChatContext';
 import ArtifactViewer from '../artifacts/ArtifactViewer';
 import { useArtifactPanel } from '../artifacts/useArtifactPanel';
 import { useReplayPanelKey } from '../artifacts/panel/usePanel';
@@ -248,7 +253,10 @@ const SessionHistoryView: React.FC<SessionHistoryViewProps> = ({
     [session.id]
   );
 
-  const messages = session.conversation || [];
+  const messages = useMemo(() => session.conversation ?? [], [session.conversation]);
+  // The transcript and the panel read the chat's figures by one index, as in the live chat.
+  const artifactChat = useSavedArtifactChat(messages, session.working_dir);
+  const openFromTranscript = useOpenFromTranscript(artifactChat.index, openArtifact);
   const billedTokenEstimate = billedSessionTokenEstimate(session);
 
   const setView = useNavigation();
@@ -414,68 +422,76 @@ const SessionHistoryView: React.FC<SessionHistoryViewProps> = ({
             this box; the `data-preview-area` marks are how the grid places the
             pieces (`main.css`, RUNG 2), and the column and body flatten rather
             than re-parent, so the panel is never remounted. */}
-        <div
-          ref={splitPaneRef}
-          {...artifactPanel.splitPaneProps}
-          className="relative flex flex-1 min-h-0 min-w-0"
-        >
-          <div data-preview-area="column" className="flex min-w-0 flex-1 flex-col">
-            {/* The privacy marker is in the band from the first frame, not in a
+        <ArtifactChatProvider value={artifactChat}>
+          <div
+            ref={splitPaneRef}
+            {...artifactPanel.splitPaneProps}
+            className="relative flex flex-1 min-h-0 min-w-0"
+          >
+            <div data-preview-area="column" className="flex min-w-0 flex-1 flex-col">
+              {/* The privacy marker is in the band from the first frame, not in a
                 line that renders only once the chat has loaded: a marker that
                 arrives a beat late can be missed by someone reading fast, which
                 is the failure R10 exists to prevent. It reads the LOCAL tier, so
                 a declassification made from this band clears it at once. */}
-            <div data-preview-area="header" className="flex-shrink-0">
-              <PageHeader
-                title={session.name}
-                onBack={onBack}
-                backLabel={BACK}
-                // The person's own chat, so its folder is written as everywhere else in the
-                // app, `~` for the home folder (utils/folderPath.ts). SharedSessionView keeps
-                // the sharer's absolute path.
-                info={
-                  session.working_dir
-                    ? ranIn(tildePath(session.working_dir, homeFolder()))
-                    : undefined
-                }
-                adornment={
-                  tier || facts.length > 0 ? (
-                    <span className="flex min-w-0 items-center gap-2">
-                      {tier ? <PrivacyBadge tier={tier} /> : null}
-                      {facts.length > 0 ? (
-                        <span className="truncate">{facts.join(' · ')}</span>
-                      ) : null}
-                    </span>
-                  ) : undefined
-                }
-                actions={!isLoading ? actions : undefined}
-              />
-            </div>
-            <div data-preview-area="body" className="flex min-h-0 flex-1 flex-col">
-              {/* ⚠ `size="chat"`, and it is the ONLY measure on this surface:
+              <div data-preview-area="header" className="flex-shrink-0">
+                <PageHeader
+                  title={session.name}
+                  onBack={onBack}
+                  backLabel={BACK}
+                  // The person's own chat, so its folder is written as everywhere else in the
+                  // app, `~` for the home folder (utils/folderPath.ts). SharedSessionView keeps
+                  // the sharer's absolute path.
+                  info={
+                    session.working_dir
+                      ? ranIn(tildePath(session.working_dir, homeFolder()))
+                      : undefined
+                  }
+                  adornment={
+                    tier || facts.length > 0 ? (
+                      <span className="flex min-w-0 items-center gap-2">
+                        {tier ? <PrivacyBadge tier={tier} /> : null}
+                        {facts.length > 0 ? (
+                          <span className="truncate">{facts.join(' · ')}</span>
+                        ) : null}
+                      </span>
+                    ) : undefined
+                  }
+                  actions={!isLoading ? actions : undefined}
+                />
+              </div>
+              <div data-preview-area="body" className="flex min-h-0 flex-1 flex-col">
+                {/* ⚠ `size="chat"`, and it is the ONLY measure on this surface:
                   the same `--measure-chat` the live chat's composer reads. */}
-              <div data-preview-area="transcript" className="flex min-h-0 flex-1 flex-col">
-                <ReadableContent size="chat" className="flex min-h-0 flex-1 flex-col px-6">
-                  <SessionMessages
-                    messages={messages}
-                    isLoading={isLoading}
-                    error={error}
-                    onRetry={onRetry}
-                    sessionId={session.id}
-                    workingDir={session.working_dir}
-                    onOpenArtifact={openArtifact}
-                  />
-                </ReadableContent>
+                <div data-preview-area="transcript" className="flex min-h-0 flex-1 flex-col">
+                  <ReadableContent size="chat" className="flex min-h-0 flex-1 flex-col px-6">
+                    <SessionMessages
+                      messages={messages}
+                      isLoading={isLoading}
+                      error={error}
+                      onRetry={onRetry}
+                      sessionId={session.id}
+                      workingDir={session.working_dir}
+                      onOpenArtifact={openFromTranscript}
+                    />
+                  </ReadableContent>
+                </div>
               </div>
             </div>
-          </div>
 
-          {/* No `onRenderError`: a saved transcript has no live turn to hand a
+            {/* No `onRenderError`: a saved transcript has no live turn to hand a
               broken figure back to, so ArtifactViewer installs no repair
               listener. And nothing auto-opens here; the panel appears when the
-              reader clicks a card, never because the page loaded. */}
-          {presented && <ArtifactViewer {...artifactPanel.viewerProps} />}
-        </div>
+              reader opens something, never because the page loaded. */}
+            {presented && (
+              <ArtifactViewer
+                {...artifactPanel.viewerProps}
+                surface="replay"
+                workingDir={session.working_dir}
+              />
+            )}
+          </div>
+        </ArtifactChatProvider>
       </MainPanelLayout>
 
       <ModalShell

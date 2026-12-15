@@ -8,6 +8,8 @@ import type {
 } from '../../api';
 import { proseOnly } from '../../a2ui/answerText';
 import { selectToolSurface } from '../../a2ui/toolResource';
+import { defaultChatStreamRegistry, isRunningState } from '../../hooks/chatStreamStore';
+import type { ChatState } from '../../types/chatState';
 import { getTextContent } from '../../types/message';
 import { normalizeExternalHttpUrl } from '../../utils/externalUrl';
 import { unwrapGuardrailFrameInContent } from '../../utils/guardrailFrame';
@@ -25,8 +27,10 @@ import {
 
 /**
  * Every artifact a chat holds, by key, with its versions folded (artifacts.md 4.3).
- * Nothing reads it yet; step 3 moves the panel, the transcript and the counts
- * onto it. `artifactSources(index)` is today's list, in today's order.
+ * The transcript and the side panel read it through `ArtifactChatContext`; the
+ * number in Chat summary is `artifactSources(index)`, after the check that a file
+ * the assistant only named is there (`useSessionArtifacts` in BaseChat.tsx). For a
+ * chat that is not on screen, `chatArtifactIndex(sessionId)`.
  *
  * Keys: `fig:<id>` (an id from a figure tool or code execution), `app:<id>`,
  * `file:<path>`, `url:<href>`, `call:<toolRequestId>` (`:<n>` for the second
@@ -89,8 +93,8 @@ export const EMPTY_ARTIFACT_INDEX: ArtifactIndex = {
 };
 
 /**
- * What the panel lists: what `collectArtifactsFromMessages` returns. A link the
- * assistant only wrote is in the index, for the start page's Places, not here.
+ * What the chat made or named, in the order it first appeared. A link the assistant
+ * only wrote is in the index, for the start page, and not here.
  */
 export function artifactSources(index: ArtifactIndex): ArtifactSource[] {
   return index.ordered.flatMap((entry) => {
@@ -105,9 +109,12 @@ const FIGURE_TOOLS = /^(?:a2ui|autovisualiser|autovisualizer)__render_(?:figure|
 const CODE_EXECUTION = 'code_execution__execute_code';
 const ARTIFACT_META = 'biorouter/artifact';
 const DASHBOARD_URI_PREFIX = 'ui://dashboard/';
-const APP_URI = /^ui:\/\/agent[-_]drafter\/([^/?#]+)/i;
+const APP_URI = /^ui:\/\/agent[-_]drafter\/([^/?#]+)$/i;
+// Only Application Drafter's own results are an app, whatever address another tool gives its page:
+// an app may open the side panel, and its newest result replaces the one before.
+const APP_TOOLS = /^agent_drafter__/;
 
-// The prose half, as BaseChat.tsx has it: what may follow a path in a sentence,
+// The prose half: what may follow a path in a sentence,
 // files by a closed list of extensions, and a folder only by its trailing slash.
 const ARTIFACT_PATH_ANCHOR = String.raw`(?:file://|~[\\/]|\.{1,2}[\\/]|[a-z]:[\\/]|/|\\\\)`;
 const ARTIFACT_PATH_TAIL = String.raw`(?=$|[\s)\]},;]|[.!?](?=$|[\s)\]},;]))`;
@@ -233,13 +240,18 @@ function figureSummary(tool: string, contents: Content[]): string[] {
   }
 }
 
+function appIdOf(tool: string, source: ArtifactSource, uri: string): string | undefined {
+  if (source.kind !== 'html' || !(APP_TOOLS.test(tool) || tool === CODE_EXECUTION))
+    return undefined;
+  return APP_URI.exec(uri)?.[1];
+}
+
 function entryKind(source: ArtifactSource, uri: string, meta: ArtifactMeta | null) {
   if (source.kind === 'externalUrl') return 'page';
   if (source.kind === 'file') return 'file';
   if (source.kind === 'view') return 'view';
   if (source.kind !== 'html') return 'resource';
   const address = uri.toLowerCase();
-  if (APP_URI.test(address)) return 'app';
   if (
     address.startsWith(DASHBOARD_URI_PREFIX) ||
     meta?.kind === 'dashboard' ||
@@ -508,8 +520,8 @@ export function buildArtifactIndex(
         const uri = isEmbeddedResource(result)
           ? ((result.resource as { uri?: string } | undefined)?.uri ?? '')
           : '';
-        const kind = entryKind(source, uri, meta);
-        const app = kind === 'app' ? APP_URI.exec(uri)?.[1] : undefined;
+        const app = appIdOf(call.name, source, uri);
+        const kind = app ? 'app' : entryKind(source, uri, meta);
         const callKey = `call:${content.id}${nth > 1 ? `:${nth}` : ''}${seen > 1 ? `~${seen}` : ''}`;
         const key = id
           ? `fig:${id}`
@@ -641,4 +653,55 @@ export function buildArtifactIndex(
     },
     lastTurn: turn,
   };
+}
+
+/**
+ * What a transcript asks to open, as the chat knows it. A card reads its source from one result and
+ * has no key for it; the index does, and an application it made several times is one application.
+ */
+export function indexedSource(index: ArtifactIndex, source: ArtifactSource): ArtifactSource {
+  if (source.kind !== 'html' || source.key) return source;
+  const same = index.entries.find((entry) => {
+    const known = entry.source();
+    return (
+      known?.kind === 'html' && known.sourceUri === source.sourceUri && known.html === source.html
+    );
+  });
+  const app = source.sourceUri?.match(APP_URI)?.[1];
+  return (same ?? (app ? index.current(`app:${app}`) : undefined))?.source() ?? source;
+}
+
+/**
+ * The answer that is still being written, which is read for the files it names only
+ * once it is done: until then a path in it can be half a path.
+ */
+export function streamingAnswerIndex(
+  chatState: ChatState,
+  messages: readonly Message[]
+): number | undefined {
+  const last = messages.length - 1;
+  return isRunningState(chatState) && messages[last]?.role === 'assistant' ? last : undefined;
+}
+
+/** The index of each transcript last asked for; a new message makes a new transcript. */
+const indexed = new WeakMap<
+  Message[],
+  { workingDir?: string; streaming?: number; index: ArtifactIndex }
+>();
+
+/**
+ * A chat's index from the messages this window holds, whether or not the chat is on
+ * screen. A chat this window has not loaded has none, and asking never loads one.
+ */
+export function chatArtifactIndex(sessionId: string): ArtifactIndex {
+  const snapshot = defaultChatStreamRegistry.peekController(sessionId)?.getSnapshot();
+  if (!snapshot || snapshot.messages.length === 0) return EMPTY_ARTIFACT_INDEX;
+  const { messages, session, chatState } = snapshot;
+  const workingDir = session?.id === sessionId ? session.working_dir : undefined;
+  const streaming = streamingAnswerIndex(chatState, messages);
+  const known = indexed.get(messages);
+  if (known && known.workingDir === workingDir && known.streaming === streaming) return known.index;
+  const index = buildArtifactIndex(messages, workingDir, streaming);
+  indexed.set(messages, { workingDir, streaming, index });
+  return index;
 }

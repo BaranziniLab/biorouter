@@ -864,7 +864,7 @@ describe('rung 2 — the panel stays mounted across a crossing', () => {
   });
 
   it('animates the existing preview body rather than the grid box', () => {
-    expect(VIEWER).toContain('usePreviewMotion(previewBodyRef');
+    expect(VIEWER).toContain('usePreviewMotion(bodyRef');
     expect(VIEWER).not.toContain("'transition-[opacity,translate,transform]'");
   });
 });
@@ -926,14 +926,5 @@ describe('the preview text measure is the chat measure', () => {
     expect(table).toContain('data-preview-scroller=""');
     expect(code).toContain('data-preview-intrinsic="code"');
     expect(text).toContain('data-preview-scroller=""');
-  });
-
-  it('aligns the status strip to the reading column while preserving its full-width rule', () => {
-    const rule = onlyRule('.br-preview-measure-strip');
-    expect(property(rule.body, 'padding-inline')).toBe(
-      'max(14px, calc((100% - var(--measure-chat)) / 2))'
-    );
-    expect(depthAt(rule.index)).toBe(0);
-    expect(codeWithoutComments(VIEWER).match(/br-preview-measure-strip/g) ?? []).toHaveLength(1);
   });
 });

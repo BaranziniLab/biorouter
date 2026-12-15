@@ -29,6 +29,7 @@ import Hub from './components/Hub';
 import { PairRouteState } from './components/Pair';
 import { ChatGroupsProvider, useChatGroups } from './contexts/ChatGroupsContext';
 import { requestNewTab } from './components/chatGroups/newTabRegistry';
+import { startPanelCommands } from './components/chatGroups/panelCommands';
 import { useEmptyPairRedirect } from './components/chatGroups/useEmptyPairRedirect';
 import { useNewChatTabRequests } from './components/chatGroups/useNewChatTabRequests';
 import { useSavedTabTitleSync } from './components/chatGroups/useSavedTabTitleSync';
@@ -75,6 +76,7 @@ import { DUR } from './styles/motion';
 import ConfigureProvidersRoute from './components/settings/providers/ConfigureProvidersRoute';
 
 import { useNavigation } from './hooks/useNavigation';
+import { useWorkspaceChannel } from './hooks/useWorkspaceChannel';
 import { errorMessage } from './utils/conversionUtils';
 import { startChatFailureNotice } from './utils/startChatFailure';
 import { dismissScreenToasts, toastError } from './toasts';
@@ -660,7 +662,7 @@ export function AppInner() {
     []
   );
 
-  // Show or Hide Side Panel: Option+Cmd+B, Ctrl+Alt+B (panel.md 11). On the desktop the View
+  // Show or Hide Side Panel: Option+Cmd+B, Ctrl+Shift+B (`panel.toggle`). On the desktop the View
   // menu owns the accelerator and sends `toggle-side-panel`, so the key never reaches the page; a
   // served browser has no menu, and one keydown listener answers there. The chat on screen
   // answers through panelToggleRegistry.
@@ -680,6 +682,10 @@ export function AppInner() {
 
   // The Biorouter Browser's page events reach every chat's panel, on screen or not.
   useEffect(() => startPageEvents(), []);
+
+  // What a chat's model asks of the side panel is answered here, whatever page is in front.
+  useEffect(() => startPanelCommands(), []);
+  useWorkspaceChannel();
 
   // Cmd+T / Ctrl+T — a new tab. Sent by the Go menu's "New Chat" item; like
   // Cmd+W it can only be a menu item, because the menu already owned the key and

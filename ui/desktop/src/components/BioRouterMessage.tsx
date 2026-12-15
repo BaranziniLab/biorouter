@@ -388,6 +388,8 @@ export default function BioRouterMessage({
                   renderText={renderMarkdown}
                   streaming={isStreaming}
                   onPrompt={prompt}
+                  viewKey={message.id ?? `m${messageIndex}`}
+                  onOpenArtifact={onOpenArtifact}
                 />
               ) : (
                 renderMarkdown(displayText)

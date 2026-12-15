@@ -193,7 +193,7 @@ describe('a late row the person did not cause moves nothing on screen', () => {
       jsx: 'automatic',
       platform: 'browser',
       define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
-      loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl' },
+      loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl', '.woff2': 'empty' },
       logLevel: 'silent',
     });
     script = bundle.outputFiles[0].text;

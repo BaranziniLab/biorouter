@@ -1,15 +1,19 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { useThemeFamily, type ThemeFamily } from '../../contexts/ThemeContext';
 import { useFontSize } from '../../hooks/useFontSize';
 import { CODE_FONT_FAMILY, codeThemesByFamily } from '../../styles/codeTheme';
 import MarkdownContent from '../MarkdownContent';
-import { InfoTip } from '../ui/info-tip';
+import { ArtifactFrame } from './ArtifactFrame';
 import type { ArtifactFilePreview } from './artifactTypes';
 import { normalizeCodeLanguage, sandboxedSurface } from './artifactUtils';
 import { PREVIEW_COPY } from './copy';
+import { inertHtml, inertMarkup } from './inertHtml';
 import { sandboxFontBody, sandboxFontStyles } from './previewFonts';
-import { PreviewBarMeta } from './PreviewBar';
+import type { BarSpec } from './panel/barSpec';
+import { CodeBlock } from './viewers/CodeBlock';
+import { useRawView } from './viewers/useRawView';
+import { copyTextAction, useViewerBar } from './viewers/viewerBar';
 import digitsFont from '../../../public/fonts/files/schibsted-grotesk-latin-wght-normal.woff2?url&inline';
 
 type NotebookFile = Extract<ArtifactFilePreview, { kind: 'text' | 'html' }>;
@@ -72,14 +76,16 @@ function safeNotebookHtml(
     themeFamily,
     resolvedTheme
   );
+  const page = inertHtml(html);
+  const output = `${page.head.innerHTML}${page.body.innerHTML}`;
   // pandas can emit a grid via <table border="1">. Reset those edges before
   // drawing the shared table's row rules and forced-colors outline.
-  return `<!doctype html><html><head><meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:">
+  return inertMarkup(
+    inertHtml(`<!doctype html><html><head><meta charset="utf-8">
     <style>
       ${sandboxFontStyles(themeFamily, html)}
       html,body{margin:0;color:${foreground};background:${background};font:calc(14px * ${fontScale})/calc(20px * ${fontScale}) ${sandboxFontBody(themeFamily)}}
-      body{padding:8px 0}
+      .output{box-sizing:border-box;padding:8px 0;overflow-x:auto}
       img,svg{max-width:100%;height:auto}
       table{border:1px solid transparent;background:${fill};background-clip:padding-box;border-collapse:separate;border-spacing:0;border-radius:0;overflow:hidden;font-variant-numeric:lining-nums}
       td,th{border:0;border-top:1px solid ${border};padding:8px 12px;text-align:right;font-weight:400;line-height:calc(22px * ${fontScale})}
@@ -89,7 +95,32 @@ function safeNotebookHtml(
       @media (forced-colors:active){table{border-color:CanvasText}}
       ${sandboxDigits(themeFamily, html)}
       ::selection{background:${selection}}
-    </style></head><body>${html}</body></html>`;
+    </style></head><body><div class="output">${output}</div></body></html>`)
+  );
+}
+
+/**
+ * An output a cell wrote as HTML, in a frame of its own: its words can be selected, asked about and
+ * copied like the rest of the notebook's. The frame is as tall as what it holds; a long table
+ * scrolls in it past the height main.css gives it.
+ */
+function NotebookHtml({ html, place }: { html: string; place: string }) {
+  const [height, setHeight] = useState<number>();
+  return (
+    // The scale its text is at, which is how a frame's menu finds its place on the page.
+    <div data-preview-zoom="100" className="br-paper-nb-frame" style={{ height }}>
+      <ArtifactFrame
+        artifactKey={place}
+        title="HTML notebook output"
+        html={html}
+        prepared
+        inert
+        place="panel"
+        hideTitle={false}
+        onHeight={setHeight}
+      />
+    </div>
+  );
 }
 
 /** The panel's code size (13/21, preview-panel.css), not the chat fence's 12/20. */
@@ -103,11 +134,14 @@ function NotebookOutputView({
   resolvedTheme,
   themeFamily,
   fontScale,
+  place,
 }: {
   output: NotebookOutput;
   resolvedTheme: 'light' | 'dark';
   themeFamily: ThemeFamily;
   fontScale: number;
+  /** Its cell and its number there, which no other output has. */
+  place: string;
 }) {
   if (output.output_type === 'error') {
     const traceback =
@@ -158,14 +192,9 @@ function NotebookOutputView({
   const html = joined(data['text/html']);
   if (html) {
     return (
-      <iframe
-        title="HTML notebook output"
-        srcDoc={safeNotebookHtml(html, resolvedTheme, themeFamily, fontScale)}
-        sandbox=""
-        // The frame's own document paints the family ground; this only covers
-        // the moment before it loads, so it must agree — `bg-white` flashed
-        // white over every dark theme. Its floor is main.css's.
-        className="w-full bg-background-default"
+      <NotebookHtml
+        html={safeNotebookHtml(html, resolvedTheme, themeFamily, fontScale)}
+        place={place}
       />
     );
   }
@@ -206,15 +235,26 @@ function NotebookOutputView({
   return null;
 }
 
+/**
+ * The notebook as it is read: each cell's words and code, a blank line between. The file itself
+ * (Raw) is JSON with every picture in it, which is no use in a message.
+ */
+function readableText(notebook: Notebook): string {
+  return notebook.cells
+    .map((cell) => joined(cell.source).trim())
+    .filter(Boolean)
+    .join('\n\n');
+}
+
 export default function NotebookPreview({
   file,
   resolvedTheme,
+  sourceLine,
 }: {
   file: NotebookFile;
   resolvedTheme: 'light' | 'dark';
+  sourceLine?: number;
 }) {
-  const themeFamily = useThemeFamily();
-  const { fontScale } = useFontSize();
   const parsed = useMemo(() => {
     try {
       const value = JSON.parse(file.text) as Partial<Notebook>;
@@ -228,118 +268,141 @@ export default function NotebookPreview({
     }
   }, [file.text]);
 
-  if (!parsed.notebook) {
-    return (
-      <div className="br-preview-state">
-        <p className="br-preview-state__line text-body text-text-muted">
-          {PREVIEW_COPY.notebookUnreadable(parsed.error ?? '')}
-        </p>
-      </div>
-    );
-  }
-
-  const notebook = parsed.notebook;
-  // Normalised: an IRkernel notebook declares `R`, and Prism's registry is
-  // case-sensitive, so its cells used to render as unhighlighted text.
-  const language = normalizeCodeLanguage(
-    notebook.metadata?.language_info?.name || notebook.metadata?.kernelspec?.language || 'python'
-  );
-  const kernel = notebook.metadata?.kernelspec?.display_name;
-  const cellCount = notebook.cells.length;
+  const { showRaw, switched, scrollerRef, view } = useRawView({ renderable: true, sourceLine });
+  const copied = showRaw || !parsed.notebook ? file.text : readableText(parsed.notebook);
+  useViewerBar(useMemo<BarSpec>(() => ({ view, copy: copyTextAction(copied) }), [copied, view]));
 
   return (
     // Paper, like every other text preview (see TextFilePreview): no cell cards.
     // A cell is vertical rhythm on the page; a code cell's source sits in the
     // same faint well a fenced block uses, its prompt hanging in the margin.
     <div className="br-paper flex h-full min-h-0 flex-col">
-      {/* The panel's one bar names the file; the notebook adds its cell count,
-          and the kernel is that count's help rather than a second label. */}
-      <PreviewBarMeta>
-        <span data-testid="artifact-strip-count">
-          {cellCount.toLocaleString()} cell{cellCount === 1 ? '' : 's'}
-        </span>
-        {kernel && <InfoTip label={PREVIEW_COPY.kernel} help={PREVIEW_COPY.kernelHelp(kernel)} />}
-      </PreviewBarMeta>
-      <div className="br-paper-scroll min-h-0 flex-1 overflow-auto">
-        <div className="br-preview-measure br-paper-nb">
-          {notebook.cells.map((cell, index) => {
-            const source = joined(cell.source);
-            const executionLabel = cell.execution_count ?? ' ';
-            if (cell.cell_type === 'markdown') {
-              return (
-                <section
-                  key={index}
-                  aria-label={`Markdown cell ${index + 1}`}
-                  className="br-paper-nb-cell"
-                  data-kind="markdown"
-                >
-                  <MarkdownContent content={source} className="br-paper-prose" variant="document" />
-                </section>
-              );
-            }
-
-            if (cell.cell_type === 'code') {
-              return (
-                <section
-                  key={index}
-                  aria-label={`Code cell ${index + 1}`}
-                  className="br-paper-nb-cell"
-                  data-kind="code"
-                >
-                  {/* The execution prompt: mono metadata, `tabular-nums` so the
-                      counter does not shift as it widens. */}
-                  <div className="br-paper-nb-prompt" aria-hidden="true">
-                    [{executionLabel}]
-                  </div>
-                  <div className="br-paper-well br-paper-nb-source">
-                    <SyntaxHighlighter
-                      style={codeThemesByFamily[themeFamily][resolvedTheme]}
-                      language={language}
-                      PreTag="div"
-                      customStyle={{
-                        margin: 0,
-                        padding: '12px 16px',
-                        background: 'transparent',
-                        ...PANEL_CODE_TYPE,
-                      }}
-                      codeTagProps={{
-                        style: { fontFamily: CODE_FONT_FAMILY, whiteSpace: 'pre' },
-                      }}
-                    >
-                      {source.replace(/\r?\n$/, '')}
-                    </SyntaxHighlighter>
-                  </div>
-                  {(cell.outputs?.length ?? 0) > 0 && (
-                    <div className="br-paper-nb-outputs">
-                      {cell.outputs?.map((output, outputIndex) => (
-                        <div key={outputIndex} className="br-paper-nb-output">
-                          <NotebookOutputView
-                            output={output}
-                            resolvedTheme={resolvedTheme}
-                            themeFamily={themeFamily}
-                            fontScale={fontScale}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-              );
-            }
-
-            return (
-              <section
-                key={index}
-                aria-label={`Raw cell ${index + 1}`}
-                className="br-paper-nb-cell"
-                data-kind="raw"
-              >
-                <pre className="br-paper-nb-stream overflow-auto font-mono">{source}</pre>
-              </section>
-            );
-          })}
+      <div
+        ref={scrollerRef}
+        className="br-paper-scroll min-h-0 flex-1 overflow-auto"
+        data-preview-scroller=""
+        data-view={showRaw ? 'code' : undefined}
+      >
+        <div
+          key={showRaw ? 'raw' : 'rendered'}
+          className="br-preview-view"
+          data-enter={switched ? '' : undefined}
+        >
+          {showRaw ? (
+            <CodeBlock
+              text={file.text}
+              language="json"
+              resolvedTheme={resolvedTheme}
+              sourceLine={sourceLine}
+            />
+          ) : parsed.notebook ? (
+            <NotebookCells notebook={parsed.notebook} resolvedTheme={resolvedTheme} />
+          ) : (
+            <div className="br-preview-state">
+              <p className="br-preview-state__line text-body text-text-muted">
+                {PREVIEW_COPY.notebookUnreadable(parsed.error ?? '')}
+              </p>
+            </div>
+          )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function NotebookCells({
+  notebook,
+  resolvedTheme,
+}: {
+  notebook: Notebook;
+  resolvedTheme: 'light' | 'dark';
+}) {
+  const themeFamily = useThemeFamily();
+  const { fontScale } = useFontSize();
+  // Normalised: an IRkernel notebook declares `R`, and Prism's registry is
+  // case-sensitive, so its cells used to render as unhighlighted text.
+  const language = normalizeCodeLanguage(
+    notebook.metadata?.language_info?.name || notebook.metadata?.kernelspec?.language || 'python'
+  );
+  return (
+    <div className="br-preview-measure br-paper-nb">
+      {notebook.cells.map((cell, index) => {
+        const source = joined(cell.source);
+        const executionLabel = cell.execution_count ?? ' ';
+        if (cell.cell_type === 'markdown') {
+          return (
+            <section
+              key={index}
+              aria-label={`Markdown cell ${index + 1}`}
+              className="br-paper-nb-cell"
+              data-kind="markdown"
+            >
+              <MarkdownContent content={source} className="br-paper-prose" variant="document" />
+            </section>
+          );
+        }
+
+        if (cell.cell_type === 'code') {
+          return (
+            <section
+              key={index}
+              aria-label={`Code cell ${index + 1}`}
+              className="br-paper-nb-cell"
+              data-kind="code"
+            >
+              {/* The execution prompt: mono metadata, `tabular-nums` so the
+                      counter does not shift as it widens. */}
+              <div className="br-paper-nb-prompt" aria-hidden="true">
+                [{executionLabel}]
+              </div>
+              <div className="br-paper-well br-paper-nb-source">
+                <SyntaxHighlighter
+                  style={codeThemesByFamily[themeFamily][resolvedTheme]}
+                  language={language}
+                  PreTag="div"
+                  customStyle={{
+                    margin: 0,
+                    padding: '12px 16px',
+                    background: 'transparent',
+                    ...PANEL_CODE_TYPE,
+                  }}
+                  codeTagProps={{
+                    style: { fontFamily: CODE_FONT_FAMILY, whiteSpace: 'pre' },
+                  }}
+                >
+                  {source.replace(/\r?\n$/, '')}
+                </SyntaxHighlighter>
+              </div>
+              {(cell.outputs?.length ?? 0) > 0 && (
+                <div className="br-paper-nb-outputs">
+                  {cell.outputs?.map((output, outputIndex) => (
+                    <div key={outputIndex} className="br-paper-nb-output">
+                      <NotebookOutputView
+                        output={output}
+                        resolvedTheme={resolvedTheme}
+                        themeFamily={themeFamily}
+                        fontScale={fontScale}
+                        place={`cell ${index + 1}, output ${outputIndex + 1}`}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          );
+        }
+
+        return (
+          <section
+            key={index}
+            aria-label={`Raw cell ${index + 1}`}
+            className="br-paper-nb-cell"
+            data-kind="raw"
+          >
+            <pre className="br-paper-nb-stream overflow-auto font-mono">{source}</pre>
+          </section>
+        );
+      })}
     </div>
   );
 }

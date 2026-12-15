@@ -7,7 +7,7 @@ import {
   type DecisionHistoryFilter,
   type DecisionPage,
 } from '../../utils/sessionDecisions';
-import { PreviewBar, PreviewBarScope } from '../artifacts/PreviewBar';
+import { BarSpecScope, useShownBarSpec, type BarSpec } from '../artifacts/panel/barSpec';
 import DecisionHistory, {
   DECISION_HISTORY_COPY,
   DECISION_PAGE_SIZE,
@@ -1038,12 +1038,18 @@ describe('following a running chat', () => {
     });
   }
 
+  let bar: BarSpec | null = null;
+  function BarReader() {
+    bar = useShownBarSpec();
+    return null;
+  }
+
   function drawInBar(filter: DecisionHistoryFilter = {}) {
     return render(
-      <PreviewBarScope>
-        <PreviewBar name="Decisions" />
+      <BarSpecScope>
+        <BarReader />
         <DecisionHistory sessionId="s1" filter={filter} filterKey={1} />
-      </PreviewBarScope>
+      </BarSpecScope>
     );
   }
 
@@ -1079,6 +1085,19 @@ describe('following a running chat', () => {
     await tick();
     await waitFor(() => expect(tickReads()).toHaveLength(3));
     expect(listReads()).toHaveLength(2);
+  });
+
+  // panel.md 8.2: the bar has the kind's own action and nothing else; the count is with the filters.
+  it('is read again from the bar’s menu, and says its count beside the filters', async () => {
+    drawInBar();
+    await waitFor(() => expect(listReads()).toHaveLength(1));
+    expect(bar).toMatchObject({ more: [{ label: DECISION_HISTORY_COPY.refresh }] });
+    expect(bar?.view).toBeUndefined();
+    expect(bar?.copy).toBeUndefined();
+    act(() => bar?.more?.[0].run());
+    await waitFor(() => expect(listReads()).toHaveLength(2));
+    const count = screen.getByTestId('decision-history-count');
+    expect(count.closest('.br-dh__filters')).not.toBeNull();
   });
 
   it('offers "Show N new" instead of moving the rows under a reader who has scrolled', async () => {

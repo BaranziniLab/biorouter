@@ -1,23 +1,25 @@
+import type { ReactNode } from 'react';
 import { cn } from '../../../utils';
 import { FileX, Lock } from '../../icons/app-icons';
 import { Disclosure } from '../../ui/disclosure';
 import { PREVIEW_COPY } from '../copy';
 
 /**
- * Friendly empty-state for a file that could not be read (#36). The main
- * process already maps errno codes to human-readable messages (see
- * utils/artifactFileErrors.ts); this renders them as a proper centered state
- * — icon, short title, message, muted path — instead of a bare gray line of
- * error text.
+ * What stands where a place could not be shown (#36): an icon, a short title for a file, and the
+ * message. The main process has already put the errno codes into words (utils/artifactFileErrors.ts).
+ * A figure or a view has no `path`, and then the message says it alone.
  */
 export function ArtifactErrorState({
   message,
   path,
   code,
+  action,
 }: {
   message: string;
   path?: string;
   code?: string;
+  /** The one thing that helps, under the message. */
+  action?: ReactNode;
 }) {
   const Icon = code === 'EACCES' || code === 'EPERM' ? Lock : FileX;
   const { line, folded } = errorStateLine(message);
@@ -29,9 +31,11 @@ export function ArtifactErrorState({
   return (
     <div data-testid="artifact-error-state" className="br-preview-state">
       <Icon className="h-5 w-5 text-text-muted" aria-hidden="true" />
-      <div className="text-label text-text-default" title={path}>
-        {PREVIEW_COPY.fileNotAvailable}
-      </div>
+      {path !== undefined && (
+        <div className="text-label text-text-default" title={path}>
+          {PREVIEW_COPY.fileNotAvailable}
+        </div>
+      )}
       <p
         className={cn(
           'br-preview-state__line text-body text-text-muted',
@@ -50,6 +54,7 @@ export function ArtifactErrorState({
           </p>
         </Disclosure>
       )}
+      {action}
     </div>
   );
 }

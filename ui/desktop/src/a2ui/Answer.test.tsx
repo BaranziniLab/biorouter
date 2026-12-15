@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { A2UIAnswer, A2UIResource } from './Answer';
+import { A2UIAnswer, A2UIResource, figureSurface } from './Answer';
 import { MAX_BYTES } from './data';
 import { MAX_SURFACES } from './engine';
 import { CATALOG_ID, VERSION } from './protocol';
@@ -153,19 +153,24 @@ describe('A2UIAnswer', () => {
 
   it('keeps exploration local until the block closes, even while later text streams', () => {
     const onPrompt = vi.fn();
-    const chart = create({ component: 'Histogram', values: [0, 1, 2, 3], bins: 3 });
+    const points = ['North', 'South'].flatMap((series) =>
+      [1, 2, 3].map((x) => ({ x, y: series === 'North' ? x : 4 - x, series }))
+    );
+    const chart = create({ component: 'LineChart', title: 'Desks', points });
     const prefix = '```a2ui\n' + chart + '\n';
     const answer = (text: string) => (
       <A2UIAnswer text={text} streaming onPrompt={onPrompt} renderText={renderText} />
     );
     const { rerender } = render(answer(prefix));
-    const slider = screen.getByRole('slider', { name: 'Histogram bin' });
-    fireEvent.keyDown(slider, { key: 'End' });
+    const north = screen.getByRole('button', { name: 'North' });
+    fireEvent.click(north);
+    expect(north).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByRole('button', { name: /ask|send|draft/i })).toBeNull();
     expect(onPrompt).not.toHaveBeenCalled();
     rerender(answer(prefix + '```\nMore'));
-    expect(screen.getByRole('slider', { name: 'Histogram bin' })).toBe(slider);
-    expect(screen.getByRole('button', { name: 'Ask about bin' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'North' })).toBe(north);
+    expect(north).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Ask about it' })).toBeEnabled();
     expect(onPrompt).not.toHaveBeenCalled();
   });
 
@@ -235,23 +240,42 @@ describe('A2UIAnswer', () => {
 });
 
 describe('A2UIResource', () => {
-  it('uses a host-supplied figure once and keeps it available on malformed descriptors', () => {
-    const source = create({
-      component: 'Figure',
-      title: 'Sample',
-      kind: 'chart',
-      summary: 'Two lines',
-    });
-    const figure = <div>Local preview</div>;
-    const { rerender } = render(<A2UIResource source={'[' + source + ']'} figure={figure} />);
-    expect(screen.getByText('Local preview').closest('figure')).toBeTruthy();
-    expect(screen.getByText('Two lines')).toBeTruthy();
-    rerender(<A2UIResource source="invalid" figure={figure} />);
-    expect(screen.getByText('Local preview')).toBeTruthy();
+  const figure = {
+    component: 'Figure',
+    title: 'Sample',
+    kind: 'chart',
+    summary: 'Two lines',
+  };
+
+  it('draws a figure in words when no page came with it, and says so when it cannot be read', () => {
+    const source = create(figure);
+    const { rerender } = render(<A2UIResource source={'[' + source + ']'} />);
+    expect(screen.getByRole('figure', { name: 'Sample' })).toHaveTextContent('Two lines');
+    expect(screen.queryByRole('button', { name: 'Open in the side panel' })).toBeNull();
+    rerender(<A2UIResource source="invalid" />);
+    expect(screen.queryByRole('figure')).toBeNull();
     expect(screen.getByRole('status')).toBeTruthy();
-    rerender(<A2UIResource source={source} />);
-    expect(screen.queryByText('Local preview')).toBeNull();
-    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('opens a view in the side panel under a key of its own', () => {
+    const open = vi.fn();
+    render(<A2UIResource source={create(figure)} viewKey="call/0" onOpenArtifact={open} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open in the side panel' }));
+    expect(open).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        kind: 'view',
+        key: 'view:call/0/' + base.surfaceId + '#root',
+        title: 'Sample',
+        componentId: 'root',
+      })
+    );
+  });
+
+  it('gives the words of one figure to the page that came with them, and of nothing else', () => {
+    expect(figureSurface(create(figure))?.components.get('root')?.title).toBe('Sample');
+    expect(figureSurface('[' + create(figure) + ']')).not.toBeNull();
+    expect(figureSurface(textView)).toBeNull();
+    expect(figureSurface('invalid')).toBeNull();
   });
 });
 

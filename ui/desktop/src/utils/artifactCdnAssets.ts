@@ -72,8 +72,8 @@ export type ArtifactLibraryLoader = (url: string) => Promise<string>;
 
 /**
  * The global a figure reads to learn which of its libraries never arrived.
- * `templates/_common.js` in the Auto Visualiser reads the same name, and
- * `the_common_script_names_a_missing_library_plainly` in that crate's tests
+ * `figure/figure.js` in the Auto Visualiser reads the same name, and
+ * `the_figure_runtime_names_a_missing_library_plainly` in that crate's tests
  * holds the two together.
  */
 export const UNAVAILABLE_LIBRARIES_GLOBAL = '__biorouterUnavailableLibraries';

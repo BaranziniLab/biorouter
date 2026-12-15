@@ -11,6 +11,7 @@ import {
   type PreviewPanelMode,
 } from '../Layout/yieldLadder';
 import type { ArtifactSource } from './artifactTypes';
+import { focusPanelSoon } from './panel/panelFocus';
 import { activeTabOf, currentEntry } from './panel/panelHistory';
 import { panelStore } from './panel/panelStore';
 import type { PanelKey } from './panel/panelTypes';
@@ -20,23 +21,20 @@ import { openSourceInPanel, usePanel } from './panel/usePanel';
 /**
  * The artifact side panel's geometry and open/close state, as one hook.
  *
- * WHY THIS IS A HOOK AND NOT INLINE IN A CHAT. The panel is the ONLY surface on
- * which a generated artifact is ever displayed — a `ui://` figure, an app
- * preview card, a file the agent wrote. Every surface that shows a transcript
- * therefore needs one: the live chat, the saved-session replay, and the shared
- * (read-only) session view. This state machine used to live inside `BaseChat`,
- * which is why the other two had no panel at all and fell back to rendering
- * figures inline in the message flow — a second renderer with its own CSP, its
- * own action channel and its own resize behaviour, silently diverging from this
- * one. One hook, three mounts, no second renderer.
+ * WHY THIS IS A HOOK AND NOT INLINE IN A CHAT. An application, a file, a folder
+ * and a page are shown in the panel, and a figure drawn in the answer opens there
+ * too. Every surface that shows a transcript therefore needs one: the live chat,
+ * the saved-session replay, and the shared (read-only) session view. This state
+ * machine used to live inside `BaseChat`, which is why the other two had no panel
+ * at all. One hook, three mounts.
  *
  * WHAT IS DELIBERATELY NOT HERE. Two behaviours are genuinely chat-only and stay
  * with the caller that has the state for them:
  *
- *   - **Auto-open.** Springing the panel on the newest artifact belongs to a
- *     LIVE turn. A saved transcript must open nothing until the reader clicks a
- *     card — `decideArtifactAutoOpen` in BaseChat encodes that rule and is not
- *     generalised here, because "never auto-open" needs no machinery.
+ *   - **Auto-open.** Only an application a LIVE turn has just built opens the
+ *     panel by itself; a figure, a file or a page waits for a click. A saved
+ *     transcript opens nothing. `decideArtifactAutoOpen` in BaseChat encodes that
+ *     rule and is not generalised here, because "never auto-open" needs no machinery.
  *   - **Auto-repair.** Feeding a render failure back to the agent needs a live
  *     conversation to feed it to. A read-only surface passes no `onRenderError`,
  *     and `ArtifactViewer` then never installs the listener at all.
@@ -88,10 +86,6 @@ export const PREVIEW_SPLIT_ATTR = 'data-preview-split';
 export const PREVIEW_AREA_ATTR = 'data-preview-area';
 /** The box whose height is the transcript, for measuring the conversation's chrome. */
 export const PREVIEW_TRANSCRIPT_ATTR = 'data-preview-transcript';
-
-export function getDefaultArtifactPanelWidth(containerWidth: number): number {
-  return previewSideWidth({ paneWidth: containerWidth });
-}
 
 export function getArtifactPanelExpansionContentWidth(
   contentWidth: number,
@@ -575,8 +569,12 @@ export function useArtifactPanel(options: UseArtifactPanelOptions): ArtifactPane
 
   const togglePanel = useCallback(() => {
     const key = panelKeyRef.current;
-    if (panelStore.get(key).open) panelStore.closePanel(key);
-    else panelStore.openPanel(key);
+    if (panelStore.get(key).open) {
+      panelStore.closePanel(key);
+      return;
+    }
+    focusPanelSoon(key);
+    panelStore.openPanel(key);
   }, []);
 
   const handleContentHeightChange = useCallback(

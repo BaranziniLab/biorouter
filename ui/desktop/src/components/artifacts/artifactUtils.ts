@@ -335,52 +335,6 @@ export function analyzeDelimitedColumns(
   });
 }
 
-// Names that title-casing gets wrong: acronyms ("Csv") and camel-cased brands
-// ("Typescript"). Keyed by the Prism language, or by extension where it differs.
-const LANGUAGE_LABELS: Record<string, string> = {
-  bash: 'Shell',
-  batch: 'Batch',
-  cpp: 'C++',
-  csharp: 'C#',
-  css: 'CSS',
-  csv: 'CSV',
-  'csv-table': 'CSV',
-  docker: 'Dockerfile',
-  html: 'HTML',
-  ini: 'INI',
-  javascript: 'JavaScript',
-  json: 'JSON',
-  jsx: 'JSX',
-  latex: 'LaTeX',
-  log: 'Log',
-  makefile: 'Makefile',
-  markdown: 'Markdown',
-  matlab: 'MATLAB',
-  powershell: 'PowerShell',
-  sas: 'SAS',
-  sql: 'SQL',
-  text: 'Text',
-  toml: 'TOML',
-  tsv: 'TSV',
-  'tsv-table': 'TSV',
-  tsx: 'TSX',
-  typescript: 'TypeScript',
-  xml: 'XML',
-  yaml: 'YAML',
-};
-
-// Human label for the language chip above a code preview.
-export function languageLabel(value: string, mimeType?: string): string {
-  const ext = extensionFromPath(value);
-  if (ext === 'r') return 'R';
-  if (ext === 'rmd') return 'R Markdown';
-  if (ext === 'qmd') return 'Quarto';
-  if (ext === 'nf') return 'Nextflow';
-  if (ext === 'smk' || basenameFromPath(value).toLowerCase() === 'snakefile') return 'Snakemake';
-  const language = languageFromPath(value, mimeType);
-  return LANGUAGE_LABELS[language] ?? language.charAt(0).toUpperCase() + language.slice(1);
-}
-
 function titleCaseWords(value: string): string {
   return value
     .replace(/([a-z])([A-Z])/g, '$1 $2')
@@ -396,7 +350,7 @@ function titleCaseWords(value: string): string {
  * mode the app is actually in.
  *
  * `NotebookPreview` and `DocumentPreview` build their own HTML document and hand
- * it to a `sandbox=""` iframe under `default-src 'none'`. That document cannot
+ * it to a sandboxed frame under `default-src 'none'`. That document cannot
  * load the app stylesheet. Resolve the same paper, ink, fill and selection as
  * the active family, including Alma Mater's navy paper and teal selection.
  *

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -7,15 +7,25 @@ import type {
   ChromeImportSummary,
   EmbeddedBrowserState,
 } from '../../../browser/types';
-import WebPagePreview from '../../artifacts/WebPagePreview';
+import { currentEntry } from '../../artifacts/panel/panelHistory';
+import { panelStore, resetPanelStoreForTests } from '../../artifacts/panel/panelStore';
+import type { PanelKey } from '../../artifacts/panel/panelTypes';
+import { usePanel } from '../../artifacts/panel/usePanel';
+import { pageHost, pageIdFor, resetPageHostForTests } from '../../artifacts/web/pageHost';
+import { useWebPage } from '../../artifacts/web/useWebPage';
+import { WebPageView } from '../../artifacts/web/WebPageView';
 import BrowserSettingsSection from '../../settings/app/BrowserSettingsSection';
 import { ChromeImportDialog } from './ChromeImportDialog';
 import { CHROME_IMPORT_COPY as COPY, summaryDetails, summaryLine } from './copy';
 import { resetChromeImportStatusForTests } from './useChromeImportStatus';
 
+vi.mock('../../ModelAndProviderContext', () => ({
+  useModelAndProvider: () => ({ currentProvider: 'anthropic' }),
+}));
+
 /**
- * The Chrome import as the person sees it (BB-21 to BB-25): the dialog, the first use card in the
- * browser panel, the ⋯ menu entry and Settings > App > Browser. Main is a fake bridge here; the
+ * The Chrome import as the person sees it (BB-21 to BB-25): the dialog, the first use offer above a
+ * website in the side panel, the ⋯ menu entry and Settings > App > Browser. Main is a fake bridge here; the
  * reading and decrypting are covered in `src/browser/chromeImport/*.test.ts`, and the real Electron
  * run in `tests/e2e/biorouter-browser-import.spec.ts`.
  */
@@ -85,7 +95,12 @@ function installElectron(bridge: ReturnType<typeof installImport>, browser?: obj
   });
 }
 
-beforeEach(() => resetChromeImportStatusForTests());
+beforeEach(() => {
+  window.sessionStorage.clear();
+  resetChromeImportStatusForTests();
+  resetPanelStoreForTests();
+  resetPageHostForTests();
+});
 afterEach(() => vi.clearAllMocks());
 
 async function openDialog() {
@@ -274,117 +289,141 @@ function stateAt(url: string): EmbeddedBrowserState {
   };
 }
 
-function fakeBrowser() {
+function fakeBrowser(managedApp = false) {
   return {
-    create: vi.fn(async () => stateAt('https://example.com/')),
+    create: vi.fn(async (_viewId: string, url: string) => ({ ...stateAt(url), managedApp })),
+    isManagedAppUrl: vi.fn(async () => managedApp),
     onState: vi.fn(() => () => {}),
-    onShortcut: vi.fn(() => () => {}),
     setBounds: vi.fn(async () => {}),
     setVisible: vi.fn(async () => {}),
     release: vi.fn(async () => {}),
     destroy: vi.fn(async () => {}),
+    bind: vi.fn(async () => {}),
     control: vi.fn(async () => true),
-    navigate: vi.fn(async () => true),
-    clearData: vi.fn(async () => true),
-    bookmarks: vi.fn(async () => [
-      { url: 'https://mine.test/', title: 'Mine' },
-      {
-        url: 'https://pubmed.ncbi.nlm.nih.gov/',
-        title: 'PubMed',
-        folder: 'Imported from Chrome (Work) / Bookmarks bar',
-      },
-    ]),
-    suggest: vi.fn(async () => []),
-    searchEngine: vi.fn(async () => ({
-      name: 'DuckDuckGo',
-      template: 'https://duckduckgo.com/?q={searchTerms}',
-    })),
   };
 }
 
-async function mountPage(allowChromeImport: boolean) {
-  await act(async () => {
-    render(
-      <WebPagePreview
-        url="https://example.com/"
-        viewId="tab-1"
-        onOpenExternal={vi.fn()}
-        allowChromeImport={allowChromeImport}
-      />
-    );
-  });
+const KEY: PanelKey = 'chat:s1';
+
+/** The website in front, the rows above it, and its ⋯ menu as a plain list. */
+function Page() {
+  const panel = usePanel(KEY);
+  const tab = panel.tabs.find((item) => item.id === panel.activeTabId) ?? null;
+  const { spec, rows } = useWebPage({ panelKey: KEY, tab, sessionId: 's1' });
+  const entry = currentEntry(tab ?? undefined);
+  return (
+    <>
+      <nav aria-label="More">
+        {spec?.more?.map((action) => (
+          <button key={action.id} onClick={action.run}>
+            {action.label}
+          </button>
+        ))}
+      </nav>
+      {rows}
+      {tab && entry && (
+        <WebPageView panelKey={KEY} tabId={tab.id} entry={entry} isResizing={false} />
+      )}
+    </>
+  );
 }
 
-describe('the first use card and the ⋯ menu (BB-21)', () => {
-  it('offers the import once in a page the person opened, with the page hidden', async () => {
+async function mountPage(by: 'person' | 'agent' = 'person') {
+  panelStore.openPlace(
+    KEY,
+    {
+      kind: 'web',
+      url: 'https://example.com/',
+      origin: by,
+      ...(by === 'agent' ? { viewId: 'agent-1' } : {}),
+    },
+    'Example',
+    { by }
+  );
+  const entry = currentEntry(panelStore.get(KEY).tabs[0])!;
+  const viewId = pageIdFor(entry)!;
+  if (by === 'agent') {
+    pageHost.track({
+      viewId,
+      key: KEY,
+      entryId: entry.id,
+      url: 'https://example.com/',
+      agent: true,
+      alive: true,
+    });
+  }
+  await act(async () => {
+    render(<Page />);
+  });
+  return viewId;
+}
+
+const menuEntry = () =>
+  within(screen.getByRole('navigation', { name: 'More' })).queryByRole('button', {
+    name: COPY.open,
+  });
+
+describe('the first use offer and the ⋯ menu (BB-21)', () => {
+  it('offers the import once above a page the person opened, which stays on screen', async () => {
     const bridge = installImport(status());
     const browser = fakeBrowser();
     installElectron(bridge, browser);
-    await mountPage(true);
+    const viewId = await mountPage();
     const offer = await screen.findByTestId('chrome-import-offer');
     expect(offer.textContent).toContain(COPY.offerTitle);
-    await waitFor(() => expect(browser.setVisible).toHaveBeenLastCalledWith('tab-1', false));
+    expect(browser.setVisible).toHaveBeenCalledWith(viewId, true);
+    expect(browser.setVisible).not.toHaveBeenCalledWith(viewId, false);
 
     await userEvent.click(screen.getByTestId('chrome-import-offer-not-now'));
     expect(bridge.dismissOffer).toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByTestId('chrome-import-offer')).toBeNull());
-    await waitFor(() => expect(browser.setVisible).toHaveBeenLastCalledWith('tab-1', true));
+    expect(menuEntry()).toBeTruthy();
   });
 
-  it('opens the dialog from the card, keeps the page hidden, and reloads it after', async () => {
+  it('opens the dialog from the offer, and loads the page again after the import', async () => {
     const bridge = installImport(status());
     const browser = fakeBrowser();
     installElectron(bridge, browser);
-    await mountPage(true);
+    const viewId = await mountPage();
     await userEvent.click(await screen.findByTestId('chrome-import-offer-import'));
     const dialog = await screen.findByTestId('chrome-import-dialog');
-    expect(browser.setVisible).toHaveBeenLastCalledWith('tab-1', false);
+    expect(screen.queryByTestId('chrome-import-offer')).toBeNull();
     await waitFor(() => expect(within(dialog).getByRole('radio', { name: /^Work/ })).toBeTruthy());
     await userEvent.click(within(dialog).getByTestId('chrome-import-run'));
     await screen.findByTestId('chrome-import-summary');
-    expect(browser.control).toHaveBeenCalledWith('tab-1', 'reload');
+    expect(browser.control).toHaveBeenCalledWith(viewId, 'reload');
   });
 
-  it('never offers it in a tab the agent opened or an app preview', async () => {
-    const bridge = installImport(status());
-    installElectron(bridge, fakeBrowser());
-    await mountPage(false);
-    await act(async () => {});
+  it('never offers it in a tab the agent opened', async () => {
+    installElectron(installImport(status()), fakeBrowser());
+    await mountPage('agent');
     expect(screen.queryByTestId('chrome-import-offer')).toBeNull();
-    fireEvent.pointerDown(screen.getByTestId('browser-more'), { button: 0, ctrlKey: false });
-    expect(screen.queryByRole('menuitem', { name: COPY.open })).toBeNull();
+    expect(menuEntry()).toBeNull();
   });
 
-  it('lists Import from Chrome in the menu, and imported bookmarks in their folder', async () => {
+  it('never offers it in an application', async () => {
+    installElectron(installImport(status()), fakeBrowser(true));
+    await mountPage();
+    expect(screen.queryByTestId('chrome-import-offer')).toBeNull();
+    expect(menuEntry()).toBeNull();
+  });
+
+  it('lists Import from Chrome in the menu', async () => {
     const bridge = installImport(status({ offerFirstUse: false }));
-    const browser = fakeBrowser();
-    installElectron(bridge, browser);
-    await mountPage(true);
-    await waitFor(() => expect(bridge.status).toHaveBeenCalled());
-    fireEvent.pointerDown(screen.getByTestId('browser-more'), { button: 0, ctrlKey: false });
-    expect(await screen.findByRole('menuitem', { name: COPY.open })).toBeTruthy();
-    const bookmarks = await screen.findByRole('menuitem', { name: 'Bookmarks' });
-    fireEvent.keyDown(bookmarks, { key: 'ArrowRight' });
-    expect(
-      await screen.findByRole('menuitem', { name: 'Imported from Chrome (Work)' })
-    ).toBeTruthy();
-    await userEvent.click(screen.getByRole('menuitem', { name: COPY.open }));
+    installElectron(bridge, fakeBrowser());
+    await mountPage();
+    await waitFor(() => expect(menuEntry()).toBeTruthy());
+    expect(screen.queryByTestId('chrome-import-offer')).toBeNull();
+    await userEvent.click(menuEntry()!);
     expect(await screen.findByTestId('chrome-import-dialog')).toBeTruthy();
   });
 
-  it('searches with the imported search engine', async () => {
-    const bridge = installImport(status({ offerFirstUse: false }));
-    const browser = fakeBrowser();
-    installElectron(bridge, browser);
-    await mountPage(true);
-    await waitFor(() => expect(browser.searchEngine).toHaveBeenCalled());
-    const address = screen.getByRole('combobox', { name: 'Address' });
-    await userEvent.clear(address);
-    await userEvent.type(address, 'myelin repair{Enter}');
-    expect(browser.navigate).toHaveBeenCalledWith(
-      'tab-1',
-      'https://duckduckgo.com/?q=myelin%20repair'
-    );
+  it('is not in the menu where Chrome is not on this computer', async () => {
+    const bridge = installImport(status({ available: false, offerFirstUse: false }));
+    installElectron(bridge, fakeBrowser());
+    await mountPage();
+    await waitFor(() => expect(bridge.status).toHaveBeenCalled());
+    expect(menuEntry()).toBeNull();
   });
 });
 

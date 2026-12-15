@@ -28,8 +28,7 @@ const KIND_GLYPHS: Record<ArtifactCardKind, ComponentType<{ className?: string }
  * What the card holds, in a person's words: never a MIME type. Read from the
  * artifact source (an external page opens in the browser) and the `ui://`
  * address the tool chose (`ui://agent-drafter/<id>` is an app,
- * `ui://dashboard/report` is a report, every other Auto Visualiser address is
- * a figure).
+ * `ui://dashboard/report` is a report, every other page is a figure).
  */
 export function artifactCardKind(source: ArtifactSource, uri?: string): ArtifactCardKind {
   if (source.kind === 'externalUrl') return 'page';
@@ -41,22 +40,14 @@ export function artifactCardKind(source: ArtifactSource, uri?: string): Artifact
 }
 
 /**
- * A `ui://` resource — an Auto Visualiser figure, an application card —
- * has exactly one display surface: the artifact side panel. In the transcript it
- * is only ever a card you click to open it there. It is never rendered inline,
- * and there is no second "expand" destination.
+ * A resource that is opened and not drawn in the answer: an application, a page on the web, a file.
+ * A figure or a report is drawn where it was made (`artifacts/InlineFigure.tsx`), by the same frame
+ * the side panel uses. What has no source at all gets one line that says so.
  *
- * An inline iframe would be a second renderer of the same document, with its own
- * CSP, its own action channel and its own resize behaviour — three things that
- * diverge from the panel's silently, because nothing makes them agree. The panel
- * already does all three, so this component renders one of exactly two things:
- * the card (whenever `artifactSourceFromResource` yields a source) or a
- * no-preview note (when it yields none).
- *
- * The card spans the 760px column, rests on the subtle fill with no outline and
- * no shadow (it sits on the page, it does not float; R-27), and holds a 32px
- * kind tile, the title and the kind. It only opens; there is no delete control (CLAUDE.md, Artifact side
- * panel). Styled in authored CSS (`.br-artifact-card`, tool-call.css).
+ * The card spans the 760px column, rests on the subtle fill with no outline and no shadow (it sits
+ * on the page, it does not float; R-27), and holds a 32px kind tile, the title and the kind. It
+ * only opens; there is no delete control (CLAUDE.md, Artifact side panel). Styled in authored CSS
+ * (`.br-artifact-card`, tool-call.css).
  */
 export default function MCPUIResourceRenderer({
   content,

@@ -1,13 +1,44 @@
-import { useState, type ComponentType, type ReactNode } from 'react';
-import { Button } from '../components/ui/button';
-import { ViewInteraction, useViewState } from './viewInteraction';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from 'react';
+import {
+  ArtifactActions,
+  FigureSlotContext,
+  type FigureControls,
+  type FigureSlot,
+} from '../components/artifacts/ArtifactActions';
+import {
+  copyArtifact,
+  copyText,
+  viewCopyKind,
+  viewText,
+} from '../components/artifacts/copyArtifact';
+import { canSavePictures, savePicture } from '../components/artifacts/figureFile';
 import { A2UIFrame } from './A2UIFrame';
-import type { Draft } from './SurfaceControls';
+import { forgetFigure, useQuickLooks } from './composerDraft';
+import { FigurePlaceContext } from './figurePlace';
 import type { Component, ScientificProps } from './protocol';
 import { LineChart, BarChart, ScatterPlot, Histogram } from './science/Charts';
 import { DataFrameViewer, ParameterForm, CodePreview, ArtifactViewer } from './science/DataTools';
+import { FigureLookContext } from './science/figureStyle';
 import { Heatmap, NetworkGraph, PipelineGraph } from './science/GraphPlots';
 import { VolcanoPlot, ManhattanPlot, KaplanMeierPlot } from './science/StatPlots';
+import { useLook } from './science/useLook';
+import type { Draft } from './SurfaceControls';
+import {
+  FigureHostContext,
+  ViewInteraction,
+  useViewState,
+  type FigureHandle,
+} from './viewInteraction';
 
 const views = new Map<string, [string, ComponentType<ScientificProps>]>([
   ['LineChart', ['Line chart', LineChart]],
@@ -26,20 +57,32 @@ const views = new Map<string, [string, ComponentType<ScientificProps>]>([
   ['ArtifactViewer', ['Artifact preview', ArtifactViewer]],
 ]);
 
+export const viewTitle = (item: Component) =>
+  (item.title as string | undefined) ?? views.get(item.component)?.[0] ?? 'Figure';
+
+/** What the host knows about the page it puts in a figure's place, and the surface does not. */
+export interface HostFigure {
+  /** The page prints its own title, because none came with it. */
+  ownTitle: boolean;
+  /** A version a newer one replaced: it can be looked at and copied, nothing else. */
+  earlier: boolean;
+}
+export const HostFigureContext = createContext<HostFigure | null>(null);
+
 interface ScientificViewProps {
   item: Component;
   figure?: ReactNode;
-  preview?: Component;
   draft?: Draft;
   review?: ReactNode;
+  /** Opens the composer on this figure. A live chat only. */
+  onAsk?: (figure: { id: string; title: string; looks: boolean }) => void;
+  /** Opens a view the app draws in the side panel. A page opens itself. */
+  onOpen?: () => void;
 }
 
 export function ScientificView(props: ScientificViewProps) {
-  const { item, draft, preview } = props;
-  const [shown, setShown] = useState<Component>();
-  const active = preview && shown === preview ? preview : undefined;
-  const chart = active ?? item;
-  const title = (item.title as string | undefined) ?? views.get(item.component)?.[0] ?? 'Figure';
+  const { item, draft } = props;
+  const title = viewTitle(item);
   return (
     <ViewInteraction
       title={title}
@@ -51,7 +94,7 @@ export function ScientificView(props: ScientificViewProps) {
             'ask',
             {
               title,
-              view: chart.component,
+              view: item.component,
               selection: Object.keys(selection).length ? selection : { excerpt: text },
               viewState,
             },
@@ -60,76 +103,129 @@ export function ScientificView(props: ScientificViewProps) {
         })
       }
     >
-      <Frame
-        {...props}
-        item={chart}
-        title={title}
-        toggle={
-          preview && (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              aria-expanded={!!active}
-              onClick={() => setShown(active ? undefined : preview)}
-            >
-              {active ? 'Hide chart' : 'Show chart in chat'}
-            </Button>
-          )
-        }
-      >
-        {props.figure}
-        {item.component === 'Figure' && (
-          <p className="br-a2ui-text" dir="auto">
-            {item.summary as string}
-          </p>
-        )}
-      </Frame>
+      <Frame {...props} title={title} />
     </ViewInteraction>
   );
 }
 
-function Frame({
-  item,
-  children,
-  draft,
-  title,
-  review,
-  toggle,
-}: ScientificViewProps & { title: string; children: ReactNode; toggle: ReactNode }) {
-  const current = useViewState();
-  const view = views.get(item.component);
-  if (!view && item.component !== 'Figure')
+function Frame(props: ScientificViewProps & { title: string }) {
+  const id = useId();
+  const quick = useQuickLooks(id);
+  useEffect(() => () => forgetFigure(id), [id]);
+  const { item } = props;
+  if (!views.has(item.component) && item.component !== 'Figure')
     return <p className="br-a2ui-fallback">This view is unavailable.</p>;
-  const View = view?.[1];
-  const caption = item.caption as string | undefined;
+  return (
+    <FigureLookContext.Provider value={quick}>
+      <Block {...props} id={id} quick={quick} />
+    </FigureLookContext.Provider>
+  );
+}
+
+function Block({
+  id,
+  quick,
+  item,
+  title,
+  figure,
+  draft,
+  review,
+  onAsk,
+  onOpen,
+}: ScientificViewProps & { title: string; id: string; quick: FigureSlot['quick'] }) {
+  const current = useViewState();
+  const host = useContext(HostFigureContext);
+  const place = useContext(FigurePlaceContext);
+  const body = useRef<HTMLDivElement>(null);
+  const [page, setPage] = useState<FigureControls | null>(null);
+  const [chart, setChart] = useState<FigureHandle | null>(null);
+  const { figure: style, look } = useLook(item);
+  const View = views.get(item.component)?.[1];
+  const summary = typeof item.summary === 'string' ? item.summary : undefined;
+  const slot = useMemo<FigureSlot>(
+    () => ({ publish: setPage, description: summary === title ? undefined : summary, quick }),
+    [summary, title, quick]
+  );
   const context = () => ({ title, view: item.component, viewState: current() });
+
+  // A form is filled in, not looked at, and the side panel has a bar of its own.
+  const hasRow = place === 'chat' && item.component !== 'ParameterForm';
+  const earlier = !!figure && host?.earlier === true;
+  const controls: FigureControls | null = figure
+    ? page
+    : chart && {
+        state: {
+          can: canSavePictures() ? ['table', 'copy', 'png'] : ['table', 'copy'],
+          shows: chart.shows,
+          zoomed: chart.zoomed,
+        },
+        do: (what) => chart.do(what),
+        data: () => Promise.resolve(chart.data()),
+        save: () => (body.current ? savePicture(body.current, title) : Promise.resolve(false)),
+        looks: true,
+      };
+  const copyKind = figure || View ? viewCopyKind(item.component) : 'text';
+  const data = controls?.data;
+  const words = () => viewText(item, title);
+  async function copy() {
+    if (copyKind === 'picture')
+      return body.current
+        ? copyArtifact({ kind: 'picture', body: body.current, text: words })
+        : false;
+    return copyText((await data?.()) || words());
+  }
+  const open = figure ? page?.open : onOpen;
+  const actions = hasRow && (
+    <ArtifactActions
+      title={title}
+      copyKind={copyKind}
+      copy={copy}
+      {...(!earlier && {
+        onAsk: onAsk && (() => onAsk({ id, title, looks: controls?.looks === true })),
+        onOpen: open,
+        state: controls?.state,
+        do: controls?.do,
+        copyData:
+          copyKind === 'picture' && data ? async () => copyText((await data()) ?? '') : undefined,
+        save: controls?.save,
+      })}
+    />
+  );
+  const titleSize = style.core.titleSize(720);
+  const asked = look.on
+    ? look.style<{ size: number; color?: string }>('title', null, { size: titleSize })
+    : undefined;
   return (
     <A2UIFrame
       title={title}
-      caption={caption}
-      onAsk={draft && (() => draft('Can you explain “' + title + '”?', 'ask', context(), 'review'))}
-      onAskCaption={
-        draft && caption
-          ? () =>
-              draft('Can you explain the caption for “' + title + '”?', 'askCaption', {
-                ...context(),
-                caption,
-              })
-          : undefined
+      titleHidden={!!figure && host?.ownTitle === true}
+      titleStyle={
+        asked && {
+          color: asked.color,
+          fontSize: `calc(var(--title-size) * ${asked.size / titleSize})`,
+        }
       }
+      caption={item.caption as string | undefined}
+      bodyRef={body}
+      actions={actions}
     >
-      {toggle}
       {View && (
-        <View
-          component={item}
-          readOnly={!draft}
-          ask={(question, selection) =>
-            draft?.(question, 'ask', { ...context(), selection: selection ?? {} })
-          }
-        />
+        <FigureHostContext.Provider value={hasRow ? setChart : null}>
+          <View
+            component={item}
+            readOnly={!draft}
+            ask={(question, selection) =>
+              draft?.(question, 'ask', { ...context(), selection: selection ?? {} })
+            }
+          />
+        </FigureHostContext.Provider>
       )}
-      {children}
+      {figure && <FigureSlotContext.Provider value={slot}>{figure}</FigureSlotContext.Provider>}
+      {item.component === 'Figure' && !figure && (
+        <p className="br-a2ui-text" dir="auto">
+          {summary}
+        </p>
+      )}
       {review}
     </A2UIFrame>
   );

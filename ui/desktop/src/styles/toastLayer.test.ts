@@ -65,9 +65,16 @@ describe('the toast layer sits in the upper-right corner', () => {
   ] as const)('clears the 44px page band and the gutter on %s', (selector, gutter) => {
     const rule = SHELL.split(`body:has(${selector}) {`)[1]?.split('}')[0];
     expect(rule).toContain(`--toast-inset-top: ${gutter + 44 + 12}px`);
+    // The corner's own inset, or left of a website the side panel shows: a page is painted above
+    // every part of the window, a toast included (`artifacts/web/pageCover.ts`).
     expect(rule).toContain(
-      `--toastify-toast-right: max(${gutter + 16}px, env(safe-area-inset-right))`
+      `--toastify-toast-right: max(${gutter + 16}px, env(safe-area-inset-right), var(--toast-page-inset, 0px));`
     );
+  });
+
+  it('is moved by the page cover alone, which names the same property', () => {
+    const cover = readFileSync(join(__dirname, '../components/artifacts/web/pageCover.ts'), 'utf8');
+    expect(cover).toContain("export const TOAST_PAGE_INSET = '--toast-page-inset'");
   });
 
   /**

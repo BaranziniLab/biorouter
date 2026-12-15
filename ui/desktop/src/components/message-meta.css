@@ -63,9 +63,39 @@
    leave the bottom call's path clipped 200px earlier than its siblings at rest.
    A child chain cannot pick out the bottom line either (a call's row sits under
    varying wrappers, and an open well below it would defeat a `:last-child`
-   chain). `messageActionsGeometry.browser.test.tsx` pins it. */
+   chain). `messageActionsGeometry.browser.test.tsx` pins it.
+
+   In a narrow pane 200px is most of the column, and the row read "R…". There
+   the row keeps 240px for its words first, and the cluster gives way: the time
+   is left out whole where there is no room for it, and the buttons stay. */
 [data-actions-below] .biorouter-message-tool:last-child .br-transcript-row-line {
-  padding-inline-end: 200px;
+  padding-inline-end: clamp(84px, 100% - 240px, 200px);
+}
+
+@media (hover: hover) {
+  [data-role='assistant'] .br-message-actions {
+    max-width: max(76px, 100% - 272px);
+  }
+
+  [data-role='assistant'] .br-message-actions > * {
+    flex-shrink: 0;
+  }
+
+  /* The time falls to a second line, out of sight, when it does not fit on the first. */
+  [data-role='assistant'] .br-message-actions-time {
+    position: relative;
+    display: flex;
+    flex-shrink: 1;
+    flex-wrap: wrap;
+    min-width: 0;
+    height: 1lh;
+    overflow: hidden;
+  }
+
+  [data-role='assistant'] .br-message-actions-time::before {
+    content: '';
+    height: 100%;
+  }
 }
 
 /* A message that carries a provenance chip ("Spawn context", "Injected by

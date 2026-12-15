@@ -101,7 +101,7 @@ describe('SiteAnswerBook', () => {
   it('keeps answers per chat, never across chats', () => {
     const book = new SiteAnswerBook();
     book.noteFrame('chat-a', 'public', 'claude_code');
-    book.record('chat-a', 'ucsf.edu', 'yes');
+    book.record('chat-a', 'ucsf.edu', 'yes', 'claude_code');
     expect(book.answer('chat-a', 'ucsf.edu')).toBe('yes');
     expect(book.answer('chat-b', 'ucsf.edu')).toBeNull();
     expect(book.answer('chat-a', null)).toBeNull();
@@ -110,7 +110,7 @@ describe('SiteAnswerBook', () => {
   it('empties a chat’s answers when its model becomes private', () => {
     const book = new SiteAnswerBook();
     book.noteFrame('chat-a', 'public', 'claude_code');
-    book.record('chat-a', 'ucsf.edu', 'yes');
+    book.record('chat-a', 'ucsf.edu', 'yes', 'claude_code');
     expect(book.noteFrame('chat-a', 'private', 'versa_azure')).toBe(true);
     expect(book.answer('chat-a', 'ucsf.edu')).toBeNull();
     // A second private frame changes nothing.
@@ -120,24 +120,27 @@ describe('SiteAnswerBook', () => {
   it('empties them when another public provider speaks, and says so', () => {
     const book = new SiteAnswerBook();
     book.noteFrame('chat-a', 'public', 'claude_code');
-    book.record('chat-a', 'ucsf.edu', 'no');
+    book.record('chat-a', 'ucsf.edu', 'no', 'claude_code');
     expect(book.noteFrame('chat-a', 'public', 'claude_code')).toBe(false);
     expect(book.answer('chat-a', 'ucsf.edu')).toBe('no');
     expect(book.noteFrame('chat-a', 'public', 'codex')).toBe(true);
     expect(book.answer('chat-a', 'ucsf.edu')).toBeNull();
   });
 
-  it('gives answers taken before any frame to the provider of the first one', () => {
+  it('keeps an answer taken before any frame for the provider it was given for', () => {
     const book = new SiteAnswerBook();
-    book.record('chat-a', 'ucsf.edu', 'yes');
+    book.record('chat-a', 'ucsf.edu', 'yes', 'codex');
     expect(book.noteFrame('chat-a', 'public', 'codex')).toBe(false);
     expect(book.answer('chat-a', 'ucsf.edu')).toBe('yes');
+    book.record('chat-b', 'ucsf.edu', 'yes', 'codex');
+    expect(book.noteFrame('chat-b', 'public', 'claude_code')).toBe(true);
+    expect(book.answer('chat-b', 'ucsf.edu')).toBeNull();
   });
 
   it('forgets a deleted chat, and everything at quit', () => {
     const book = new SiteAnswerBook();
-    book.record('chat-a', 'a.test', 'yes');
-    book.record('chat-b', 'b.test', 'yes');
+    book.record('chat-a', 'a.test', 'yes', 'codex');
+    book.record('chat-b', 'b.test', 'yes', 'codex');
     book.forget('chat-a');
     expect(book.answer('chat-a', 'a.test')).toBeNull();
     expect(book.answer('chat-b', 'b.test')).toBe('yes');

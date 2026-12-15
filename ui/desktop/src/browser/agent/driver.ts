@@ -2299,6 +2299,7 @@ function tabFacts(ctx: Context, before: Set<string>): NonNullable<BrowserAgentRe
   const dialog = ctx.state.dialog;
   return {
     tab: info?.tab ?? ctx.info.tab ?? '',
+    opened_by: info?.openedBy ?? ctx.info.openedBy,
     url: info?.url ?? '',
     title: info?.title ?? '',
     opened_tabs: opened,
@@ -2662,6 +2663,7 @@ export async function runAgentBrowserOperation(
           data: {
             tabs: tabInfos(window, request),
             tab: info.tab ?? '',
+            opened_by: info.openedBy,
             url: info.url,
             title: info.title,
           },
@@ -2762,20 +2764,49 @@ export async function runAgentBrowserOperation(
     return finish(result, shownInfo);
   } catch (error) {
     const failure = error instanceof OpFailure ? error : null;
+    const detail = failure
+      ? failure.message
+      : controller.signal.aborted
+        ? abortDetail()
+        : `The browser could not do that: ${error instanceof Error ? error.message : String(error)}`;
+    if (!info) return { ok: false, detail, data: { ...(failure?.extra ?? {}) } };
+    // The rule once more, on the page as it is now: it can have been hidden, declined or left
+    // while the call waited, and then its address, title and dialog stay with the person.
+    const now = agentBrowserTab(window, info.viewId) ?? info;
+    const use = ruleOf(now);
+    if (use !== 'yes') {
+      if (request.op !== 'open' || now.openedBy !== 'agent' || use === 'hidden') {
+        return finish(refusal(use, now), now);
+      }
+      // Its own tab, where the page before this one may be closed to it: why the load failed, and
+      // nothing of that page.
+      return finish(
+        {
+          ok: false,
+          detail,
+          data: {
+            tab: now.tab ?? '',
+            opened_by: now.openedBy,
+            load: failure?.extra?.load,
+            error_kind: failure?.extra?.error_kind,
+          },
+        },
+        now
+      );
+    }
     return finish(
       {
         ok: false,
-        detail: failure
-          ? failure.message
-          : controller.signal.aborted
-            ? abortDetail()
-            : `The browser could not do that: ${error instanceof Error ? error.message : String(error)}`,
+        detail,
         data: {
-          ...(info ? { tab: info.tab ?? '', url: info.url, title: info.title } : {}),
+          tab: now.tab ?? '',
+          opened_by: now.openedBy,
+          url: now.url,
+          title: now.title,
           ...(failure?.extra ?? {}),
         },
       },
-      info
+      now
     );
   } finally {
     clearTimeout(timer);

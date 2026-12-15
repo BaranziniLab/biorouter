@@ -1,5 +1,5 @@
 /**
- * The artifact panel's user-facing strings (spec 3.8, copy rules in spec 1).
+ * The side panel's user-facing strings (panel.md, copy rules in spec 1).
  *
  * Sentence case, "chat" not "conversation", no dashes as punctuation, the
  * typographic ellipsis. Tests import these rather than restating them, so a
@@ -7,36 +7,26 @@
  */
 export const PREVIEW_COPY = {
   // The tab strip and its actions.
-  tabList: 'Open artifact previews',
-  overflow: 'Show all previews',
+  tabList: 'Side panel tabs',
+  overflow: 'Show all tabs',
   currentTab: 'Current tab',
   closeTab: (title: string) => `Close ${title}`,
-  openExternally: 'Open externally',
-  closePanel: 'Close preview panel',
+  close: 'Close',
+  closePanel: 'Close side panel',
   moreActions: 'More actions',
-  quoteSelection: 'Ask about it',
   zoomControls: 'Preview zoom',
   zoomIn: 'Zoom in',
   zoomOut: 'Zoom out',
-  resetZoom: 'Reset zoom',
   zoomViewport: 'Preview viewport',
-  // The accessible name the CI preview job clicks (`scripts/preview-panel-e2e.mjs`).
-  annotate: 'Send a region to the chat',
-  cancelAnnotate: 'Cancel region selection',
   revealInFinder: 'Reveal in Finder',
   showInFolder: 'Show in folder',
-  foldPreview: 'Fold the preview to its tabs',
-  unfoldPreview: 'Show the preview',
-  resizePanel: 'Resize artifact panel',
-  // The refresh control that replaced the "Update ready" text button. Its
-  // accessible name stays the state word; the sentence is its tooltip.
-  updateReady: 'Update ready',
-  updateReadyHint: 'A newer version is ready. Refresh after you finish here.',
+  foldPreview: 'Fold the side panel to its tabs',
+  unfoldPreview: 'Unfold the side panel',
+  resizePanel: 'Resize side panel',
   retryUpdate: 'Retry update',
   retryUpdateHint: 'Could not read the update. The previous version is still shown.',
 
   // The preview bar.
-  copy: 'Copy',
   copied: 'Copied',
   copyFailed:
     'Biorouter could not write to the clipboard. Select the text and copy it with your keyboard.',
@@ -55,7 +45,6 @@ export const PREVIEW_COPY = {
   lineTooLarge: 'Source-line highlighting is unavailable for this large file.',
 
   // Documents.
-  pages: (count: number) => `${count.toLocaleString()} page${count === 1 ? '' : 's'}`,
   sheet: (index: number) => `Sheet ${index}`,
   sheetPicker: 'Sheet',
   documentFormat: {
@@ -75,19 +64,57 @@ export const PREVIEW_COPY = {
   openInBrowser: 'Open in default browser',
   openInBrowserShort: 'Open in browser',
   pageUnavailable: 'This page can’t be opened here. Open it in your browser instead.',
-  selectFile: 'Select a file',
   noMatchingFiles: 'No matching files',
-  emptyFolder: 'This folder is empty',
   filterFiles: 'Filter files…',
-  filterRepository: 'Filter repository files',
   filterFolder: 'Filter folder files',
-  currentlyViewing: 'Currently viewing',
-  kernel: 'Kernel',
-  kernelHelp: (kernel: string) => `Written for the ${kernel} kernel.`,
   notebookUnreadable: (reason: string) => `Could not preview this notebook: ${reason}`,
 
   // The panel's own tabs and its header button.
+  panel: 'Side panel',
   newTab: 'New tab',
   showPanel: 'Show side panel',
   hidePanel: 'Hide side panel',
+  filterTabs: 'Filter tabs',
+  noMatchingTabs: 'No tabs match',
+  hideFromAgent: 'Hide from the agent',
+  showToAgent: 'Show to the agent',
+  hiddenFromAgent: 'Hidden from the agent',
+
+  // The bar's parts.
+  controls: (name: string) => `${name} controls`,
+  showFiles: 'Show files',
+  hideFiles: 'Hide files',
+  back: 'Back',
+  forward: 'Forward',
+  reload: 'Reload',
+  stopLoading: 'Stop loading',
+  selectArea: 'Select an area',
+  cancelArea: 'Cancel selecting an area',
+  update: 'Update',
+  updateHint: 'The file changed',
+  appUpdateHint: 'The application changed',
+
+  // The location, and the list under it while it is edited.
+  location: 'Location',
+  editLocation: (full: string) => `Location: ${full}. Edit`,
+  typeAddressOrPath: 'Type a web address or a path',
+  typeAddress: 'Type a web address, or words to search for',
+  typePath: 'Type the path of a file',
+  couldNotOpenTyped: 'Biorouter could not open that. Check it and try again.',
+  openAFile: 'Open a file…',
+  openAFolder: 'Open a folder…',
+  openAWebsite: 'Open a website',
+  decisionsInChat: 'Decisions in this chat',
+  fromThisChat: 'From this chat',
+  pagesVisited: 'Pages you visited',
+  bookmarks: 'Bookmarks',
+  orDrop: 'Or drop a file, a folder or a link here',
+  dropToOpen: 'Drop to open here',
+  couldNotOpenDropped: (name: string) => `Could not open ${name}`,
+  tryAgain: 'Try again.',
+  // A path that could not be read. Choosing it in the system's own window is what grants it.
+  couldNotOpenPath:
+    'Biorouter could not open this. It may not exist, or it may be outside the folders this chat can read.',
+  chooseIt: 'Choose it…',
+  onlyOnDesktop: 'Folders and websites open in the Biorouter desktop app.',
 } as const;

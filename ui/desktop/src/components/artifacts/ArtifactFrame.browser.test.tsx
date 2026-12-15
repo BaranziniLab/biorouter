@@ -187,7 +187,13 @@ async function mount(page: Page, props: Record<string, unknown>): Promise<Frame>
   });
   const element = page.locator('iframe[data-loaded="true"]');
   await element.waitFor();
-  return (await (await element.elementHandle())!.contentFrame())!;
+  const frame = (await (await element.elementHandle())!.contentFrame())!;
+  // `load` comes before the first paint, and a frame that has not painted shows the ground
+  // behind it, which is just what several tests look for.
+  await frame.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+  );
+  return frame;
 }
 
 const heard = (page: Page, name: string) =>
@@ -335,14 +341,14 @@ describe('ArtifactFrame', () => {
       place: 'panel',
     });
     expect(await page.locator('iframe').getAttribute('class')).toContain('bg-white');
-    await expect(pixel(page, 4, 4)).resolves.toEqual([255, 255, 255]);
+    await expect.poll(() => pixel(page, 4, 4)).toEqual([255, 255, 255]);
     // A page that says it is dark draws on the dark ground the browser gives it. With
     // the app's own scheme on the frame it would show through to the white, text and all.
     await mount(page, {
       html: '<!doctype html><html><head><style>:root{color-scheme:dark}</style></head><body>Notes</body></html>',
       place: 'panel',
     });
-    expect((await pixel(page, 4, 300))[0]).toBeLessThan(60);
+    await expect.poll(async () => (await pixel(page, 4, 300))[0]).toBeLessThan(60);
     const locked = STORED().replace(
       "window.__BR_VIZ_HOST_THEME__ === 'dark'",
       "(window.__BR_VIZ_THEME__='light') === 'dark'"
@@ -351,7 +357,7 @@ describe('ArtifactFrame', () => {
     await expect(
       page.locator('iframe').evaluate((frame) => getComputedStyle(frame).colorScheme)
     ).resolves.toBe('light');
-    await expect(pixel(page, 4, 4)).resolves.toEqual([255, 255, 255]);
+    await expect.poll(() => pixel(page, 4, 4)).toEqual([255, 255, 255]);
     await page.context().close();
   });
 

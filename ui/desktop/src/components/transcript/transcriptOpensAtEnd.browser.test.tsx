@@ -171,7 +171,7 @@ describe('a long live chat opens at its end (V2-R7-2)', () => {
       jsx: 'automatic',
       platform: 'browser',
       define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
-      loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl' },
+      loader: { '.css': 'empty', '.woff2': 'empty', '.svg': 'dataurl', '.png': 'dataurl' },
       logLevel: 'silent',
     });
     script = bundle.outputFiles[0].text;

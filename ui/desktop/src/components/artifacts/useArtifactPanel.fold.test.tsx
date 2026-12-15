@@ -4,6 +4,7 @@ import { ThemeProvider } from '../../contexts/ThemeContext';
 import ArtifactViewer from './ArtifactViewer';
 import { useArtifactPanel } from './useArtifactPanel';
 import { PREVIEW_COPY } from './copy';
+import { resetContentCacheForTests } from './panel/contentCache';
 import { resetPanelStoreForTests } from './panel/panelStore';
 import { openSourceInPanel } from './panel/usePanel';
 
@@ -42,7 +43,10 @@ function rect(top: number, height: number, width = SPLIT_W): DOMRect {
 
 /** The chat these tests open a panel in; a fresh store per test. */
 const FOLD_PANEL = 'chat:fold-test' as const;
-beforeEach(() => resetPanelStoreForTests());
+beforeEach(() => {
+  resetPanelStoreForTests();
+  resetContentCacheForTests();
+});
 
 function Host() {
   const panel = useArtifactPanel({ panelKey: FOLD_PANEL, isMobile: false });
@@ -63,7 +67,7 @@ function Host() {
       >
         open
       </button>
-      {panel.presented && <ArtifactViewer {...panel.viewerProps} />}
+      {panel.presented && <ArtifactViewer {...panel.viewerProps} surface="chat" />}
     </div>
   );
 }
@@ -145,7 +149,7 @@ async function openPanel() {
 }
 
 function drag(deltaY: number) {
-  const handle = screen.getByRole('separator', { name: 'Resize artifact panel' });
+  const handle = screen.getByRole('separator', { name: PREVIEW_COPY.resizePanel });
   Object.defineProperty(handle, 'setPointerCapture', { configurable: true, value: vi.fn() });
   Object.defineProperty(handle, 'hasPointerCapture', { configurable: true, value: () => false });
   fireEvent.pointerDown(handle, { pointerId: 7, clientX: 10, clientY: 500 });
@@ -178,7 +182,7 @@ describe('rung 2 — folding and dragging a stacked sheet', () => {
     // H = 900 − 44 = 856; half = 428; F = 174 + 8 + 146 = 328.
     expect(sheetHeight()).toBe('428px');
     expect(split().style.getPropertyValue('--preview-chat-floor')).toBe('328px');
-    expect(screen.getByRole('separator', { name: 'Resize artifact panel' })).toHaveAttribute(
+    expect(screen.getByRole('separator', { name: PREVIEW_COPY.resizePanel })).toHaveAttribute(
       'aria-orientation',
       'horizontal'
     );
@@ -241,19 +245,24 @@ describe('rung 2 — folding and dragging a stacked sheet', () => {
     expect(sheetHeight()).toBe(`${856 - 328}px`);
   });
 
-  it('unfolds on a tab click and on the bare strip, but not on another control', async () => {
+  it('unfolds on a tab click, a new tab and the bare strip, but not on a right click', async () => {
     await openPanel();
     fireEvent.click(screen.getByTestId('artifact-fold-toggle'));
     expect(split().hasAttribute('data-preview-folded')).toBe(true);
 
-    fireEvent.click(screen.getByRole('button', { name: PREVIEW_COPY.openExternally }));
+    fireEvent.contextMenu(screen.getByRole('tab', { name: /notes\.txt/ }));
     expect(split().hasAttribute('data-preview-folded')).toBe(true);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 
-    fireEvent.click(screen.getByRole('tablist', { name: 'Open artifact previews' }));
+    fireEvent.click(screen.getByRole('tablist', { name: PREVIEW_COPY.tabList }));
     expect(split().hasAttribute('data-preview-folded')).toBe(false);
 
     fireEvent.click(screen.getByTestId('artifact-fold-toggle'));
     fireEvent.click(screen.getByRole('tab', { name: /notes\.txt/ }));
+    expect(split().hasAttribute('data-preview-folded')).toBe(false);
+
+    fireEvent.click(screen.getByTestId('artifact-fold-toggle'));
+    fireEvent.click(screen.getByRole('button', { name: PREVIEW_COPY.newTab }));
     expect(split().hasAttribute('data-preview-folded')).toBe(false);
   });
 
@@ -262,7 +271,7 @@ describe('rung 2 — folding and dragging a stacked sheet', () => {
     try {
       await openPanel();
       fireEvent.click(screen.getByTestId('artifact-fold-toggle'));
-      fireEvent.click(screen.getByRole('button', { name: 'Close preview panel' }));
+      fireEvent.click(screen.getByRole('button', { name: PREVIEW_COPY.closePanel }));
       await act(async () => {
         vi.advanceTimersByTime(200);
       });
@@ -283,6 +292,7 @@ describe('rung 2 — a crossing re-renders attributes, never the panel', () => {
     openSourceInPanel(FOLD_PANEL, { kind: 'file', title: 'notes.txt', path: '/tmp/notes.txt' });
     const props = {
       panelKey: FOLD_PANEL,
+      surface: 'chat' as const,
       onClose: vi.fn(),
       onResizeStart: vi.fn(),
       onToggleFold: vi.fn(),
@@ -295,7 +305,7 @@ describe('rung 2 — a crossing re-renders attributes, never the panel', () => {
       </ThemeProvider>
     );
     const aside = await screen.findByTestId('artifact-viewer');
-    const separator = screen.getByRole('separator', { name: 'Resize artifact panel' });
+    const separator = screen.getByRole('separator', { name: PREVIEW_COPY.resizePanel });
     const body = screen.getByTestId('artifact-preview-content');
     const toggle = screen.getByTestId('artifact-fold-toggle');
     await screen.findByTestId('artifact-status-strip');
@@ -330,7 +340,7 @@ describe('rung 2 — a crossing re-renders attributes, never the panel', () => {
     observer.disconnect();
 
     expect(screen.getByTestId('artifact-viewer')).toBe(aside);
-    expect(screen.getByRole('separator', { name: 'Resize artifact panel' })).toBe(separator);
+    expect(screen.getByRole('separator', { name: PREVIEW_COPY.resizePanel })).toBe(separator);
     expect(screen.getByTestId('artifact-preview-content')).toBe(body);
     expect(screen.getByTestId('artifact-fold-toggle')).toBe(toggle);
     expect(removed).toHaveLength(0);

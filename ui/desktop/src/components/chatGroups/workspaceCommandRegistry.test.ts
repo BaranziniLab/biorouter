@@ -1,5 +1,9 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import {
+  BROWSER_CHAT_NOT_ON_SCREEN,
+  isChatOnScreen,
+  registerChatsOnScreen,
+  registerRootCommands,
   registerWorkspaceCommands,
   applyWorkspaceCommand,
   drainPendingWorkspaceCommands,
@@ -93,5 +97,68 @@ describe('workspaceCommandRegistry — the daemon→tabs hand-off', () => {
     registerWorkspaceCommands(() => ({ ok: true, detail: 'B' }));
     disposeA();
     expect(applySync(openTab).detail).toBe('B');
+  });
+});
+
+/**
+ * What the model asks of the side panel and the Biorouter Browser is answered by the app root, so
+ * it works with Settings or another page in front, where the chat strip is not mounted.
+ */
+describe('workspaceCommandRegistry — the side panel and the browser', () => {
+  beforeEach(() => resetWorkspaceCommandRegistry());
+
+  const frames = (
+    ['read_panel', 'capture_panel', 'show_in_panel', 'browser', 'browser_cancel'] as const
+  ).map((cmd): WorkspaceCommand => ({ type: 'workspace', cmd, session_id: 's1' }));
+
+  it('goes to the app root, with the chat strip mounted or not, and never to the strip', () => {
+    const strip: string[] = [];
+    const root: string[] = [];
+    const leave = registerWorkspaceCommands((cmd) => {
+      strip.push(cmd.cmd);
+      return { ok: true };
+    });
+    registerRootCommands((cmd) => {
+      root.push(cmd.cmd);
+      return { ok: true, detail: 'root' };
+    });
+    for (const frame of frames) expect(applySync(frame).detail).toBe('root');
+    leave();
+    for (const frame of frames) expect(applySync(frame).detail).toBe('root');
+    expect(root).toHaveLength(10);
+    expect(strip).toEqual([]);
+    expect(hasPendingWorkspaceCommands()).toBe(false);
+  });
+
+  it('is refused and never queued while nothing answers: replayed later it would be a surprise', () => {
+    registerWorkspaceCommands(() => ({ ok: true }));
+    for (const frame of frames) {
+      const result = applySync(frame);
+      expect(result.ok).toBe(false);
+      expect(result.data).toEqual(
+        frame.cmd.startsWith('browser')
+          ? { error_kind: 'chat_not_on_screen' }
+          : // Every reply says what is open, a refusal too.
+            { open: false, tabs: [], front: null, error_kind: 'no_chat' }
+      );
+      if (frame.cmd === 'browser') expect(result.detail).toBe(BROWSER_CHAT_NOT_ON_SCREEN);
+    }
+    expect(hasPendingWorkspaceCommands()).toBe(false);
+  });
+
+  it('takes out only the handler it put in', () => {
+    const leave = registerRootCommands(() => ({ ok: true, detail: 'A' }));
+    registerRootCommands(() => ({ ok: true, detail: 'B' }));
+    leave();
+    expect(applySync(frames[0]).detail).toBe('B');
+  });
+
+  it('knows which chats are on screen from the strip, and none without it', () => {
+    expect(isChatOnScreen('s1')).toBe(false);
+    const leave = registerChatsOnScreen((sessionId) => sessionId === 's1');
+    expect(isChatOnScreen('s1')).toBe(true);
+    expect(isChatOnScreen('s2')).toBe(false);
+    leave();
+    expect(isChatOnScreen('s1')).toBe(false);
   });
 });

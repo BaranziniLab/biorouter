@@ -1,5 +1,5 @@
 import { browserUseConsent, browserUseRevoke, browserUseStatus } from '../../api/sdk.gen';
-import type { ActLifetime, BrowserGrant, BrowserUseStatus } from '../../api/types.gen';
+import type { ActLifetime, BrowserUseStatus } from '../../api/types.gen';
 import { userActionHeaders } from '../../utils/userAction';
 
 /**
@@ -33,9 +33,9 @@ export async function browserStatus(sessionId: string): Promise<BrowserStatus> {
   return result.data;
 }
 
+/** Allows acting on web pages. Reading asks nothing, so there is no other grant. */
 export async function allowBrowser(
   status: BrowserStatus,
-  grant: BrowserGrant,
   lifetime: ActLifetime
 ): Promise<BrowserStatus> {
   const response = await browserUseConsent({
@@ -43,7 +43,6 @@ export async function allowBrowser(
     body: {
       session_id: status.session_id,
       challenge_id: status.challenge_id,
-      grant,
       lifetime,
     },
     throwOnError: true,

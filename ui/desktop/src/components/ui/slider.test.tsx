@@ -5,7 +5,15 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { Slider, type SliderStep } from './slider';
+import {
+  decimalPlaces,
+  NumberSlider,
+  Slider,
+  SLIDER_MAX_MARKS,
+  type NumberSliderProps,
+  type SliderNumbers,
+  type SliderStep,
+} from './slider';
 
 type Effort = 'quick' | 'normal' | 'deep';
 const STEPS: SliderStep<Effort>[] = [
@@ -492,5 +500,146 @@ describe('Slider', () => {
       const pkg = JSON.parse(readFileSync(join(__dirname, '../../../package.json'), 'utf8'));
       expect(pkg.dependencies?.['@radix-ui/react-slider']).toBeUndefined();
     });
+  });
+});
+
+describe('NumberSlider', () => {
+  function Numbers({
+    initial,
+    onChange,
+    ...rest
+  }: Partial<NumberSliderProps<SliderNumbers>> & {
+    initial: SliderNumbers;
+    onChange?: (value: SliderNumbers) => void;
+  }) {
+    const [value, setValue] = useState(initial);
+    return (
+      <NumberSlider<SliderNumbers>
+        {...rest}
+        min={rest.min ?? 0}
+        max={rest.max ?? 10}
+        aria-label={rest.labels ? undefined : 'Effort'}
+        value={value}
+        data-testid="slider"
+        onValueChange={(next) => {
+          setValue(next);
+          onChange?.(next);
+        }}
+      />
+    );
+  }
+  const now = (node: HTMLElement) => Number(node.getAttribute('aria-valuenow'));
+  const marks = () => root().querySelectorAll('[data-slot="slider-mark"]').length;
+  const press = (key: string, node = thumb()) => fireEvent.keyDown(node, { key });
+
+  it('speaks the number itself, with the words the caller gives it', () => {
+    render(<Numbers initial={7} min={3} max={12} format={(value) => `${value} in`} />);
+    expect(thumb()).toHaveAttribute('aria-valuemin', '3');
+    expect(thumb()).toHaveAttribute('aria-valuemax', '12');
+    expect(thumb()).toHaveAttribute('aria-valuenow', '7');
+    expect(thumb()).toHaveAttribute('aria-valuetext', '7 in');
+  });
+
+  it('moves by its step, ten steps with Page Up and Page Down, and to the ends', () => {
+    render(<Numbers initial={50} min={0} max={100} step={2} />);
+    press('ArrowRight');
+    expect(now(thumb())).toBe(52);
+    press('ArrowDown');
+    expect(now(thumb())).toBe(50);
+    press('PageUp');
+    expect(now(thumb())).toBe(70);
+    press('PageDown');
+    expect(now(thumb())).toBe(50);
+    press('End');
+    expect(now(thumb())).toBe(100);
+    press('Home');
+    expect(now(thumb())).toBe(0);
+  });
+
+  it('never writes a number a person would not', () => {
+    const onChange = vi.fn();
+    render(<Numbers initial={0} max={1} step={0.1} onChange={onChange} />);
+    for (let i = 0; i < 10; i++) press('ArrowRight');
+    expect(onChange.mock.calls.map(([value]) => value)).toEqual([
+      0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1,
+    ]);
+  });
+
+  it('reaches its last number even when the steps do not', () => {
+    render(<Numbers initial={9} min={0} max={10} step={3} />);
+    press('ArrowRight');
+    expect(now(thumb())).toBe(10);
+    press('ArrowLeft');
+    expect(now(thumb())).toBe(9);
+  });
+
+  it('draws a number between two steps where it is, and the next key puts it on one', () => {
+    render(<Numbers initial={7.25} step={1} />);
+    expect(root().style.getPropertyValue('--br-slider-fraction')).toBe('0.725');
+    press('ArrowRight');
+    expect(now(thumb())).toBe(8);
+  });
+
+  it('marks up to twelve stops, and none above', () => {
+    expect(SLIDER_MAX_MARKS).toBe(12);
+    const { unmount } = render(<Numbers initial={1} min={1} max={12} />);
+    expect(marks()).toBeGreaterThanOrEqual(12);
+    unmount();
+    render(<Numbers initial={1} min={1} max={13} />);
+    expect(marks()).toBe(0);
+  });
+
+  it('takes the number under a press, and follows a drag', () => {
+    const onChange = vi.fn();
+    render(<Numbers initial={0} max={100} onChange={onChange} />);
+    placeRail();
+    fireEvent.pointerDown(rail(), { button: 0, pointerId: 1, clientX: 150 });
+    fireEvent.pointerMove(root(), { pointerId: 1, clientX: 151 });
+    fireEvent.pointerMove(root(), { pointerId: 1, clientX: 400 });
+    fireEvent.pointerUp(root(), { pointerId: 1 });
+    expect(onChange.mock.calls.map(([value]) => value)).toEqual([25, 26, 100]);
+  });
+
+  describe('with two thumbs', () => {
+    const labels = ['Age, from', 'Age, to'] as const;
+    const low = () => screen.getByRole('slider', { name: 'Age, from' });
+    const high = () => screen.getByRole('slider', { name: 'Age, to' });
+    const pair = () => [now(low()), now(high())];
+
+    it('names each one, and ends the range of each at the other', () => {
+      render(<Numbers initial={[18, 65]} max={90} labels={labels} />);
+      expect(pair()).toEqual([18, 65]);
+      expect(low()).toHaveAttribute('aria-valuemax', '65');
+      expect(high()).toHaveAttribute('aria-valuemin', '18');
+    });
+
+    it('never lets them pass each other', () => {
+      render(<Numbers initial={[18, 20]} max={90} labels={labels} />);
+      press('PageUp', low());
+      expect(pair()).toEqual([20, 20]);
+      press('Home', high());
+      expect(pair()).toEqual([20, 20]);
+      press('Home', low());
+      press('End', high());
+      expect(pair()).toEqual([0, 90]);
+    });
+
+    it('moves the nearer one on a press, and keeps to it while dragged', () => {
+      render(<Numbers initial={[20, 80]} max={100} labels={labels} />);
+      placeRail();
+      fireEvent.pointerDown(rail(), { button: 0, pointerId: 1, clientX: 240 });
+      expect(pair()).toEqual([20, 70]);
+      fireEvent.pointerMove(root(), { pointerId: 1, clientX: 110 });
+      expect(pair()).toEqual([20, 20]);
+      fireEvent.pointerUp(root(), { pointerId: 1 });
+      // From where they meet, the side of the press says which one it is.
+      fireEvent.pointerDown(rail(), { button: 0, pointerId: 2, clientX: 110 });
+      expect(pair()).toEqual([5, 20]);
+      fireEvent.pointerUp(root(), { pointerId: 2 });
+    });
+  });
+
+  it('counts the digits a number is written with', () => {
+    expect([1, 0.1, 0.05, 2.5, 1e-7, 100].map(decimalPlaces)).toEqual([0, 1, 2, 1, 7, 0]);
   });
 });

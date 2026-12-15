@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EmbeddedBrowserState } from '../../../browser/types';
+import { announceSessionBinding } from '../../../utils/sessionBindingSync';
 import { currentEntry } from '../panel/panelHistory';
 import { panelStore, resetPanelStoreForTests } from '../panel/panelStore';
 import type { PanelKey } from '../panel/panelTypes';
@@ -25,6 +26,8 @@ function installBrowser() {
   const listeners = new Set<(payload: { viewId: string; state: EmbeddedBrowserState }) => void>();
   const browser = {
     create: vi.fn(async (_viewId: string, url: string) => state(url)),
+    navigate: vi.fn(async (_viewId: string, _url: string) => true),
+    stopFind: vi.fn(async (_viewId: string) => {}),
     release: vi.fn(async (_viewId: string) => {}),
     destroy: vi.fn(async (_viewId: string) => {}),
     bind: vi.fn(async (_viewId: string, _binding: unknown) => {}),
@@ -35,12 +38,20 @@ function installBrowser() {
       }
     ),
   };
+  let activity: ((payload: { viewId: string; active: boolean }) => void) | null = null;
+  const browserAgent = {
+    onActivity: vi.fn((listener: typeof activity) => {
+      activity = listener;
+      return () => {};
+    }),
+  };
   Object.defineProperty(window, 'electron', {
     configurable: true,
-    value: { embeddedBrowser: browser },
+    value: { embeddedBrowser: browser, browserAgent },
   });
   return {
     browser,
+    agentWorks: (viewId: string, active: boolean) => activity?.({ viewId, active }),
     emit: (viewId: string, next: EmbeddedBrowserState) => {
       for (const listener of listeners) listener({ viewId, state: next });
     },
@@ -102,6 +113,42 @@ describe('pageHost', () => {
     expect(browser.bind.mock.calls.length).toBe(calls);
   });
 
+  it('takes the person’s pages from the agent while the panel is closed, and gives them back', async () => {
+    const { browser } = installBrowser();
+    const { tabId, viewId } = openPage('chat:s1', 'https://a.test/');
+    await pageHost.show(viewId, { url: 'https://a.test/' });
+    panelStore.closePanel('chat:s1');
+    expect(browser.bind).toHaveBeenLastCalledWith(viewId, expect.objectContaining({ tab: null }));
+    // The page itself goes on: the tab is there when the panel opens again.
+    expect(browser.destroy).not.toHaveBeenCalled();
+    panelStore.openPanel('chat:s1');
+    expect(browser.bind).toHaveBeenLastCalledWith(viewId, expect.objectContaining({ tab: tabId }));
+  });
+
+  it('leaves the agent its own page while the panel is closed', () => {
+    const { browser } = installBrowser();
+    const { tabId } = panelStore.openPlace(
+      'chat:s1',
+      { kind: 'web', url: 'https://b.test/', origin: 'agent', viewId: 'agent-1' },
+      'b',
+      { newTab: true, by: 'agent' }
+    );
+    const entry = currentEntry(panelStore.get('chat:s1').tabs.find((tab) => tab.id === tabId))!;
+    pageHost.track({
+      viewId: 'agent-1',
+      key: 'chat:s1',
+      entryId: entry.id,
+      url: 'https://b.test/',
+      agent: true,
+      alive: true,
+    });
+    panelStore.closePanel('chat:s1');
+    expect(browser.bind).toHaveBeenLastCalledWith(
+      'agent-1',
+      expect.objectContaining({ tab: tabId, openedBy: 'agent' })
+    );
+  });
+
   it('binds again when a new chat gets its id', async () => {
     vi.useFakeTimers();
     const { browser } = installBrowser();
@@ -117,6 +164,21 @@ describe('pageHost', () => {
     expect(browser.bind).toHaveBeenLastCalledWith(
       viewId,
       expect.objectContaining({ sessionId: 's7' })
+    );
+  });
+
+  it('keeps Home’s website alive in the chat its first message starts', async () => {
+    const { browser } = installBrowser();
+    // The chat strip knows the chats that are open, and not yet the one Home is starting.
+    panelStore.retainOpenChats(['old'], ['t1']);
+    const { tabId, viewId } = openPage('tab:home', 'https://a.test/');
+    await pageHost.show(viewId, { url: 'https://a.test/' });
+    panelStore.adopt('tab:home', 's9');
+    panelStore.retainOpenChats(['old', 's9'], ['t1', 't2']);
+    expect(browser.destroy).not.toHaveBeenCalled();
+    expect(browser.bind).toHaveBeenLastCalledWith(
+      viewId,
+      expect.objectContaining({ sessionId: 's9', tab: tabId })
     );
   });
 
@@ -177,6 +239,26 @@ describe('pageHost', () => {
     expect(destroyed).toEqual([pages[1], pages[2]]);
   });
 
+  it('never evicts a page the agent is working in, and may once it is done', async () => {
+    const { browser, agentWorks } = installBrowser();
+    const pages: string[] = [];
+    for (let n = 0; n < MAX_HIDDEN_PAGES + 1; n += 1) {
+      const { viewId } = openPage('chat:s1', `https://site${n}.test/`);
+      await pageHost.show(viewId, { url: `https://site${n}.test/` });
+      pages.push(viewId);
+    }
+    agentWorks(pages[0], true);
+    expect(pageHost.isWorking(pages[0])).toBe(true);
+    for (const viewId of pages) pageHost.hide(viewId);
+    expect(browser.destroy.mock.calls.map(([viewId]) => viewId)).toEqual([pages[1]]);
+
+    agentWorks(pages[0], false);
+    const { viewId } = openPage('chat:s1', 'https://later.test/');
+    await pageHost.show(viewId, { url: 'https://later.test/' });
+    pageHost.hide(viewId);
+    expect(browser.destroy).toHaveBeenLastCalledWith(pages[0]);
+  });
+
   it('an evicted page loads its last address again only when it is shown', async () => {
     const { browser, emit } = installBrowser();
     const pages: string[] = [];
@@ -229,5 +311,118 @@ describe('pageHost', () => {
       url: 'https://a.test/next',
       viewId,
     });
+  });
+
+  describe('the link a page was opened for, clicked again', () => {
+    const url = 'https://a.test/';
+
+    it('goes back to it while the page is on screen, and not when it is already there', async () => {
+      const { browser, emit } = installBrowser();
+      const { viewId } = openPage('chat:s1', url);
+      await pageHost.show(viewId, { url, openedAt: 1 });
+      pageHost.openAgain(viewId, { url, openedAt: 1 });
+      pageHost.openAgain(viewId, { url, openedAt: 2 });
+      expect(browser.navigate).not.toHaveBeenCalled();
+      emit(viewId, state('https://a.test/next'));
+      pageHost.openAgain(viewId, { url, openedAt: 2 });
+      expect(browser.navigate).not.toHaveBeenCalled();
+      pageHost.openAgain(viewId, { url, openedAt: 3 });
+      expect(browser.navigate.mock.calls).toEqual([[viewId, url]]);
+    });
+
+    it('goes back to it when the tab was behind, and stays put when the tab is only shown again', async () => {
+      const { browser, emit } = installBrowser();
+      const { viewId } = openPage('chat:s1', url);
+      await pageHost.show(viewId, { url, openedAt: 1 });
+      emit(viewId, state('https://a.test/next'));
+      pageHost.hide(viewId);
+      browser.create.mockImplementation(async () => state('https://a.test/next'));
+      await pageHost.show(viewId, { url, openedAt: 1 });
+      expect(browser.navigate).not.toHaveBeenCalled();
+      pageHost.hide(viewId);
+      await pageHost.show(viewId, { url, openedAt: 2 });
+      expect(browser.navigate.mock.calls).toEqual([[viewId, url]]);
+    });
+  });
+
+  it('sends a page that lives to a typed address and adds nothing to its tab', async () => {
+    const { browser } = installBrowser();
+    const { tabId, viewId } = openPage('chat:s1', 'https://a.test/');
+    // Not made yet: the caller opens the address as a place.
+    expect(pageHost.navigate('chat:s1', tabId, 'https://b.test/')).toBe(false);
+    await pageHost.show(viewId, { url: 'https://a.test/' });
+    expect(pageHost.navigate('chat:s1', tabId, 'https://b.test/')).toBe(true);
+    expect(browser.navigate).toHaveBeenCalledWith(viewId, 'https://b.test/');
+    expect(panelStore.get('chat:s1').tabs[0].entries).toHaveLength(1);
+  });
+
+  it('makes the agent’s tab the person’s when the person takes it over, and loads nothing', async () => {
+    const { browser } = installBrowser();
+    const url = 'https://agent.test/';
+    const { tabId } = panelStore.openPlace(
+      'chat:s1',
+      { kind: 'web', url, origin: 'agent', viewId: 'agent-1' },
+      url,
+      { by: 'agent' }
+    );
+    const entry = currentEntry(panelStore.get('chat:s1').tabs[0])!;
+    pageHost.track({
+      viewId: 'agent-1',
+      key: 'chat:s1',
+      entryId: entry.id,
+      url,
+      agent: true,
+      alive: true,
+    });
+    await pageHost.show('agent-1', { url, openedAt: entry.openedAt });
+    expect(browser.bind).toHaveBeenLastCalledWith(
+      'agent-1',
+      expect.objectContaining({ openedBy: 'agent' })
+    );
+
+    pageHost.takenOver('agent-1');
+    const tab = panelStore.get('chat:s1').tabs.find((item) => item.id === tabId)!;
+    expect(tab.openedBy).toBe('person');
+    expect(tab.entries).toHaveLength(1);
+    expect(pageIdFor(currentEntry(tab)!)).toBe('agent-1');
+    expect(browser.bind).toHaveBeenLastCalledWith(
+      'agent-1',
+      expect.objectContaining({ openedBy: 'person', tab: tabId })
+    );
+    // What the tab shows is unchanged, so its entry's new time is no second click on its link.
+    pageHost.openAgain('agent-1', { url, openedAt: currentEntry(tab)!.openedAt });
+    expect(browser.navigate).not.toHaveBeenCalled();
+    expect(browser.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells main at once when a chat moves to another provider, so its site answers go', async () => {
+    const { browser } = installBrowser();
+    const chatMoved = vi.fn(async (_sessionId: string, _provider: string) => {});
+    Object.assign(browser, { chatMoved });
+    const { viewId } = openPage('chat:s1', 'https://a.test/');
+    await pageHost.show(viewId, { url: 'https://a.test/' });
+    announceSessionBinding({ sessionId: 's1', provider: 'versa_azure', model: 'm' });
+    expect(chatMoved).toHaveBeenCalledExactlyOnceWith('s1', 'versa_azure');
+  });
+
+  it('opens find once for each time it is asked, and ends the search when it closes', async () => {
+    const { browser } = installBrowser();
+    const { viewId } = openPage('chat:s1', 'https://a.test/');
+    await pageHost.show(viewId, { url: 'https://a.test/' });
+    const drawn = vi.fn();
+    pageHost.watch(viewId, drawn);
+    pageHost.openFind(viewId);
+    const first = pageHost.findRequest(viewId);
+    pageHost.openFind(viewId);
+    expect(first).toBeGreaterThan(0);
+    expect(pageHost.findRequest(viewId)).toBeGreaterThan(first);
+    expect(drawn).toHaveBeenCalledTimes(2);
+    pageHost.closeFind(viewId);
+    expect(browser.stopFind).toHaveBeenCalledWith(viewId);
+    expect(pageHost.findRequest(viewId)).toBe(0);
+    // Another tab in front: the row does not wait behind it.
+    pageHost.openFind(viewId);
+    pageHost.hide(viewId);
+    expect(pageHost.findRequest(viewId)).toBe(0);
   });
 });

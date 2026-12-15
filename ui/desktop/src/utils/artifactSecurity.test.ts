@@ -28,6 +28,45 @@ describe('injectArtifactBrowserCsp', () => {
     expect(secured.indexOf('Content-Security-Policy')).toBeLessThan(secured.indexOf('<script>'));
   });
 
+  // A policy counts only in the head. Each of these took it out of there: into an attribute, after a
+  // script, or into the body.
+  it.each([
+    [
+      'a > in a double quoted value',
+      '<!doctype html><html data-x=">"><head><title>T</title></head>',
+    ],
+    ['a > in a single quoted value', "<html title='>'><body>Text</body></html>"],
+    ['a > in the head’s value', '<html><head data-x=">"><script>1</script></head></html>'],
+    ['a quote that opens no value', '<html a"b><head><script>1</script></head><p title="x">'],
+    ['a tag that starts like html', '<html-view><script>1</script></html-view>'],
+    ['a tag that starts like head', '<html><head-line><script>1</script></head-line></html>'],
+    ['a tag in a comment', '<!-- <html><head> --><html><head><script>1</script></head></html>'],
+    ['a tag in a script', '<script>"<html><head>"</script><p>Text</p>'],
+    ['a space HTML does not skip', '\u00a0<!doctype html><html><head></head></html>'],
+    ['a byte order mark', '\uFEFF<!doctype html><html><head></head></html>'],
+  ])('is the first thing in the head of a document with %s', (_, html) => {
+    const page = new DOMParser().parseFromString(injectArtifactBrowserCsp(html), 'text/html');
+    const policy = page.head.firstElementChild;
+    expect(policy?.getAttribute('http-equiv')).toBe('Content-Security-Policy');
+    expect(policy?.getAttribute('content')).toBe(ARTIFACT_BROWSER_CSP);
+    const first = page.querySelector('script');
+    if (first)
+      expect(policy!.compareDocumentPosition(first)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('keeps the attributes of the document’s own tags, and its doctype', () => {
+    const page = new DOMParser().parseFromString(
+      injectArtifactBrowserCsp(
+        '\uFEFF<!doctype html><html lang="en" data-x=">"><body class="b">a</body>'
+      ),
+      'text/html'
+    );
+    expect(page.compatMode).toBe('CSS1Compat');
+    expect(page.documentElement.lang).toBe('en');
+    expect(page.documentElement.dataset.x).toBe('>');
+    expect(page.body.className).toBe('b');
+  });
+
   it('does not allow remote scripts, arbitrary network requests, forms, or plugins', () => {
     expect(ARTIFACT_BROWSER_CSP).not.toContain('script-src https:');
     expect(ARTIFACT_BROWSER_CSP).not.toContain('connect-src https:');
@@ -97,9 +136,14 @@ describe('the wrapper policy against the policy it is inherited beside', () => {
 });
 
 describe('injectArtifactHostTheme', () => {
-  it('handles generated documents whose head tag carries attributes', () => {
-    expect(injectArtifactHostTheme('<html><head data-app="viz"></head></html>', 'dark')).toContain(
-      '<head data-app="viz"><script>window.__BR_VIZ_HOST_THEME__="dark";</script>'
+  it('tells the document its theme before its own first script', () => {
+    const page = new DOMParser().parseFromString(
+      injectArtifactHostTheme('<html data-x=">"><head data-app="viz"><script>1</script>', 'dark'),
+      'text/html'
     );
+    expect([...page.head.querySelectorAll('script')].map((script) => script.textContent)).toEqual([
+      'window.__BR_VIZ_HOST_THEME__="dark";',
+      '1',
+    ]);
   });
 });

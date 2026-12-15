@@ -1,8 +1,10 @@
-import { Component as ReactComponent, useId, useState, type ReactNode } from 'react';
+import { Component as ReactComponent, useContext, useId, useState, type ReactNode } from 'react';
+import type { ArtifactSource } from '../components/artifacts/artifactTypes';
 import { FilePen } from '../components/icons/app-icons';
 import { Button } from '../components/ui/button';
 import { Note } from '../components/ui/note';
-import { followUpText } from './composerDraft';
+import { askAboutFigure, followUpText } from './composerDraft';
+import { FigurePlaceContext } from './figurePlace';
 import { InlineQuestion, type Question } from './InlineQuestion';
 import { record } from './data';
 import { resolveComponents, setModelValue } from './engine';
@@ -14,7 +16,8 @@ import {
   type RendererAction,
   type Surface,
 } from './protocol';
-import { ScientificView } from './ScientificView';
+import { usePartStyle } from './science/useLook';
+import { ScientificView, viewTitle } from './ScientificView';
 import {
   displayField,
   DraftButton,
@@ -31,9 +34,14 @@ export interface SurfaceViewProps {
   readOnly?: boolean;
   /** Keep local chart exploration across this block's closing delimiter. */
   awaitingClose?: boolean;
-  /** The enclosing resource may supply an independently verified preview for its root only. */
+  /** The enclosing resource may supply an independently verified page for its root only. */
   figure?: ReactNode;
-  preview?: Component;
+  /** One component alone, as a tab of the side panel shows it. */
+  only?: string;
+  place?: 'chat' | 'panel';
+  /** Where this surface stands in its chat, so a view opened from it has a tab of its own. */
+  viewKey?: string;
+  onOpenArtifact?: (artifact: ArtifactSource) => void;
 }
 
 const unavailable = (
@@ -57,6 +65,7 @@ export function SurfaceView(props: SurfaceViewProps) {
   // A later answer can reuse every ID, including a decision's values. Reset
   // component-local selections along with field bindings on source replacement.
   const [source, setSource] = useState({ surface: props.surface, revision: 0 });
+  const place = useContext(FigurePlaceContext);
   if (props.surface !== source.surface) {
     setSource({ surface: props.surface, revision: source.revision + 1 });
     return null;
@@ -65,13 +74,45 @@ export function SurfaceView(props: SurfaceViewProps) {
   const live = props.awaitingClose || (!props.readOnly && !!props.onPrompt);
   return (
     <SurfaceBoundary key={source.revision + ':' + (live ? 'live' : 'read')}>
-      <LocalSurface {...props} />
+      <FigurePlaceContext.Provider value={props.place ?? place}>
+        <LocalSurface {...props} />
+      </FigurePlaceContext.Provider>
     </SurfaceBoundary>
   );
 }
 
+/** A part of the page that takes a look: a tone, a size of text, a width. */
+function Box({ item, children }: { item: Component; children: ReactNode }) {
+  const style = usePartStyle(item);
+  return (
+    <div className={`br-a2ui-${item.component.toLowerCase()}`} style={style}>
+      {children}
+    </div>
+  );
+}
+
+function Rule({ item }: { item: Component }) {
+  return <hr className="br-a2ui-divider" style={usePartStyle(item)} />;
+}
+
+function Words({ item }: { item: Component }) {
+  return (
+    <p className="br-a2ui-text" dir="auto" style={usePartStyle(item, 'var(--text-prose)')}>
+      {item.text as string}
+    </p>
+  );
+}
+
+function Remark({ item }: { item: Component }) {
+  const style = usePartStyle(item, 'var(--text-supporting)');
+  return (
+    <Note tone="neutral" style={style?.fontSize ? { lineHeight: 1.5, ...style } : style}>
+      <bdi>{item.text as string}</bdi>
+    </Note>
+  );
+}
+
 const fieldTypes = new Set(['TextField', 'ChoicePicker', 'CheckBox']);
-const passive = new Set(['Row', 'Column', 'Card', 'Divider', 'Text', 'Notice']);
 
 function originalView(surface: Surface) {
   try {
@@ -81,17 +122,24 @@ function originalView(surface: Surface) {
   }
 }
 
-function LocalSurface({ surface, onPrompt, readOnly = false, figure, preview }: SurfaceViewProps) {
+function LocalSurface({
+  surface,
+  onPrompt,
+  readOnly = false,
+  figure,
+  only,
+  viewKey,
+  onOpenArtifact,
+}: SurfaceViewProps) {
   const guideId = useId();
   const [view, setView] = useState(() => originalView(surface));
   const [issue, setIssue] = useState('');
   const [question, setQuestion] = useState<Question | null>(null);
   const { nodes, edited } = view;
   if (!nodes) return unavailable;
-  const visible = [...nodes.values()];
+  const visible = [...nodes.values()].filter((item) => !only || item.id === only);
   const fields = visible.filter((item) => fieldTypes.has(item.component));
   const fieldValues = fields.map(displayField);
-  const interactive = visible.some((item) => !passive.has(item.component));
   const hasInput = fields.length > 0 || visible.some((item) => item.component === 'ParameterForm');
   const editable = !readOnly && !!onPrompt;
 
@@ -161,30 +209,22 @@ function LocalSurface({ surface, onPrompt, readOnly = false, figure, preview }: 
       case 'Row':
       case 'Column':
         return (
-          <div key={key} className={item.component === 'Row' ? 'br-a2ui-row' : 'br-a2ui-column'}>
+          <Box key={key} item={item}>
             {(item.children as string[]).map(render)}
-          </div>
+          </Box>
         );
       case 'Card':
         return (
-          <div key={key} className="br-a2ui-card">
+          <Box key={key} item={item}>
             {render(item.child as string)}
-          </div>
+          </Box>
         );
       case 'Divider':
-        return <hr key={key} className="br-a2ui-divider" />;
+        return <Rule key={key} item={item} />;
       case 'Text':
-        return (
-          <p className="br-a2ui-text" key={key} dir="auto">
-            {item.text as string}
-          </p>
-        );
+        return <Words key={key} item={item} />;
       case 'Notice':
-        return (
-          <Note key={key} tone="neutral">
-            <bdi>{item.text as string}</bdi>
-          </Note>
-        );
+        return <Remark key={key} item={item} />;
       case 'Button': {
         const child = nodes?.get(item.child as string);
         return child?.component === 'Text' ? (
@@ -225,7 +265,24 @@ function LocalSurface({ surface, onPrompt, readOnly = false, figure, preview }: 
               )
             }
             figure={id === 'root' && item.component === 'Figure' ? figure : undefined}
-            preview={id === 'root' && item.component === 'Figure' ? preview : undefined}
+            onAsk={
+              editable && onPrompt
+                ? (asked) =>
+                    void askAboutFigure(onPrompt, { ...asked, key: `${surface.surfaceId}#${id}` })
+                : undefined
+            }
+            onOpen={
+              viewKey && onOpenArtifact
+                ? () =>
+                    onOpenArtifact({
+                      kind: 'view',
+                      key: `view:${viewKey}/${surface.surfaceId}#${id}`,
+                      title: viewTitle(item),
+                      surface,
+                      componentId: id,
+                    })
+                : undefined
+            }
           />
         );
     }
@@ -236,22 +293,13 @@ function LocalSurface({ surface, onPrompt, readOnly = false, figure, preview }: 
       ? forComponent(fields[0].id)
       : undefined;
   return (
-    <div
-      className="br-a2ui not-prose"
-      role="group"
-      aria-label="Assistant response"
-      data-follow-up-guide={interactive && editable && !hasInput ? '' : undefined}
-    >
-      {interactive && (
+    <div className="br-a2ui not-prose" role="group" aria-label="Assistant response">
+      {editable && hasInput && (
         <p id={guideId} className="br-a2ui-guide">
-          {!editable
-            ? 'Read-only response'
-            : hasInput
-              ? 'Never enter passwords, API keys, or other secrets. Review the draft before sending.'
-              : 'Follow-ups open as drafts for you to review.'}
+          Never enter passwords, API keys, or other secrets.
         </p>
       )}
-      {render('root')}
+      {render(only ?? 'root')}
       {draftFields && (
         <Button
           type="button"

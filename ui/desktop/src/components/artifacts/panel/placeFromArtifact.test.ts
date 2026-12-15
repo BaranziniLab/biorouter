@@ -105,6 +105,11 @@ describe('placeKey', () => {
       'web:v'
     );
     expect(placeKey({ kind: 'decisions', sessionId: 's', filter: {} })).toBe('decisions:s');
+    // A folder named with its last slash is the folder.
+    expect(placeKey({ kind: 'file', path: '/w/results/' })).toBe(
+      placeKey({ kind: 'file', path: '/w/results' })
+    );
+    expect(placeKey({ kind: 'file', path: '/' })).toBe('file:/');
     expect(placeKey({ kind: 'start' })).toBe('start');
   });
 });

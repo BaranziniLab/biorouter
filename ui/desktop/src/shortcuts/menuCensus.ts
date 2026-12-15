@@ -64,6 +64,11 @@ export const ACTION_MENUS: readonly ActionMenu[] = [
   },
   { menu: 'Message', files: ['components/MessageDivergeLink.tsx'], actions: ['diverge'] },
   {
+    menu: 'Figure in an answer',
+    files: ['components/artifacts/ArtifactActions.tsx'],
+    actions: ['ask', 'copy', 'open', 'details', 'save'],
+  },
+  {
     menu: 'Folder header in the column',
     files: ['components/BioRouterSidebar/RecentChats.tsx'],
     actions: ['copy-path'],
@@ -212,7 +217,7 @@ export const ACTION_MENUS: readonly ActionMenu[] = [
   // The side panel
   {
     menu: 'Side panel, website',
-    files: ['components/artifacts/WebPagePreview.tsx'],
+    files: ['components/artifacts/panel/PanelBar.tsx', 'components/artifacts/web/useWebPage.tsx'],
     actions: [
       'open',
       'copy-link',
@@ -227,18 +232,27 @@ export const ACTION_MENUS: readonly ActionMenu[] = [
   },
   {
     menu: 'Side panel, file or folder',
-    files: ['components/artifacts/ArtifactViewer.tsx'],
-    actions: ['open', 'reveal', 'copy-path', 'copy', 'select-area', 'hide-from-agent'],
+    files: [
+      'components/artifacts/panel/PanelBar.tsx',
+      'components/artifacts/viewers/viewerBar.tsx',
+      'components/artifacts/viewers/ImageFile.tsx',
+    ],
+    actions: ['open', 'reveal', 'copy-path', 'copy', 'ask', 'select-area', 'hide-from-agent'],
   },
   {
     menu: 'Side panel, application',
-    files: ['components/artifacts/ArtifactViewer.tsx'],
-    actions: ['open', 'dictate', 'select-area', 'hide-from-agent'],
+    files: ['components/artifacts/panel/PanelBar.tsx', 'components/artifacts/web/useWebPage.tsx'],
+    actions: ['open', 'dictate', 'private-terms', 'select-area', 'hide-from-agent'],
   },
   {
     menu: 'Side panel, artifact',
-    files: ['components/artifacts/ArtifactViewer.tsx'],
+    files: ['components/artifacts/panel/PanelBar.tsx'],
     actions: ['open', 'copy', 'select-area', 'hide-from-agent'],
+  },
+  {
+    menu: 'Side panel, decision history',
+    files: ['components/decisions/DecisionHistory.tsx', 'components/artifacts/panel/PanelBar.tsx'],
+    actions: ['refresh', 'select-area', 'hide-from-agent'],
   },
   {
     menu: 'Side panel tab, right-click',
@@ -247,15 +261,15 @@ export const ACTION_MENUS: readonly ActionMenu[] = [
   },
   {
     menu: 'Selected area or picture, right-click',
-    files: ['components/artifacts/ArtifactViewer.tsx'],
+    files: [
+      'components/artifacts/panel/useAreaSelection.tsx',
+      'components/artifacts/viewers/ImageFile.tsx',
+    ],
     actions: ['ask', 'copy'],
   },
   {
     menu: 'Microphone, right-click',
-    files: [
-      'components/artifacts/WebPagePreview.tsx',
-      'components/dictation/CrewDictationButton.tsx',
-    ],
+    files: ['components/dictation/CrewDictationButton.tsx'],
     actions: ['private-terms'],
   },
 

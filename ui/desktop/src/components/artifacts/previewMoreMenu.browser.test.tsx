@@ -47,7 +47,7 @@ import { createRoot } from 'react-dom/client';
 import { ChevronUp } from '../icons/app-icons';
 import { AppTooltipProvider } from '../ui/Tooltip';
 import { DropdownMenuItem } from '../ui/dropdown-menu';
-import { PreviewIconButton, PreviewMoreMenu } from './PreviewBar';
+import { PreviewIconButton, PreviewMoreMenu } from './panel/panelControls';
 
 function App() {
   return (

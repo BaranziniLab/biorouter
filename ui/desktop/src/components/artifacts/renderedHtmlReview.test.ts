@@ -3,6 +3,7 @@ import {
   markRenderedHtmlLoaded,
   registerRenderedHtmlFrame,
   renderedHtmlInstall,
+  renderedHtmlRevision,
   requestRenderedHtml,
 } from './renderedHtmlReview';
 
@@ -147,5 +148,16 @@ describe('rendered HTML frame review', () => {
       })
     );
     await expect(request.result).resolves.toBeNull();
+  });
+
+  it('says which version of a file the panel draws, from the page in front alone', () => {
+    const { panel, frame, outgoing } = reviewFrame();
+    registerRenderedHtmlFrame(outgoing, path, 'revision-0', 'old-document');
+    markRenderedHtmlLoaded(outgoing);
+    expect(renderedHtmlRevision(panel, path)).toBe(revision);
+    expect(renderedHtmlRevision(panel, '/workspace/other.html')).toBeNull();
+    // It went somewhere else in its frame: no longer known to be the file.
+    markRenderedHtmlLoaded(frame);
+    expect(renderedHtmlRevision(panel, path)).toBeNull();
   });
 });

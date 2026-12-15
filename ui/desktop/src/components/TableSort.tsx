@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { compareTableCells, type SortDirection } from '../utils/tableSort';
 import { isMissingCell } from './artifacts/artifactUtils';
-import { ArrowDown, ArrowUp, ChevronsDownUp } from './icons/app-icons';
+import { ArrowDown, ArrowUp } from './icons/app-icons';
 import { sortedColumnRef } from './tableSortSelection';
 import './TableSort.css';
 
@@ -45,7 +45,7 @@ export function useTableSort(
     return columns.map((label, index) => {
       const direction = current?.column === index ? current.direction : undefined;
       const next = !direction ? 'ascending' : direction === 'ascending' ? 'descending' : undefined;
-      const Icon = direction === 'ascending' ? ArrowUp : direction ? ArrowDown : ChevronsDownUp;
+      const Icon = direction === 'descending' ? ArrowDown : ArrowUp;
       const name = !label.trim()
         ? `Column ${index + 1}`
         : counts.get(label) === 1
@@ -57,19 +57,23 @@ export function useTableSort(
       const action = next ? `Sort by ${name} ${next}` : 'Restore original row order';
       return {
         props: { 'aria-label': name, 'aria-sort': direction },
-        control: (
-          <button
-            type="button"
-            ref={direction ? sortedColumnRef(quoteLabel, index + 1, direction) : undefined}
-            className="br-table-sort"
-            aria-label={action}
-            title={action}
-            onClick={() =>
-              setSort(next ? { source: rows, column: index, direction: next } : undefined)
-            }
-          >
-            <Icon size={14} aria-hidden="true" />
-          </button>
+        /** The column's name, with the arrow that stands in the gap beside it. */
+        named: (children: ReactNode) => (
+          <span className="br-table-head">
+            {children}
+            <button
+              type="button"
+              ref={direction ? sortedColumnRef(quoteLabel, index + 1, direction) : undefined}
+              className="br-table-sort"
+              aria-label={action}
+              title={action}
+              onClick={() =>
+                setSort(next ? { source: rows, column: index, direction: next } : undefined)
+              }
+            >
+              <Icon size={12} aria-hidden="true" />
+            </button>
+          </span>
         ),
       };
     });

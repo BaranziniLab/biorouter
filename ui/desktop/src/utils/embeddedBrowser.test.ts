@@ -1,7 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { isNavigableEmbeddedUrl } from './permissionPolicy';
+
+vi.mock('electron', () => ({
+  app: { once: vi.fn(), on: vi.fn(), getPath: () => '/nonexistent' },
+  BrowserWindow: class {},
+  dialog: { showMessageBox: vi.fn() },
+  shell: { openExternal: vi.fn() },
+  session: { fromPartition: vi.fn() },
+  WebContentsView: class {},
+  ipcMain: { handle: vi.fn(), on: vi.fn() },
+  Menu: class {},
+  MenuItem: class {},
+}));
+
+import { typesIntoPage } from './embeddedBrowser';
 
 /**
  * The embedded browser is the one place in this app that renders arbitrary
@@ -222,20 +236,27 @@ describe('the panel keeps the native view honest', () => {
     expect(source).toContain('entry.view.setVisible(visible)');
   });
 
-  it('reports an empty capture rather than an empty PNG', () => {
+  it('gives no still rather than an empty one', () => {
     // capturePage returns a zero-byte image for a hidden-then-navigated view
     // and does not reject, so the empty case has to be checked explicitly.
-    expect(source).toContain('image.isEmpty()');
-    expect(source).toContain('revision !== sourceRevision(entry)');
+    expect(source).toContain('image.isEmpty() || revision !== sourceRevision(entry)');
   });
 
   it('revisions committed navigation and never returns a mixed-document text snapshot', () => {
     expect(source).toContain("contents.on('did-navigate'");
     expect(source).toContain("contents.on('did-navigate-in-page'");
     expect(source).toContain('entry.revision += 1');
-    expect(source).toContain('if (contents.isLoadingMainFrame()) return null');
-    expect(source).toContain('revision !== entry.revision || url !== contents.getURL()');
-    expect(source).toContain('sourceRevision: sourceRevision(entry)');
+    const reader = source.slice(
+      source.indexOf('export async function panelAgentPageText'),
+      source.indexOf('export function panelPageRevision')
+    );
+    expect(reader).toContain(
+      "if (contents.isLoadingMainFrame()) return { ok: false, why: 'loading' }"
+    );
+    expect(reader).toContain(
+      "if (revision !== sourceRevision(entry) || !value) return { ok: false, why: 'loading' }"
+    );
+    expect(reader).toContain('sourceRevision: revision');
     expect(source).not.toMatch(/executeJavaScript\([\s\S]{0,500},\s*true\s*\)/);
   });
 
@@ -289,5 +310,56 @@ describe('the panel keeps the native view honest', () => {
 
   it('answers display-capture denial instead of leaving the page pending', () => {
     expect(source).toContain('setDisplayMediaRequestHandler((_request, callback) => callback({}))');
+  });
+});
+
+describe('a tab the agent opened becomes the person’s when the person types in it', () => {
+  const key = (key: string, extra: Partial<Parameters<typeof typesIntoPage>[0]> = {}) => ({
+    key,
+    meta: false,
+    control: false,
+    alt: false,
+    ...extra,
+  });
+
+  it.each(['a', 'é', '7', '漢', 'Enter'])('%s writes in a page', (name) =>
+    expect(typesIntoPage(key(name))).toBe(true)
+  );
+
+  it.each([' ', 'ArrowDown', 'PageUp', 'Tab', 'Escape', 'Shift', 'Dead'])(
+    '%s does not: it scrolls, moves or does nothing',
+    (name) => expect(typesIntoPage(key(name))).toBe(false)
+  );
+
+  it('a chord does not', () => {
+    expect(typesIntoPage(key('r', { meta: true }))).toBe(false);
+    expect(typesIntoPage(key('f', { control: true }))).toBe(false);
+    expect(typesIntoPage(key('å', { alt: true }))).toBe(false);
+  });
+
+  it('never from the agent’s own keys, and the window is told', () => {
+    const keys = source.slice(
+      source.indexOf('if (entry.agentInputDepth === 0 && typesIntoPage(input)) takenOver(entry);') -
+        200
+    );
+    expect(keys).toContain("contents.on('before-input-event'");
+    const over = source.slice(
+      source.indexOf('function takenOver(entry: Entry)'),
+      source.indexOf('const HARDENED_PREFERENCES')
+    );
+    expect(over).toContain("if (entry.openedBy !== 'agent') return;");
+    expect(over).toContain("'embedded-browser:taken-over'");
+  });
+});
+
+describe('Show downloads', () => {
+  it('opens the saved file’s folder or the Downloads folder, never a path the window names', () => {
+    const show = source.slice(
+      source.indexOf('export function showEmbeddedBrowserDownload'),
+      source.indexOf('}\n', source.indexOf("shell.openPath(app.getPath('downloads'))"))
+    );
+    expect(show).toContain('(window: BrowserWindow, viewId: string)');
+    expect(show).toContain('completedDownloadPath(id)');
+    expect(show).toContain('shell.showItemInFolder(saved)');
   });
 });

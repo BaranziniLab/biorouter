@@ -22,6 +22,13 @@ function Host({
   );
 }
 
+/** Drawn closed and then opened, as the panel's host does when a person opens it. */
+function renderOpened(layout: 'side' | 'stack' = 'side') {
+  const result = render(<Host open={false} layout={layout} />);
+  result.rerender(<Host layout={layout} />);
+  return result;
+}
+
 afterEach(() => vi.restoreAllMocks());
 
 function animations() {
@@ -56,10 +63,23 @@ function animations() {
 }
 
 describe('preview content motion', () => {
+  it('a restored panel does not animate, and its exit still does', () => {
+    const motion = animations();
+    try {
+      const { rerender } = render(<Host />);
+      rerender(<Host />);
+      expect(motion.animate).not.toHaveBeenCalled();
+      rerender(<Host open={false} />);
+      expect(motion.animate.mock.calls[0][1]).toMatchObject({ duration: 125 });
+    } finally {
+      motion.restore();
+    }
+  });
+
   it('preserves the frame and entrance through resize, then animates orientation and close', () => {
     const motion = animations();
     try {
-      const { rerender, container } = render(<Host />);
+      const { rerender, container } = renderOpened();
       const frame = container.querySelector('iframe');
       expect(motion.animate.mock.calls[0][1]).toMatchObject({ duration: 300 });
       rerender(<Host layout="stack" />);
@@ -95,7 +115,7 @@ describe('preview content motion', () => {
       removeEventListener: vi.fn(),
     } as unknown as MediaQueryList);
     try {
-      const { rerender } = render(<Host />);
+      const { rerender } = renderOpened();
       rerender(<Host layout="stack" />);
       rerender(<Host open={false} />);
       expect(motion.animate).not.toHaveBeenCalled();
@@ -107,7 +127,7 @@ describe('preview content motion', () => {
   it('runs on the token curve, never a private one (spec 2.4)', () => {
     const motion = animations();
     try {
-      const { rerender } = render(<Host />);
+      const { rerender } = renderOpened();
       act(() => motion.results[0].onfinish?.());
       rerender(<Host open={false} />);
       for (const call of motion.animate.mock.calls) {
@@ -121,7 +141,7 @@ describe('preview content motion', () => {
   it('snaps a side and stack crossing while the window is being resized', () => {
     const motion = animations();
     try {
-      const { rerender } = render(<Host />);
+      const { rerender } = renderOpened();
       act(() => motion.results[0].onfinish?.());
       document.body.classList.add('biorouter-window-resizing');
       rerender(<Host layout="stack" />);

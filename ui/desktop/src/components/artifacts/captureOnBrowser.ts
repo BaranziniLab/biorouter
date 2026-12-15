@@ -3,7 +3,7 @@ import { isBrowserSurface } from '../../utils/surface';
 /**
  * What a browser-served page says about capturing the preview panel.
  *
- * Both captures of the panel — a person's "Send a region to the chat" and the
+ * Both captures of the panel — a person's "Select an area" and the
  * agent's `workspace_read_panel { capture: true }` — end in
  * `window.electron.captureRegion`, a compositor grab in Electron's main process.
  * That is the only thing that can see into the sandboxed `srcdoc` frames most
@@ -26,7 +26,7 @@ import { isBrowserSurface } from '../../utils/surface';
  * TypeError as the tool's result.
  */
 
-/** For the person, on the disabled camera control in the panel's header. */
+/** For the person, on the disabled Select an area in the panel's bar. */
 export const ANNOTATE_NEEDS_DESKTOP_REASON =
   'Sending a region needs the Biorouter desktop app: a web browser cannot take a picture of ' +
   'this preview.';
@@ -38,7 +38,7 @@ export const PANEL_CAPTURE_NEEDS_DESKTOP_DETAIL =
   '(workspace_read_panel without capture)';
 
 /**
- * Why this surface does not offer "Send a region to the chat", or `null` where
+ * Why this surface does not offer "Select an area", or `null` where
  * it does — the desktop app.
  */
 export function annotateBrowserReason(): string | null {

@@ -95,9 +95,7 @@ export function inspectOnPress<T extends Element = Element>(
 function keepNativeEditor(event: MouseEvent<HTMLElement>) {
   if (
     event.target instanceof Element &&
-    event.target.closest(
-      'input, textarea:not(.br-data-tools__preview[readonly]), select, [contenteditable]:not([contenteditable=false])'
-    )
+    event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable=false])')
   ) {
     event.stopPropagation();
   }

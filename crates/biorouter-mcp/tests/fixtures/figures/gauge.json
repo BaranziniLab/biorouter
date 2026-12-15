@@ -1,1 +1,1 @@
-{"data": {"title": "Sequencing coverage", "value": 72, "min": 0, "max": 100, "label": "x depth", "thresholds": [{"value": 30, "color": "#e74c3c"}, {"value": 60, "color": "#f6c945"}, {"value": 100, "color": "#2ecc71"}]}}
+{"data": {"title": "Sequencing coverage", "value": 72, "min": 0, "max": 100, "label": "x depth", "thresholds": [{"value": 30}, {"value": 60}, {"value": 100}]}}

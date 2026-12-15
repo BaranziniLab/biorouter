@@ -31,12 +31,18 @@ function selectionReporter(gesture: string) {
           .flat().filter(line => typeof line === 'string' && line.trim()).join('\\n');
       }
     }
-    if (!target.closest('svg, canvas, [role="img"]')) return '';
-    const visible = [...document.querySelectorAll('.tooltip,[role="tooltip"]')].filter(node => {
+    if (!target.closest('svg, canvas, [role="img"], .fig-read')) return '';
+    const shown = (selector) => [...document.querySelectorAll(selector)].filter(node => {
       const style = getComputedStyle(node);
       return node.getClientRects().length && style.visibility === 'visible' && Number(style.opacity) > 0;
     });
+    const visible = shown('.tooltip,[role="tooltip"]');
     if (visible.length === 1) return visible[0].innerText || '';
+    // What a figure of the shared runtime (figure.js) reads out, without the actions of a kept one:
+    // a mark's lines, or the place on the axis and the value of every series there.
+    const read = [...shown('.fig-foot'), ...shown('.fig-read > :not(button), .fig-at:not(.fig-foot)')];
+    // A value beside its line stands without the line's name, which the figure writes on it.
+    if (read.length) return read.map(node => [node.dataset.name, node.innerText].filter(Boolean).join(' ')).join('\\n').replace(/\\u00a0/g, ' ');
     return target.getAttribute('aria-label') || target.querySelector(':scope > title')?.textContent || '';
   }
 
@@ -63,11 +69,23 @@ function selectionReporter(gesture: string) {
 
 export const PREVIEW_SELECTION_INSTALL = selectionReporter('');
 
-// Older dashboards hydrate base64 documents in their own sandboxed iframes.
-// Extend the known local theme hook on the preview copy only. Do not rewrite
-// arbitrary frame URLs, inspect panel HTML or change either sandbox policy.
-const themeHook = String.raw`  function withReportTheme(docHtml) {
-    var tag = '<script>window.__BR_VIZ_THEME__=' + JSON.stringify(BioRouterViz.theme) + ';<\/script>';`;
+// A report writes each of its figures into a sandboxed iframe of its own, with a few
+// words ahead of everything in the figure's <head>. Add the reporter to those words, on
+// the preview copy only. Do not rewrite arbitrary frame URLs, inspect panel HTML or
+// change either sandbox policy. Each entry is a line of the report's own script, and
+// that line with the reporter in it.
+const panelHeads: [line: string, withScript: (script: string) => string][] = [
+  // dashboard_template.html
+  [
+    `var head = '<script>window.__BR_VIZ_IN_REPORT__=true;'`,
+    (script) => `var head = ${script} + '<script>window.__BR_VIZ_IN_REPORT__=true;'`,
+  ],
+  // A report stored before every figure drew with one runtime.
+  [
+    'function withReportTheme(docHtml) {\n    var tag = ',
+    (script) => `function withReportTheme(docHtml) {\n    var tag = ${script} + `,
+  ],
+];
 
 function forwardPanelSelection(gesture: string, panelGesture: string) {
   return `window.addEventListener('message', event => {
@@ -76,7 +94,7 @@ function forwardPanelSelection(gesture: string, panelGesture: string) {
   if (data?.type !== '${PREVIEW_SELECTION_MESSAGE_TYPE}') return;
   const frame = document.activeElement;
   if (!(frame instanceof HTMLIFrameElement) || frame.contentWindow !== event.source ||
-      !frame.matches('figure.panel iframe[sandbox][srcdoc]')) return;
+      !frame.matches('figure iframe[sandbox][srcdoc]')) return;
   const {type, text, length, menu} = data;
   if (data.gesture !== '${panelGesture}') return;
   if (!Number.isSafeInteger(length) || length < 0) return;
@@ -110,7 +128,8 @@ export function previewInteractions(html: string, gesture?: string) {
   }
   const removeTag = 'document.currentScript.remove();';
   const install = removeTag + selectionReporter(gesture);
-  if (!html.includes('id="autovis-panel-0"') || !html.includes(themeHook)) return { html, install };
+  const head = panelHeads.find(([line]) => html.includes(line));
+  if (!head || !html.includes('id="autovis-panel-0"')) return { html, install };
   const panelGesture = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
     byte.toString(16).padStart(2, '0')
   ).join('');
@@ -118,7 +137,7 @@ export function previewInteractions(html: string, gesture?: string) {
     '<script>' + removeTag + selectionReporter(panelGesture) + '</script>'
   ).replace(/</g, '\\u003c');
   return {
-    html: html.replace(themeHook, () => themeHook + '\n    tag += ' + script + ';'),
+    html: html.replace(head[0], () => head[1](script)),
     install: install + ';' + forwardPanelSelection(gesture, panelGesture),
   };
 }

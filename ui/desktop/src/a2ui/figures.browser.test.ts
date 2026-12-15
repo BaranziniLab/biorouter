@@ -602,9 +602,10 @@ describe.skipIf(!browser)('the default look', () => {
         };
       });
       // Two axis lines, four ticks up the side and three names along the bottom, with no grid.
-      // The bars are the quiet blue and terracotta, each with an edge of its own hue.
+      // The bars are the quiet blue and terracotta, each with an edge of its own hue. In the answer
+      // the words are the size of the prose around them.
       expect(drawn).toEqual({
-        text: ['18'],
+        text: ['15'],
         axes: Array(9).fill('#2a2520 1.5'),
         bars: Array(3).fill(['#6592BC #435E77', '#CD8860 #86573A']).flat(),
         title: ['18px', '600'],
@@ -685,6 +686,22 @@ describe.skipIf(!browser)('a figure with a look', () => {
     expect(await size()).toBeGreaterThan(plain);
     expect(errors).toEqual([]);
     expect(await faults(page)).toEqual([]);
+  });
+
+  it('shrinks the ring of a chord so a list of larger names stays inside it', async () => {
+    const chord = EXAMPLES.find(({ kind }) => kind === 'chord')!;
+    errors.length = 0;
+    await page.setViewportSize({ width: 360, height: 900 });
+    try {
+      for (const look of [{ text: 'x1.5' }, { aspect: 1 }]) {
+        await show(documentOf(chord, { place: 'chat' }, look));
+        await settle(page);
+        expect(await faults(page), JSON.stringify(look)).toEqual([]);
+      }
+    } finally {
+      await page.setViewportSize({ width: 760, height: 560 });
+    }
+    expect(errors).toEqual([]);
   });
 
   it('says in the figure what a look hides', async () => {

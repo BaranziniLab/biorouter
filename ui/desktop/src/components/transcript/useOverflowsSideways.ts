@@ -7,10 +7,14 @@ import { useLayoutEffect, useState, type CSSProperties } from 'react';
  */
 export const OVERFLOW_FADE_MAX_PX = 40;
 
+/** Narrower than this, a table's columns stand closer (DataTools.css has the same width). */
+const NARROW_PX = 480;
+
 export interface SidewaysOverflow {
   overflows: boolean;
   more: boolean;
   fade: number;
+  narrow: boolean;
 }
 
 /**
@@ -28,7 +32,7 @@ export interface SidewaysOverflow {
  * dimmed a right-aligned last column almost to nothing (final check,
  * 2026-10-12); sized this way the fade never covers more of the view than is
  * hidden, and it narrows to nothing as the box reaches its end rather than
- * vanishing at once.
+ * vanishing at once. `narrow`: the box is as narrow as a phone.
  *
  * Without a `ResizeObserver` (jsdom) it is measured once, and on each scroll.
  */
@@ -41,6 +45,7 @@ export function useOverflowsSideways<T extends HTMLElement>(): [
     overflows: false,
     more: false,
     fade: 0,
+    narrow: false,
   });
   useLayoutEffect(() => {
     if (!node) return;
@@ -51,10 +56,14 @@ export function useOverflowsSideways<T extends HTMLElement>(): [
       // Whole pixels, so a scroll re-renders at most once a pixel, and only in
       // the last 40px of travel.
       const fade = more ? Math.min(OVERFLOW_FADE_MAX_PX, Math.max(1, Math.round(rest))) : 0;
+      const narrow = node.clientWidth > 0 && node.clientWidth < NARROW_PX;
       setState((current) =>
-        current.overflows === overflows && current.more === more && current.fade === fade
+        current.overflows === overflows &&
+        current.more === more &&
+        current.fade === fade &&
+        current.narrow === narrow
           ? current
-          : { overflows, more, fade }
+          : { overflows, more, fade, narrow }
       );
     };
     measure();

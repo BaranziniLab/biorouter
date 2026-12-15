@@ -924,7 +924,7 @@ export default function SkillsView() {
             }
           />
         </div>
-        {presented && <ArtifactViewer {...artifactPanel.viewerProps} />}
+        {presented && <ArtifactViewer {...artifactPanel.viewerProps} surface="replay" />}
       </div>
 
       {(isAddModalOpen || replacementPlan) && (

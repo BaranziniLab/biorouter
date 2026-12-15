@@ -24,12 +24,12 @@ describe('withPreviewSizeReporting', () => {
     expect(out).toContain('<title>x</title>');
   });
 
-  it('creates a <head> after <html>, or after the doctype, when there is none', () => {
+  it('opens a <head> ahead of everything but the doctype when there is none', () => {
     expect(withPreviewSizeReporting('<html><body>a</body></html>')).toMatch(
-      /^<html><head><script>[\s\S]*<\/script><\/head><body>a<\/body><\/html>$/
+      /^<head><script>[\s\S]*<\/script><html><body>a<\/body><\/html>$/
     );
     expect(withPreviewSizeReporting('<!doctype html><p>a</p>')).toMatch(
-      /^<!doctype html><head><script>[\s\S]*<\/script><\/head><p>a<\/p>$/
+      /^<!doctype html><head><script>[\s\S]*<\/script><p>a<\/p>$/
     );
   });
 

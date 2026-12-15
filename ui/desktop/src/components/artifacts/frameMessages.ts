@@ -1,4 +1,3 @@
-import { LIBRARY_UNAVAILABLE_REASON, type ArtifactRenderError } from './panel/useRenderErrors';
 import { PREVIEW_SCROLL_MESSAGE_TYPE, PREVIEW_SIZE_MESSAGE_TYPE } from '../../utils/previewSize';
 
 /**
@@ -11,6 +10,20 @@ import { PREVIEW_SCROLL_MESSAGE_TYPE, PREVIEW_SIZE_MESSAGE_TYPE } from '../../ut
  * posted INTO a frame: `biorouter-figure-do` (below) and the rendered review's
  * request (`renderedHtmlReview.ts`); neither carries a look, a size or text.
  */
+
+/** A figure's own report that it could not be drawn, as it reaches the repair rule of its chat. */
+export interface ArtifactRenderError {
+  artifactTitle: string;
+  message: string;
+  detail?: string;
+  href?: string;
+}
+
+/**
+ * A missing bundled library is a host failure. The figure already shows a recovery message, so no
+ * repair turn is started for it.
+ */
+export const LIBRARY_UNAVAILABLE_REASON = 'library-unavailable';
 
 export type FigureAbility = 'table' | 'source' | 'copy' | 'svg' | 'png';
 export interface FigureState {

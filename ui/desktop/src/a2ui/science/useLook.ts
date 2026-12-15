@@ -188,9 +188,10 @@ export const toneColor = (tone: Tone) => TONES[tone];
 
 /**
  * The css a look asks of an interface part (Text, Notice, Card and the others): a tone, a text size
- * relative to the part's own, a width. Nothing without a look.
+ * relative to the part's own (`own` where a class sets it), a width. Nothing without a look. The
+ * words a part holds have a size of their own, so they are told theirs through `--br-part-text`.
  */
-export function usePartStyle(component: Component): CSSProperties | undefined {
+export function usePartStyle(component: Component, own?: string): CSSProperties | undefined {
   const { look } = useLook(component);
   return useMemo(() => {
     if (!look.on) return undefined;
@@ -198,12 +199,16 @@ export function usePartStyle(component: Component): CSSProperties | undefined {
     const at = (px: number) => look.style('text', 0, { size: look.text(px) });
     const { tone, size, hidden } = at(16);
     const fixed = at(20).size === size;
-    const css: CSSProperties = {
+    const times = (base: string) => (fixed ? size + 'px' : `calc(${base} * ${size / 16})`);
+    const css: CSSProperties & { '--br-part-text'?: string } = {
       ...(tone && { color: TONES[tone] }),
-      ...(size !== 16 && { fontSize: fixed ? size + 'px' : size / 16 + 'em' }),
+      ...(size !== 16 && {
+        fontSize: own || fixed ? times(own ?? '') : size / 16 + 'em',
+        '--br-part-text': times('var(--text-prose)'),
+      }),
       ...(look.look?.width != null && { maxWidth: look.width(720) + 'px' }),
       ...(hidden && { display: 'none' }),
     };
     return Object.keys(css).length ? css : undefined;
-  }, [look]);
+  }, [look, own]);
 }

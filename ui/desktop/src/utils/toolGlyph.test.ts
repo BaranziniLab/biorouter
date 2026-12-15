@@ -103,6 +103,7 @@ const REAL_TOOLS: Record<ToolGlyphKind, string[]> = {
     'workspace__workspace_open',
     'workspace__workspace_read_panel',
     'workspace__workspace_capture_panel',
+    'workspace__workspace_show_in_panel',
   ],
   figure: [
     'a2ui__present_surface',

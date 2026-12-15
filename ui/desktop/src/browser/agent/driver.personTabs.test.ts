@@ -183,8 +183,112 @@ describe('runAgentBrowserOperation', () => {
       ask({ op: 'tabs', args: { action: 'switch', tab: 'p-1' } }),
       deps
     );
-    expect(result).toMatchObject({ ok: true, data: { tab: 'p-1' } });
+    // Who opened it: the daemon shortens the address of a tab that is not the agent's.
+    expect(result).toMatchObject({ ok: true, data: { tab: 'p-1', opened_by: 'person' } });
     expect(embedded.showAgentBrowserTab).not.toHaveBeenCalled();
+  });
+
+  /** A tab that never comes forward, so an act on it fails before it runs. */
+  async function failsWhileWaiting(
+    page: AgentTabInfo,
+    asked: Partial<BrowserAgentRequest>,
+    meanwhile: () => void
+  ) {
+    vi.useFakeTimers();
+    try {
+      pages.tabs = [page];
+      vi.mocked(embedded.showAgentBrowserTab).mockImplementationOnce(() => {
+        meanwhile();
+      });
+      const running = runAgentBrowserOperation(window, ask({ grant: 'act', ...asked }), deps);
+      await vi.advanceTimersByTimeAsync(3_000);
+      return await running;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it('gives no address or title of a tab that was hidden while the call waited', async () => {
+    const page = tab({
+      viewId: 'v1',
+      tab: 'p-1',
+      visible: false,
+      title: 'Smith, J, MRN 123',
+      url: 'https://secret.test/patients?mrn=123',
+    });
+    const result = await failsWhileWaiting(
+      page,
+      { op: 'click', args: { ref: '@e1' }, tab: 'p-1' },
+      () => pages.rule.set('v1', 'hidden')
+    );
+    expect(result).toEqual({
+      ok: false,
+      detail: 'The person hid p-1 from you. Go on without it.',
+      data: { tab: 'p-1', error_kind: 'page_hidden' },
+    });
+  });
+
+  it('gives no address or title of its own tab when the person declined that site', async () => {
+    const page = tab({
+      viewId: 'v1',
+      tab: 'p-1',
+      visible: false,
+      openedBy: 'agent',
+      title: 'Inbox (3) Jane Smith',
+      url: 'https://declined.test/inbox?u=7',
+    });
+    vi.mocked(embedded.createAgentBrowserTab).mockReturnValueOnce(page);
+    pages.rule.set('v1', 'declined');
+    const result = await failsWhileWaiting(
+      page,
+      { op: 'open', args: { url: 'https://other.test/' }, sessionId: 'chat-own' },
+      () => undefined
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      data: { tab: 'p-1', opened_by: 'agent', error_kind: 'not_visible' },
+    });
+    expect(result.detail).toContain('The browser panel is not visible right now');
+    expect(JSON.stringify(result)).not.toMatch(/Jane Smith|declined\.test/);
+  });
+
+  it('keeps to itself what a dialog says in its own tab once the person declined that site', async () => {
+    let says: (event: unknown, method: string, params: unknown) => void = () => undefined;
+    const page = tab({
+      viewId: 'v1',
+      tab: 'p-1',
+      openedBy: 'agent',
+      contents: {
+        isDestroyed: () => false,
+        getURL: () => 'https://declined.test/inbox',
+        id: 9,
+        once: vi.fn(),
+        debugger: {
+          isAttached: () => false,
+          attach: vi.fn(),
+          on: (event: string, listener: typeof says) => {
+            if (event === 'message') says = listener;
+          },
+          sendCommand: vi.fn(async () => {
+            throw new Error('no page here');
+          }),
+        },
+      } as never,
+    });
+    pages.tabs = [page];
+    const asked = { tab: 'p-1', sessionId: 'chat-dialog' };
+    await runAgentBrowserOperation(window, ask({ ...asked, op: 'read' }), deps);
+    says(null, 'Page.javascriptDialogOpening', { type: 'alert', message: 'Balance 12,345' });
+
+    const open = { ...asked, op: 'open' as const, args: { url: 'https://o.test/' } };
+    const allowed = await runAgentBrowserOperation(window, ask({ ...open, grant: 'act' }), deps);
+    expect(allowed.data?.dialog).toEqual({ type: 'alert', message: 'Balance 12,345' });
+
+    pages.rule.set('v1', 'declined');
+    const declined = await runAgentBrowserOperation(window, ask({ ...open, grant: 'act' }), deps);
+    expect(declined).toMatchObject({ ok: false, data: { tab: 'p-1' } });
+    expect(declined.detail).toContain('dialog is open');
+    expect(JSON.stringify(declined)).not.toMatch(/12,345|declined\.test/);
   });
 
   it('brings a tab behind forward before acting, once dictation has settled', async () => {

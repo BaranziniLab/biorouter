@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import type {
   PDFDocumentLoadingTask,
   PDFDocumentProxy,
@@ -20,14 +28,24 @@ import {
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu';
 import { InfoTip } from '../ui/info-tip';
+import { ArtifactFrame } from './ArtifactFrame';
 import { sandboxedSurface } from './artifactUtils';
 import { sandboxFontBody, sandboxFontStyles } from './previewFonts';
 import { createPdfWorker } from '../../utils/pdfCompat';
 import { PREVIEW_COPY } from './copy';
-import { PreviewBarActions, PreviewBarMeta, PreviewSkeleton } from './PreviewBar';
+import { inertHtml, inertMarkup } from './inertHtml';
+import { PreviewSkeleton } from './panel/panelControls';
+import { ContentCorner, CornerPill, CornerText } from './viewers/ContentCorner';
+import { selectFromMargin } from './viewers/pdfMarginDrag';
+import { useShownPage } from './viewers/useShownPage';
+import { useDocumentZoom } from './viewers/useDocumentZoom';
+import { useFrameZoom, type FrameZoom } from './viewers/useFrameZoom';
+import { useViewerBar } from './viewers/viewerBar';
+import { VIEWER_COPY } from './viewers/viewerCopy';
+import { useKeptScroll, useKeptView, type ScrollPlace } from './viewers/viewerEntry';
+import { ZoomPill, zoomKeys } from './viewers/ZoomPill';
 import { xlsxSheetNames } from './xlsxSheetNames';
-
-export { pdfPageLocator } from './pdfLocator';
+import { ZoomablePreview } from './ZoomablePreview';
 
 type DocumentFile = Extract<ArtifactFilePreview, { kind: 'document' }>;
 
@@ -36,6 +54,17 @@ type DocumentPreviewProps = {
   resolvedTheme: 'light' | 'dark';
   isResizing: boolean;
 };
+
+/**
+ * What a reader is told of a failure. A converter that trips over a file it does not know (a
+ * workbook with no `<sheetViews>`, for xlsx-preview) throws JavaScript's own words, which say
+ * nothing about the file.
+ */
+function failureOf(cause: unknown, sentence: string): string {
+  const own =
+    cause instanceof Error && !(cause instanceof TypeError || cause instanceof RangeError);
+  return own && cause.message ? cause.message : sentence;
+}
 
 /** A renderer's failure, on the paper over whatever it left behind. Errors stay visible. */
 function PreviewStatus({ message }: { message: string }) {
@@ -56,6 +85,56 @@ function PreviewRendering() {
     <div className="absolute inset-0 bg-background-default">
       <PreviewSkeleton />
     </div>
+  );
+}
+
+/**
+ * Every non-commercial renderer for Word, Excel and PowerPoint has the same blind spots. Naming
+ * them is cheaper than a researcher concluding the file is corrupt because a deck's animations or
+ * a document's table of contents did not survive: one glyph, the sentence on hover, on Tab and
+ * read aloud. A PDF is drawn as it is, so it has none.
+ */
+function FidelityNote({ format }: { format: 'docx' | 'xlsx' | 'pptx' }) {
+  return (
+    <InfoTip
+      label={PREVIEW_COPY.documentFormat[format]}
+      help={DOCUMENT_FIDELITY_NOTES[format] ?? ''}
+      data-testid="document-fidelity-note"
+    />
+  );
+}
+
+/**
+ * Beside the document: its zoom while it is zoomed, and where the reader is (`Page 3 of 12`). One
+ * page needs no number.
+ */
+function DocumentCorner({
+  position,
+  count,
+  zoom,
+  scrollRef,
+  children,
+}: {
+  position: string;
+  count: number;
+  zoom: FrameZoom;
+  scrollRef: RefObject<HTMLElement | null>;
+  children?: ReactNode;
+}) {
+  return (
+    <ContentCorner>
+      <ZoomPill zoom={zoom} viewportRef={scrollRef} />
+      {(count > 1 || children) && (
+        <CornerPill>
+          {count > 1 && (
+            <CornerText count data-testid="document-position">
+              {position}
+            </CornerText>
+          )}
+          {children}
+        </CornerPill>
+      )}
+    </ContentCorner>
   );
 }
 
@@ -184,9 +263,14 @@ function trackPdfTextLayer(layer: HTMLElement): () => void {
   end.className = 'endOfContent';
   layer.append(end);
   const controller = new AbortController();
-  layer.addEventListener('mousedown', () => layer.classList.add('selecting'), {
-    signal: controller.signal,
-  });
+  layer.addEventListener(
+    'mousedown',
+    (event) => {
+      if (event.target === layer) selectFromMargin(event, layer);
+      else layer.classList.add('selecting');
+    },
+    { signal: controller.signal }
+  );
   pdfTextLayers.set(layer, end);
   listenForPdfSelection(layer.ownerDocument);
   return () => {
@@ -237,6 +321,11 @@ function announcePdfSelection(ownerDocument: Document) {
   );
 }
 
+const MAX_CANVAS_SIDE = 8192;
+const MAX_CANVAS_PIXELS = 32_000_000;
+/** Under this a page is a blur, and its shape is no page's. */
+const MIN_PIXEL_RATIO = 0.75;
+
 function pdfViewport(page: PDFPageProxy, availableWidth: number) {
   const natural = page.getViewport({ scale: 1 });
   return page.getViewport({ scale: Math.min(4096, availableWidth) / natural.width });
@@ -255,11 +344,14 @@ function PdfPageCanvas({
   textLayerClass,
   pageNumber,
   pageCount,
+  shape,
 }: {
   document: PDFDocumentProxy;
   textLayerClass: PdfTextLayerClass;
   pageNumber: number;
   pageCount: number;
+  /** The first page's height over its width, which is most often every page's. */
+  shape: number;
 }) {
   const wrapperRef = useRef<HTMLElement | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
@@ -338,13 +430,15 @@ function PdfPageCanvas({
         if (cancelled) return;
         page = nextPage;
         const viewport = pdfViewport(page, availableWidth);
-        const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
-
-        if (
-          viewport.width * pixelRatio > 8192 ||
-          viewport.height * pixelRatio > 8192 ||
-          viewport.width * viewport.height * pixelRatio * pixelRatio > 32_000_000
-        ) {
+        // A page zoomed past what one canvas may hold is drawn with fewer dots, never left out.
+        const pixelRatio = Math.min(
+          window.devicePixelRatio || 1,
+          2,
+          MAX_CANVAS_SIDE / viewport.width,
+          MAX_CANVAS_SIDE / viewport.height,
+          Math.sqrt(MAX_CANVAS_PIXELS / (viewport.width * viewport.height))
+        );
+        if (pixelRatio < MIN_PIXEL_RATIO) {
           throw new Error('Page dimensions exceed the safe preview limit.');
         }
 
@@ -438,7 +532,9 @@ function PdfPageCanvas({
       aria-label={`Page ${pageNumber} of ${pageCount}`}
       data-pdf-page={pageNumber}
       className="flex w-full shrink-0 justify-center"
-      style={{ minHeight: pageHeight ?? '48vh' }}
+      // A page that is not drawn yet stands at the height it will have, so the ones under it do not
+      // move as it is, and a kept place is where it was.
+      style={{ minHeight: pageHeight ?? (Math.floor(availableWidth * shape) || '48vh') }}
     >
       <div ref={pageRef} className={cn('br-pdf-page', renderError && 'hidden')}>
         <canvas
@@ -505,8 +601,13 @@ function PdfPreview({ file, isResizing }: Pick<DocumentPreviewProps, 'file' | 'i
   const [pdf, setPdf] = useState<{
     document: PDFDocumentProxy;
     textLayerClass: PdfTextLayerClass;
+    shape: number;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const pageCount = pdf?.document.numPages ?? 0;
+  const { page, stay } = useShownPage(scrollRef, '[data-pdf-page]', pageCount);
+  const zoom = useDocumentZoom(scrollRef, stay);
 
   useEffect(() => {
     let cancelled = false;
@@ -550,17 +651,20 @@ function PdfPreview({ file, isResizing }: Pick<DocumentPreviewProps, 'file' | 'i
         loadingTask = task;
         return task.promise;
       })
-      .then((nextDocument) => {
+      .then(async (nextDocument) => {
         if (!nextDocument || cancelled || !pdfjsModule) return;
         if (nextDocument.numPages > 500) {
           nextDocument.cleanup();
           throw new Error('This PDF has too many pages to preview safely.');
         }
-        setPdf({ document: nextDocument, textLayerClass: pdfjsModule.TextLayer });
+        const textLayerClass = pdfjsModule.TextLayer;
+        const { width, height } = (await nextDocument.getPage(1)).getViewport({ scale: 1 });
+        if (cancelled) return;
+        setPdf({ document: nextDocument, textLayerClass, shape: width > 0 ? height / width : 0 });
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
-          setError(cause instanceof Error ? cause.message : 'Could not render this PDF.');
+          setError(failureOf(cause, 'Could not render this PDF.'));
         }
         void disposePdfRuntime();
       });
@@ -573,53 +677,91 @@ function PdfPreview({ file, isResizing }: Pick<DocumentPreviewProps, 'file' | 'i
 
   if (error) return <PreviewStatus message={error} />;
   if (!pdf) return <PreviewRendering />;
-  const { document, textLayerClass } = pdf;
+  const { document, textLayerClass, shape } = pdf;
 
   return (
-    <div
-      aria-label={`${file.title} PDF preview`}
-      className={cn(
-        'artifact-document-scroll h-full overflow-y-auto',
-        isResizing && 'pointer-events-none'
-      )}
-    >
-      <PreviewBarMeta>
-        <span data-testid="artifact-strip-count">{PREVIEW_COPY.pages(document.numPages)}</span>
-      </PreviewBarMeta>
-      <div className="mx-auto flex w-full max-w-5xl flex-col items-center gap-4 p-4">
-        {Array.from({ length: document.numPages }, (_, index) => (
-          <PdfPageCanvas
-            key={index + 1}
-            document={document}
-            textLayerClass={textLayerClass}
-            pageNumber={index + 1}
-            pageCount={document.numPages}
-          />
-        ))}
+    <div className="br-viewer relative h-full">
+      <div
+        ref={scrollRef}
+        role="region"
+        tabIndex={0}
+        aria-label={`${file.title} PDF preview`}
+        onKeyDown={zoomKeys(zoom)}
+        className={cn(
+          'artifact-document-scroll h-full overflow-auto',
+          isResizing && 'pointer-events-none'
+        )}
+      >
+        <div
+          className="mx-auto flex flex-col items-center gap-4 p-4"
+          // The gutters (`p-4`) stay as they are.
+          style={{ width: `calc((min(100%, 64rem) - 2rem) * ${zoom.percent / 100} + 2rem)` }}
+        >
+          {Array.from({ length: pageCount }, (_, index) => (
+            <PdfPageCanvas
+              key={index + 1}
+              document={document}
+              textLayerClass={textLayerClass}
+              pageNumber={index + 1}
+              pageCount={pageCount}
+              shape={shape}
+            />
+          ))}
+        </div>
       </div>
+      <DocumentCorner
+        position={VIEWER_COPY.page(page, pageCount)}
+        count={pageCount}
+        zoom={zoom}
+        scrollRef={scrollRef}
+      />
     </div>
   );
 }
 
-export function fitWordPages(container: HTMLElement, measuredWidth = container.clientWidth) {
-  const availableWidth = Math.max(0, measuredWidth - 24);
-  container.querySelectorAll<HTMLElement>('.docx-wrapper > section.docx').forEach((page) => {
+const WORD_PAGE = '.docx-wrapper > section.docx';
+/** The wrapper's padding, left and right (main.css). */
+const WORD_GUTTERS = 24;
+
+/** Each page at the panel's width, never above its own size, times the zoom. */
+export function fitWordPages(
+  container: HTMLElement,
+  measuredWidth = container.clientWidth,
+  percent = 100
+) {
+  const availableWidth = Math.max(0, measuredWidth - WORD_GUTTERS);
+  let widest = 0;
+  container.querySelectorAll<HTMLElement>(WORD_PAGE).forEach((page) => {
     page.style.removeProperty('zoom');
     const cachedWidth = Number(page.dataset.previewNaturalWidth);
     const naturalWidth = cachedWidth || page.getBoundingClientRect().width || page.offsetWidth;
     if (naturalWidth === 0 || availableWidth === 0) return;
 
     page.dataset.previewNaturalWidth = String(naturalWidth);
-    const scale = Math.min(1, availableWidth / naturalWidth);
+    const scale = Math.min(1, availableWidth / naturalWidth) * (percent / 100);
     page.dataset.previewScale = String(scale);
     page.style.setProperty('zoom', String(scale));
+    widest = Math.max(widest, naturalWidth * scale);
   });
+  // The pages are centred in the wrapper, so one wider than it would hang out on the left too,
+  // where nothing scrolls to.
+  const wrapper = container.querySelector<HTMLElement>('.docx-wrapper');
+  if (wrapper) wrapper.style.minWidth = `max(100%, ${Math.ceil(widest) + WORD_GUTTERS}px)`;
 }
 
 function WordPreview({ file }: Pick<DocumentPreviewProps, 'file'>) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [rendered, setRendered] = useState(false);
+  const [pageCount, setPageCount] = useState(0);
+  const { page, stay } = useShownPage(scrollRef, WORD_PAGE, pageCount);
+  const fit = useCallback((percent: number) => {
+    if (containerRef.current) fitWordPages(containerRef.current, undefined, percent);
+  }, []);
+  const zoom = useDocumentZoom(scrollRef, stay, fit);
+  const percentRef = useRef(zoom.percent);
+  percentRef.current = zoom.percent;
 
   useEffect(() => {
     let cancelled = false;
@@ -629,6 +771,7 @@ function WordPreview({ file }: Pick<DocumentPreviewProps, 'file'>) {
 
     setError(null);
     setRendered(false);
+    setPageCount(0);
     container.replaceChildren();
 
     void import('docx-preview')
@@ -645,19 +788,20 @@ function WordPreview({ file }: Pick<DocumentPreviewProps, 'file'>) {
       )
       .then(() => {
         if (cancelled) return;
-        fitWordPages(container);
+        fitWordPages(container, undefined, percentRef.current);
         if (typeof ResizeObserver !== 'undefined') {
           observer = new ResizeObserver((entries) => {
             const entry = entries[0];
-            if (entry) fitWordPages(container, entry.contentRect.width);
+            if (entry) fitWordPages(container, entry.contentRect.width, percentRef.current);
           });
           observer.observe(container);
         }
+        setPageCount(container.querySelectorAll(WORD_PAGE).length);
         setRendered(true);
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
-          setError(cause instanceof Error ? cause.message : 'Could not render this Word document.');
+          setError(failureOf(cause, 'Could not render this Word document.'));
         }
       });
 
@@ -669,43 +813,51 @@ function WordPreview({ file }: Pick<DocumentPreviewProps, 'file'>) {
   }, [file.data, file.path]);
 
   return (
-    <div className="artifact-document-scroll relative h-full overflow-auto">
+    <div className="br-viewer">
       <div
-        ref={containerRef}
-        data-rendered={rendered ? 'true' : 'false'}
-        className="artifact-docx-preview min-h-full"
-      />
+        ref={scrollRef}
+        role="region"
+        tabIndex={0}
+        aria-label={`${file.title} Word preview`}
+        onKeyDown={zoomKeys(zoom)}
+        className="artifact-document-scroll relative h-full overflow-auto"
+      >
+        <div
+          ref={containerRef}
+          data-rendered={rendered ? 'true' : 'false'}
+          className="artifact-docx-preview min-h-full"
+        />
+      </div>
       {!rendered && !error && <PreviewRendering />}
-      {error && <PreviewStatus message={error} />}
+      {error ? (
+        <PreviewStatus message={error} />
+      ) : (
+        rendered && (
+          <DocumentCorner
+            position={VIEWER_COPY.page(page, pageCount)}
+            count={pageCount}
+            zoom={zoom}
+            scrollRef={scrollRef}
+          >
+            <FidelityNote format="docx" />
+          </DocumentCorner>
+        )
+      )}
     </div>
   );
 }
 
-function prepareSpreadsheetHtml(
+/**
+ * One sheet as a page: the renderer's markup with everything that runs, loads, links or submits
+ * taken out (`inertHtml`), on the app's own surface.
+ */
+export function prepareSpreadsheetHtml(
   source: string,
   resolvedTheme: 'light' | 'dark',
   themeFamily: ThemeFamily,
   fontScale: number
 ) {
-  const document = new DOMParser().parseFromString(source, 'text/html');
-  document
-    .querySelectorAll(
-      'script, base, link, iframe, frame, frameset, embed, form, input, button, textarea, select, video, audio, meta[http-equiv]'
-    )
-    .forEach((element) => element.remove());
-  document.querySelectorAll<HTMLElement>('*').forEach((element) => {
-    for (const attribute of [...element.attributes]) {
-      const name = attribute.name.toLowerCase();
-      if (
-        name.startsWith('on') ||
-        ['href', 'action', 'formaction', 'srcdoc', 'target'].includes(name) ||
-        (name === 'src' &&
-          !(element instanceof HTMLImageElement && /^(data:image\/|blob:)/i.test(attribute.value)))
-      ) {
-        element.removeAttribute(attribute.name);
-      }
-    }
-  });
+  const document = inertHtml(source);
   document.querySelectorAll<HTMLElement>('[style]').forEach((element) => {
     for (const property of ['color', 'backgroundColor'] as const) {
       const value = element.style[property];
@@ -724,13 +876,7 @@ function prepareSpreadsheetHtml(
     object.replaceWith(image);
   });
 
-  const meta = document.createElement('meta');
-  meta.httpEquiv = 'Content-Security-Policy';
-  meta.content =
-    "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:";
-  document.head.prepend(meta);
-
-  // Literal hexes, not `var(--…)`: the CSP above is `default-src 'none'`, so
+  // Literal hexes, not `var(--…)`: the frame's policy is `default-src 'none'`, so
   // this document cannot load the app stylesheet and a custom property would
   // resolve to nothing. `sandboxedSurface` supplies the ACTIVE FAMILY's values
   // — these were a fixed light/dark pair that painted every family Parchment.
@@ -738,9 +884,13 @@ function prepareSpreadsheetHtml(
   const style = document.createElement('style');
   style.textContent = `
     ${sandboxFontStyles(themeFamily, source)}
+    :root { color-scheme: ${resolvedTheme}; }
     html, body { min-height: 100%; }
     body {
+      box-sizing: border-box;
       margin: 0;
+      /* The last rows scroll clear of the pills over the corner. */
+      padding-bottom: 48px;
       color: ${surface.foreground};
       background: ${surface.background};
       font-family: ${sandboxFontBody(themeFamily)};
@@ -764,7 +914,17 @@ function prepareSpreadsheetHtml(
     }
   `;
   document.head.append(style);
-  return `<!doctype html>${document.documentElement.outerHTML}`;
+  return inertMarkup(document);
+}
+
+/** The sheet a name means: the one called that, whatever its case, else the last one. */
+function sheetIndex(names: string[], wanted: string | undefined): number {
+  if (wanted === undefined) return 0;
+  const exact = names.indexOf(wanted);
+  if (exact >= 0) return exact;
+  const plain = (name: string) => name.trim().toLocaleLowerCase();
+  const found = names.findIndex((name) => plain(name) === plain(wanted));
+  return found >= 0 ? found : Math.max(0, names.length - 1);
 }
 
 function SpreadsheetPreview({
@@ -774,58 +934,44 @@ function SpreadsheetPreview({
 }: Pick<DocumentPreviewProps, 'file' | 'resolvedTheme' | 'isResizing'>) {
   const themeFamily = useThemeFamily();
   const { fontScale } = useFontSize();
-  const [sheets, setSheets] = useState<string[]>([]);
-  const [sheetNames, setSheetNames] = useState<string[] | null>(null);
-  const [activeSheet, setActiveSheet] = useState(0);
+  const [workbook, setWorkbook] = useState<{ sheets: string[]; names: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  // The workbook's own sheet names, read from its index (xlsx-preview returns
-  // the sheets without them). Until they arrive, or if they cannot be read, the
-  // picker says "Sheet 1", "Sheet 2".
-  useEffect(() => {
-    let cancelled = false;
-    setActiveSheet(0);
-    setSheetNames(null);
-    void xlsxSheetNames(file.data).then((names) => {
-      if (!cancelled) setSheetNames(names);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [file.data]);
+  const [wanted, setWanted] = useKeptView('sheet');
+  const zoom = useFrameZoom();
+  useViewerBar(useMemo(() => ({ more: zoom.actions }), [zoom.actions]));
 
   useEffect(() => {
     let cancelled = false;
     const blobUrls: string[] = [];
-    setSheets([]);
+    setWorkbook(null);
     setError(null);
 
-    void import('xlsx-preview')
-      .then(({ xlsx2Html }) =>
-        xlsx2Html(file.data.slice(0), {
-          output: 'string',
-          separateSheets: true,
-        })
-      )
-      .then((result) => {
-        if (!Array.isArray(result) || !result.every((sheet) => typeof sheet === 'string')) {
+    void Promise.all([
+      import('xlsx-preview').then(({ xlsx2Html }) =>
+        xlsx2Html(file.data.slice(0), { output: 'string', separateSheets: true })
+      ),
+      // The workbook's own sheet names, read from its index: xlsx-preview returns the sheets
+      // without them. If they cannot be read, the picker says "Sheet 1", "Sheet 2".
+      xlsxSheetNames(file.data),
+    ])
+      .then(([sheets, names]) => {
+        if (!Array.isArray(sheets) || !sheets.every((sheet) => typeof sheet === 'string')) {
           throw new Error('Could not read the workbook sheets.');
         }
-        const resultBlobUrls = result.flatMap((sheet) => sheet.match(/blob:[^"'\s<>]+/g) ?? []);
+        const sheetBlobUrls = sheets.flatMap((sheet) => sheet.match(/blob:[^"'\s<>]+/g) ?? []);
         if (cancelled) {
-          for (const url of resultBlobUrls) URL.revokeObjectURL(url);
+          for (const url of sheetBlobUrls) URL.revokeObjectURL(url);
           return;
         }
-        blobUrls.push(...resultBlobUrls);
-        setSheets(
-          result.map((sheet) =>
-            prepareSpreadsheetHtml(sheet, resolvedTheme, themeFamily, fontScale)
-          )
-        );
+        blobUrls.push(...sheetBlobUrls);
+        setWorkbook({
+          sheets,
+          names: sheets.map((_, index) => names?.[index]?.trim() || PREVIEW_COPY.sheet(index + 1)),
+        });
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
-          setError(cause instanceof Error ? cause.message : 'Could not render this workbook.');
+          setError(failureOf(cause, 'Could not render this workbook.'));
         }
       });
 
@@ -833,63 +979,94 @@ function SpreadsheetPreview({
       cancelled = true;
       for (const url of blobUrls) URL.revokeObjectURL(url);
     };
-    // `themeFamily` belongs here for the same reason `resolvedTheme` does: the
-    // sheet HTML is built once and cached in state, so switching family has to
-    // re-render it or the workbook keeps the previous family's ground.
-  }, [file.data, file.path, resolvedTheme, themeFamily, fontScale]);
+  }, [file.data, file.path]);
+
+  const names = workbook?.names ?? [];
+  const active = sheetIndex(names, wanted);
+  const activeName = names[active];
+  const source = workbook?.sheets[active];
+  const html = useMemo(
+    () =>
+      source === undefined
+        ? null
+        : prepareSpreadsheetHtml(source, resolvedTheme, themeFamily, fontScale),
+    [fontScale, resolvedTheme, source, themeFamily]
+  );
+
+  // The entry keeps the sheet by its name, so the chat knows which one is in front.
+  useEffect(() => {
+    if (activeName !== undefined && activeName !== wanted) setWanted(activeName);
+  }, [activeName, setWanted, wanted]);
+
+  // Each sheet keeps its own place while the workbook is open; the entry keeps the front one's.
+  const { initial, note } = useKeptScroll();
+  const places = useRef(new Map<string, ScrollPlace>());
+  const firstSheet = useRef<string | undefined>(undefined);
+  firstSheet.current ??= activeName;
+  const pick = (name: string) => {
+    note(places.current.get(name) ?? { top: 0, left: 0 });
+    setWanted(name);
+  };
 
   if (error) return <PreviewStatus message={error} />;
-  if (sheets.length === 0) return <PreviewRendering />;
-
-  const sheetLabel = (index: number) =>
-    sheetNames?.[index]?.trim() || PREVIEW_COPY.sheet(index + 1);
+  if (html === null || activeName === undefined) return <PreviewRendering />;
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {sheets.length > 1 && (
-        // The sheet picker lives in the panel's bar, named by the workbook's own
-        // sheet names: one select, whatever the count.
-        <PreviewBarActions>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label={`${PREVIEW_COPY.sheetPicker}: ${sheetLabel(activeSheet)}`}
-                data-testid="artifact-sheet-picker"
-                className="br-preview-select"
-              >
-                <span className="min-w-0 truncate">{sheetLabel(activeSheet)}</span>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="max-h-[60vh] overflow-y-auto">
-              <DropdownMenuRadioGroup
-                value={String(activeSheet)}
-                onValueChange={(value) => setActiveSheet(Number(value))}
-              >
-                {sheets.map((_, index) => (
-                  <DropdownMenuRadioItem key={index} value={String(index)}>
-                    {sheetLabel(index)}
-                  </DropdownMenuRadioItem>
-                ))}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </PreviewBarActions>
-      )}
-      <iframe
-        key={activeSheet}
-        name="biorouter-spreadsheet-preview"
-        srcDoc={sheets[activeSheet]}
-        sandbox=""
-        referrerPolicy="no-referrer"
-        aria-label={`${file.title}, ${sheetLabel(activeSheet)}`}
-        // The sheet document paints the family ground itself; this only shows
-        // before it loads, so it must agree rather than flash white on a dark
-        // theme.
-        className={cn('min-h-0 flex-1 bg-background-default', isResizing && 'pointer-events-none')}
+    <ZoomablePreview
+      zoom={zoom}
+      corner={
+        <CornerPill>
+          {names.length > 1 && (
+            // One select named by the sheet, whatever the count.
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`${PREVIEW_COPY.sheetPicker}: ${activeName}`}
+                  data-testid="artifact-sheet-picker"
+                  className="br-preview-select"
+                >
+                  <span className="min-w-0 truncate">{activeName}</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="max-h-[60vh] overflow-y-auto">
+                <DropdownMenuRadioGroup
+                  value={String(active)}
+                  onValueChange={(value) => pick(names[Number(value)])}
+                >
+                  {names.map((name, index) => (
+                    <DropdownMenuRadioItem key={index} value={String(index)}>
+                      {name}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          <FidelityNote format="xlsx" />
+        </CornerPill>
+      }
+    >
+      <ArtifactFrame
+        artifactKey={`sheet:${file.path}#${activeName}`}
+        title={`${file.title}, ${activeName}`}
+        html={html}
+        prepared
+        inert
+        place="panel"
+        hideTitle={false}
+        isResizing={isResizing}
+        initialScroll={
+          places.current.get(activeName) ??
+          (activeName === firstSheet.current ? initial : undefined)
+        }
+        onScroll={(at) => {
+          places.current.set(activeName, at);
+          note(at);
+        }}
       />
-    </div>
+    </ZoomablePreview>
   );
 }
 
@@ -908,11 +1085,32 @@ function SpreadsheetPreview({
  * exactly the width a slide may take and lets the library's `margin: 0 auto`
  * centre it.
  */
+const SLIDE = '[data-slide-index]';
+
+/** Past either, slides far from the view are not drawn: their pictures would fill the memory. */
+const WHOLE_DECK_SLIDES = 60;
+const WHOLE_DECK_BYTES = 40 * 1024 * 1024;
+/** Where a zip file lists what is in it: its end. */
+const ZIP_INDEX_BYTES = 1024 * 1024;
+
+/** Whether every slide of the deck is drawn at once, from its own list of parts. */
+export function drawsWhole(data: ArrayBuffer): boolean {
+  if (data.byteLength > WHOLE_DECK_BYTES) return false;
+  const index = new TextDecoder('latin1').decode(
+    new Uint8Array(data, Math.max(0, data.byteLength - ZIP_INDEX_BYTES))
+  );
+  const slides = new Set(index.match(/ppt\/slides\/slide\d+\.xml/g));
+  return slides.size > 0 && slides.size <= WHOLE_DECK_SLIDES;
+}
+
 function PowerPointPreview({ file }: Pick<DocumentPreviewProps, 'file'>) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [rendered, setRendered] = useState(false);
+  const [slideCount, setSlideCount] = useState(0);
+  const { page: slide, stay } = useShownPage(scrollRef, SLIDE, slideCount);
+  const zoom = useDocumentZoom(scrollRef, stay);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -921,8 +1119,10 @@ function PowerPointPreview({ file }: Pick<DocumentPreviewProps, 'file'>) {
 
     const abortController = new AbortController();
     let viewer: { destroy: () => void } | null = null;
+    let drawn = false;
     setError(null);
     setRendered(false);
+    setSlideCount(0);
     container.replaceChildren();
 
     void import('@aiden0z/pptx-renderer')
@@ -935,20 +1135,25 @@ function PowerPointPreview({ file }: Pick<DocumentPreviewProps, 'file'>) {
           lazySlides: true,
           pdfjs: false,
           signal: abortController.signal,
+          // A new width draws every slide again in an emptied box.
+          onRenderStart: () => drawn && stay(),
           listOptions: {
-            windowed: true,
+            // A slide that is not drawn has no text, so a selection that runs over it would lose
+            // its words. A deck of an ordinary length is drawn whole.
+            windowed: !drawsWhole(file.data),
             initialSlides: 4,
             batchSize: 4,
             showSlideLabels: true,
           },
         });
-        if (!abortController.signal.aborted) setRendered(true);
+        if (abortController.signal.aborted) return;
+        drawn = true;
+        setSlideCount(container.querySelectorAll(SLIDE).length);
+        setRendered(true);
       })
       .catch((cause: unknown) => {
         if (!abortController.signal.aborted) {
-          setError(
-            cause instanceof Error ? cause.message : 'Could not render this PowerPoint deck.'
-          );
+          setError(failureOf(cause, 'Could not render this PowerPoint deck.'));
         }
       });
 
@@ -957,58 +1162,51 @@ function PowerPointPreview({ file }: Pick<DocumentPreviewProps, 'file'>) {
       viewer?.destroy();
       container.replaceChildren();
     };
-  }, [file.data, file.path]);
+  }, [file.data, file.path, stay]);
 
   return (
-    <div className="relative h-full">
+    <div className="br-viewer">
       <div
         ref={scrollRef}
+        role="region"
+        tabIndex={0}
+        aria-label={`${file.title} PowerPoint preview`}
+        onKeyDown={zoomKeys(zoom)}
         className="artifact-document-scroll artifact-pptx-scroll h-full overflow-auto"
       >
         <div
           ref={containerRef}
           data-rendered={rendered ? 'true' : 'false'}
-          className="artifact-pptx-preview"
+          className="artifact-pptx-preview mx-auto"
+          // The renderer draws each slide at the width of this box.
+          style={{ width: `${zoom.percent}%` }}
         />
       </div>
       {!rendered && !error && <PreviewRendering />}
-      {error && <PreviewStatus message={error} />}
+      {error ? (
+        <PreviewStatus message={error} />
+      ) : (
+        rendered && (
+          <DocumentCorner
+            position={VIEWER_COPY.slide(slide, slideCount)}
+            count={slideCount}
+            zoom={zoom}
+            scrollRef={scrollRef}
+          >
+            <FidelityNote format="pptx" />
+          </DocumentCorner>
+        )
+      )}
     </div>
   );
 }
 
+/** PDF, Word, Excel and PowerPoint. They have no Copy of their own: a selection copies. */
 export default function DocumentPreview({ file, resolvedTheme, isResizing }: DocumentPreviewProps) {
-  const body =
-    file.format === 'pdf' ? (
-      <PdfPreview file={file} isResizing={isResizing} />
-    ) : file.format === 'docx' ? (
-      <WordPreview file={file} />
-    ) : file.format === 'xlsx' ? (
-      <SpreadsheetPreview file={file} resolvedTheme={resolvedTheme} isResizing={isResizing} />
-    ) : (
-      <PowerPointPreview file={file} />
-    );
-
-  // Every non-commercial renderer for these formats has the same blind spots.
-  // Naming them is cheaper than a researcher concluding the file is corrupt
-  // because a deck's animations or a document's table of contents did not
-  // survive. It is the format's InfoTip in the bar (spec 3.8): one glyph, the
-  // sentence on hover, on Tab and read aloud — the document is the point.
-  const fidelity = DOCUMENT_FIDELITY_NOTES[file.format];
-
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      {fidelity && file.format !== 'pdf' && (
-        <PreviewBarMeta>
-          <span>{PREVIEW_COPY.documentFormat[file.format]}</span>
-          <InfoTip
-            label={PREVIEW_COPY.documentFormat[file.format]}
-            help={fidelity}
-            data-testid="document-fidelity-note"
-          />
-        </PreviewBarMeta>
-      )}
-      <div className="min-h-0 flex-1">{body}</div>
-    </div>
-  );
+  if (file.format === 'xlsx') {
+    return <SpreadsheetPreview file={file} resolvedTheme={resolvedTheme} isResizing={isResizing} />;
+  }
+  if (file.format === 'pdf') return <PdfPreview file={file} isResizing={isResizing} />;
+  if (file.format === 'docx') return <WordPreview file={file} />;
+  return <PowerPointPreview file={file} />;
 }

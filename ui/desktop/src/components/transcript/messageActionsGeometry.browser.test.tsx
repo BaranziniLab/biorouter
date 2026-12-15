@@ -281,11 +281,11 @@ describe('message actions between the rows of a transcript', () => {
   const row = (role: 'user' | 'assistant', gap: string, cls: string, html: string, attrs = '') =>
     `<div class="relative ${cls}" data-role="${role}" data-gap="${gap}"${attrs}>${html}</div>`;
 
-  async function lay(rows: string): Promise<Page> {
+  async function lay(rows: string, column = COLUMN): Promise<Page> {
     const tab = await browser!.newPage({ viewport: { width: 1000, height: 600 } });
     await tab.setContent(
       `<!doctype html><html><head><style>${TOKENS}${TAILWIND_STANDINS}${css}</style></head>` +
-        `<body><div style="width:${COLUMN}px;margin:40px 0 0 100px">${rows}</div></body></html>`
+        `<body><div style="width:${column}px;margin:40px 0 0 100px">${rows}</div></body></html>`
     );
     return tab;
   }
@@ -470,12 +470,18 @@ describe('message actions between the rows of a transcript', () => {
       };
     });
 
-  const underToolRows = (labels: string[], marked: boolean) =>
+  // The widest time `formatMessageTimestamp` writes: the widest cluster.
+  const WIDEST_TIME = '12/31/2026 12:59 PM';
+  const underToolRows = (
+    labels: string[],
+    marked: boolean,
+    { column, time = WIDEST_TIME }: { column?: number; time?: string } = {}
+  ) =>
     lay(
       row('user', 'first', 'mt-0 pt-7', user('u1', 'Install the package')) +
         row('assistant', 'turn', 'mt-6', tools(...labels), marked ? ' data-actions-below' : '') +
-        // The widest time `formatMessageTimestamp` writes: the widest cluster.
-        row('assistant', 'block', 'mt-2', answer(FULL_LINE, '12/31/2026 12:59 PM'))
+        row('assistant', 'block', 'mt-2', answer(FULL_LINE, time)),
+      column
     );
 
   it("under a full-width tool row, it covers neither the label's end nor the chevron", async () => {
@@ -509,6 +515,46 @@ describe('message actions between the rows of a transcript', () => {
       expect(last.head.left).toBe(upper.head.left);
     } finally {
       await tab.close();
+    }
+  });
+
+  it('in a narrow pane the row keeps its words, and the time gives way before the buttons', async () => {
+    if (!browser) return;
+    // The column of a 360px pane, and a wider one where a short time fits again.
+    for (const [column, time, shown] of [
+      [328, '9:41 PM', false],
+      [328, WIDEST_TIME, false],
+      [400, '9:41 PM', true],
+    ] as const) {
+      const at = `${column}px, ${time}`;
+      const tab = await underToolRows(['Ran launch app', LONG_COMMAND], true, { column, time });
+      const short = await underToolRows(['Ran launch app'], true, { column, time });
+      try {
+        const g = await toolGeometry(tab);
+        const last = g.rows[1];
+        expect(last.truncated, at).toBe(true);
+        expect(overlaps(g.cluster, last.head), at).toBe(false);
+        expect((await toolGeometry(short)).rows[0].truncated, at).toBe(false);
+        const cluster = await tab.evaluate(() => {
+          const box = document.querySelector('[data-answer] .br-message-actions')!;
+          const clock = box.querySelector('.br-message-actions-time')!;
+          const words = document.createRange();
+          words.selectNodeContents(clock);
+          const buttons = [...box.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
+          const [seen, all] = [clock.getBoundingClientRect(), words.getBoundingClientRect()];
+          const whole = all.left >= seen.left && all.right <= seen.right && all.top >= seen.top;
+          return {
+            // Whole, or not a letter of it.
+            shown: all.top >= seen.bottom ? false : whole ? true : 'cut',
+            buttons: buttons.map((b) => b.width),
+            inside: buttons[buttons.length - 1].right <= box.getBoundingClientRect().right,
+          };
+        });
+        expect(cluster, at).toEqual({ shown, buttons: [28, 28], inside: true });
+      } finally {
+        await tab.close();
+        await short.close();
+      }
     }
   });
 

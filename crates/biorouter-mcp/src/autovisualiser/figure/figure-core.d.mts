@@ -35,7 +35,7 @@ export interface FigureCore {
   parts(text: string): Part[]; widthOf(text: string, size: number): number;
   wrap(text: string, width: number, size: number, most?: number): { lines: string[]; fits: boolean }; namesFit(names: string[], band: number, size: number): boolean;
   format(n: number, step?: number): string; ticks(min: number, max: number, length: number, every: number, room?: (text: string) => number): Ticks; domain(values: Iterable<number>, zero?: boolean): [number, number]; places(values: (number | null)[]): number;
-  /** Text and title sizes step with the width (`type.text`, `type.title`); one size for everything in a plot. */
+  /** Text and title sizes step with the width (`type.text`, `type.title`; one number in the answer, from `places.chat`); one size for everything in a plot. */
   textSize(width: number): number; titleSize(width: number): number; height(width: number): number; diameter(count: number, width?: number): number;
   mix(from: string, to: string, t: number): string; contrast(a: string, b: string): number; isQuiet(name: string): boolean; look(family: string, mode: Mode, place?: Place): Look;
   box(values: number[]): { values: number[]; q1: number; median: number; q3: number; low: number; high: number };

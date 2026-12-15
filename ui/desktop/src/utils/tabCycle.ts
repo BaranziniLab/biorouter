@@ -93,7 +93,8 @@ export function nextTabIndex(length: number, activeIndex: number, offset: 1 | -1
 export const ARTIFACT_PANEL_ATTR = 'data-br-panel-artifact';
 
 /**
- * Is the event aimed at the preview panel?
+ * Is the event aimed at the preview panel? With `key`, at that chat's panel: in a split each pane
+ * has one, and the attribute's value says whose it is.
  *
  * This is the SOLE arbiter, and both strips consult it, so their answers cannot
  * disagree regardless of which window listener happens to run first. The chat
@@ -109,7 +110,8 @@ export const ARTIFACT_PANEL_ATTR = 'data-br-panel-artifact';
  * panel's chrome (its tab strip, its toolbar) puts focus back in this document
  * and the shortcut works again.
  */
-export function isWithinArtifactPanel(target: EventTarget | null): boolean {
+export function isWithinArtifactPanel(target: EventTarget | null, key?: string): boolean {
   if (!(target instanceof Element)) return false;
-  return target.closest(`[${ARTIFACT_PANEL_ATTR}]`) !== null;
+  const panel = target.closest(`[${ARTIFACT_PANEL_ATTR}]`);
+  return panel !== null && (key === undefined || panel.getAttribute(ARTIFACT_PANEL_ATTR) === key);
 }

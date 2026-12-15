@@ -90,7 +90,12 @@ try {
   const rendererErrors = [];
   page.on('pageerror', (error) => rendererErrors.push(error.message));
   page.on('console', (message) => {
-    if (message.type() === 'error') rendererErrors.push(message.text());
+    // The artifact policy keeps `navigate-to`, which Chromium dropped and says so for every frame.
+    if (
+      message.type() === 'error' &&
+      !message.text().startsWith("Unrecognized Content-Security-Policy directive 'navigate-to'")
+    )
+      rendererErrors.push(message.text());
   });
   await page.waitForLoadState('domcontentloaded');
 
@@ -303,14 +308,13 @@ try {
   await screenshot('docx');
 
   await open('open-FinancialSample.xlsx');
-  const sheet = page.frameLocator('iframe[name="biorouter-spreadsheet-preview"]');
+  const sheetFrame = page.locator(
+    '[data-testid="artifact-viewer"] iframe[aria-label^="FinancialSample"]'
+  );
+  const sheet = sheetFrame.contentFrame();
   await sheet.locator('table').first().waitFor();
   assert((await sheet.locator('body').innerText()).trim().length > 0, 'workbook rendered empty');
-  await assertVisibleContent(
-    'xlsx',
-    sheet.locator('table').first(),
-    page.locator('iframe[name="biorouter-spreadsheet-preview"]')
-  );
+  await assertVisibleContent('xlsx', sheet.locator('table').first(), sheetFrame);
   await screenshot('xlsx');
 
   await open('open-sample.pptx');
@@ -333,9 +337,8 @@ try {
   await assertVisibleContent('pptx', slide, page.locator('.artifact-pptx-scroll'));
   await screenshot('pptx');
 
-  // "Send a region to the chat" lives in the header's More actions menu (spec 3.8).
-  await page.getByLabel('More actions').click();
-  await page.getByRole('menuitem', { name: 'Send a region to the chat' }).click();
+  // In the bar, or in its menu where the panel is narrow (src/components/artifacts/panel/barFit.ts).
+  await page.getByRole('button', { name: 'Select an area' }).click();
   const overlay = page.getByTestId('annotation-overlay');
   const bounds = await overlay.boundingBox();
   assert(bounds, 'annotation overlay must have bounds');
@@ -343,6 +346,7 @@ try {
   await page.mouse.down();
   await page.mouse.move(bounds.x + 420, bounds.y + 390);
   await page.mouse.up();
+  await page.getByRole('menuitem', { name: 'Ask about it' }).click();
   await page.waitForFunction(() => Boolean(window.__lastCapture));
   const capture = await page.evaluate(() => window.__lastCapture);
   assert(capture.width >= 299 && capture.height >= 229, 'annotation crop dimensions drifted');

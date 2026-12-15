@@ -48,13 +48,9 @@ import {
 } from '../components/chatGroups/chatGroupsTypes';
 import { useRunningChats, defaultChatStreamRegistry } from '../hooks/chatStreamStore';
 import { subscribeSessionNameChanges } from '../utils/sessionNameSync';
-import { runPanelCommand } from '../components/chatGroups/panelCommands';
+import { isSessionOnScreen } from '../components/chatGroups/browserCommands';
 import {
-  isSessionOnScreen,
-  runBrowserCommand,
-  type BrowserPanelFacts,
-} from '../components/chatGroups/browserCommands';
-import {
+  registerChatsOnScreen,
   registerWorkspaceCommands,
   drainPendingWorkspaceCommands,
   type WorkspaceCommand,
@@ -64,7 +60,7 @@ import {
   planWorkspaceCommand,
   type TabAnnotation,
 } from '../components/chatGroups/workspaceCommandPlanner';
-import { useWorkspaceChannel, buildEchoFrame } from '../hooks/useWorkspaceChannel';
+import { buildEchoFrame, sendWorkspaceEcho, sendWorkspaceLeft } from '../hooks/useWorkspaceChannel';
 import {
   composerDraftKeyForTab,
   holdsUnsentMessage,
@@ -105,24 +101,6 @@ function notifyToast(level: string | undefined): (props: { title: string; msg: s
       return toastInfo;
   }
 }
-
-/**
- * What this window's side panels tell a browser operation (context.md 4.1, 4.7). Read from the
- * store, so it answers for a chat open here but behind another tab. With another page such as
- * Settings in front this provider is not mounted, and the registry refuses the operation.
- */
-const browserPanelFacts: BrowserPanelFacts = {
-  // The tab in front of the chat's panel; null while the panel is closed.
-  front(sessionId) {
-    const panel = panelStore.get(panelStore.keyFor(sessionId, undefined));
-    return panel.open ? panel.activeTabId : null;
-  },
-  // The document a figure, report, sheet or HTML file draws, for main's copy. Its builder,
-  // `panelCopyDoc`, comes with the step 3 model lane, and gives nothing for a tab hidden from the
-  // agent (4.3). Until then no copy is made: a call naming such a tab gets main's own answer, and
-  // one naming none goes to the agent's own tabs.
-  copyDoc: async () => null,
-};
 
 /**
  * A deleted chat's side panel goes with it, here and in the saved copy, and so do the person's
@@ -450,22 +428,6 @@ export function ChatGroupsProvider({ children }: { children: React.ReactNode }) 
     const runPlan = (
       cmd: WorkspaceCommand
     ): WorkspaceCommandResult | Promise<WorkspaceCommandResult> => {
-      // Panel reads are answered by the panel itself, not by the tab planner —
-      // they change no layout, and the accessor is registered per session by
-      // the chat that owns the panel.
-      if (cmd.cmd === 'read_panel' || cmd.cmd === 'capture_panel') {
-        return runPanelCommand(cmd);
-      }
-      // BB-10: a Biorouter Browser operation changes no layout. Looking works in any readable
-      // tab of a chat open in this window, acting needs the chat on screen: main decides,
-      // from what this window tells it (context.md 4.1, 4.5).
-      if (cmd.cmd === 'browser' || cmd.cmd === 'browser_cancel') {
-        return runBrowserCommand(
-          cmd,
-          (sessionId) => isSessionOnScreen(stateRef.current, sessionId),
-          browserPanelFacts
-        );
-      }
       const plan = planWorkspaceCommand(cmd, stateRef.current);
       // The plan is the WHOLE answer — nothing here is deferred to a later tick.
       // A split used to be finished off in a `queueMicrotask` that re-read
@@ -540,42 +502,15 @@ export function ChatGroupsProvider({ children }: { children: React.ReactNode }) 
     return dispose;
   }, [dispatch]);
 
+  // What the model asks of the side panel is answered at the app root (`panelCommands.ts`), also
+  // while this provider is unmounted. Only which chats are on screen is known here.
+  useEffect(
+    () => registerChatsOnScreen((sessionId) => isSessionOnScreen(stateRef.current, sessionId)),
+    []
+  );
+
   const activeSessionId = activeSessionIdOf(state);
   useChatGroupsUrlSync({ activeSessionId, onOpen: handleUrlOpen });
-
-  // The other half of §4.3: this window's layout, reported to the daemon so the
-  // workspace tools can see what the user is actually looking at.
-  const [workspaceSecret, setWorkspaceSecret] = useState<string | null>(null);
-  useEffect(() => {
-    // The same capability probe renderer.tsx uses to detect the headless case.
-    if (typeof window.electron === 'undefined') return;
-    if (typeof window.electron.getSecretKey !== 'function') return;
-    let cancelled = false;
-    void Promise.resolve(window.electron.getSecretKey())
-      .then((key) => {
-        if (!cancelled) setWorkspaceSecret(key || null);
-      })
-      .catch(() => {
-        // No secret, no channel. The window keeps working without it.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // FALSE until the secret resolves — `getSecretKey` is async, so `secret` is
-  // null on the first render and this flag is the only thing standing between
-  // every provider-mounting test suite and a live WebSocket in jsdom.
-  const workspaceChannelEnabled =
-    !!workspaceSecret &&
-    typeof window.electron !== 'undefined' &&
-    typeof window.electron.getSecretKey === 'function';
-
-  const { sendEcho } = useWorkspaceChannel({
-    secret: workspaceSecret,
-    windowId: windowIdRef.current,
-    enabled: workspaceChannelEnabled,
-  });
 
   /**
    * ⚠ **`focused_session` has to mean FOCUSED, or the daemon cannot tell two
@@ -609,13 +544,17 @@ export function ChatGroupsProvider({ children }: { children: React.ReactNode }) 
     };
   }, []);
 
+  // The other half of §4.3: this window's layout, reported to the daemon so the
+  // workspace tools can see what the user is actually looking at.
   // Keyed on `state`, so it runs on every commit — the same placement as
   // acknowledgeNewTabCommit. `activeSessionId` is '' for an empty active group.
   useEffect(() => {
-    sendEcho(
+    sendWorkspaceEcho(
       buildEchoFrame(windowIdRef.current, windowFocused ? activeSessionId || null : null, state)
     );
-  }, [state, activeSessionId, sendEcho, windowFocused]);
+  }, [state, activeSessionId, windowFocused]);
+  // Another page comes to the front: the chats stay in this window, none is the one in focus.
+  useEffect(() => sendWorkspaceLeft, []);
 
   const value = useMemo<ChatGroupsContextValue>(
     () => ({

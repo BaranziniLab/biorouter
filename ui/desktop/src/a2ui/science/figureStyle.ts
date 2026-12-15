@@ -36,15 +36,19 @@ const merged = (base: unknown, over: unknown): unknown =>
 export const quickNames = (host: HostLook) =>
   host.filter((n): n is keyof FigureStyle['quick'] => typeof n === 'string' && n in STYLE.quick);
 
-const styles = new Map<string, FigureStyle>([['', STYLE]]);
-export function styleWith(host: HostLook): FigureStyle {
+const places: { [place: string]: unknown } = STYLE.places;
+const styles = new Map<string, FigureStyle>();
+/** What the style says of the place comes first, then the quick changes as that place has them. */
+export function styleWith(host: HostLook, place = ''): FigureStyle {
   const names = quickNames(host);
-  const key = names.join();
-  if (!styles.has(key))
+  const key = [place, ...names].join();
+  if (!styles.has(key)) {
+    const base = (place in places ? merged(STYLE, places[place]) : STYLE) as FigureStyle;
     styles.set(
       key,
-      names.reduce<unknown>((all, name) => merged(all, STYLE.quick[name]), STYLE) as FigureStyle
+      names.reduce<unknown>((all, name) => merged(all, base.quick[name]), base) as FigureStyle
     );
+  }
   return styles.get(key)!;
 }
 
@@ -104,7 +108,7 @@ export function useFigure(font?: string): Figure {
   const host = useContext(FigureLookContext);
   const loaded = useSyncExternalStore(onFonts, () => fonts);
   return useMemo(() => {
-    const chosen = styleWith(host);
+    const chosen = styleWith(host, place);
     const face = font ?? chosen.families[family as keyof FigureStyle['families']]?.font;
     const core = figureCore(chosen, measureIn(face ?? chosen.families.parchment.font));
     const look = core.look(family, mode, place);

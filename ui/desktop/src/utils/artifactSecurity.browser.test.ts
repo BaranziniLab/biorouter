@@ -9,12 +9,18 @@
  * `render_mermaid` document restored by the same bundled code as production.
  */
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, type Browser } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { prepareArtifactHtml } from './offlineArtifact';
-import { ARTIFACT_WRAPPER_CSP, wrapArtifactForBrowser } from './artifactSecurity';
+import {
+  ARTIFACT_WRAPPER_CSP,
+  injectArtifactBrowserCsp,
+  wrapArtifactForBrowser,
+} from './artifactSecurity';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const CDN_FIXTURE = resolve(here, '__fixtures__/autovis-mermaid-cdn.html');
@@ -149,6 +155,63 @@ describe('a figure inside the standalone wrapper page', () => {
       expect(await guest.locator('[role="alert"]').count()).toBe(0);
     } finally {
       await page.close();
+    }
+  }, 60_000);
+
+  // Whatever a document's first tags look like, the policy holds before its own script runs.
+  it('lets no document reach the network from its frame', async (ctx) => {
+    if (!browser) return ctx.skip();
+
+    const reached: string[] = [];
+    const server = createServer((request, response) => {
+      const name = request.url?.slice(1) ?? '';
+      if (name && name !== 'favicon.ico') reached.push(name);
+      response.setHeader('content-type', 'text/html').end('<!doctype html><body></body>');
+    });
+    await new Promise<void>((listening) => server.listen(0, '127.0.0.1', listening));
+    const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    const ask = (name: string) => `<script>new Image().src='${address}${name}'</script>`;
+    const documents: [string, string][] = [
+      ['plain', `<!doctype html><html><head>${ask('plain')}</head></html>`],
+      ['double', `<!doctype html><html data-x=">"><head>${ask('double')}</head></html>`],
+      ['single', `<html title='>'><body>${ask('single')}</body></html>`],
+      ['head', `<html><head data-x=">">${ask('head')}</head></html>`],
+      ['stray', `<html a"b><head>${ask('stray')}</head><p title="x">`],
+      ['custom', `<html-view>${ask('custom')}</html-view>`],
+      ['headline', `<html><head-line>${ask('headline')}</head-line></html>`],
+      ['space', `\u00a0<!doctype html><html><head>${ask('space')}</head></html>`],
+      ['mark', `\uFEFF<!doctype html><html><head>${ask('mark')}</head></html>`],
+    ];
+    const page = await browser.newPage();
+    try {
+      await page.goto(address);
+      const draw = (sources: string[]) =>
+        page.evaluate(
+          (all) =>
+            Promise.all(
+              all.map(
+                (source) =>
+                  new Promise<void>((done) => {
+                    const frame = document.createElement('iframe');
+                    frame.setAttribute('sandbox', 'allow-scripts allow-downloads');
+                    frame.onload = () => setTimeout(done, 300);
+                    frame.srcdoc = source;
+                    document.body.append(frame);
+                  })
+              )
+            ).then(() => undefined),
+          sources
+        );
+      // The instrument: each of them asks when no policy is there.
+      await draw(documents.map(([, html]) => html));
+      expect([...reached].sort()).toEqual(documents.map(([name]) => name).sort());
+      reached.length = 0;
+      await draw(documents.map(([, html]) => injectArtifactBrowserCsp(html)));
+      expect(reached).toEqual([]);
+    } finally {
+      await page.close();
+      server.close();
+      server.closeAllConnections();
     }
   }, 60_000);
 });

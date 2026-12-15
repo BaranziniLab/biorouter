@@ -65,6 +65,22 @@ describe('the figure style file', () => {
   });
 });
 
+describe('the size of words in a figure', () => {
+  const size = (place: string, width: number, host: string[] = []) =>
+    figureCore(styleWith(host, place), () => 0).textSize(width);
+
+  it('is the prose in the answer, at every width and so at every text size', () => {
+    // Both are multiplied by the app's Text size: the prose as a token, a figure by its scale.
+    const prose = css('main.css').match(/--text-prose:\s*(\d+)px/)![1];
+    for (const width of [300, 480, 720, 900, 1200]) expect(size('chat', width)).toBe(Number(prose));
+    expect(size('chat', 720, ['larger'])).toBeGreaterThan(Number(prose));
+    // A title keeps its own steps, and a figure on its own keeps its larger words.
+    expect(figureCore(styleWith([], 'chat'), () => 0).titleSize(720)).toBe(18);
+    for (const place of ['panel', 'page', ''])
+      expect([360, 720, 1000].map((width) => size(place, width))).toEqual([15, 18, 20]);
+  });
+});
+
 describe('quick looks on native charts', () => {
   it('is the style itself with none, and one object for one choice', () => {
     expect(styleWith([])).toBe(STYLE);

@@ -44,18 +44,14 @@ const OFFICE_MIME: Record<string, string> = {
 const extOf = (path: string) => path.split('.').pop()!.toLowerCase();
 
 // A git repository listing is the only place the panel renders the branch ref
-// and the status legend, and D-33 splits those two across the font boundary
-// (ref = mono, "Modified" = sans). Neither is reachable from a file fixture, so
-// the sweep could not see them at all without this. Shaped exactly like the main
-// process's `readArtifactFile` gitDirectory reply.
+// and the status marks. Neither is reachable from a file fixture, so the sweep
+// could not see them at all without this. The side panel asks for one level of a
+// folder at a time (`panelFiles.list`).
 const GIT_DIR_PATH = '/w/repo';
 
 // One file per git status, plus a nested directory so the tree's indent is
 // exercised. Each name is a fixture the harness serves, so selecting a row shows
-// a real nested preview rather than a 404. `parentPath` is relative and ''
-// at the root, and a child's is its parent's RELATIVE path — the shape
-// artifactDirectory.ts's `visit('', …)` produces. An absolute parentPath here
-// renders "This folder is empty": the tree roots at appendChildren('').
+// a real preview rather than a 404. `parentPath` is relative, '' at the root.
 const GIT_ENTRIES: {
   name: string;
   relativePath: string;
@@ -101,20 +97,29 @@ const GIT_ENTRIES: {
   },
 ];
 
-const gitDirectoryFixture = () => ({
-  kind: 'gitDirectory' as const,
-  title: 'repo',
-  path: GIT_DIR_PATH,
-  branch: 'feat/redesign-ui-cohesion',
-  found: true as const,
-  entries: GIT_ENTRIES.map((entry) => ({
-    ...entry,
-    path: `${GIT_DIR_PATH}/${entry.relativePath}`,
-  })),
-});
+/** One level of the repository, as main's `panelFiles.list` answers it. */
+async function listFixture(path: string) {
+  const folder =
+    path === GIT_DIR_PATH ? '' : GIT_ENTRIES.find((entry) => pathOf(entry) === path)?.relativePath;
+  if (folder === undefined || (folder && !GIT_ENTRIES.some((entry) => entry.parentPath === folder)))
+    return { found: false as const };
+  return {
+    found: true as const,
+    path,
+    branch: 'feat/redesign-ui-cohesion',
+    truncated: false,
+    entries: GIT_ENTRIES.filter((entry) => entry.parentPath === folder).map((entry) => ({
+      name: entry.name,
+      path: pathOf(entry),
+      isDirectory: entry.isDirectory,
+      status: entry.status,
+    })),
+  };
+}
+
+const pathOf = (entry: { relativePath: string }) => `${GIT_DIR_PATH}/${entry.relativePath}`;
 
 async function readFixture(path: string) {
-  if (path === GIT_DIR_PATH) return gitDirectoryFixture();
   const name = path.split('/').pop()!;
   const response = await fetch(`/fixtures/${name}`);
   const ext = extOf(name);
@@ -208,6 +213,8 @@ async function readFixture(path: string) {
 Object.defineProperty(window, 'electron', {
   configurable: true,
   value: {
+    platform: 'darwin',
+    homeDir: '/w',
     prepareArtifactHtml: async ({ html }: { html: string }) => ({ html }),
     readArtifactFile: readFixture,
     openExternal: async () => undefined,
@@ -223,8 +230,20 @@ Object.defineProperty(window, 'electron', {
       return { path: '/tmp/harness-capture.png', width: rect.width, height: rect.height };
     },
     deleteTempFile: () => undefined,
-    // The rest of the bridge the panel reaches: Open externally, Reveal in
-    // Finder and an external page's live view. They record what they were asked,
+    // The panel reads folders one level at a time, and its "+" opens files through
+    // the native dialog, which here picks one fixture.
+    panelFiles: {
+      list: listFixture,
+      choose: async () => '/w/genes.csv',
+      grantDropped: async (file: File) => `/w/${file.name}`,
+      resolve: async (typed: string, base: string | null) =>
+        typed.startsWith('/') ? typed : `${base ?? '/w'}/${typed}`,
+      watch: async () => undefined,
+      onChanged: () => () => undefined,
+      openInDefaultApp: async () => undefined,
+    },
+    // The rest of the bridge the panel reaches: Open in browser, Show in
+    // Finder and a website's live view. They record what they were asked,
     // so a sweep can assert it, and never leave the harness.
     openArtifactInBrowser: async (payload: unknown) => {
       (window as unknown as { __lastOpenInBrowser?: unknown }).__lastOpenInBrowser = payload;
@@ -251,13 +270,28 @@ Object.defineProperty(window, 'electron', {
         canGoBack: false,
         canGoForward: false,
         isLoading: false,
+        error: null,
+        site: new URL(url).hostname,
+        answer: 'yes',
+        local: false,
+        managedApp: false,
       }),
+      bind: async () => undefined,
+      release: async () => undefined,
+      claim: async () => true,
+      still: async () => null,
+      selection: async () => null,
+      answerSite: async () => undefined,
+      zoom: async () => 1,
+      find: async () => undefined,
+      stopFind: async () => undefined,
+      suggest: async () => [],
+      bookmarks: async () => [],
+      searchEngine: async () => null,
       setBounds: async () => undefined,
       setVisible: async () => undefined,
       navigate: async () => true,
       control: async () => undefined,
-      readText: async () => null,
-      capture: async () => null,
       clearData: async () => true,
       destroy: async () => undefined,
       onState: () => () => undefined,
@@ -491,7 +525,9 @@ function PanelHarness() {
             </div>
           </div>
         </div>
-        {panel.presented && <ArtifactViewer {...panel.viewerProps} sessionId="harness-session" />}
+        {panel.presented && (
+          <ArtifactViewer {...panel.viewerProps} surface="chat" sessionId="harness-session" />
+        )}
       </div>
     </div>
   );
@@ -553,13 +589,13 @@ function Harness() {
         {shown ? (
           <ArtifactViewer
             panelKey={HARNESS_PANEL}
+            surface="chat"
             onClose={() => {
               panelStore.closePanel(HARNESS_PANEL);
               setShown(false);
             }}
-            // A session id is what enables the annotate control — it is
-            // chat-only, so a read-only transcript never shows it. The harness
-            // stands in for a chat so the region-select can be swept here too.
+            // A session id is what puts "Ask about an area" in the bar: the area goes
+            // to that chat. The harness stands in for a chat so it can be swept here too.
             sessionId="harness-session"
           />
         ) : (

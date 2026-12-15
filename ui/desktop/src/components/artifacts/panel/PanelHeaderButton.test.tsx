@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TooltipProvider } from '../../ui/Tooltip';
@@ -30,13 +31,15 @@ function Host({
     <TooltipProvider>
       <PanelHeaderButton expanded={panel.open} controls="side-panel" onToggle={toggle} />
       {panel.open && (
-        <aside id="side-panel" data-br-panel-artifact="">
+        <aside id="side-panel" data-br-panel-artifact={panelKey}>
           <button type="button">inside</button>
         </aside>
       )}
     </TooltipProvider>
   );
 }
+
+const electron = window.electron;
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -45,6 +48,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  window.electron = electron;
   resetPanelStoreForTests();
   resetPanelCommands();
 });
@@ -81,15 +85,39 @@ describe('PanelHeaderButton', () => {
     expect(panelStore.get('chat:s1').tabs).toHaveLength(1);
   });
 
-  it('answers the chord on Option+Cmd+B and Ctrl+Alt+B only', () => {
+  /** A browser page's system, as `shortcuts/platform.ts` reads it. */
+  const on = (platform: 'darwin' | 'win32' | 'linux') => {
+    window.electron = { ...window.electron, platform } as typeof window.electron;
+  };
+
+  it('answers the registry’s key for this system, and no other', () => {
     const chord = (init: ConstructorParameters<typeof KeyboardEvent>[1]) =>
-      new KeyboardEvent('keydown', init);
-    expect(isPanelToggleChord(chord({ code: 'KeyB', altKey: true, metaKey: true }))).toBe(true);
-    expect(isPanelToggleChord(chord({ code: 'KeyB', altKey: true, ctrlKey: true }))).toBe(true);
-    expect(isPanelToggleChord(chord({ code: 'KeyB', metaKey: true }))).toBe(false);
-    expect(
-      isPanelToggleChord(chord({ code: 'KeyB', altKey: true, metaKey: true, shiftKey: true }))
-    ).toBe(false);
+      isPanelToggleChord(new KeyboardEvent('keydown', { key: 'b', code: 'KeyB', ...init }));
+    on('darwin');
+    // Option types its own mark on a Mac keyboard, so the key's place decides there.
+    expect(chord({ key: '∫', altKey: true, metaKey: true })).toBe(true);
+    expect(chord({ metaKey: true })).toBe(false);
+    expect(chord({ altKey: true, metaKey: true, shiftKey: true })).toBe(false);
+    expect(chord({ key: 'B', ctrlKey: true, shiftKey: true })).toBe(false);
+    on('win32');
+    expect(chord({ key: 'B', ctrlKey: true, shiftKey: true })).toBe(true);
+    expect(chord({ ctrlKey: true, altKey: true })).toBe(false);
+  });
+
+  it('says the registry’s key in its hint and to a screen reader', async () => {
+    const pointer = userEvent.setup();
+    on('darwin');
+    const { unmount } = render(<Host />);
+    const button = () => screen.getByRole('button', { name: 'Show side panel' });
+    expect(button()).toHaveAttribute('aria-keyshortcuts', 'Meta+Alt+B');
+    await pointer.hover(button());
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Show side panel (⌥⌘B)');
+    unmount();
+    on('linux');
+    render(<Host />);
+    expect(button()).toHaveAttribute('aria-keyshortcuts', 'Control+Shift+B');
+    await pointer.hover(button());
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Show side panel (Ctrl+Shift+B)');
   });
 
   it('Cmd+W closes the panel tab in front only while focus is in the panel', () => {

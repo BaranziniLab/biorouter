@@ -1,5 +1,8 @@
+import { nonceAttribute } from './artifactSecurity';
+import { atDocumentStart } from './documentStart';
 import { PREVIEW_CENTRING_INSTALL } from './previewCentring';
 import { previewInteractions } from './previewInteraction';
+
 /**
  * How tall a previewed HTML document WANTS to be, told to the panel that frames it.
  *
@@ -10,8 +13,8 @@ import { previewInteractions } from './previewInteraction';
  * origin that the panel may not read. So the panel injects this reporter and
  * the frame posts its height.
  *
- * ⚠ **Its INTRINSIC height, never its viewport's.** Auto Visualiser's own
- * `reportSize` (`_common.js`) takes the max with `documentElement.clientHeight`,
+ * ⚠ **Its INTRINSIC height, never its viewport's.** The `reportSize` inside an
+ * older stored figure takes the max with `documentElement.clientHeight`,
  * which is the frame's viewport — so a figure always reported at least the height
  * it had already been given, fit-to-content could only ever keep it where it was,
  * and every stacked figure sat at exactly half the pane with its x-axis cropped.
@@ -192,32 +195,21 @@ export function previewScrollInstall(initial?: PreviewScrollPosition): string {
  * which is why the centring rides along rather than needing a second wrapper at
  * each call site. With `scroll`, the document also reports where it is scrolled
  * to and starts at `scroll.initial` (see `previewScrollInstall`). `centre` is
- * false for a document that lays itself out to the frame's width.
+ * false for a document that lays itself out to the frame's width. `nonce` lets the
+ * script run in a document whose own may not (`injectArtifactBrowserCsp`).
  */
 export function withPreviewSizeReporting(
   source: string,
   extraInstall = '',
   gesture?: string,
   scroll?: PreviewScrollOptions,
-  centre = true
+  centre = true,
+  nonce?: string
 ): string {
   const { html, install } = previewInteractions(source, gesture);
   const installs = [install, PREVIEW_SIZE_INSTALL];
   if (centre) installs.push(PREVIEW_CENTRING_INSTALL);
   if (scroll) installs.push(previewScrollInstall(scroll.initial));
   if (extraInstall) installs.push(extraInstall);
-  const script = `<script>${installs.join(';')}</script>`;
-  const head = /<head\b[^>]*>/i.exec(html);
-  if (head) {
-    const end = head.index + head[0].length;
-    return `${html.slice(0, end)}${script}${html.slice(end)}`;
-  }
-  const root = /<html\b[^>]*>/i.exec(html);
-  if (root) {
-    const end = root.index + root[0].length;
-    return `${html.slice(0, end)}<head>${script}</head>${html.slice(end)}`;
-  }
-  const doctype = /^\s*<!doctype\b[^>]*>/i.exec(html);
-  const end = doctype?.[0].length ?? 0;
-  return `${html.slice(0, end)}<head>${script}</head>${html.slice(end)}`;
+  return atDocumentStart(html, `<script${nonceAttribute(nonce)}>${installs.join(';')}</script>`);
 }

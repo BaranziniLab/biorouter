@@ -1,31 +1,53 @@
+/* A header at rest is its name. The arrow stands in the gap beside it, where it takes no room, and
+   shows when it is wanted: under the pointer, at the keyboard, and on the column that is sorted.
+   A column of numbers has it before its name, as the answer's own table does (DataTools.css). */
+.br-table-head {
+  display: inline-block;
+  position: relative;
+}
+
 .br-md-table thead .br-table-sort {
-  display: inline-flex;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 100%;
+  display: flex;
   align-items: center;
-  justify-content: center;
-  vertical-align: middle;
-  width: 24px;
-  height: 24px;
-  margin-inline-start: 2px;
-  margin-block: -4px;
+  width: 20px;
   border: none;
-  border-radius: var(--radius-element);
-  padding: 0;
+  border-radius: 2px;
+  padding: 0 4px;
   color: var(--text-muted);
-  background-color: transparent;
+  background: none;
   cursor: pointer;
+  opacity: 0;
 }
 
-.br-md-table thead th[aria-sort] .br-table-sort {
-  color: var(--text-default);
-  background-color: var(--overlay-pressed);
+.br-md-table thead th:is([align='right'], [data-numeric]):not(:first-child) .br-table-sort {
+  inset-inline: auto 100%;
 }
 
-.br-md-table thead .br-table-sort:hover {
+.br-md-table thead th:is(:hover, [aria-sort]) .br-table-sort,
+.br-md-table thead .br-table-sort:focus-visible {
+  opacity: 1;
+}
+
+.br-md-table thead :is(th[aria-sort] .br-table-sort, .br-table-sort:hover) {
   color: var(--text-default);
-  background-color: var(--overlay-hover);
 }
 
 .br-md-table thead .br-table-sort:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;
+}
+
+/* Past the last name is the end of the table, so its arrow has room of its own there. */
+.br-md-table thead th:last-child:not([align='right'], [data-numeric]):has(.br-table-sort) {
+  padding-inline-end: 16px;
+}
+
+/* Nothing hovers on a touch screen. */
+@media (hover: none) {
+  .br-md-table thead .br-table-sort {
+    opacity: 1;
+  }
 }

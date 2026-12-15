@@ -1,9 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PageAsk } from '../../../preload';
+import { onArtifactAnnotation, type ArtifactAnnotation } from '../../../utils/annotationChannel';
+import { onQuotedText, type QuotedText } from '../../../utils/quotedText';
 import { currentEntry } from '../panel/panelHistory';
 import { panelStore, resetPanelStoreForTests } from '../panel/panelStore';
 import { registerPanelCommands, resetPanelCommands } from '../panel/panelToggleRegistry';
-import { pageIdFor, resetPageHostForTests } from './pageHost';
-import { handleCloseTab, handleOpened, handleShowTab } from './pageEvents';
+import { toastError } from '../../../toasts';
+import { pageHost, pageIdFor, resetPageHostForTests } from './pageHost';
+import {
+  ASK_COPY,
+  handleAsk,
+  handleCloseTab,
+  handleOpened,
+  handleShortcut,
+  handleShowTab,
+  handleTakenOver,
+  onFocusAddress,
+  setPageComposer,
+  startPageEvents,
+  stopPageEvents,
+} from './pageEvents';
+
+vi.mock('../../../toasts', () => ({ toastError: vi.fn() }));
 
 function installBrowser() {
   const browser = {
@@ -204,5 +222,218 @@ describe('pageEvents', () => {
     handleCloseTab({ sessionId: 's2', viewId: 'agent-1' });
     expect(panelStore.get('chat:s2').tabs).toEqual([]);
     expect(browser.destroy).toHaveBeenCalledWith('agent-1');
+  });
+});
+
+describe('keys pressed in a page', () => {
+  it('closes the tab, opens find, and puts the keyboard in the address field', () => {
+    installBrowser();
+    const { tabId, viewId } = openPersonPage('https://a.test/');
+    const entry = currentEntry(panelStore.get('chat:s1').tabs[0])!;
+    pageHost.track({ viewId, key: 'chat:s1', entryId: entry.id, url: 'https://a.test/' });
+    const here = vi.fn();
+    const elsewhere = vi.fn();
+    const stop = onFocusAddress('chat:s1', here);
+    onFocusAddress('chat:s2', elsewhere);
+
+    handleShortcut({ viewId, action: 'focus-address' });
+    expect(here).toHaveBeenCalledTimes(1);
+    stop();
+    handleShortcut({ viewId, action: 'focus-address' });
+    expect(here).toHaveBeenCalledTimes(1);
+    expect(elsewhere).not.toHaveBeenCalled();
+
+    handleShortcut({ viewId, action: 'find' });
+    expect(pageHost.findRequest(viewId)).toBeGreaterThan(0);
+
+    handleShortcut({ viewId, action: 'close-tab' });
+    expect(panelStore.get('chat:s1').tabs.some((tab) => tab.id === tabId)).toBe(false);
+    // Nothing to do for a page no panel holds.
+    expect(() => handleShortcut({ viewId, action: 'close-tab' })).not.toThrow();
+  });
+
+  it('typing in a page the agent opened makes the tab the person’s', () => {
+    installBrowser();
+    handleShowTab({
+      sessionId: 's2',
+      viewId: 'agent-1',
+      url: 'https://agent.test/',
+      title: 'Agent',
+    });
+    expect(panelStore.get('chat:s2').tabs[0].openedBy).toBe('agent');
+    handleTakenOver({ viewId: 'agent-1' });
+    expect(panelStore.get('chat:s2').tabs[0].openedBy).toBe('person');
+  });
+});
+
+describe('Ask about it in a page’s own menu', () => {
+  const stops: (() => void)[] = [];
+  const deleteTempFile = vi.fn();
+  /** Everything else a page could reach: none of it may be used by an ask. */
+  const bridge = {
+    answerSite: vi.fn(),
+    navigate: vi.fn(),
+    control: vi.fn(),
+  };
+
+  function composer(sessionId: string, scope?: string) {
+    const quotes: QuotedText[] = [];
+    const pictures: ArtifactAnnotation[] = [];
+    const field = document.createElement('textarea');
+    document.body.append(field);
+    const sent = vi.fn();
+    const form = document.createElement('form');
+    form.addEventListener('submit', sent);
+    form.append(field);
+    document.body.append(form);
+    stops.push(
+      onQuotedText(
+        sessionId,
+        (quote) => quotes.push(quote),
+        () => field,
+        scope
+      ),
+      onArtifactAnnotation(sessionId, (picture) => pictures.push(picture)),
+      () => form.remove()
+    );
+    return { quotes, pictures, sent };
+  }
+
+  const text = (viewId: string, extra: Partial<PageAsk> = {}): PageAsk =>
+    ({
+      viewId,
+      title: 'Myelin repair',
+      url: 'https://a.test/paper?session=secret#abstract',
+      kind: 'text',
+      text: 'Remyelination was faster.',
+      ...extra,
+    }) as PageAsk;
+
+  beforeEach(() => {
+    installBrowser();
+    Object.assign(window.electron.embeddedBrowser, bridge);
+    Object.assign(window.electron, { deleteTempFile });
+  });
+
+  afterEach(() => {
+    for (const stop of stops.splice(0)) stop();
+    vi.clearAllMocks();
+  });
+
+  it('puts the selected text in the composer of the page’s chat, and never sends it', () => {
+    const fetched = vi.spyOn(globalThis, 'fetch');
+    const { viewId } = openPersonPage('https://a.test/');
+    const { quotes, sent } = composer('s1', 'pane-1');
+    const other = composer('s2', 'pane-2');
+    stops.push(setPageComposer('chat:s1', { sessionId: 's1', scope: 'pane-1' }));
+    handleAsk(text(viewId));
+    expect(quotes).toEqual([
+      {
+        source: {
+          sessionId: 's1',
+          scope: 'pane-1',
+          title: 'Myelin repair',
+          // Without what may name a person or a session.
+          locator: 'https://a.test/paper',
+        },
+        text: 'Remyelination was faster.',
+      },
+    ]);
+    expect(other.quotes).toEqual([]);
+    expect(sent).not.toHaveBeenCalled();
+    expect(fetched).not.toHaveBeenCalled();
+    // It answers nothing about the site and moves nothing in the page.
+    for (const call of Object.values(bridge)) expect(call).not.toHaveBeenCalled();
+    fetched.mockRestore();
+  });
+
+  it('attaches a picture of the page as one from an untrusted website', () => {
+    const { viewId } = openPersonPage('https://a.test/');
+    const { pictures, sent } = composer('s1');
+    handleAsk({
+      viewId,
+      title: '',
+      url: 'https://a.test/fig?x=1',
+      kind: 'image',
+      path: '/tmp/fig.png',
+      width: 320,
+      height: 200,
+    });
+    expect(pictures).toHaveLength(1);
+    expect(pictures[0]).toMatchObject({
+      sessionId: 's1',
+      imagePath: '/tmp/fig.png',
+      sourceTitle: 'a.test',
+      sourceLocator: 'https://a.test/fig',
+      sourceTrust: 'untrusted_external',
+      whole: true,
+      width: 320,
+      height: 200,
+    });
+    expect(sent).not.toHaveBeenCalled();
+    expect(deleteTempFile).not.toHaveBeenCalled();
+  });
+
+  it('works on a hidden tab and on the agent’s: the person asked', () => {
+    const { tabId, viewId } = openPersonPage('https://a.test/');
+    panelStore.setHidden('chat:s1', tabId, true);
+    const { quotes } = composer('s1');
+    handleAsk(text(viewId));
+    expect(quotes).toHaveLength(1);
+
+    handleShowTab({ sessionId: 's2', viewId: 'agent-1', url: 'https://b.test/', title: 'B' });
+    const agents = composer('s2');
+    handleAsk(text('agent-1'));
+    expect(agents.quotes).toHaveLength(1);
+  });
+
+  it('says why where there is no composer, and leaves no picture behind', () => {
+    const { viewId } = openPersonPage('https://a.test/');
+    handleAsk(text(viewId));
+    expect(toastError).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: ASK_COPY.textFailed })
+    );
+    handleAsk({
+      viewId: 'nobody',
+      title: 'x',
+      url: 'https://a.test/',
+      kind: 'image',
+      path: '/tmp/fig.png',
+      width: 1,
+      height: 1,
+    });
+    expect(toastError).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: ASK_COPY.pictureFailed })
+    );
+    expect(deleteTempFile).toHaveBeenCalledWith('/tmp/fig.png');
+  });
+});
+
+describe('startPageEvents', () => {
+  it('listens once for every event main sends, and stops all of them', () => {
+    const stopped = vi.fn();
+    const on = () => vi.fn((_listener: unknown) => stopped);
+    const browser = {
+      ...installBrowser(),
+      onOpened: on(),
+      onTakenOver: on(),
+      onShortcut: on(),
+      onAsk: on(),
+    };
+    const browserAgent = { onShowTab: on(), onCloseTab: on() };
+    Object.defineProperty(window, 'electron', {
+      configurable: true,
+      value: { embeddedBrowser: browser, browserAgent },
+    });
+    startPageEvents();
+    startPageEvents();
+    expect(browser.onOpened).toHaveBeenCalledExactlyOnceWith(handleOpened);
+    expect(browser.onTakenOver).toHaveBeenCalledExactlyOnceWith(handleTakenOver);
+    expect(browser.onShortcut).toHaveBeenCalledExactlyOnceWith(handleShortcut);
+    expect(browser.onAsk).toHaveBeenCalledExactlyOnceWith(handleAsk);
+    expect(browserAgent.onShowTab).toHaveBeenCalledExactlyOnceWith(handleShowTab);
+    expect(browserAgent.onCloseTab).toHaveBeenCalledExactlyOnceWith(handleCloseTab);
+    stopPageEvents();
+    expect(stopped).toHaveBeenCalledTimes(6);
   });
 });

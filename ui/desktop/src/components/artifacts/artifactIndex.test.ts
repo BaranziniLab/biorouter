@@ -1,63 +1,25 @@
 import { createElement, type ReactNode } from 'react';
 import { act, renderHook } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Message } from '../../api';
-import type { ArtifactSource } from './artifactTypes';
+import { defaultChatStreamRegistry } from '../../hooks/chatStreamStore';
+import { ChatState } from '../../types/chatState';
 import {
   ArtifactChatProvider,
   createArtifactIndexStore,
+  useArtifactIndexStore,
   useArtifactStatus,
+  useSavedArtifactChat,
 } from './ArtifactChatContext';
 import {
   EMPTY_ARTIFACT_INDEX,
   artifactSources,
   buildArtifactIndex,
+  chatArtifactIndex,
+  indexedSource,
+  streamingAnswerIndex,
   type ArtifactIndex,
 } from './artifactIndex';
-
-/** What the index adds to a figure's source; the collector it replaces has none of it. */
-const asCollected = (source: ArtifactSource): ArtifactSource => {
-  if (source.kind !== 'html') return source;
-  const {
-    key: _key,
-    id: _id,
-    callId: _call,
-    figure: _figure,
-    titleKnown: _known,
-    ...rest
-  } = source;
-  return rest;
-};
-
-const compared = vi.hoisted(() => ({ calls: 0 }));
-
-/*
- * The old collector's own suite, with every call answered by both. A fixture it
- * gains is compared here too. When step 3 deletes the collector, this block and
- * the import under it go with it.
- */
-vi.mock('../BaseChat', async (original) => {
-  const actual = await original<typeof import('../BaseChat')>();
-  return {
-    ...actual,
-    collectArtifactsFromMessages: (
-      ...args: Parameters<typeof actual.collectArtifactsFromMessages>
-    ) => {
-      const old = actual.collectArtifactsFromMessages(...args);
-      const indexed = artifactSources(buildArtifactIndex(...args)).map(asCollected);
-      expect(indexed).toEqual(old);
-      compared.calls += 1;
-      return old;
-    },
-  };
-});
-await import('../BaseChat.artifacts.test');
-
-describe('the old collector and the index', () => {
-  it('were compared on every fixture', () => {
-    expect(compared.calls).toBeGreaterThan(40);
-  });
-});
 
 let clock = 0;
 const message = (role: 'user' | 'assistant' | 'tool', content: unknown[], visible = true) =>
@@ -244,6 +206,51 @@ describe('buildArtifactIndex', () => {
     expect(index.entries[0]).toMatchObject({ key: 'app:dose-tool', kind: 'app', version: 2 });
   });
 
+  it('names what a card opens by the key the chat knows it by', () => {
+    const uri = 'ui://agent-drafter/dose-tool';
+    const index = buildArtifactIndex([
+      ...draw('a1', '<p>one</p>', undefined, { tool: 'agent_drafter__create_app', uri }),
+      ...draw('a2', '<p>two</p>', undefined, { tool: 'agent_drafter__update_app', uri }),
+      ...draw('f1', '<p>figure</p>'),
+    ]);
+    const opened = (body: string, sourceUri: string) => {
+      const found = indexedSource(index, {
+        kind: 'html',
+        title: 'Page',
+        html: body,
+        sourceUri,
+      });
+      return found.kind === 'html' ? [found.key, found.html] : [];
+    };
+    // The card of an earlier build opens the application as it is now.
+    expect(opened('<p>one</p>', uri)).toEqual(['app:dose-tool', '<p>two</p>']);
+    expect(opened('<p>two</p>', uri)).toEqual(['app:dose-tool', '<p>two</p>']);
+    expect(opened('<p>figure</p>', 'ui://bar/chart')).toEqual(['call:f1', '<p>figure</p>']);
+    // What the chat does not hold, and what already has its key, open as they are.
+    expect(opened('<p>other</p>', 'ui://bar/chart')).toEqual([undefined, '<p>other</p>']);
+    expect(opened('<p>app</p>', 'ui://agent-drafter/unknown')).toEqual([undefined, '<p>app</p>']);
+    const file = { kind: 'file', title: 'a.csv', path: '/work/a.csv' } as const;
+    expect(indexedSource(index, file)).toBe(file);
+  });
+
+  it('takes no page of another tool for an application, whatever its address', () => {
+    const uri = 'ui://agent-drafter/dose-tool';
+    const index = buildArtifactIndex([
+      ...draw('a1', '<p>one</p>', undefined, { tool: 'agent_drafter__create_app', uri }),
+      ...draw('a2', '<p>two</p>', undefined, { tool: 'other__page', uri }),
+      ...draw('a3', '<p>three</p>', undefined, {
+        tool: 'agent_drafter__create_app',
+        uri: `${uri}/extra`,
+      }),
+    ]);
+    expect(index.ordered.map((entry) => [entry.key, entry.kind])).toEqual([
+      ['app:dose-tool', 'app'],
+      ['call:a2', 'figure'],
+      ['call:a3', 'figure'],
+    ]);
+    expect(html(index, 'app:dose-tool')).toBe('<p>one</p>');
+  });
+
   it('marks a path only the prose names, until a tool call writes it', () => {
     const named = [said('I wrote /work/report.md and [the guide](https://example.test/guide).')];
     const before = buildArtifactIndex(named, '/work');
@@ -384,5 +391,111 @@ describe('useArtifactStatus', () => {
 
     act(() => store.set(EMPTY_ARTIFACT_INDEX));
     expect(status.current).toBe('current');
+  });
+});
+
+describe('streamingAnswerIndex', () => {
+  const messages = [asked(), said('Reading `/tmp/a.js`')];
+
+  it('is the answer being written, while a turn runs', () => {
+    expect(streamingAnswerIndex(ChatState.Streaming, messages)).toBe(1);
+    expect(streamingAnswerIndex(ChatState.Thinking, messages)).toBe(1);
+    expect(streamingAnswerIndex(ChatState.Streaming, [asked()])).toBeUndefined();
+    expect(streamingAnswerIndex(ChatState.Streaming, [])).toBeUndefined();
+  });
+
+  it('is nothing in a chat at rest or still loading', () => {
+    expect(streamingAnswerIndex(ChatState.Idle, messages)).toBeUndefined();
+    expect(streamingAnswerIndex(ChatState.LoadingConversation, messages)).toBeUndefined();
+  });
+});
+
+describe('chatArtifactIndex', () => {
+  const snapshot = {
+    messages: [asked(), said('See `./out/plot.png`.'), ...draw('c1', '<p>one</p>', 'fig-a')],
+    session: { id: 'chat-1', working_dir: '/work' },
+    chatState: ChatState.Idle,
+  };
+  const holding = (held: unknown) =>
+    vi
+      .spyOn(defaultChatStreamRegistry, 'peekController')
+      .mockImplementation((id) =>
+        id === 'chat-1' && held
+          ? ({ getSnapshot: () => held } as unknown as ReturnType<
+              typeof defaultChatStreamRegistry.peekController
+            >)
+          : undefined
+      );
+  afterEach(() => vi.restoreAllMocks());
+
+  it('is built from the messages this window holds, on screen or not', () => {
+    holding(snapshot);
+    const index = chatArtifactIndex('chat-1');
+    expect(index.ordered.map((entry) => entry.key)).toEqual([
+      'file:/work/out/plot.png',
+      'fig:fig-a',
+    ]);
+    expect(index.byId('fig-a')?.title).toBe('Dose');
+  });
+
+  it('is the same one until the transcript changes', () => {
+    holding(snapshot);
+    const first = chatArtifactIndex('chat-1');
+    expect(chatArtifactIndex('chat-1')).toBe(first);
+    vi.restoreAllMocks();
+    holding({ ...snapshot, messages: [...snapshot.messages, ...draw('c2', '<p>b</p>', 'fig-b')] });
+    expect(chatArtifactIndex('chat-1')).not.toBe(first);
+    expect(chatArtifactIndex('chat-1').byId('fig-b')).toBeDefined();
+  });
+
+  it('leaves out what an answer still being written names', () => {
+    const writing = [asked(), said('Writing `/work/a.js`')];
+    holding({ ...snapshot, messages: writing, chatState: ChatState.Streaming });
+    expect(chatArtifactIndex('chat-1').entries).toEqual([]);
+    vi.restoreAllMocks();
+    holding({ ...snapshot, messages: writing });
+    expect(chatArtifactIndex('chat-1').entries).toHaveLength(1);
+  });
+
+  it('is empty for a chat this window has not loaded, and loads none', () => {
+    holding(null);
+    const load = vi.spyOn(defaultChatStreamRegistry, 'getController');
+    expect(chatArtifactIndex('chat-1')).toBe(EMPTY_ARTIFACT_INDEX);
+    expect(chatArtifactIndex('nobody')).toBe(EMPTY_ARTIFACT_INDEX);
+    expect(load).not.toHaveBeenCalled();
+  });
+});
+
+describe('what a host provides', () => {
+  it('keeps one store for its life and gives it each newer index', () => {
+    const first = buildArtifactIndex(draw('c1', '<p>one</p>', 'fig-a'));
+    const { result: store, rerender } = renderHook(({ index }) => useArtifactIndexStore(index), {
+      initialProps: { index: first },
+    });
+    const held = store.current;
+    const told = vi.fn();
+    held.subscribe(told);
+    rerender({ index: first });
+    expect(told).not.toHaveBeenCalled();
+    const second = buildArtifactIndex(draw('c2', '<p>two</p>', 'fig-b'));
+    rerender({ index: second });
+    expect(store.current).toBe(held);
+    expect(held.get()).toBe(second);
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives a saved chat its index and nothing to repair with', () => {
+    const messages = [
+      ...draw('c1', '<p>one</p>', 'fig-a'),
+      ...draw('c2', '<p>two</p>', 'fig-a'),
+      said('See `./plot.png`.'),
+    ];
+    const { result: chat, rerender } = renderHook(() => useSavedArtifactChat(messages, '/work'));
+    const value = chat.current;
+    expect(value.onRenderError).toBeUndefined();
+    expect(value.index.get().isCurrent('fig:fig-a', 'c1')).toBe(false);
+    expect(value.index.get().current('file:/work/plot.png')).toBeDefined();
+    rerender();
+    expect(chat.current).toBe(value);
   });
 });

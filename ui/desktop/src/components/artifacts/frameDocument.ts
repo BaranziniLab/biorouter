@@ -6,7 +6,8 @@ import {
   type ThemeFamily,
 } from '../../contexts/ThemeContext';
 import { FONT_SIZE_SCALE, useFontSize } from '../../hooks/useFontSize';
-import { injectArtifactBrowserCsp } from '../../utils/artifactSecurity';
+import { injectArtifactBrowserCsp, nonceAttribute } from '../../utils/artifactSecurity';
+import { atDocumentStart } from '../../utils/documentStart';
 import { withPreviewActivityTracking } from '../../utils/previewActivity';
 import { supportsPreviewGesture } from '../../utils/previewInteraction';
 import { withPreviewSizeReporting, type PreviewScrollPosition } from '../../utils/previewSize';
@@ -26,6 +27,9 @@ import { renderedHtmlId, renderedHtmlInstall } from './renderedHtmlReview';
  *   3. A local .html file only: activity tracking and the rendered text review.
  *   4. The panel's runtime (size, selection, centring, scroll), then the one
  *      policy, `injectArtifactBrowserCsp`. There is no second policy.
+ *
+ * Each step writes ahead of everything the document says (`atDocumentStart`), so
+ * the policy, written last, comes first.
  *
  * What the host tells a document, written as the first nodes of `<head>`:
  *
@@ -174,30 +178,13 @@ function hostStyle(html: string, host: ReturnType<typeof checkedHost>, hideTitle
   return css;
 }
 
-/** Puts markup at the very top of `<head>`, making a head where the document has none. */
-function atHeadStart(html: string, markup: string): string {
-  const head = /<head\b[^>]*>/i.exec(html);
-  if (head) {
-    const end = head.index + head[0].length;
-    return `${html.slice(0, end)}${markup}${html.slice(end)}`;
-  }
-  const root = /<html\b[^>]*>/i.exec(html);
-  if (root) {
-    const end = root.index + root[0].length;
-    return `${html.slice(0, end)}<head>${markup}</head>${html.slice(end)}`;
-  }
-  const doctype = /^\s*<!doctype\b[^>]*>/i.exec(html);
-  const end = doctype?.[0].length ?? 0;
-  return `${html.slice(0, end)}<head>${markup}</head>${html.slice(end)}`;
-}
-
 /** Writes the host values, the fonts and, for a stored figure, the chrome it loses. */
-export function withFrameHost(html: string, host: FrameHost): string {
+export function withFrameHost(html: string, host: FrameHost, nonce?: string): string {
   const checked = checkedHost(host);
   const ask = Boolean(host.ask) && checked.place === 'chat';
   const css = hostStyle(html, checked, Boolean(host.hideTitle));
-  const markup = `<script>${hostScript(checked, ask)}</script>${css ? `<style>${css}</style>` : ''}`;
-  return atHeadStart(html, markup);
+  const script = `<script${nonceAttribute(nonce)}>${hostScript(checked, ask)}</script>`;
+  return atDocumentStart(html, `${script}${css ? `<style>${css}</style>` : ''}`);
 }
 
 export interface FrameDocumentInput {
@@ -211,6 +198,8 @@ export interface FrameDocumentInput {
   review?: { path?: string; revision?: string };
   /** Panel only: report the scroll position and start at `initial`. */
   scroll?: { initial?: PreviewScrollPosition };
+  /** Markup of a document (a sheet, a notebook output): no script but Biorouter's own may run. */
+  inert?: boolean;
 }
 
 export interface FrameDocument {
@@ -232,8 +221,10 @@ export function buildFrameDocument({
   host,
   review,
   scroll,
+  inert = false,
 }: FrameDocumentInput): FrameDocument {
-  let source = withFrameHost(html, host);
+  const nonce = inert ? renderedHtmlId() : undefined;
+  let source = withFrameHost(html, host, nonce);
   let documentId: string | undefined;
   let install = '';
   if (review) {
@@ -250,7 +241,8 @@ export function buildFrameDocument({
     // A figure fills its frame, and its key hangs 8px past the plot's edge, which
     // the centring would read as a page to be moved.
     srcDoc: injectArtifactBrowserCsp(
-      withPreviewSizeReporting(source, install, gesture, scroll, runtime !== 'figure')
+      withPreviewSizeReporting(source, install, gesture, scroll, runtime !== 'figure', nonce),
+      nonce
     ),
     gesture,
     // A document without the marker gets a new WindowProxy each time.

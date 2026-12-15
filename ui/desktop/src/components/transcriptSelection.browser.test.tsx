@@ -27,6 +27,7 @@ import { chromium, type Browser, type Locator, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { fontScale } from '../../vite-plugins/fontScale.mjs';
+import { MENU_KEYS } from '../shortcuts/menuKeys';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const STYLES = resolve(here, '../styles');
@@ -270,13 +271,26 @@ describe('selecting text in a conversation', () => {
       () => (window as unknown as { taken: Event[] }).taken.slice(-1)[0].defaultPrevented
     );
 
+  /** The open menu, each item as its label and the letter drawn at its end. */
+  const items = () =>
+    tab.getByRole('menuitem').evaluateAll((rows) =>
+      rows.map((row) => {
+        const item = row as HTMLElement;
+        const key = item.querySelector<HTMLElement>('[data-slot="menu-key"]')?.innerText ?? '';
+        return [item.innerText.slice(0, item.innerText.length - key.length).trim(), key];
+      })
+    );
+
   /** Right-clicks a point: the page must take the event and draw one menu. */
   async function menuAt(point: { x: number; y: number }) {
     await tab.mouse.click(point.x, point.y, { button: 'right' });
     await tab.getByRole('menuitem', { name: 'Copy', exact: true }).waitFor();
     expect(await taken()).toBe(true);
     expect(await tab.getByRole('menu').count()).toBe(1);
-    expect(await tab.getByRole('menuitem').allInnerTexts()).toEqual(['Ask about it', 'Copy']);
+    expect(await items()).toEqual([
+      ['Ask about it', MENU_KEYS.ask],
+      ['Copy', MENU_KEYS.copy],
+    ]);
   }
 
   async function copied() {
@@ -508,7 +522,7 @@ describe('selecting text in a conversation', () => {
     await tab.mouse.click(point.x, point.y, { clickCount: 3 });
     await tab.mouse.click(point.x, point.y, { button: 'right' });
     await tab.getByRole('menuitem', { name: 'Copy', exact: true }).waitFor();
-    expect(await tab.getByRole('menuitem').allInnerTexts()).toEqual(['Copy']);
+    expect(await items()).toEqual([['Copy', MENU_KEYS.copy]]);
     expect(await copied()).toBe('EPAS1 moved most in the hypoxia arm.');
   }, 60_000);
 

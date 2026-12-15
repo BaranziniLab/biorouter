@@ -36,14 +36,12 @@ export function measurePreviewContentHeight(
   // the current layer says anything about the content's height.
   const content = body.querySelector<HTMLElement>('[data-preview-layer="current"]') ?? body;
   if (content.querySelector('[data-preview-loading]')) return undefined;
-  // A directory tree nests a file preview beside its rail; that preview's height
-  // says nothing about the tree's.
-  if (content.querySelector('[data-preview-opaque]')) return null;
   const panelRect = panel.getBoundingClientRect();
   const bodyRect = body.getBoundingClientRect();
   const chrome = panelRect.height - bodyRect.height;
   const frame = content.querySelector<HTMLIFrameElement>(PREVIEW_FRAME_SELECTOR);
-  if (frame) {
+  // A frame in a scroller is one part of the content (a notebook's output), not the content.
+  if (frame && !frame.closest('[data-preview-scroller]')) {
     if (!frameReport || !frame.contentWindow || frameReport.source !== frame.contentWindow) {
       return undefined;
     }

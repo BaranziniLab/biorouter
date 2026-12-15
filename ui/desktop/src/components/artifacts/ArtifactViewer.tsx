@@ -1,6 +1,3 @@
-import { hasSelectedText } from '../../utils/previewTextSelection';
-import { QuotedTextSelection, useTextSelection, attachSelectedText } from '../QuotedTextSelection';
-import { usePreviewMotion } from './usePreviewMotion';
 import {
   type CSSProperties,
   type PointerEvent,
@@ -13,67 +10,59 @@ import {
   useState,
 } from 'react';
 import { FigurePlaceContext } from '../../a2ui/figurePlace';
-import { useTheme } from '../../contexts/ThemeContext';
+import type { Prompt } from '../../a2ui/protocol';
 import { cn } from '../../utils';
-import { openInBrowser } from '../../utils/openInBrowser';
-import {
-  ARTIFACT_PANEL_ATTR,
-  isTabCycleEvent,
-  isWithinArtifactPanel,
-  nextTabIndex,
-  tabCycleOffset,
-} from '../../utils/tabCycle';
-import { Camera, ChevronUp, ExternalLink, RefreshCw, TextQuote, X } from '../icons/app-icons';
+import { homeFolder } from '../../utils/folderPath';
+import { ARTIFACT_PANEL_ATTR } from '../../utils/tabCycle';
+import { isBrowserSurface } from '../../utils/surface';
+import { ChevronUp, X } from '../icons/app-icons';
 import type { PreviewPanelMode } from '../Layout/yieldLadder';
-import { DropdownMenuItem } from '../ui/dropdown-menu';
+import { QuotedTextSelection, useTextSelection } from '../QuotedTextSelection';
+import { useArtifactChat, type FigureRenderError } from './ArtifactChatContext';
+import type { ArtifactFilePreview } from './artifactTypes';
+import { resolveArtifactPath } from './artifactUtils';
 import { PREVIEW_COPY } from './copy';
-import {
-  PreviewBar,
-  PreviewBarGate,
-  PreviewBarScope,
-  PreviewIconButton,
-  PreviewPanelPresence,
-  PreviewMoreMenu,
-  PreviewSkeleton,
-} from './PreviewBar';
-import { artifactHoverTitle, artifactKey, hostTitle } from './artifactIdentity';
-import './preview-panel.css';
-import AnnotationOverlay, { ANNOTATION_MODIFIERS_HINT } from './AnnotationOverlay';
-import { annotateBrowserReason } from './captureOnBrowser';
-import { stopBrowser } from '../browser/browserApi';
-import type { EmbeddedBrowserState, LiveBrowserShare } from './WebPagePreview';
-import type { ArtifactSource } from './artifactTypes';
-import { dirnameFromPath } from './artifactUtils';
-import { useContentHeight } from './panel/contentHeight';
-import { activeTabOf, currentEntry } from './panel/panelHistory';
-import { panelStore } from './panel/panelStore';
-import type { PanelEntry, PanelKey, PanelTab } from './panel/panelTypes';
+import { parentFolder } from './files/treeFit';
+import { useTreePane } from './files/useTreePane';
+import { PanelBar, type PanelBarProps } from './panel/PanelBar';
 import {
   PanelTabStrip,
-  type StripState,
-  type StripTab,
   useTabStripMeasures,
   useTabStripPointer,
+  type StripTab,
 } from './panel/PanelTabStrip';
-import { artifactFromPlace } from './panel/placeFromArtifact';
-import { openSourceInPanel, useEntryScroll, usePanel } from './panel/usePanel';
-import { pageHost, pageIdFor } from './web/pageHost';
-import { barOnReadingColumn, isLivePagePreview, type PreviewState } from './panel/previewState';
+import { StartPage } from './panel/StartPage';
+import { BarSpecGate, BarSpecScope, useShownBarSpec, type BarNavigation } from './panel/barSpec';
+import { useContentHeight } from './panel/contentHeight';
+import { FIGURE_GONE } from './panel/loadContent';
+import { LocationField, LocationRefusal, type LocationText } from './panel/LocationField';
+import { addressParts, pathParts } from './panel/locationText';
+import { PreviewIconButton, PreviewPanelPresence } from './panel/panelControls';
+import { focusPanelSoon, usePanelFocus } from './panel/panelFocus';
+import { activeTabOf, currentEntry } from './panel/panelHistory';
+import { usePanelShortcuts } from './panel/panelShortcuts';
+import { panelStore } from './panel/panelStore';
+import type { PanelEntry, PanelKey, PanelPlace, PanelTab } from './panel/panelTypes';
+import { placeKey } from './panel/placeFromArtifact';
+import { tabIdentity, titleOf } from './panel/tabIdentity';
+import { tabFolders } from './panel/tabLabels';
 import { useAreaSelection } from './panel/useAreaSelection';
-import { useContentLayers } from './panel/useContentLayers';
-import { usePreviewLoader } from './panel/usePreviewLoader';
-import { type ArtifactRenderError, useRenderErrors } from './panel/useRenderErrors';
-import { ArtifactPreviewBody } from './viewers/PreviewBody';
-
-export { iconForArtifact } from './artifactIdentity';
-export { measurePreviewContentHeight } from './panel/contentHeight';
-export { LIBRARY_UNAVAILABLE_REASON, type ArtifactRenderError } from './panel/useRenderErrors';
-export { safeTiffDimensions } from './viewers/ImageFile';
-export { ERROR_DETAILS_LABEL } from './viewers/StateMessage';
-
-// The header's actions are `PreviewIconButton`s (PreviewBar.tsx): the shared
-// ghost square `Button` at 32px, the same control every 44px band uses, so the
-// panel's actions can no longer drift from the chat header's by hand.
+import { useContentLayers, type ContentLayer } from './panel/useContentLayers';
+import { useKeepPlace } from './panel/useKeepPlace';
+import { useLocationField } from './panel/useLocationField';
+import { useOnScreen } from './panel/useOnScreen';
+import { useEntryScroll, usePanel } from './panel/usePanel';
+import { usePanelContent } from './panel/usePanelContent';
+import { usePanelDrop } from './panel/usePanelDrop';
+import './preview-panel.css';
+import { usePreviewMotion } from './usePreviewMotion';
+import { PreviewBody } from './viewers/PreviewBody';
+import { WebPageView } from './web/WebPageView';
+import { useAgentModel } from './web/PageNotices';
+import { coverPage } from './web/pageCover';
+import { onFocusAddress } from './web/pageEvents';
+import { pageHost, pageIdFor } from './web/pageHost';
+import { usePageStates, useWebPage } from './web/useWebPage';
 
 interface ArtifactViewerProps {
   /**
@@ -81,25 +70,23 @@ interface ArtifactViewerProps {
    * a tab, its history and its page outlive this component: one viewer per host, never keyed.
    */
   panelKey: PanelKey;
+  /** A live chat (Home included), or a saved, shared or read-only page, which opens nothing. */
+  surface: 'chat' | 'replay';
   isOpen?: boolean;
   motionReady?: boolean;
   isResizing?: boolean;
   onClose: () => void;
   onResizeStart?: (event: PointerEvent<HTMLDivElement>) => void;
-  onRenderError?: (error: ArtifactRenderError) => void;
-  /** Present only while the user has explicitly shared a live web tab. */
-  onLiveBrowserShareChange?: (share: LiveBrowserShare | null) => void;
-  /** Exact revision of the file bytes currently rendered in this panel. */
-  onFilePreviewRevisionChange?: (revision: string | null) => void;
-  /**
-   * The chat this panel belongs to. Chat-only, exactly like `onRenderError`:
-   * a read-only transcript passes nothing, so the annotate control never
-   * appears there — annotating a saved session would attach a region to a
-   * conversation that is not running.
-   */
+  onRenderError?: (error: FigureRenderError) => void;
+  /** What an answer's view asks goes to the composer of this chat. */
+  onPrompt?: Prompt;
+  /** The chat this panel belongs to. None on Home, whose chat does not exist yet. */
   sessionId?: string;
   quoteScope?: string;
+  /** The chat takes nothing from the person (a sub-agent's tab). */
   readOnly?: boolean;
+  /** The chat's folder: what a relative path is in, and where the start page begins. */
+  workingDir?: string;
   refreshRevision?: number;
   /** The panel's element id, which the header's Show side panel button names. */
   id?: string;
@@ -126,53 +113,32 @@ interface ArtifactViewerProps {
   onContentHeightChange?: (height: number | null) => void;
 }
 
-/** A page in a panel is live once a person chose it, or when it is the agent's own tab. */
-function isBrowsingSource(candidate: ArtifactSource | null | undefined): boolean {
-  return (
-    candidate?.kind === 'externalUrl' &&
-    (candidate.openedBy === 'click' || candidate.openedBy === 'agent')
-  );
+/** The side panel of a chat (panel.md). Nothing is drawn for a panel with no tab. */
+export default function ArtifactViewer(props: ArtifactViewerProps) {
+  const panel = usePanel(props.panelKey);
+  const tab = activeTabOf(panel);
+  const entry = currentEntry(tab);
+  if (!tab || !entry) return null;
+  return <SidePanel {...props} tabs={panel.tabs} tab={tab} entry={entry} />;
 }
 
-/**
- * What each tab's current entry shows, as a source, kept the same object while the entry is: a
- * new object reloads a preview. A figure is looked up each time, since its body may arrive after
- * its tab (a reload).
- */
-function useEntrySources(tabs: readonly PanelTab[]) {
-  const cacheRef = useRef(new Map<string, { entry: PanelEntry; source: ArtifactSource | null }>());
-  const resolve = (entry: PanelEntry): ArtifactSource | null => {
-    if (entry.place.kind === 'artifact') return artifactFromPlace(entry.place);
-    const cached = cacheRef.current.get(entry.id);
-    if (cached && cached.entry === entry) return cached.source;
-    const source = artifactFromPlace(entry.place, entry.title, entry.openedAt);
-    cacheRef.current.set(entry.id, { entry, source });
-    return source;
-  };
-  const sources = new Map<string, ArtifactSource | null>();
-  for (const tab of tabs) {
-    const entry = currentEntry(tab);
-    if (entry) sources.set(entry.id, resolve(entry));
-  }
-  for (const id of cacheRef.current.keys()) {
-    if (!sources.has(id)) cacheRef.current.delete(id);
-  }
-  return sources;
-}
+const isFolderKind = (kind: ArtifactFilePreview['kind']) =>
+  kind === 'directory' || kind === 'gitDirectory';
 
-export default function ArtifactViewer({
+function SidePanel({
   panelKey,
+  surface,
   isOpen = true,
   motionReady = true,
   isResizing = false,
   onClose,
   onResizeStart,
   onRenderError,
-  onLiveBrowserShareChange,
-  onFilePreviewRevisionChange,
+  onPrompt,
   sessionId,
   quoteScope,
   readOnly = false,
+  workingDir,
   refreshRevision = 0,
   id,
   className,
@@ -182,108 +148,117 @@ export default function ArtifactViewer({
   onToggleFold,
   onUnfold,
   onContentHeightChange,
-}: ArtifactViewerProps) {
-  const { resolvedTheme } = useTheme();
-  const trustedFrameRef = useRef<HTMLIFrameElement | null>(null);
-  // A fading layer's frame is never the trusted one: render errors come only
-  // from the frame the person is looking at.
-  const outgoingFrameRef = useRef<HTMLIFrameElement | null>(null);
-  const [tabOverflowOpen, setTabOverflowOpen] = useState(false);
-  const previewBodyRef = useRef<HTMLDivElement | null>(null);
-  usePreviewMotion(previewBodyRef, { isOpen, layout, ready: motionReady });
+  tabs,
+  tab,
+  entry,
+}: ArtifactViewerProps & { tabs: readonly PanelTab[]; tab: PanelTab; entry: PanelEntry }) {
+  const panelRef = useRef<HTMLElement | null>(null);
+  /** Everything under the bar: the files beside the content, and the content. */
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   // The preview the tabs name in `aria-controls`. Per panel, never a literal:
   // the document resolves a shared id to its first holder, which is how every
-  // composer's Send came to submit the left pane's form in a split. Only the
-  // active group's panel renders today (`artifactPanelEnabled={isActiveGroup}`
-  // in ChatGroupsShell), so two panels do not coexist in the running app — but
-  // nothing about this component requires that, and a literal id here would
-  // quietly point a second panel's tabs at the first one's preview.
+  // composer's Send came to submit the left pane's form in a split.
   // `ArtifactViewer.splitPane.test.tsx`.
   const previewContentId = useId();
-  const annotateReasonId = useId();
+  const listId = useId();
+  usePreviewMotion(bodyRef, { isOpen, layout, ready: motionReady });
 
-  // The panel's hooks, in the order React runs their effects.
-  const panel = usePanel(panelKey);
-  const sources = useEntrySources(panel.tabs);
-  const activeTab = activeTabOf(panel);
-  const activeEntry = currentEntry(activeTab);
-  const activeArtifact = activeEntry ? (sources.get(activeEntry.id) ?? null) : null;
-  // Where the front entry was scrolled to, kept across a tab, a chat, a close and a reload.
-  useEntryScroll(previewBodyRef, activeEntry?.id ?? null);
-  // Content is keyed by the entry, not by the source: a tab's page and its loaded preview stay
-  // while it shows the same thing, and the next entry in its history is another layer.
-  const activeSourceKey = activeArtifact && activeEntry ? activeEntry.id : null;
-  const activeBrowserViewId = activeEntry ? pageIdFor(activeEntry) : null;
-  const tabState: StripState = {
-    tabs: panel.tabs.map((tab) => {
-      const entry = currentEntry(tab);
-      return { id: tab.id, artifact: entry ? (sources.get(entry.id) ?? null) : null };
-    }),
-    activeTabId: panel.activeTabId,
-  };
-  const tabKeys = useMemo(
-    () => panel.tabs.map((tab) => currentEntry(tab)?.id ?? tab.id),
-    [panel.tabs]
-  );
-  /** Each live page's title, for its panel tab's label. */
-  const [liveTitles, setLiveTitles] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const stripMeasures = useTabStripMeasures(tabState.tabs.length);
-  const {
-    isAnnotating,
-    annotationSnapshot,
-    finishAnnotation,
-    captureAnnotation,
-    toggleAnnotation,
-    handleLiveBrowserViewChange,
-  } = useAreaSelection({
-    activeArtifact,
-    activeSourceKey,
-    previewBodyRef,
-    sessionId,
-    onLiveBrowserShareChange,
+  const { place } = entry;
+  const isStart = place.kind === 'start';
+  /** The chat's agent sees the panel, and the person can write to it. */
+  const live = surface === 'chat' && !readOnly;
+
+  // ── What the tab shows ──
+  const area = useAreaSelection({ tab, bodyRef: contentRef, sessionId });
+  const onScreen = useOnScreen(bodyRef);
+  const content = usePanelContent({
+    panelKey,
+    tab,
+    visible: isOpen && onScreen,
+    held: area.active,
+    workingDir,
+    resizing: isResizing,
+    refreshRevision,
   });
-  const openArtifactInTab = useCallback(
-    (next: ArtifactSource) => openSourceInPanel(panelKey, next),
-    [panelKey]
-  );
-  /** A blocked popup's "Open in a new tab": the person's click on the note. */
-  const openPageInNewTab = useCallback(
-    (url: string) =>
-      void panelStore.openPlace(panelKey, { kind: 'web', url, origin: 'person' }, hostTitle(url), {
-        newTab: true,
-      }),
-    [panelKey]
-  );
-  const handleLiveState = useCallback((viewId: string, state: EmbeddedBrowserState | null) => {
-    const title = state?.title?.trim();
-    if (!title) return;
-    setLiveTitles((current) => {
-      if (current.get(viewId) === title) return current;
-      const next = new Map(current);
-      next.set(viewId, title);
-      return next;
-    });
-  }, []);
-  const closeTab = useCallback((tabId: string) => panelStore.closeTab(panelKey, tabId), [panelKey]);
-  const activateTab = (tab: StripTab) => {
-    onUnfold?.();
-    panelStore.activate(panelKey, tab.id);
+  const { state } = content;
+  useEntryScroll(contentRef, entry.id);
+  useKeepPlace(contentRef, entry.id, state);
+  const file = state.kind === 'file' && place.kind === 'file' ? state.preview : null;
+  const isFolder = file !== null && isFolderKind(file.kind);
+  const tree = useTreePane({ panelKey, tab, isFolder, bodyRef, workingDir });
+  const page = useWebPage({
+    panelKey,
+    tab,
+    sessionId,
+    quoteScope,
+    agentSeesPanel: live,
+    refreshRevision,
+  });
+  const layers = useContentLayers({ entry, state, draw: content.draw });
+
+  // ── The tabs ──
+  const index = useArtifactChat()?.index ?? null;
+  const pageIds = tabs.flatMap((each) => {
+    const viewId = pageIdFor(currentEntry(each) ?? entry);
+    return viewId && currentEntry(each)?.place.kind === 'web' ? [viewId] : [];
+  });
+  usePageStates(pageIds);
+  // The provider of the public model that would read the panel; null with a private one.
+  const [publicModel, setPublicModel] = useState<string | null>(null);
+  const declined = (each: PanelTab) => {
+    const shown = currentEntry(each);
+    const viewId = shown?.place.kind === 'web' ? pageIdFor(shown) : null;
+    return viewId !== null && pageHost.state(viewId)?.answer === 'no';
   };
-  /** The Open here card's button: the person chose to load the page, in the same entry. */
-  const startBrowsing = (url: string) => {
-    if (!activeTab || activeEntry?.place.kind !== 'web') return;
-    panelStore.navigate(
-      panelKey,
-      activeTab.id,
-      { ...activeEntry.place, url, origin: 'person' },
-      activeEntry.title
-    );
+  const isHidden = (each: PanelTab) =>
+    live && (each.hidden || (publicModel !== null && declined(each)));
+  const pathOf = (path: string) => resolveArtifactPath(path, workingDir) ?? path;
+  const named = tabs.map((each) => {
+    const shown = currentEntry(each) ?? entry;
+    return { tab: each, ...tabIdentity(shown, index?.get() ?? null, pathOf) };
+  });
+  const folders = tabFolders(
+    named.map((each) => ({ id: each.tab.id, name: each.name, path: each.path }))
+  );
+  const strip: StripTab[] = named.map((each) => ({
+    id: each.tab.id,
+    name: each.name,
+    folder: folders.get(each.tab.id),
+    hover: each.full,
+    icon: each.icon,
+    hidden: isHidden(each.tab),
+  }));
+  const front = named.find((each) => each.tab.id === tab.id);
+  const name = front?.name ?? entry.title;
+
+  // Whose each page is: the page host binds it, keeps it hidden and ends it with its entry.
+  useLayoutEffect(() => {
+    for (const each of tabs) {
+      const shown = currentEntry(each);
+      const viewId = shown ? pageIdFor(shown) : null;
+      if (!shown || !viewId || shown.place.kind !== 'web') continue;
+      pageHost.track({
+        viewId,
+        key: panelKey,
+        entryId: shown.id,
+        url: shown.place.url,
+        agent: shown.place.origin === 'agent',
+      });
+    }
+  }, [tabs, panelKey]);
+
+  const stripMeasures = useTabStripMeasures(strip.length);
+  const activateTab = (tabId: string) => {
+    onUnfold?.();
+    panelStore.activate(panelKey, tabId);
   };
   const reorderTab = useCallback(
     (draggedTabId: string, targetTabId: string) =>
       panelStore.reorder(panelKey, draggedTabId, targetTabId),
     [panelKey]
   );
+  const tabState = { tabs: strip, activeTabId: tab.id };
   const stripPointer = useTabStripPointer({
     tabState,
     onReorder: reorderTab,
@@ -291,233 +266,216 @@ export default function ArtifactViewer({
     showTabOverflowMenu: stripMeasures.showTabOverflowMenu,
     activateTab,
   });
-
-  // Ctrl+Tab and Ctrl+Shift+Tab move through the panel's tabs while focus is in the panel.
-  // Cmd+W reaches the panel through the window's close command (panelToggleRegistry).
-  useEffect(() => {
-    const cycleTabs = (event: KeyboardEvent) => {
-      if (!isOpen || !isTabCycleEvent(event)) return;
-      // Ctrl+Tab belongs to whichever strip has focus. The chat strip consults the same
-      // predicate and takes the other branch, so the two cannot both answer.
-      if (!isWithinArtifactPanel(event.target)) return;
-      const current = panelStore.get(panelKey);
-      const activeIndex = current.tabs.findIndex((tab) => tab.id === current.activeTabId);
-      const nextIndex = nextTabIndex(current.tabs.length, activeIndex, tabCycleOffset(event));
-      if (nextIndex === null) return;
-      event.preventDefault();
-      event.stopPropagation();
-      panelStore.activate(panelKey, current.tabs[nextIndex].id);
-    };
-    window.addEventListener('keydown', cycleTabs, true);
-    return () => window.removeEventListener('keydown', cycleTabs, true);
-  }, [isOpen, panelKey]);
-
-  // Whose each page is: the page host binds it, keeps it hidden and ends it with its entry.
-  useLayoutEffect(() => {
-    for (const tab of panel.tabs) {
-      const entry = currentEntry(tab);
-      const viewId = entry ? pageIdFor(entry) : null;
-      if (!entry || !viewId || entry.place.kind !== 'web') continue;
-      pageHost.track({
-        viewId,
-        key: panelKey,
-        entryId: entry.id,
-        url: entry.place.url,
-        agent: entry.place.origin === 'agent',
-      });
+  const closeTab = (tabId: string) => panelStore.closeTab(panelKey, tabId);
+  const newTab = () => {
+    onUnfold?.();
+    focusPanelSoon(panelKey);
+    panelStore.openPlace(panelKey, { kind: 'start' }, PREVIEW_COPY.newTab, { newTab: true });
+  };
+  const hideTab = (tabId: string, hidden: boolean) => {
+    panelStore.setHidden(panelKey, tabId, hidden);
+    const shown = currentEntry(tabs.find((each) => each.id === tabId));
+    const viewId = shown ? pageIdFor(shown) : null;
+    const site = viewId ? pageHost.state(viewId) : null;
+    // Showing a website the person had said no to is a yes to it, for the model it is hidden from.
+    if (!hidden && publicModel && viewId && site?.site && site.answer === 'no') {
+      void pageHost.answerSite(viewId, site.site, 'yes', publicModel);
     }
-  }, [panel.tabs, panelKey]);
-  const {
-    preview,
-    previewSourceKey,
-    visiblePreview,
-    loadedKindOf: loadedKindOfKey,
-    updateReady,
-    refreshFailed,
-    applyUpdate,
-  } = usePreviewLoader({
-    activeArtifact,
-    activeSourceKey,
-    tabKeys,
-    sessionId,
-    previewBodyRef,
-    isAnnotating,
-    isResizing,
-    refreshRevision,
-    onFilePreviewRevisionChange,
-  });
-  useRenderErrors(activeArtifact, trustedFrameRef, onRenderError);
+  };
 
-  const quotedRevision =
-    visiblePreview.kind === 'file' && 'revision' in visiblePreview.preview
-      ? visiblePreview.preview.revision
-      : undefined;
+  // ── Where the tab is ──
+  const isApp = page.kind === 'app';
+  const address = place.kind === 'web' && !isApp ? (front?.full ?? place.url) : null;
+  const filePath = place.kind === 'file' ? pathOf(place.path) : null;
+  const full = surface === 'replay' ? null : (filePath ?? address);
+  const field = useLocationField({
+    panelKey,
+    tab,
+    entry,
+    full: isStart ? '' : full,
+    base: filePath === null ? null : isFolder ? filePath : parentFolder(filePath),
+    workingDir,
+    listId,
+    onUnchanged: () => (page.navigation ?? content).reload(),
+  });
+  const locationText: LocationText =
+    filePath !== null
+      ? { kind: 'path', parts: pathParts(filePath, workingDir, homeFolder()) }
+      : address !== null
+        ? { kind: 'address', ...addressParts(address) }
+        : { kind: 'named' };
+  /** The list of places stands over the tab's own content while its location is being changed. */
+  const listed = !isStart && field.typed !== null;
+  const editLocation = () => {
+    if (surface === 'replay') return false;
+    onUnfold?.();
+    return field.edit();
+  };
+  const editLocationRef = useRef(editLocation);
+  editLocationRef.current = editLocation;
+  useEffect(() => onFocusAddress(panelKey, () => void editLocationRef.current()), [panelKey]);
+
+  const navigation: BarNavigation = page.navigation ?? {
+    canGoBack: tab.index > 0,
+    canGoForward: tab.index < tab.entries.length - 1,
+    isLoading: false,
+    back: () => panelStore.back(panelKey, tab.id),
+    forward: () => panelStore.forward(panelKey, tab.id),
+    reload: content.reload,
+    stop: () => {},
+  };
+  usePanelShortcuts({
+    panelKey,
+    isOpen,
+    editLocation,
+    back: () => navigation.canGoBack && navigation.back(),
+    forward: () => navigation.canGoForward && navigation.forward(),
+    foldTree: () => {
+      if (!tree.contentInert) return false;
+      tree.toggle();
+      return true;
+    },
+  });
+
+  const drop = usePanelDrop(panelKey, surface === 'chat' && isOpen);
+  // A page is painted over everything this window draws, so it gives its place to a picture of
+  // itself while the list or the drop's edge stands over it.
+  const coversPage = place.kind === 'web' && (listed || drop.shield);
+  useLayoutEffect(() => (coversPage ? coverPage('over') : undefined), [coversPage]);
+
+  usePanelFocus({
+    panelKey,
+    panelId: id,
+    isOpen,
+    panelRef,
+    tabListRef: stripMeasures.tabListRef,
+    activeTabRef: stripPointer.activeTabButtonRef,
+    fieldRef: field.inputRef,
+    isEditing: field.editing,
+  });
+
+  // ── Text selected in it ──
+  const revision = file && 'revision' in file ? file.revision : undefined;
   const quotedSelection = useTextSelection(
-    previewBodyRef,
-    JSON.stringify([
-      sessionId,
-      quoteScope,
-      isOpen,
-      activeTab?.id,
-      visiblePreview.kind,
-      activeSourceKey,
-      quotedRevision,
-    ])
+    contentRef,
+    JSON.stringify([sessionId, quoteScope, isOpen, tab.id, state.kind, entry.id, revision])
   );
-  const quoteSourceKey = activeArtifact ? artifactKey(activeArtifact) : undefined;
   const quoteSource = {
     sessionId: sessionId ?? '',
     scope: quoteScope,
-    title: activeArtifact?.title ?? 'Preview',
-    locator:
-      activeArtifact?.kind === 'file'
-        ? activeArtifact.path
-        : activeArtifact?.kind === 'externalUrl'
-          ? activeArtifact.url
-          : undefined,
-    revision: quotedRevision,
+    title: name || 'Preview',
+    locator: filePath ?? address ?? undefined,
+    revision,
   };
 
-  const layers = useContentLayers({
-    activeSourceKey,
-    activeArtifact,
-    visiblePreview,
-    isBrowsingArtifact: isBrowsingSource,
-  });
-  const panelRef = useRef<HTMLElement | null>(null);
-  const hasPanel = Boolean(activeTab);
-  useContentHeight(panelRef, previewBodyRef, layout, hasPanel, onContentHeightChange);
+  useContentHeight(panelRef, bodyRef, layout, true, onContentHeightChange);
 
-  if (!activeTab || !activeEntry) return null;
+  // ── The bar ──
+  const opened = place.kind !== 'web' || (page.kind !== null && page.kind !== 'link');
+  const hasHistory =
+    !isStart && (place.kind === 'file' || page.kind === 'page' || tab.entries.length > 1);
+  // A figure the chat no longer holds has nothing to be read from again.
+  const isGone = state.kind === 'error' && state.message === FIGURE_GONE;
+  const hasReload =
+    place.kind === 'file' ||
+    (place.kind === 'artifact' && !isGone) ||
+    (place.kind === 'web' && opened);
+  const canSelectArea =
+    live &&
+    !isStart &&
+    place.kind !== 'decisions' &&
+    opened &&
+    state.kind !== 'error' &&
+    file?.kind !== 'binary' &&
+    file?.kind !== 'error';
+  const waiting = area.active || isResizing;
+  const update: PanelBarProps['update'] = page.updateReady
+    ? {
+        label: PREVIEW_COPY.update,
+        hint: PREVIEW_COPY.appUpdateHint,
+        disabled: waiting,
+        run: navigation.reload,
+      }
+    : content.updateReady
+      ? {
+          label: PREVIEW_COPY.update,
+          hint: PREVIEW_COPY.updateHint,
+          disabled: waiting,
+          run: content.applyUpdate,
+        }
+      : content.refreshFailed
+        ? {
+            label: PREVIEW_COPY.retryUpdate,
+            hint: PREVIEW_COPY.retryUpdateHint,
+            disabled: waiting,
+            run: content.reload,
+          }
+        : null;
+  const hidden = isHidden(tab);
 
-  /** A live page's tab is named by its page, as in a browser; everything else by its source. */
-  const tabLabel = (tab: StripTab) => {
-    const entry = currentEntry(panel.tabs.find((candidate) => candidate.id === tab.id));
-    const viewId = entry ? pageIdFor(entry) : null;
-    const live =
-      viewId && isBrowsingSource(tab.artifact)
-        ? (liveTitles.get(viewId) ?? pageHost.state(viewId)?.title)
-        : undefined;
-    return live || tab.artifact?.title || entry?.title || PREVIEW_COPY.newTab;
-  };
-  const loadedKindOf = (tab: StripTab) => {
-    const entry = currentEntry(panel.tabs.find((candidate) => candidate.id === tab.id));
-    return entry ? loadedKindOfKey(entry.id) : undefined;
-  };
+  const onOpenPlace = useCallback(
+    (next: PanelPlace, how: { newTab: boolean }) => {
+      const title = titleOf(next);
+      if (how.newTab) panelStore.openPlace(panelKey, next, title, { newTab: true });
+      else panelStore.navigate(panelKey, tab.id, next, title);
+    },
+    [panelKey, tab.id]
+  );
+  const artifactKey = place.kind === 'artifact' ? place.key : undefined;
+  const reportRenderError = useMemo(
+    () =>
+      onRenderError &&
+      ((error: Parameters<typeof onRenderError>[0]) => onRenderError({ ...error, artifactKey })),
+    [artifactKey, onRenderError]
+  );
 
-  const openStandalone = async () => {
-    if (!activeArtifact) return;
-    if (activeArtifact.kind === 'html') {
-      // Expand opens the offline preview in the user's default browser. Live
-      // applications use the explicit launch link returned by the tool.
-      await window.electron.openArtifactInBrowser({
-        html: visiblePreview.kind === 'html' ? visiblePreview.html : activeArtifact.html,
-        title: activeArtifact.title,
-        theme: resolvedTheme,
-      });
-      return;
-    }
-    if (activeArtifact.kind === 'externalUrl') {
-      // A live app's link is opened through a fresh launch link, and its failure is shown.
-      await openInBrowser(activeArtifact.url);
-      return;
-    }
-    if (activeArtifact.kind === 'file') {
-      await window.electron.openDirectoryInExplorer(activeArtifact.path);
-    }
-  };
-
-  const isBrowsingActive = isBrowsingSource(activeArtifact);
-  // A live page brings its own 32px toolbar (address, back, reload); it stands in
-  // for the bar rather than stacking a second row above it.
-  const livePage = isLivePagePreview(visiblePreview, isBrowsingActive);
-  const revealLabel =
-    window.electron?.platform === 'darwin'
-      ? PREVIEW_COPY.revealInFinder
-      : PREVIEW_COPY.showInFolder;
-  const annotateUnavailable = annotateBrowserReason();
-  const quoteReadOnly = readOnly || !isOpen || folded || !(sessionId || quoteScope);
-  const canQuote = !quoteReadOnly && hasSelectedText(quotedSelection.text);
-  const quoteSelectionToChat = () =>
-    attachSelectedText(quoteSource, quotedSelection, previewBodyRef.current ?? undefined);
-  // A menu of one is the control with a click in front of it. A figure, a report
-  // or a page has nothing for ⋯ to hold but "Send a region to the chat", so that
-  // action stands in the header as an icon, where the menu would be. It keeps the
-  // menu only where the menu has a second item (a file also reveals itself), and
-  // where the action is off and the menu's visible reason is what says why
-  // (a `biorouter serve` browser, principle 2).
-  const annotateInline =
-    Boolean(sessionId) &&
-    Boolean(activeArtifact) &&
-    activeArtifact?.kind !== 'file' &&
-    annotateUnavailable === null;
-  const showMoreMenu =
-    Boolean(activeArtifact) &&
-    !annotateInline &&
-    (Boolean(sessionId) || activeArtifact?.kind === 'file');
-
-  const renderLayer = (
-    key: string,
-    role: 'current' | 'outgoing',
-    layerPreview: PreviewState,
-    layerArtifact: ArtifactSource,
-    animate: boolean
-  ) => {
-    const body = (
-      <ArtifactPreviewBody
-        preview={layerPreview}
-        artifact={layerArtifact}
-        resolvedTheme={resolvedTheme}
-        isResizing={isResizing}
-        trustedFrameRef={role === 'current' ? trustedFrameRef : outgoingFrameRef}
-        onOpenArtifactInTab={openArtifactInTab}
-        isBrowsingUrl={isBrowsingSource(layerArtifact)}
-        onStartBrowsing={startBrowsing}
-        browserViewId={role === 'current' ? (activeBrowserViewId ?? undefined) : undefined}
-        onOpenInNewTab={openPageInNewTab}
-        onCloseBrowserTab={
-          role === 'current' && activeTab ? () => closeTab(activeTab.id) : undefined
-        }
-        onLiveState={handleLiveState}
-        isMenuCovering={tabOverflowOpen}
-        onLiveBrowserViewChange={role === 'current' ? handleLiveBrowserViewChange : undefined}
-        onLiveBrowserShareChange={role === 'current' ? onLiveBrowserShareChange : undefined}
-        onStopAgent={
-          sessionId && role === 'current'
-            ? () => void stopBrowser(sessionId).catch(() => undefined)
-            : undefined
-        }
-        isAnnotating={role === 'current' && isAnnotating}
-        annotationSnapshotDataUrl={
-          role === 'current' ? (annotationSnapshot?.dataUrl ?? null) : null
-        }
-        refreshRevision={refreshRevision}
-        renderedReviewPath={
-          sessionId && layerArtifact.kind === 'file' ? layerArtifact.path : undefined
-        }
-      />
-    );
-    return (
-      <div
-        key={key}
-        className="br-preview-layer"
-        data-preview-layer={role}
-        data-preview-file-kind={
-          layerPreview.kind === 'file' ? layerPreview.preview.kind : undefined
-        }
-        data-enter={role === 'current' && animate ? '' : undefined}
-        aria-hidden={role === 'outgoing' ? true : undefined}
-        // `inert` keeps a fading layer out of the tab order and the pointer's way.
-        {...(role === 'outgoing' ? { inert: true } : {})}
-      >
-        {/* The bar is the incoming tab's: a fading layer puts nothing into it. The
-            gate wraps BOTH roles, so a layer going out is not remounted. */}
-        <PreviewBarGate detached={role === 'outgoing'}>
-          <FigurePlaceContext.Provider value="panel">{body}</FigurePlaceContext.Provider>
-        </PreviewBarGate>
-      </div>
-    );
-  };
+  const renderLayer = (layer: ContentLayer, role: 'current' | 'outgoing') => (
+    <div
+      key={layer.entry.id}
+      className="br-preview-layer"
+      data-preview-layer={role}
+      data-preview-file-kind={layer.state.kind === 'file' ? layer.state.preview.kind : undefined}
+      data-preview-empty={layer.entry.place.kind === 'start' ? '' : undefined}
+      data-enter={role === 'current' && layers.animate ? '' : undefined}
+      aria-hidden={role === 'outgoing' ? true : undefined}
+      // `inert` keeps a fading layer out of the tab order and the pointer's way.
+      {...(role === 'outgoing' ? { inert: true } : {})}
+    >
+      {/* The bar is the incoming tab's: a fading layer puts nothing into it. The
+          gate wraps BOTH roles, so a layer going out is not remounted. */}
+      <BarSpecGate detached={role === 'outgoing'}>
+        <FigurePlaceContext.Provider value="panel">
+          {layer.entry.place.kind === 'start' ? (
+            <StartPage field={field} sessionId={sessionId} workingDir={workingDir} />
+          ) : layer.entry.place.kind === 'web' ? (
+            <WebPageView
+              panelKey={panelKey}
+              tabId={tab.id}
+              entry={layer.entry}
+              isResizing={isResizing}
+            />
+          ) : (
+            <PreviewBody
+              key={`${layer.entry.id}:${layer.draw}`}
+              panelKey={panelKey}
+              entry={layer.entry}
+              state={layer.state}
+              role={role}
+              surface={surface}
+              sessionId={sessionId}
+              workingDir={workingDir}
+              readOnly={readOnly}
+              isResizing={isResizing}
+              onOpenPlace={onOpenPlace}
+              onDirty={content.onDirty}
+              onRenderError={reportRenderError}
+              onPrompt={onPrompt}
+            />
+          )}
+        </FigurePlaceContext.Provider>
+      </BarSpecGate>
+    </div>
+  );
 
   return (
     // `isOpen` is false for the exit: every control's tooltip stays shut for it (PreviewTip).
@@ -542,16 +500,19 @@ export default function ArtifactViewer({
       <aside
         ref={panelRef}
         id={id}
+        aria-label={PREVIEW_COPY.panel}
         data-testid="artifact-viewer"
-        // The anchor Ctrl+Tab arbitrates on: a keystroke landing inside this
-        // subtree is aimed at the preview's tabs, anything else at the chat's.
+        // What the panel's own keys are matched against: a keystroke landing inside this
+        // subtree is aimed at the panel's tabs, anything else at the chat's.
         // Deliberately not the testid above — behaviour must not hang off a
         // promise we only made to tests.
-        {...{ [ARTIFACT_PANEL_ATTR]: '' }}
+        {...{ [ARTIFACT_PANEL_ATTR]: panelKey }}
         // The strip and the bar fade with the body (preview-panel.css), keyed on
         // the same open state the body's motion follows, so no part of the panel
         // appears or vanishes in a single frame.
         data-panel-open={isOpen ? 'true' : 'false'}
+        data-drop-zone={drop.shield ? 'true' : undefined}
+        {...drop.handlers}
         style={{
           ...style,
           contain: 'layout paint',
@@ -563,137 +524,23 @@ export default function ArtifactViewer({
           className
         )}
       >
+        {live && tabs.some(declined) && (
+          <AgentModel panelKey={panelKey} sessionId={sessionId} onPublic={setPublicModel} />
+        )}
         {/* Keep the strip level with the chat header beside it. */}
         <PanelTabStrip
           tabState={tabState}
-          tabLabel={tabLabel}
-          loadedKindOf={loadedKindOf}
           measures={stripMeasures}
           pointer={stripPointer}
           activateTab={activateTab}
           closeTab={closeTab}
+          onNewTab={surface === 'chat' ? newTab : undefined}
+          onHide={live ? hideTab : undefined}
           previewContentId={previewContentId}
           folded={folded}
           onUnfold={onUnfold}
-          onOverflowOpenChange={setTabOverflowOpen}
           actions={
-            // Two actions always, the rest when wanted (spec 3.8): Open externally
-            // and Close; Quote while text is selected; the pressed region tool
-            // while a region is being picked; the refresh dot while an update
-            // waits; everything else in ⋯.
             <>
-              {canQuote && (
-                <PreviewIconButton
-                  label={PREVIEW_COPY.quoteSelection}
-                  data-testid="artifact-quote"
-                  // Keep the selection: a press on a button would collapse it first.
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={quoteSelectionToChat}
-                >
-                  <TextQuote className="h-4 w-4" aria-hidden="true" />
-                </PreviewIconButton>
-              )}
-              {isAnnotating && !annotateInline && (
-                <PreviewIconButton
-                  label={PREVIEW_COPY.cancelAnnotate}
-                  hint={annotateHint(PREVIEW_COPY.cancelAnnotate)}
-                  data-testid="artifact-annotate-cancel"
-                  aria-pressed={true}
-                  onClick={() => void toggleAnnotation()}
-                  className="br-preview-icon-button--pressed"
-                >
-                  <Camera className="h-4 w-4" aria-hidden="true" />
-                </PreviewIconButton>
-              )}
-              {(updateReady || refreshFailed) && activeArtifact?.kind === 'file' && (
-                <PreviewIconButton
-                  label={refreshFailed ? PREVIEW_COPY.retryUpdate : PREVIEW_COPY.updateReady}
-                  hint={refreshFailed ? PREVIEW_COPY.retryUpdateHint : PREVIEW_COPY.updateReadyHint}
-                  data-testid="artifact-update"
-                  disabled={isAnnotating || isResizing}
-                  onClick={applyUpdate}
-                  className="relative"
-                >
-                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                  <span className="br-preview-update-dot" aria-hidden="true" />
-                </PreviewIconButton>
-              )}
-              {activeArtifact &&
-                activeArtifact.kind !== 'mcpResource' &&
-                activeArtifact.kind !== 'decisions' && (
-                  <PreviewIconButton label={PREVIEW_COPY.openExternally} onClick={openStandalone}>
-                    <ExternalLink className="h-4 w-4" aria-hidden="true" />
-                  </PreviewIconButton>
-                )}
-              {annotateInline && (
-                // One control for both states, in the one place: while a region is
-                // being picked it is the pressed tool, and pressing it again cancels.
-                <PreviewIconButton
-                  label={isAnnotating ? PREVIEW_COPY.cancelAnnotate : PREVIEW_COPY.annotate}
-                  hint={annotateHint(
-                    isAnnotating ? PREVIEW_COPY.cancelAnnotate : PREVIEW_COPY.annotate
-                  )}
-                  data-testid={isAnnotating ? 'artifact-annotate-cancel' : 'artifact-annotate'}
-                  aria-pressed={isAnnotating ? true : undefined}
-                  onClick={() => void toggleAnnotation()}
-                  className={isAnnotating ? 'br-preview-icon-button--pressed' : undefined}
-                >
-                  <Camera className="h-4 w-4" aria-hidden="true" />
-                </PreviewIconButton>
-              )}
-              {showMoreMenu && (
-                <PreviewMoreMenu
-                  label={PREVIEW_COPY.moreActions}
-                  data-testid="artifact-more-actions"
-                >
-                  {canQuote && (
-                    // The same action as the header's Quote icon, kept in the menu
-                    // for a reader who reaches the selection from the keyboard. Only
-                    // while a selection exists: an item that can do nothing is noise.
-                    <DropdownMenuItem
-                      data-testid="artifact-quote-menu-item"
-                      onSelect={quoteSelectionToChat}
-                    >
-                      {PREVIEW_COPY.quoteSelection}
-                    </DropdownMenuItem>
-                  )}
-                  {sessionId && (
-                    // Annotation is available on EVERY preview kind, not just one:
-                    // a researcher reads a generated report and needs to point at
-                    // something in it. For this audience the report IS the artifact.
-                    <DropdownMenuItem
-                      data-testid="artifact-annotate"
-                      disabled={annotateUnavailable !== null}
-                      onSelect={() => void toggleAnnotation()}
-                      // The name stays the action; the reason it is off is the
-                      // item's description, and it stays visible (principle 2:
-                      // a refusal says why before the item is ever pressed).
-                      aria-label={PREVIEW_COPY.annotate}
-                      aria-describedby={annotateUnavailable ? annotateReasonId : undefined}
-                      className="flex-col items-start gap-0.5"
-                    >
-                      <span>{PREVIEW_COPY.annotate}</span>
-                      {annotateUnavailable && (
-                        <span id={annotateReasonId} className="text-supporting text-text-muted">
-                          {annotateUnavailable}
-                        </span>
-                      )}
-                    </DropdownMenuItem>
-                  )}
-                  {activeArtifact?.kind === 'file' && (
-                    <DropdownMenuItem
-                      data-testid="artifact-reveal"
-                      onSelect={() =>
-                        void window.electron.openDirectoryInExplorer(
-                          dirnameFromPath(activeArtifact.path)
-                        )
-                      }
-                    >
-                      {revealLabel}
-                    </DropdownMenuItem>
-                  )}
-                </PreviewMoreMenu>
-              )}
               {onToggleFold && (
                 // Rendered in both layouts and hidden beside the conversation by
                 // main.css (`.br-preview-fold-toggle`): a side column has nothing to
@@ -718,96 +565,117 @@ export default function ArtifactViewer({
           }
         />
 
-        <PreviewBarScope>
-          {/* The one bar (spec 3.8), from the artifact's own name before its
-              content loads, so a switch never takes it away. Over text it starts
-              on the reading column's left edge, the edge the prose, the code and
-              a table share; over a figure, an image, a document or a folder,
-              which use the panel's whole width, it keeps to the gutter. */}
-          {!livePage && activeArtifact && (
-            <PreviewBar
-              name={activeArtifact.title}
-              path={artifactHoverTitle(activeArtifact)}
-              className={
-                barOnReadingColumn(activeArtifact, visiblePreview)
-                  ? 'br-preview-measure-strip'
-                  : 'br-preview-bar--gutter'
-              }
-            />
-          )}
-          {!activeArtifact && activeEntry.place.kind !== 'start' && (
-            // A figure whose body has not come back yet after a reload: its name, then loading.
-            <PreviewBar name={activeEntry.title} className="br-preview-bar--gutter" />
-          )}
-          <QuotedTextSelection
-            source={quoteSource}
-            sourceKey={quoteSourceKey}
-            selection={quotedSelection}
-            readOnly={quoteReadOnly}
+        <BarSpecScope>
+          <Bar
+            name={name}
+            tree={tree.available ? tree : null}
+            navigation={navigation}
+            history={hasHistory}
+            reload={hasReload}
+            location={
+              <LocationField
+                field={field}
+                text={locationText}
+                full={full}
+                isStart={isStart}
+                placeholder={
+                  isBrowserSurface()
+                    ? PREVIEW_COPY.typePath
+                    : field.website
+                      ? PREVIEW_COPY.typeAddress
+                      : PREVIEW_COPY.typeAddressOrPath
+                }
+              />
+            }
+            isEditing={field.editing}
+            pageSpec={place.kind === 'web' ? page.spec : undefined}
+            update={update}
+            area={canSelectArea ? area : null}
+            agent={live && !isStart ? { hidden, toggle: () => hideTab(tab.id, !hidden) } : null}
+          />
+          {field.refused && <LocationRefusal field={field} />}
+          {page.rows}
+          <div
+            id={previewContentId}
+            data-testid="artifact-preview-content"
+            data-preview-open={isOpen ? 'true' : 'false'}
+            ref={bodyRef}
+            className="br-preview-body br-panel-body relative z-0 flex min-h-0 flex-1 overflow-hidden"
           >
-            <div
-              id={previewContentId}
-              data-testid="artifact-preview-content"
-              data-preview-open={isOpen ? 'true' : 'false'}
-              ref={previewBodyRef}
-              className="br-preview-body relative z-0 min-h-0 flex-1 overflow-hidden"
+            {tree.pane}
+            <QuotedTextSelection
+              source={quoteSource}
+              sourceKey={placeKey(place)}
+              selection={quotedSelection}
+              readOnly={readOnly || !isOpen || folded || !(sessionId || quoteScope)}
             >
-              {isResizing && (
-                <div
-                  data-testid="artifact-resize-shield"
-                  aria-hidden="true"
-                  className="absolute inset-0 z-50 cursor-col-resize"
-                />
-              )}
-              {isAnnotating && (
-                <AnnotationOverlay
-                  onCancel={finishAnnotation}
-                  onSelect={(region) => {
-                    void captureAnnotation(region, { preview, previewSourceKey });
-                  }}
-                />
-              )}
-              {layers.outgoing &&
-                renderLayer(
-                  layers.outgoing.key,
-                  'outgoing',
-                  layers.outgoing.preview,
-                  layers.outgoing.artifact,
-                  false
+              <div
+                ref={contentRef}
+                className="br-panel-content relative min-h-0 min-w-0 flex-1 overflow-hidden"
+                inert={tree.contentInert || listed ? true : undefined}
+              >
+                {isResizing && (
+                  <div
+                    data-testid="artifact-resize-shield"
+                    aria-hidden="true"
+                    className="absolute inset-0 z-50 cursor-col-resize"
+                  />
                 )}
-              {activeArtifact ? (
-                renderLayer(
-                  activeSourceKey ?? activeEntry.id,
-                  'current',
-                  visiblePreview,
-                  activeArtifact,
-                  layers.animate
-                )
-              ) : (
-                // An empty tab shows nothing yet; a figure still on its way shows loading.
-                <div
-                  key={activeEntry.id}
-                  className="br-preview-layer"
-                  data-preview-layer="current"
-                  data-preview-empty={activeEntry.place.kind === 'start' ? '' : undefined}
-                >
-                  {activeEntry.place.kind !== 'start' && <PreviewSkeleton />}
-                </div>
-              )}
-            </div>
-          </QuotedTextSelection>
-        </PreviewBarScope>
+                {area.overlay}
+                {layers.outgoing && renderLayer(layers.outgoing, 'outgoing')}
+                {renderLayer({ entry, state, draw: content.draw }, 'current')}
+              </div>
+            </QuotedTextSelection>
+            {listed && (
+              <div className="br-start-over">
+                <StartPage field={field} sessionId={sessionId} workingDir={workingDir} />
+              </div>
+            )}
+          </div>
+        </BarSpecScope>
+        {drop.shield && (
+          // Over the content while a file is dragged in the window: a figure's frame would take
+          // the drop for itself.
+          <div
+            className="br-panel-drop"
+            data-testid="panel-drop"
+            data-over={drop.over ? '' : undefined}
+          >
+            {drop.over && PREVIEW_COPY.dropToOpen}
+          </div>
+        )}
       </aside>
     </PreviewPanelPresence>
   );
 }
 
-/**
- * The camera button's tooltip: its name, then the modifier keys the region overlay honours. They
- * used to be a five-item list in the pill over the preview; the pill now says only the action and
- * the way out, and the overlay takes no pointer events, so the keys live on the button that starts
- * and cancels the mode (owner, 2026-11-13).
- */
-function annotateHint(label: string): string {
-  return `${label}. ${ANNOTATION_MODIFIERS_HINT}`;
+/** The bar with what the content in front declares. Only this is drawn again when that changes. */
+function Bar({
+  pageSpec,
+  ...props
+}: Omit<PanelBarProps, 'spec'> & {
+  /** A website's, which is not declared by its content. Undefined for every other place. */
+  pageSpec: PanelBarProps['spec'] | undefined;
+}) {
+  const shown = useShownBarSpec();
+  return <PanelBar {...props} spec={pageSpec === undefined ? shown : pageSpec} />;
+}
+
+/** Says which public model's provider would read the panel, while that is the question. */
+function AgentModel({
+  panelKey,
+  sessionId,
+  onPublic,
+}: {
+  panelKey: PanelKey;
+  sessionId?: string;
+  onPublic: (provider: string | null) => void;
+}) {
+  const model = useAgentModel(panelKey, sessionId);
+  const provider = model.isPublic ? model.provider : null;
+  useEffect(() => {
+    onPublic(provider);
+    return () => onPublic(null);
+  }, [provider, onPublic]);
+  return null;
 }

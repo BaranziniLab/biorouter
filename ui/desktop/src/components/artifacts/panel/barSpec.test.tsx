@@ -1,7 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { useMemo } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { PreviewBarGate, PreviewBarScope } from '../PreviewBar';
 import { BarSpecGate, BarSpecScope, useBarSpec, useShownBarSpec, type BarSpec } from './barSpec';
 
 function ShownBar() {
@@ -17,7 +16,7 @@ function Viewer({ name }: { name: string }) {
   const spec = useMemo<BarSpec>(
     () => ({
       copy: { label: `Copy ${name}`, run: () => true },
-      more: [{ id: 'reveal', label: `Reveal ${name}`, run: () => undefined }],
+      more: [{ id: 'reveal', action: 'reveal', label: `Reveal ${name}`, run: () => undefined }],
     }),
     [name]
   );
@@ -101,27 +100,5 @@ describe('useBarSpec', () => {
     );
     expect(screen.getByTestId('bar')).toHaveTextContent('Copy text');
     expect(viewerRenders).toBe(1);
-  });
-
-  it('the old preview bar scope and gate carry the same rule until step 3', () => {
-    function OldLayers({ current, outgoing }: { current: string; outgoing: string | null }) {
-      return (
-        <PreviewBarScope>
-          <ShownBar />
-          {outgoing && (
-            <PreviewBarGate key={outgoing} detached>
-              <Viewer name={outgoing} />
-            </PreviewBarGate>
-          )}
-          <PreviewBarGate key={current} detached={false}>
-            <Viewer name={current} />
-          </PreviewBarGate>
-        </PreviewBarScope>
-      );
-    }
-    const { rerender } = render(<OldLayers current="a.md" outgoing={null} />);
-    expect(screen.getByTestId('bar')).toHaveTextContent('Copy a.md');
-    rerender(<OldLayers current="b.md" outgoing="a.md" />);
-    expect(screen.getByTestId('bar')).toHaveTextContent('Copy b.md|Reveal b.md');
   });
 });

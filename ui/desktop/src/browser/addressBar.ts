@@ -107,7 +107,7 @@ export function addressFieldTarget(
     return {
       kind: 'refused',
       scheme: refused,
-      reason: `${refused}: addresses do not open in the Biorouter Browser. It opens web pages (http and https) only.`,
+      reason: `Biorouter does not open ${refused}: addresses.`,
     };
   }
   if (text.length > MAX_ADDRESS_CHARS)

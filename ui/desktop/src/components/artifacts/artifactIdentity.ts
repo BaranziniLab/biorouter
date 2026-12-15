@@ -24,11 +24,16 @@ export function hostTitle(url: string): string {
   }
 }
 
+/** A file by its path. A folder is one thing with or without its last slash. */
+export function fileKey(path: string): string {
+  return `file:${path.replace(/(?<=.)[\\/]+$/, '')}`;
+}
+
 /** Which artifact a source is: two sources with one key are one tab. */
 export function artifactKey(artifact: ArtifactSource): string {
   // A source the chat's artifact index made carries its key, which wins (artifacts.md 4.1).
   if ('key' in artifact && typeof artifact.key === 'string' && artifact.key) return artifact.key;
-  if (artifact.kind === 'file') return `file:${artifact.path}`;
+  if (artifact.kind === 'file') return fileKey(artifact.path);
   // A tab a page opened is its own tab even when another tab shows the same address.
   if (artifact.kind === 'externalUrl' && artifact.viewId) return `view:${artifact.viewId}`;
   if (artifact.kind === 'externalUrl') return `url:${artifact.url}`;
@@ -45,13 +50,6 @@ export function artifactKey(artifact: ArtifactSource): string {
     blob?: string;
   };
   return `resource:${resource.uri ?? ''}:${resource.mimeType ?? ''}:${resource.text?.length ?? 0}:${resource.blob?.length ?? 0}`;
-}
-
-export function artifactHoverTitle(artifact: ArtifactSource) {
-  if (artifact.kind === 'file') return artifact.path;
-  if (artifact.kind === 'externalUrl') return artifact.url;
-  if (artifact.kind === 'mcpResource') return artifact.resource.uri;
-  return artifact.title;
 }
 
 /**

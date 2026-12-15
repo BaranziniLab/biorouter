@@ -171,19 +171,29 @@ function parseSnapshot(
   };
 }
 
+/** The frame of the content in front, in a panel that is open. */
+const CURRENT_FRAME =
+  '[data-preview-open="true"] [data-preview-layer="current"] iframe[name="biorouter-artifact-preview"]';
+
 export function renderedHtmlFrame(
   panel: HTMLElement,
   path: string,
   revision: string
 ): HTMLIFrameElement | undefined {
-  return Array.from(
-    panel.querySelectorAll<HTMLIFrameElement>(
-      '[data-preview-open="true"] [data-preview-layer="current"] iframe[name="biorouter-artifact-preview"]'
-    )
-  ).find((frame) => {
+  return Array.from(panel.querySelectorAll<HTMLIFrameElement>(CURRENT_FRAME)).find((frame) => {
     const owned = ownedFrames.get(frame);
     return owned?.path === path && owned.revision === revision && owned.loads === 1;
   });
+}
+
+/** The revision of the page of `path` that the panel draws now, or null while it has none. */
+export function renderedHtmlRevision(panel: HTMLElement, path: string): string | null {
+  const frames = panel.querySelectorAll<HTMLIFrameElement>(CURRENT_FRAME);
+  for (const frame of frames) {
+    const owned = ownedFrames.get(frame);
+    if (owned && owned.path === path && owned.loads === 1) return owned.revision;
+  }
+  return null;
 }
 
 export function requestRenderedHtml(

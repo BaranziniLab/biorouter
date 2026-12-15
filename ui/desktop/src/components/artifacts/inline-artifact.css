@@ -1,0 +1,246 @@
+/*
+ * A figure in an answer (artifacts.md 3, hover.md 3): a title, the figure, its caption. No card, no
+ * edge and no ground of its own. The row of actions stands on the title's line and takes no room.
+ *
+ * Authored rules, not utilities: a new utility class can fail to generate while the renderer runs
+ * frozen, and the place of every one of these is load bearing.
+ */
+.br-figure-block {
+  position: relative;
+  container: br-a2ui-frame / inline-size;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  color: var(--text-default);
+}
+
+.br-figure-block > .br-figure-title {
+  margin: 0 0 10px;
+  font-size: var(--title-size, 18px);
+  line-height: 1.3;
+  font-weight: 600;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+/* The room the row fades over. A title wraps there, and no line is kept free under it. */
+.br-figure-block > .br-figure-title:has(+ .br-figure-row) {
+  padding-inline-end: 128px;
+}
+
+.br-figure-block > .br-figure-title:has(+ .br-figure-row[data-compact]) {
+  padding-inline-end: 36px;
+}
+
+.br-figure-body {
+  min-width: 0;
+}
+
+.br-figure-row {
+  position: absolute;
+  top: calc((1.3 * var(--title-size, 18px) - 28px) / 2);
+  inset-inline-end: -6px;
+  z-index: 3;
+  display: flex;
+  gap: 2px;
+  padding-inline-start: 12px;
+  background: linear-gradient(to right, transparent, var(--br-figure-ground) 12px);
+  color: var(--text-muted);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast-min) var(--ease-out);
+  user-select: none;
+}
+
+/* The ground the chat stands on, and a filled card where a view is grouped in one. */
+.br-figure-block {
+  --br-figure-ground: var(--br-a2ui-ground, var(--background-canvas));
+}
+
+[dir='rtl'] .br-figure-row {
+  background: linear-gradient(to left, transparent, var(--br-figure-ground) 12px);
+}
+
+.br-figure-block:hover > .br-figure-row,
+.br-figure-row:is([data-open], [data-changed], [data-touch], [data-busy]),
+.br-figure-block:has(:focus-visible) > .br-figure-row,
+.br-figure-block[data-key-focus] > .br-figure-row {
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+
+/* A figure that only passes under the pointer as the chat scrolls does not flash its row. */
+.br-figure-block:hover > .br-figure-row {
+  transition-delay: 60ms;
+}
+
+.br-figure-row > button {
+  display: grid;
+  place-items: center;
+  height: 28px;
+  min-width: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--shape-control);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.br-figure-row > button:hover,
+.br-figure-row > button[aria-expanded='true'] {
+  background: var(--overlay-hover);
+  color: var(--text-default);
+}
+
+.br-figure-row > button:active {
+  background: var(--overlay-pressed);
+}
+
+.br-figure-row > button:focus-visible {
+  outline: none;
+  background: var(--background-focus);
+  box-shadow: inset 0 0 0 2px var(--border-focus);
+  color: var(--text-default);
+}
+
+.br-figure-row > .br-figure-back {
+  padding: 0 8px;
+  font-size: var(--text-secondary);
+  color: var(--text-default);
+  white-space: nowrap;
+}
+
+/* A figure's document keeps 8px free at its rim, so a focus edge drawn there is never cut. Its frame
+   stands that much outside the box, and the plot's edge is the title's edge. */
+.br-inline-artifact {
+  position: relative;
+  min-width: 0;
+}
+
+.br-inline-artifact iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.br-inline-artifact[data-rim] iframe {
+  width: calc(100% + 16px);
+  margin: -8px -8px 0;
+}
+
+/* A page that is not a figure of ours keeps its white ground, so it has corners of its own. */
+.br-inline-artifact iframe.bg-white {
+  background-color: #fff;
+  border-radius: var(--shape-block);
+}
+
+.br-inline-artifact__wait {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+
+/* A tall report or page is cut: what is under the cut is not drawn, and the whole of it opens beside
+   the chat. Nothing scrolls inside the answer, so the wheel is always the chat's. */
+.br-inline-artifact[data-cut] {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.br-inline-artifact__foot {
+  position: absolute;
+  inset: auto 0 0;
+  display: grid;
+  place-items: end center;
+  height: 112px;
+  padding-bottom: 8px;
+  /* Short, and plain ground well before the button: a control of the report caught in the end of a
+     longer fade reads as one that is switched off. */
+  background: linear-gradient(to bottom, transparent, var(--br-figure-ground) 48px);
+}
+
+/* A tool row above an answer ends short of that answer's own buttons (message-meta.css). With a
+   figure under it the row is not what they rise into, so it keeps the column. */
+[data-actions-below]
+  .biorouter-message-tool:last-child:has([data-figure-block])
+  .br-transcript-row-line {
+  padding-inline-end: 0;
+}
+
+/* A picture of the figure is the figure alone. Clear and not hidden: a hidden button loses the
+   keyboard's place in the row. */
+[data-figure-block][data-capturing] :is(.br-figure-row, .br-inline-artifact__foot) {
+  opacity: 0 !important;
+  transition: none !important;
+}
+
+/* An older version of a figure is one line where it was made. */
+.br-figure-earlier {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  margin-block: 12px;
+  color: var(--text-muted);
+  font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
+}
+
+.br-figure-earlier > button {
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--shape-control);
+  background: transparent;
+  color: var(--text-default);
+  font: inherit;
+  cursor: pointer;
+}
+
+.br-figure-earlier > button:hover {
+  background: var(--overlay-hover);
+}
+
+.br-figure-earlier > button:active {
+  background: var(--overlay-pressed);
+}
+
+.br-figure-earlier > button:focus-visible {
+  outline: none;
+  background: var(--background-focus);
+  box-shadow: inset 0 0 0 2px var(--border-focus);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .br-figure-row {
+    transition: none !important;
+  }
+}
+
+@media print {
+  .br-figure-row,
+  .br-inline-artifact__foot {
+    display: none;
+  }
+
+  .br-inline-artifact[data-empty] {
+    height: 0 !important;
+  }
+}
+
+/* Above the composer's field while its draft is about a figure. */
+.br-figure-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 6px;
+}
+
+.br-figure-chips [aria-pressed='true'] {
+  background: var(--background-fill-strong);
+  box-shadow: inset 0 0 0 1px var(--text-muted);
+}
