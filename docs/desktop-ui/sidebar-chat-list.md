@@ -307,9 +307,9 @@ view, the home folder and the calendar day), so switching back is a lookup.
 
 A view change starts again from the first lines. A chat past the drawn lines (the current chat,
 far down a name-sorted list) has no row until the list is scrolled to it, so the single Tab stop
-falls back to the first row drawn, as it does when the current chat is on a page not yet read. `⌘⌥R` is
-the one entry point that cannot wait for a scroll: it draws the list up to the current chat's row
-first (`linesToDrawRow`), because the editor mounts in that row.
+falls back to the first row drawn, as it does when the current chat is on a page not yet read. `⌥⌘R` (`F2`
+on Windows and Linux) is the one entry point that cannot wait for a scroll: it draws the list up to
+the current chat's row first (`linesToDrawRow`), because the editor mounts in that row.
 
 A list with room to spare and nothing to scroll gets no scroll event, so the list also checks after
 each page, and whenever its own box changes height (a `ResizeObserver` on the scroll box), whether
@@ -420,10 +420,10 @@ the Meditation job still finds scheduled runs by the stored prefix.
 
 Right-click, `⋯` and Shift+F10 (or the ContextMenu key) open one menu, text only, in this order:
 
-1. Rename (`F2`)
-2. Open in new tab, Open in new window
-3. Diverge, Export…, Copy chat ID
-4. Delete chat… (the dialog reads "Delete chat?", `Delete "X"? This can't be undone.`)
+1. Rename (`R`)
+2. Open in new tab (`T`), Open in new window (`W`)
+3. Diverge (`D`), Export… (`X`), Copy chat ID (`I`)
+4. Delete chat… (`⌫`; the dialog reads "Delete chat?", `Delete "X"? This can't be undone.`)
 
 History and the tab strip draw the same menu (`chats/ChatRowContextMenu.tsx`), with each surface
 passing only the actions its chat allows. Diverge follows History's rule: not a subagent run, and at
@@ -433,9 +433,9 @@ daemon refusal is shown as the daemon's own sentence.
 A chat tab's menu is that menu with two changes (vision V2-R6-3). A tab is already the open tab, so
 the strip passes `openInNewTab: null` and the list starts at Open in new window; the item used to
 map to the strip's own select, which opened nothing. In its place come Close tab and Close other
-tabs, a group of their own after Copy chat ID: Rename (`F2`), Open in new window, Copy chat ID,
-Close tab, Close other tabs. Close other tabs is left out when the strip holds a single tab, and it
-is one reducer action (`closeOtherTabs`), so the pane renders once instead of mounting each
+tabs, a group of their own after Copy chat ID: Rename (`R`), Open in new window (`W`), Copy chat ID
+(`I`), Close tab (`Q`), Close other tabs (`O`). Close other tabs is left out when the strip holds a
+single tab, and it is one reducer action (`closeOtherTabs`), so the pane renders once instead of mounting each
 successor on the way. Closing a tab keeps the chat in the sidebar and History, so neither asks
 first and neither is styled as Delete chat is. A choice made with the pointer returns no focus to
 the tab (a script focus there drew a keyboard ring on a clicked tab), the rule every sidebar menu
@@ -469,9 +469,9 @@ Delete dialog does the same, with the row's open button and its `⋯`
 
 ### Renaming in place
 
-Rename starts from the menu, from `F2` on a focused row, or from `⌘⌥R` (`Ctrl+Alt+R`) for the active
-chat. Double-click is two opens, never a rename. The row keeps its 28px box and holds a 24px input
-with the title selected.
+Rename starts from the menu, from `F2` on a focused row, or from `⌥⌘R` (`F2` on Windows and
+Linux) for the active chat. Double-click is two opens, never a rename. The row keeps its 28px box and
+holds a 24px input with the title selected.
 
 | Key | Effect |
 |---|---|
@@ -485,8 +485,7 @@ sentence. There is no success toast: the row is the confirmation. Focus returns 
 row moves to where the new name or the rename's activity puts it at once, under the pointer too
 (see "Rows hold still under the pointer").
 
-`⌘⌥R` also needs the Electron main process to let the key through: its `before-input-event` handler
-reloads the window on any `⌘R`, so the handler has to skip the reload when Alt is held.
+Reload belongs to the View menu alone, so `⌥⌘R` reaches the page.
 
 ## Fills, not lines
 
@@ -546,7 +545,7 @@ tab stop, so Tab reaches them from the row.
 | `BioRouterSidebar/useSidebarSessions.test.ts` | Paging, and `loadAll` reading the rest in one request with the proof (or page by page from an older daemon), into a buffer shown once, stopping at the cap; `isLoadingAll` reported for the first full read only (not a later tail re-read, but again after a failed read); the head re-read on a new open chat, on focus and on a meta change |
 | `BioRouterSidebar/useSidebarSessions.turnActivity.test.tsx` | A chat moving to the top when its turn starts (no request, and not again for an equal set), waiting under the pointer and moving when it leaves, staying on top over a head page read before the daemon stamped the turn, letting go when the turn ends (a refused turn goes back, a stored one stays), a running chat past the first page brought in by a head read, and `sessionsInTurn` leaving out a finished turn and an agent restart |
 | `BioRouterSidebar/RecentChats.test.tsx`, `.folders.test.tsx` | The header, the buckets, the rows, Group by Folder (and where focus goes after Show more or Show less from the keyboard, and after a pointer's click; the current chat past the first five drawn sixth, Show less collapsing to it, no toggle when nothing is hidden, and that row held under the pointer); a scheduled run's row showing its job id (its names and delete sentence too) with the rename starting from the stored name; a stored view drawn only once its read lands, a switch keeping the default arrangement until then, the complete list held from then on, and a first load held from its own rows |
-| `BioRouterSidebar/RecentChats.window.test.tsx` | The first 60 lines of the whole arranged list, growth on scroll before another page is asked for, a restart on a view change, a list whose box grew asking for the next page, and `⌘⌥R` drawing the current chat's row |
+| `BioRouterSidebar/RecentChats.window.test.tsx` | The first 60 lines of the whole arranged list, growth on scroll before another page is asked for, a restart on a view change, a list whose box grew asking for the next page, and `⌥⌘R` drawing the current chat's row |
 | `BioRouterSidebar/RecentChats.switchCost.test.tsx` | A view switch mounts each drawn row once, also after a scroll; a row builds a menu only when it opens; a list re-render (pointer, rename keystroke) re-renders no other row; a measured list draws its height plus the overscan |
 | `BioRouterSidebar/RecentChats.drawRange.test.tsx` | The right-click menu leaving `<body>` alone (not modal), a list that cannot be measured drawing every line it reaches with no placeholder, and `scrollRowIntoView` showing a header only for its group's first line |
 | `BioRouterSidebar/RecentChats.menuRoots.test.tsx` | No menu root per drawn row: rendering and a key press add a handful of document listeners, not one per row; a `⋯` armed by focus keeps focus and opens from Enter; the one right-click menu opens on the row it came from and on nothing else |

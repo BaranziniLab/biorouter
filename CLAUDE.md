@@ -135,7 +135,7 @@ just check-everything               # Run all style/lint checks
 
 ⚠ **Frontend formatting is not enforced anywhere.** `lint:check` resolves to
 `typecheck && eslint && check:themes && check:contrast && check:tokens &&
-check:settings-registry`, with no Prettier, and no workflow under
+check:settings-registry && check:shortcuts`, with no Prettier, and no workflow under
 `.github/workflows/` invokes Prettier either.
 Two things look like they do and do not: `just check-everything` prints
 "Checking UI code formatting..." and then runs `lint:check`; and the
@@ -1601,11 +1601,9 @@ and keep interactive controls out of draggable regions.
   component shared with History and the tab strip (`chats/ChatRowContextMenu.tsx`:
   Rename, Open in new tab, Open in new window, Diverge, Export…, Copy chat ID,
   Delete chat…), and **Rename is in place** (owner message 4): from the menu, `F2`
-  on a focused row, or `⌘⌥R` (`Ctrl+Alt+R`) for the current chat, committed
-  through `renameSessionOptimistically` (`utils/sessionNameSync.ts`), the one
-  function every rename surface calls. ⚠ `⌘⌥R` reaches the renderer only because
-  the `before-input-event` handler in `main.ts` skips its `⌘R` reload while Alt is
-  held; drop that check and the shortcut reloads the window instead.
+  on a focused row, or `⌥⌘R` (`F2` on Windows and Linux) for the current chat,
+  committed through `renameSessionOptimistically` (`utils/sessionNameSync.ts`), the
+  one function every rename surface calls.
 - **Only the lines near the viewport are rows** (R-28; `sliceSidebarLines`,
   `sidebarLinesInView` and `nextSidebarDrawRange` in `sidebarChatView.ts`). The
   whole list is held and arranged, so its order is always complete, but every line
@@ -1903,6 +1901,19 @@ and keep interactive controls out of draggable regions.
   *later* than the toast container — so a later drag rect eats clicks on a
   higher-z control no matter what the z-index says (issue #74). A toast's × and
   "View details" would look present and be dead. `styles/toastLayer.test.ts`.
+
+### Keyboard shortcuts
+
+Every chord is in `ui/desktop/src/shortcuts/registry.ts` and every menu letter in `menuKeys.ts`. The
+application menu, the listeners, hints, `aria-keyshortcuts`, the ⌘/ list and
+[`docs/desktop-ui/keyboard-shortcuts.md`](docs/desktop-ui/keyboard-shortcuts.md) are made from them.
+
+- A menu item names its `action` and never spells a letter. `action={null}` means no key on purpose: an
+  item that destroys with no question and no Undo. A list of values keeps typing to find.
+- One owner per chord: a command with an application menu item belongs to the menu on the desktop, and the
+  page listener answers the rest, and everything offered when served.
+- ⚠ No Ctrl+Alt with a letter on Windows and Linux: AltGr is Ctrl+Alt and those keys type characters.
+- After a change run `npm run shortcuts` in `ui/desktop`. `check:shortcuts` runs inside `lint:check`.
 
 ### A2UI interactive answers and offline figures
 

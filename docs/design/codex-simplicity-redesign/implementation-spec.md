@@ -10,6 +10,10 @@
 > **Audience:** implementation agents (one per workstream), the coordinator and the vision
 > reviewer.
 
+> **Keys changed in 2026-12.** This spec keeps the keys of its date: `⌘⌥R` to rename the active
+> chat, and `⌘K` for Knowledge's base picker. The current ones are in
+> [Keyboard shortcuts](../../desktop-ui/keyboard-shortcuts.md).
+
 The research reports and audits it cites (`[codex-ui]`, `[shell-sidebar]` and so on) live outside
 the repository in the coordinator's run directory, `~/biorouter-runs/redesign-2026-10-09/`. The
 requirement IDs are defined in [requirements-and-plan.md](requirements-and-plan.md).

@@ -57,8 +57,13 @@ What you can do by hand:
 | Split a pane | Drag a tab onto the **outer quarter** of a pane — left, right, top or bottom edge. Dropping in the middle half moves the tab into that pane instead of splitting |
 | Reorder tabs within a pane | Drag a tab sideways inside its own tab strip. A drag is only promoted after 5 px of movement, so an ordinary click still just selects the tab (`useTabDragReorder.ts`) |
 | Resize two panes | Drag the divider between them. Only the two panes either side of the divider move — the rest of the window stays put — and neither can be squeezed below 12% of the pair (`ChatGroupSplitter.tsx`) |
+| Next or previous tab | `Ctrl`+`Tab` / `Ctrl`+`Shift`+`Tab` |
+| Go to tab 1 to 8, or the last tab | `Cmd`/`Ctrl`+`1` to `8`, or `Cmd`/`Ctrl`+`9` |
 | Close the tab | `Cmd`/`Ctrl`+`W` |
+| Reopen the tab you closed | `Shift`+`Cmd`/`Ctrl`+`T` |
 | Close the window | `Shift`+`Cmd`/`Ctrl`+`W` |
+
+[Keyboard shortcuts](../desktop-ui/keyboard-shortcuts.md) lists every key.
 
 The six-pane ceiling is the edge of what was measured, not a hard limit of the renderer — panes are cheap, but a pane holding a long transcript is not, so it was left where the evidence stopped.
 

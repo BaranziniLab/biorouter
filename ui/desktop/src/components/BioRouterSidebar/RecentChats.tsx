@@ -1346,9 +1346,9 @@ export default function RecentChats({
     (sessionId: string) => {
       const session = sessions.find((candidate) => candidate.id === sessionId);
       if (!session) return;
-      // Whatever started the edit (F2, ⌘⌥R, the menu), the rows hold still
+      // Whatever started the edit (F2, ⌥⌘R, the menu), the rows hold still
       // while the person types, as they do under the pointer (`holding`).
-      // The editor mounts in the chat's row. ⌘⌥R names the chat you are in, and
+      // The editor mounts in the chat's row. ⌥⌘R names the chat you are in, and
       // in a long list that row may lie past the lines drawn so far (R-28): draw
       // up to it, or the list would hold still around an editor nobody can see.
       const needed = linesToDrawRow(shown, sessionId, headerLines);

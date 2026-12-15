@@ -8,7 +8,8 @@
  * Every chord is in `src/shortcuts/registry.ts` and every menu letter in `src/shortcuts/menuKeys.ts`.
  * This reads them and writes between markers, and leaves the rest of each page alone:
  *
- *   docs/desktop-ui/keyboard-shortcuts.md   SHORTCUTS:MENU-LETTERS, SHORTCUTS:APP, SHORTCUTS:SERVED
+ *   docs/desktop-ui/keyboard-shortcuts.md   SHORTCUTS:MENU-LETTERS, SHORTCUTS:APP, SHORTCUTS:SERVED,
+ *                                           SHORTCUTS:OTHER-MENU-LETTERS
  *   docs/website/pages/app.html             SHORTCUTS:WEBSITE
  *
  * A block starts at `<!-- SHORTCUTS:APP -->` and ends at `<!-- /SHORTCUTS:APP -->`. In a page that
@@ -71,11 +72,10 @@ const line = (cells) => `| ${cells.map(cell).join(' | ')} |`;
 const table = (head, body) =>
   [line(head), `| ${head.map(() => '---').join(' | ')} |`, ...body.map(line)].join('\n');
 
-export function menuLettersTable() {
-  const actions = Object.keys(MENU_KEYS);
-  const fixed = actions.filter((action) => FIXED_ACTIONS.includes(action));
+/** A row for each letter, with every action that has it. */
+function lettersTable(actions) {
   const letters = new Map();
-  for (const action of [...fixed, ...actions.filter((name) => !fixed.includes(name))]) {
+  for (const action of actions) {
     const key = MENU_KEYS[action];
     letters.set(key, [...(letters.get(key) ?? []), MENU_ACTION_NAMES[action]]);
   }
@@ -84,6 +84,13 @@ export function menuLettersTable() {
     [...letters].map(([key, names]) => [key === 'Backspace' ? '⌫' : key, names.join('; ')])
   );
 }
+
+/** The letters that mean one thing in the whole app. */
+export const menuLettersTable = () => lettersTable(FIXED_ACTIONS);
+
+/** Every other letter. Several actions can have one, each in menus of its own. */
+export const otherMenuLettersTable = () =>
+  lettersTable(Object.keys(MENU_KEYS).filter((action) => !FIXED_ACTIONS.includes(action)));
 
 export function appTables() {
   const inTerminal = (command) => command.when === 'terminal';
@@ -153,6 +160,7 @@ const PAGES = [
       'SHORTCUTS:MENU-LETTERS': menuLettersTable,
       'SHORTCUTS:APP': appTables,
       'SHORTCUTS:SERVED': servedTable,
+      'SHORTCUTS:OTHER-MENU-LETTERS': otherMenuLettersTable,
     },
     gap: '\n\n',
   },

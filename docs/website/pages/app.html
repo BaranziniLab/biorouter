@@ -5,7 +5,7 @@
 <h2 id="app-window">The window</h2>
 <p>Use the icons on the left to open a page. Point at an icon or focus it with the keyboard to see its name. In a chat, tabs run across the top and the composer sits at the bottom.</p>
 <p>Files, figures and apps the agent makes open in a side panel on the right. In the conversation each one is a card; choose it to open it in the panel. In a live chat the panel opens by itself on a new figure, report or app. A file the agent writes waits for you to choose its card, so it never takes the panel from what you are reading. A terminal can open below the conversation.</p>
-<p>Press <kbd>Cmd+B</kbd> to show or hide the chat list. In a wide window, drag its edge to resize it or double-click the edge to reset its width. In a smaller window the list opens over the page. See <a href="#app-shortcuts">Keyboard shortcuts</a> for other platforms.</p>
+<p>Press <kbd>Cmd+B</kbd> to show or hide the chat list. In a wide window, drag its edge to resize it or double-click the edge to reset its width. In a smaller window the list opens over the page. Press <kbd>Cmd+/</kbd> for the list of shortcuts. See <a href="#app-shortcuts">Keyboard shortcuts</a> for Windows and Linux.</p>
 <h3 id="app-panel">The side panel</h3>
 <p>Each item you open is a tab in the panel. Drag the panel's edge to resize it. A bar above the preview names the item and has <strong>Copy</strong>, plus a view switch where one applies: <strong>Preview</strong> or <strong>Raw</strong> for Markdown, <strong>Table</strong> or <strong>Raw</strong> for CSV and TSV files.</p>
 <p>The panel shows web pages, images, PDF files, Word documents, workbooks (with a <strong>Sheet</strong> menu), presentations, notebooks, Markdown, tables, source code with syntax colors, and folders with a <strong>Filter files…</strong> box. A table shows its first 500 rows; switch to <strong>Raw</strong> for the rest. <strong>Open externally</strong> opens a file or page outside Biorouter.</p>
@@ -36,7 +36,7 @@
   <li><strong>ACP chats.</strong> A plug icon marks chats from editors, notebooks and other ACP clients. Expand the section, then a client or project, to find a chat. Its name can come from a topic the client supplied or from your first question. Use <strong>Rename</strong> to keep your own title.</li>
   <li><strong>Settings.</strong> Set preferences and permissions. See <a href="#app-settings">Settings</a>.</li>
 </ul>
-<p>Right-click a chat, or choose <strong>⋯</strong> on its row, for <strong>Rename</strong>, <strong>Open in new tab</strong>, <strong>Open in new window</strong>, <strong>Diverge</strong>, <strong>Export…</strong>, <strong>Copy chat ID</strong> and <strong>Delete chat…</strong>. Rename edits the title in the row. On a focused row, <kbd>F2</kbd> does the same.</p>
+<p>Right-click a chat, or choose <strong>⋯</strong> on its row, for <strong>Rename</strong>, <strong>Open in new tab</strong>, <strong>Open in new window</strong>, <strong>Diverge</strong>, <strong>Export…</strong>, <strong>Copy chat ID</strong> and <strong>Delete chat…</strong>. With the menu open, press the letter beside an action, such as <kbd>R</kbd> for Rename. On a focused row, <kbd>F2</kbd> renames too. Rename edits the title in the row.</p>
 <p><strong>Delete chat…</strong> removes the chat's messages and, with them, its text in Chat Recall's search, its checkpoints, its decision history and the <a href="#privacy-institutions">flows between institutions</a> you approved in it. Its usage stays in the Usage totals, kept only as sums by day, model and provider, and its id is not given to a new chat.</p>
 <p>When you start a chat in the app, its title is <strong>New chat</strong> until the model replies and names it from your first messages. The name can change over the first three messages, then it stays. A name you give with <strong>Rename</strong> is never replaced, and it shows at once in the sidebar, the tabs, History and your other windows.</p>
 
@@ -50,7 +50,7 @@
 <p>To report a Biorouter bug, type <code>/bug</code> and a space. It becomes a <strong>Report a bug</strong> chip; describe what went wrong after it, and the agent drafts a GitHub issue for you to approve. See <a href="#app-bug-report">Reporting a bug</a>.</p>
 <p>The composer is one card with a line under it.</p>
 <ul>
-  <li><strong>In the card.</strong> On one line: the <strong>+</strong>, your message, the microphone and Send, the arrow. Attachments sit above the text, and the text grows upward as you type. While the agent works, a short band of the accent color runs around the card's edge (a still dashed edge if your system reduces motion). While the agent works and the box is empty, Send becomes <strong>Stop</strong>.</li>
+  <li><strong>In the card.</strong> On one line: the <strong>+</strong>, your message, the microphone and Send, the arrow. Attachments sit above the text, and the text grows upward as you type. While the agent works, a short band of the accent color runs around the card's edge (a still dashed edge if your system reduces motion). While the agent works and the box is empty, Send becomes <strong>Stop</strong>. <kbd>Esc</kbd> stops the answer too.</li>
   <li><strong>The + popover.</strong> Under <strong>Add</strong> you can choose <strong>Attach files…</strong>, <strong>Quote from a file…</strong>, <strong>Mention</strong>, <strong>Commands</strong> and <strong>Decision models and monitors…</strong> (see <a href="#app-subagents">Subagents and decision models</a>). <strong>Extensions</strong>, <strong>Skills</strong> and <strong>Knowledge</strong> along its bottom edge each show a search field and a list with a switch on every row. A line above the list says where a change applies: <strong>This chat</strong> in a chat; on Home, <strong>Next chat</strong> for extensions, <strong>New chats</strong> for skills and <strong>Default for chats</strong> for knowledge bases, which every chat that has not changed its own list follows. Beside that line, <strong>Enable all</strong> or <strong>Disable all</strong> switches every row the search shows, with the count in brackets; for knowledge bases it reads <strong>Show all</strong> or <strong>Hide all</strong>, since a switch there shows a base to the chat or hides it, and the agent cannot read a hidden base. Extensions folds the capabilities that ship with Biorouter under <strong>Built-in capabilities</strong>, and Skills folds the shipped skills under <strong>Built-in contexts</strong>; the bulk buttons leave those alone. Point at the <strong>+</strong> to see how many of each the chat uses.</li>
   <li><strong>Under the card.</strong> On the left, the working folder the agent reads and writes in. On the right, the model chip, then a ring that shows how much of the context window is left, then the estimated cost of the chat so far. A decision chat has no ring. On Home the line shows the folder and the model.</li>
   <li><strong>The model chip.</strong> It names the model this chat runs on. Its menu shows the provider and whether the model is private, sets <strong>Effort</strong> (Quick, Normal or Deep), which is how long the model thinks before it answers, and offers <strong>Change model…</strong>. See <a href="#app-models">Switching models</a>.</li>
@@ -117,7 +117,7 @@
 <ul>
   <li><strong>Terminal.</strong> <kbd>Ctrl+T</kbd> or <code>/dictate</code> in a chat, and <code>biorouter dictate</code> anywhere else. See <a href="#cli-dictate">Dictate</a>.</li>
   <li><strong>Browser access.</strong> A <code>biorouter serve</code> browser has the same microphone. The audio is transcribed on the server, and models install there. Browsers offer the microphone only on <code>localhost</code> or an HTTPS address. See <a href="#cli-serve">Browser access</a>.</li>
-  <li><strong>Other apps.</strong> <strong>Dictate to clipboard</strong> in the tray menu records and copies the text for you to paste anywhere. It starts only after you turn on <strong>Dictate into other apps</strong> in <strong>Models&nbsp;→&nbsp;Speech models</strong>, where you can also choose a keyboard shortcut for it; until then the tray item opens that setting. If no shortcut is saved when you turn it on, Biorouter saves <kbd>Ctrl+Alt+Shift+D</kbd> on Windows and Linux (not on GNOME under Wayland, see below), and <kbd>Option+Shift+Cmd+D</kbd> on a Mac while the menu bar icon is off. The tray item needs the <a href="#app-menus">tray or menu bar icon</a>. The shortcut works without it. On a Mac, two more rows appear under <strong>Dictate into other apps</strong>. <strong>Use fn in other apps</strong>, off by default, lets you hold or double tap fn in any app while Biorouter is open. <strong>Type into the app you are using</strong>, on by default, puts the text from fn or the shortcut into the app that was in front, or on the clipboard when Biorouter cannot type there. Biorouter pastes the text and then tries to put your clipboard back. Typing needs the Accessibility permission, which only <strong>Open Accessibility</strong> in that setting asks for. For five minutes after Biorouter types into another app, <strong>Copy last dictation</strong> in the tray menu copies that text again. On Windows and Linux both work only while a Biorouter window is open, minimized included, because closing the last window quits the app there. <strong>Include my private terms</strong>, beside it in the tray menu, lets your private terms shape one recording after a warning. It is greyed out until <strong>Dictate into other apps</strong> is on, and where private terms cannot be used. The shortcut always uses public terms only. GNOME on Wayland lets no app set a shortcut that works in other apps, so there use the tray item, which GNOME shows with the AppIndicator extension.</li>
+  <li><strong>Other apps.</strong> <strong>Dictate to clipboard</strong> in the tray menu records and copies the text for you to paste anywhere. It starts only after you turn on <strong>Dictate into other apps</strong> in <strong>Models&nbsp;→&nbsp;Speech models</strong>, where you can also choose a keyboard shortcut for it; until then the tray item opens that setting. If no shortcut is saved when you turn it on, Biorouter saves <kbd>Ctrl+Shift+F9</kbd> on Windows and Linux (not on GNOME under Wayland, see below), and <kbd>Option+Shift+Cmd+D</kbd> on a Mac while the menu bar icon is off. The tray item needs the <a href="#app-menus">tray or menu bar icon</a>. The shortcut works without it. On a Mac, two more rows appear under <strong>Dictate into other apps</strong>. <strong>Use fn in other apps</strong>, off by default, lets you hold or double tap fn in any app while Biorouter is open. <strong>Type into the app you are using</strong>, on by default, puts the text from fn or the shortcut into the app that was in front, or on the clipboard when Biorouter cannot type there. Biorouter pastes the text and then tries to put your clipboard back. Typing needs the Accessibility permission, which only <strong>Open Accessibility</strong> in that setting asks for. For five minutes after Biorouter types into another app, <strong>Copy last dictation</strong> in the tray menu copies that text again. On Windows and Linux both work only while a Biorouter window is open, minimized included, because closing the last window quits the app there. <strong>Include my private terms</strong>, beside it in the tray menu, lets your private terms shape one recording after a warning. It is greyed out until <strong>Dictate into other apps</strong> is on, and where private terms cannot be used. The shortcut always uses public terms only. GNOME on Wayland lets no app set a shortcut that works in other apps, so there use the tray item, which GNOME shows with the AppIndicator extension.</li>
   <li><strong>Applications.</strong> In the preview of an application the agent built, click into one of its text fields and choose <strong>Dictate into this application</strong>, which appears while a field has focus. It works whether or not <strong>Dictate into other apps</strong> is on.</li>
 </ul>
 <div class="note"><p>Audio is never saved, and once a model is installed dictation needs no network. On a computer with no network, run <code>biorouter dictation urls</code> on a connected one, carry the files over and run <code>biorouter dictation install --from</code> with their folder. Processors without AVX2 cannot run local dictation, and Biorouter says so before any download.</p></div>
@@ -130,15 +130,16 @@
 <p>The change applies to this chat only. Tick <strong>Also use for new chats</strong> to make it the default too. <strong>Models&nbsp;→&nbsp;In use&nbsp;→&nbsp;New chats&nbsp;→&nbsp;Change…</strong> sets the model new chats start on, and existing chats keep their own. A private chat accepts only private models. See <a href="#privacy">Private and public</a>.</p>
 
 <h2 id="app-tabs">Tabs and split panes</h2>
-<p>Every chat is a tab. Open one with <kbd>Cmd+T</kbd>, close it with <kbd>Cmd+W</kbd>, and move between tabs with <kbd>Ctrl+Tab</kbd> and <kbd>Ctrl+Shift+Tab</kbd>. Drag a tab to reorder it. Opening a chat that is already open switches to its tab. Drag a tab out of the window to give it a window of its own, or onto another window's tabs to move it there. Right click a tab, or press <kbd>F2</kbd> on it, to rename its chat. When tabs overflow, choose <strong>Show all chats</strong>. With eight or more tabs, use <strong>Filter tabs</strong> to find one. Closing a tab does not delete its chat. When you close the last tab, the window goes to Home.</p>
+<p>Every chat is a tab. Open one with <kbd>Cmd+T</kbd>, close it with <kbd>Cmd+W</kbd>, and move between tabs with <kbd>Ctrl+Tab</kbd> and <kbd>Ctrl+Shift+Tab</kbd>. <kbd>Cmd+1</kbd> to <kbd>Cmd+8</kbd> go to a tab, <kbd>Cmd+9</kbd> goes to the last one, and <kbd>Shift+Cmd+T</kbd> reopens the tab you closed. Drag a tab to reorder it. Opening a chat that is already open switches to its tab. Drag a tab out of the window to give it a window of its own, or onto another window's tabs to move it there. Right click a tab, or press <kbd>F2</kbd> on it, to rename its chat. When tabs overflow, choose <strong>Show all chats</strong>. With eight or more tabs, use <strong>Filter tabs</strong> to find one. Closing a tab does not delete its chat. When you close the last tab, the window goes to Home.</p>
 <p>To split, drag a tab to the left, right, top or bottom edge of a pane. Dropping it in the middle of a pane moves it into that pane's tabs instead. A window holds up to six panes. Drag the line between two panes to resize them. Each pane has its own tabs, and each chat keeps its own model, folder and extensions, so you can watch several agents work at once.</p>
 <p>A pane under 360 pixels wide or 270 tall hides its chat behind a card with the chat's title, its state and a line such as <strong>Too narrow to show</strong>. Its button, <strong>Make wider</strong>, <strong>Make taller</strong> or <strong>Make larger</strong>, resizes the split so the pane can show its chat again, and reads <strong>Merge panes</strong> when there is no room to give. The chat is hidden, not closed, and comes back as it was once the pane is large enough. When the window narrows until its panes no longer fit, the split merges into one pane, and it comes back when the window widens again.</p>
 
 <h2 id="app-terminal">The terminal</h2>
-<p>Choose the terminal icon at the top right of a chat (<strong>Open terminal</strong>) to open a terminal below the conversation. It starts in the chat's working folder. Each tab has its own terminal, and a hidden terminal's shell keeps running until you close its tab. <strong>+</strong> adds another terminal; <kbd>Cmd+T</kbd> does the same while the terminal has focus.</p>
+<p>Press <kbd>Ctrl+`</kbd> or choose the terminal icon at the top right of a chat (<strong>Open terminal</strong>) to open a terminal below the conversation. It starts in the chat's working folder. Each tab has its own terminal, and a hidden terminal's shell keeps running until you close its tab. <strong>+</strong> adds another terminal. <kbd>Cmd+T</kbd> does the same while the terminal has focus.</p>
+<p>On Windows and Linux, <kbd>Ctrl</kbd> with a letter goes to the shell there. <kbd>Ctrl+Shift+T</kbd> opens another terminal, <kbd>Ctrl+Shift+W</kbd> closes it, and <kbd>Ctrl+Shift+C</kbd> and <kbd>Ctrl+Shift+V</kbd> copy and paste.</p>
 
 <h2 id="app-history">History</h2>
-<p>Choose <strong>History</strong> or press <kbd>Cmd+2</kbd>. Browse chats by date or press <kbd>Cmd+F</kbd> to search. Choose a chat to reopen it in a tab.</p>
+<p>Choose <strong>History</strong> to browse your chats by date. To search them, press <kbd>Cmd+K</kbd> on any page, or <kbd>Cmd+F</kbd> on this one. Choose a chat to reopen it in a tab.</p>
 <p>For chats started by an editor through <a href="#cli-other"><code>biorouter acp</code></a>, expand <strong>ACP chats</strong> here or in the sidebar. Biorouter groups them by client and, when available, project. In History you can search by client, project or chat title.</p>
 <p>Point at a row to <strong>Rename</strong> its chat, or open its menu for <strong>Diverge</strong>, <strong>Export…</strong>, <strong>Copy chat ID</strong> and <strong>Delete chat…</strong>. A private chat's menu also offers <strong>Make this chat public</strong>, which asks you to confirm. <strong>Import chat</strong> brings in a chat someone exported. <strong>Show subagent runs</strong> adds the chats that subagents ran. Chats live in a local SQLite file; see <a href="#config">Configuration</a>.</p>
 
@@ -153,44 +154,76 @@
 <p><strong>Settings&nbsp;→&nbsp;Reset&nbsp;→&nbsp;Reset data&nbsp;→&nbsp;Reset…</strong> lists seven areas, each with a count of what it holds now: <strong>Applications</strong>, <strong>Knowledge &amp; memory</strong>, <strong>Installed skills</strong>, <strong>Custom extensions</strong>, <strong>Schedules</strong>, <strong>Workflows</strong> and <strong>Chat &amp; usage history</strong>. Point at the icon beside an area to see what it clears. Tick the areas to clear, or choose <strong>Select all</strong>, then <strong>Reset</strong>, which reads <strong>Reset everything</strong> when all seven are ticked. Resetting is permanent, so export anything you want to keep first. What Biorouter ships with comes back: one empty Soul knowledge base, its own skill files, the bundled capabilities, the Daily Meditation schedule and the Meditation workflow. Models, credentials and preferences are kept. A reset is refused while a chat or a scheduled run is still running, and a <code>biorouter serve</code> browser cannot reset.</p>
 
 <h2 id="app-shortcuts">Keyboard shortcuts</h2>
-<p>On Windows and Linux, use <kbd>Ctrl</kbd> for <kbd>Cmd</kbd> and <kbd>Alt</kbd> for <kbd>Option</kbd>. <kbd>Ctrl+Tab</kbd> and <kbd>Shift+Enter</kbd> are the same everywhere.</p>
+<p>Press <kbd>Cmd+/</kbd> (<kbd>Ctrl+/</kbd> on Windows and Linux) in the app to search this list. In an open menu, press the letter beside an action.</p>
+<!-- SHORTCUTS:WEBSITE -->
 <div class="doc-table-scroll"><table>
-  <thead><tr><th>Action</th><th>Shortcut on macOS</th></tr></thead>
+  <thead><tr><th>Action</th><th>macOS</th><th>Windows and Linux</th></tr></thead>
   <tbody>
-    <tr><td>New chat tab, or a new terminal in the terminal</td><td><kbd>Cmd+T</kbd></td></tr>
-    <tr><td>Close the tab, or the terminal you are in</td><td><kbd>Cmd+W</kbd></td></tr>
-    <tr><td>Next tab</td><td><kbd>Ctrl+Tab</kbd></td></tr>
-    <tr><td>Previous tab</td><td><kbd>Ctrl+Shift+Tab</kbd></td></tr>
-    <tr><td>New window</td><td><kbd>Cmd+N</kbd></td></tr>
-    <tr><td>Close the window</td><td><kbd>Shift+Cmd+W</kbd></td></tr>
-    <tr><td>Open a folder in a new chat window</td><td><kbd>Cmd+O</kbd></td></tr>
-    <tr><td>Home, Chat history</td><td><kbd>Cmd+1</kbd>,&nbsp;<kbd>Cmd+2</kbd></td></tr>
-    <tr><td>Workflows, Scheduler, Extensions, Skills</td><td><kbd>Cmd+3</kbd>&nbsp;to&nbsp;<kbd>Cmd+6</kbd></td></tr>
-    <tr><td>Hide or show the sidebar</td><td><kbd>Cmd+B</kbd></td></tr>
-    <tr><td>Find</td><td><kbd>Cmd+F</kbd></td></tr>
-    <tr><td>Find next, find previous</td><td><kbd>Cmd+G</kbd>,&nbsp;<kbd>Shift+Cmd+G</kbd></td></tr>
-    <tr><td>New line in the composer</td><td><kbd>Shift+Enter</kbd></td></tr>
-    <tr><td>Add a message to the running turn</td><td><kbd>Cmd+Enter</kbd></td></tr>
-    <tr><td>Start or stop dictation in the composer; hold to talk</td><td><kbd>Shift+Cmd+D</kbd></td></tr>
-    <tr><td>Bring back a message you sent earlier</td><td><kbd>Cmd+Up</kbd>,&nbsp;<kbd>Cmd+Down</kbd></td></tr>
-    <tr><td>Settings, on macOS only</td><td><kbd>Cmd+,</kbd></td></tr>
-    <tr><td>Bring the Biorouter window forward, from any app</td><td><kbd>Option+Cmd+G</kbd></td></tr>
-    <tr><td>Quick launcher: start a chat from any app</td><td><kbd>Option+Shift+Cmd+G</kbd></td></tr>
+    <tr><td>New chat</td><td><kbd>Cmd+T</kbd></td><td><kbd>Ctrl+T</kbd></td></tr>
+    <tr><td>New window</td><td><kbd>Cmd+N</kbd></td><td><kbd>Ctrl+N</kbd></td></tr>
+    <tr><td>Close tab</td><td><kbd>Cmd+W</kbd></td><td><kbd>Ctrl+W</kbd></td></tr>
+    <tr><td>Reopen closed tab</td><td><kbd>Shift+Cmd+T</kbd></td><td><kbd>Ctrl+Shift+T</kbd></td></tr>
+    <tr><td>Next tab</td><td><kbd>Ctrl+Tab</kbd></td><td><kbd>Ctrl+Tab</kbd></td></tr>
+    <tr><td>Previous tab</td><td><kbd>Ctrl+Shift+Tab</kbd></td><td><kbd>Ctrl+Shift+Tab</kbd></td></tr>
+    <tr><td>Tab 1 to 8</td><td><kbd>Cmd+1</kbd> to <kbd>Cmd+8</kbd></td><td><kbd>Ctrl+1</kbd> to <kbd>Ctrl+8</kbd></td></tr>
+    <tr><td>Last tab</td><td><kbd>Cmd+9</kbd></td><td><kbd>Ctrl+9</kbd></td></tr>
+    <tr><td>Close window</td><td><kbd>Shift+Cmd+W</kbd></td><td><kbd>Ctrl+Shift+W</kbd></td></tr>
+    <tr><td>Open a folder in a new window</td><td><kbd>Cmd+O</kbd></td><td><kbd>Ctrl+O</kbd></td></tr>
+    <tr><td>Search chats</td><td><kbd>Cmd+K</kbd></td><td><kbd>Ctrl+K</kbd></td></tr>
+    <tr><td>Rename this chat</td><td><kbd>Option+Cmd+R</kbd></td><td><kbd>F2</kbd></td></tr>
+    <tr><td>Home</td><td><kbd>Option+Cmd+1</kbd></td><td><kbd>Alt+1</kbd></td></tr>
+    <tr><td>Crew</td><td><kbd>Option+Cmd+2</kbd></td><td><kbd>Alt+2</kbd></td></tr>
+    <tr><td>History</td><td><kbd>Option+Cmd+3</kbd></td><td><kbd>Alt+3</kbd></td></tr>
+    <tr><td>Workflows</td><td><kbd>Option+Cmd+4</kbd></td><td><kbd>Alt+4</kbd></td></tr>
+    <tr><td>Scheduler</td><td><kbd>Option+Cmd+5</kbd></td><td><kbd>Alt+5</kbd></td></tr>
+    <tr><td>Extensions</td><td><kbd>Option+Cmd+6</kbd></td><td><kbd>Alt+6</kbd></td></tr>
+    <tr><td>Skills</td><td><kbd>Option+Cmd+7</kbd></td><td><kbd>Alt+7</kbd></td></tr>
+    <tr><td>Back</td><td><kbd>Cmd+[</kbd></td><td><kbd>Alt+Left</kbd></td></tr>
+    <tr><td>Forward</td><td><kbd>Cmd+]</kbd></td><td><kbd>Alt+Right</kbd></td></tr>
+    <tr><td>Settings</td><td><kbd>Cmd+,</kbd></td><td><kbd>Ctrl+,</kbd></td></tr>
+    <tr><td>Show or hide conversations</td><td><kbd>Cmd+B</kbd></td><td><kbd>Ctrl+B</kbd></td></tr>
+    <tr><td>Show or hide the side panel</td><td><kbd>Option+Cmd+B</kbd></td><td><kbd>Ctrl+Shift+B</kbd></td></tr>
+    <tr><td>Show or hide the terminal</td><td><kbd>Ctrl+`</kbd></td><td><kbd>Ctrl+`</kbd></td></tr>
+    <tr><td>Go to the message box</td><td><kbd>Cmd+L</kbd></td><td><kbd>Ctrl+L</kbd></td></tr>
+    <tr><td>Next area</td><td><kbd>Option+Cmd+Down</kbd></td><td><kbd>F6</kbd></td></tr>
+    <tr><td>Previous area</td><td><kbd>Option+Cmd+Up</kbd></td><td><kbd>Shift+F6</kbd></td></tr>
+    <tr><td>Keyboard shortcuts</td><td><kbd>Cmd+/</kbd></td><td><kbd>Ctrl+/</kbd></td></tr>
+    <tr><td>Send, or queue during an answer</td><td><kbd>Enter</kbd></td><td><kbd>Enter</kbd></td></tr>
+    <tr><td>New line</td><td><kbd>Shift+Enter</kbd></td><td><kbd>Shift+Enter</kbd></td></tr>
+    <tr><td>Add to the running answer</td><td><kbd>Cmd+Enter</kbd></td><td><kbd>Ctrl+Enter</kbd></td></tr>
+    <tr><td>Stop the answer</td><td><kbd>Esc</kbd></td><td><kbd>Esc</kbd></td></tr>
+    <tr><td>Model and effort</td><td><kbd>Shift+Cmd+E</kbd></td><td><kbd>Ctrl+Shift+E</kbd></td></tr>
+    <tr><td>Attach files</td><td><kbd>Cmd+U</kbd></td><td><kbd>Ctrl+U</kbd></td></tr>
+    <tr><td>Earlier message</td><td><kbd>Cmd+Up</kbd></td><td><kbd>Ctrl+Up</kbd></td></tr>
+    <tr><td>Later message</td><td><kbd>Cmd+Down</kbd></td><td><kbd>Ctrl+Down</kbd></td></tr>
+    <tr><td>Dictate (tap, or hold to talk)</td><td><kbd>Shift+Cmd+D</kbd></td><td><kbd>Ctrl+Shift+D</kbd></td></tr>
+    <tr><td>Find</td><td><kbd>Cmd+F</kbd></td><td><kbd>Ctrl+F</kbd></td></tr>
+    <tr><td>Find next</td><td><kbd>Cmd+G</kbd></td><td><kbd>Ctrl+G</kbd></td></tr>
+    <tr><td>Find previous</td><td><kbd>Shift+Cmd+G</kbd></td><td><kbd>Ctrl+Shift+G</kbd></td></tr>
+    <tr><td>Use the selection to find</td><td><kbd>Cmd+E</kbd></td><td>None</td></tr>
+    <tr><td>Zoom in</td><td><kbd>Cmd++</kbd></td><td><kbd>Ctrl++</kbd></td></tr>
+    <tr><td>Zoom out</td><td><kbd>Cmd+-</kbd></td><td><kbd>Ctrl+-</kbd></td></tr>
+    <tr><td>Actual size</td><td><kbd>Cmd+0</kbd></td><td><kbd>Ctrl+0</kbd></td></tr>
+    <tr><td>Full screen</td><td><kbd>Ctrl+Cmd+F</kbd></td><td><kbd>F11</kbd></td></tr>
+    <tr><td>Bring Biorouter forward</td><td><kbd>Option+Cmd+G</kbd></td><td>None</td></tr>
+    <tr><td>Quick launcher</td><td><kbd>Option+Shift+Cmd+G</kbd></td><td>None</td></tr>
+    <tr><td>Dictate to clipboard</td><td>Chosen in Settings</td><td>Chosen in Settings</td></tr>
   </tbody>
 </table></div>
+<!-- /SHORTCUTS:WEBSITE -->
 
 <h2 id="app-menus">Menu bar and tray</h2>
 <p>The menu bar repeats the sidebar and adds a few things of its own.</p>
 <ul>
   <li><strong>Biorouter.</strong> On macOS only: Settings, Check for Updates, Check for Dependencies, Check for Extension and Skill Updates.</li>
-  <li><strong>Go.</strong> Home, New Chat, History, Workflows, Scheduler, Extensions, Skills.</li>
-  <li><strong>File.</strong> New Chat, New Window, Open Directory, Recent Directories, Close Tab, Close Window, Focus Biorouter Window.</li>
+  <li><strong>Go.</strong> Back, Forward, Search Chats, Message Box, then every page.</li>
+  <li><strong>File.</strong> New Chat, New Window, Open Directory, Recent Directories, Reopen Closed Tab, Close Tab, Close Window, Quick Launcher, and on Windows and Linux Settings and Exit.</li>
   <li><strong>Edit.</strong> The usual editing items and Find.</li>
   <li><strong>Extensions.</strong> Install a <code>.brxt</code> file, browse BAAM, add a custom extension, check for extension updates.</li>
   <li><strong>Providers.</strong> Configure Providers, Switch Model, Reset Provider.</li>
-  <li><strong>View.</strong> Light, Dark or System mode, zoom and full screen.</li>
-  <li><strong>Help.</strong> These docs, Report a Bug, Request a Feature.</li>
+  <li><strong>View.</strong> Light, Dark or System mode, showing or hiding the conversations, the side panel and the terminal, reload, zoom and full screen.</li>
+  <li><strong>Help.</strong> Keyboard Shortcuts, these docs, Report a Bug, Request a Feature.</li>
   <li><strong>Window.</strong> Always on Top.</li>
 </ul>
-<p><strong>Settings → On this Mac → Show in menu bar</strong> controls the menu bar icon. On Windows and Linux, use <strong>Settings → On this computer → Show in system tray</strong>. It is on by default. On macOS and Windows, clicking the icon brings the window forward. Its menu holds <strong>Update Available…</strong> while an update is ready, then <strong>Dictate to clipboard</strong> and <strong>Include my private terms</strong> (see <a href="#app-dictation-elsewhere">Other apps</a>), then <strong>Copy last dictation</strong> for five minutes after Biorouter typed into another app, then Home, New Chat, Settings, Extensions, Skills, Check for Updates and Quit. During a recording, <strong>Stop and copy</strong> and <strong>Cancel</strong> take the place of the two dictation items.</p>
+<p><strong>Settings → On this Mac → Show in menu bar</strong> controls the menu bar icon. On Windows and Linux, use <strong>Settings → On this computer → Show in system tray</strong>. It is on by default. On macOS and Windows, clicking the icon brings the window forward. Its menu holds <strong>Update Available…</strong> while an update is ready, then <strong>Dictate to clipboard</strong> and <strong>Include my private terms</strong> (see <a href="#app-dictation-elsewhere">Other apps</a>), then <strong>Copy last dictation</strong> for five minutes after Biorouter typed into another app, then Home, New Chat, Quick Launcher, Settings, Extensions, Skills, Check for Updates and Quit. During a recording, <strong>Stop and copy</strong> and <strong>Cancel</strong> take the place of the two dictation items.</p>
 </div>

@@ -147,7 +147,7 @@ biorouter session attach &lt;id&gt;</code></pre>
 <p>A turn runs in the background service, not in the window that started it. Reloading a window, or closing one while the app stays open, does not stop the turn. Open the chat again and it catches up to where the agent has got to, then follows the turn live. On Windows, quitting Biorouter stops the background service and any turn in it; see <a href="#architecture-daemon">The background service</a>.</p>
 
 <h3 id="agentloop-stop">What Stop leaves in the chat</h3>
-<p><strong>Stop</strong> ends the turn. The text the agent had already written is saved, and the turn ends on the line “The person canceled this turn before it finished.” The model reads that line on its next turn, so it knows you cut the work short. Tool calls from the unfinished part of the reply are not saved. When something other than you ends the turn, such as a monitor or the chat that started a subagent, the turn ends on “Stopped.” instead, which only you see.</p>
+<p><strong>Stop</strong> ends the turn, and so does <kbd>Esc</kbd>. The text the agent had already written is saved, and the turn ends on the line “The person canceled this turn before it finished.” The model reads that line on its next turn, so it knows you cut the work short. Tool calls from the unfinished part of the reply are not saved. When something other than you ends the turn, such as a monitor or the chat that started a subagent, the turn ends on “Stopped.” instead, which only you see.</p>
 
 <h2 id="agentloop-goal">Goals: <code>/goal</code></h2>
 <p><code>/goal</code> keeps the agent working until a condition you can check is true.</p>

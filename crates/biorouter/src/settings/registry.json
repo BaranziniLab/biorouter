@@ -4625,7 +4625,7 @@
       "id": "elsewhere.keyboard_shortcuts",
       "area": "elsewhere",
       "label": "Keyboard shortcuts",
-      "help": "Press ⌘/ or Ctrl+/ for the list. Shortcuts cannot be changed.",
+      "help": "Press ⌘/ or Ctrl+/ for the list. Only the fn key and the one for Dictate to clipboard can be changed.",
       "words": ["shortcuts", "rebind keys", "keybindings", "hotkeys", "list of shortcuts"],
       "store": {"kind": "pointer"},
       "scope": "machine",

@@ -270,9 +270,12 @@ from Chrome). Suggestions come from Biorouter's own bookmarks and history (BB-22
 to the person.
 
 Keys pressed while the page has focus reach the native view, not the app, so the tab's
-`before-input-event` handler maps the browser keys: Cmd or Ctrl L focuses the address field, Cmd or
-Ctrl R reloads, Cmd or Ctrl `[` and `]` go back and forward, Cmd or Ctrl F finds in page with
-`webContents.findInPage`, Escape stops a load. Every other key goes to the page.
+`before-input-event` handler (`utils/embeddedBrowser.ts`) maps the browser keys: the address field,
+reload, back and forward, find with `webContents.findInPage`, zoom, close tab, and Escape to stop a
+load. The keys the app's own page answers, such as the tab numbers, Ctrl+Tab, F6 and Cmd or Ctrl `/`,
+are passed to Biorouter (`appCommandOf`), and the application menu keeps its own. F2 and Cmd or Ctrl U
+stay with the web page. [Keyboard shortcuts](keyboard-shortcuts.md#in-a-web-page-in-the-side-panel)
+lists them.
 
 ### Geometry in the artifact panel
 
@@ -1196,7 +1199,7 @@ Phase 1 is on branch `br1946/browser`. It is all desktop code; nothing in the da
 | Local addresses (BB-06) | `browser/localNetwork.ts`, `utils/embeddedBrowserProxy.ts` | Grants per host and port, recorded by the request filter and required by the proxy; reserved ports for the daemon, the dev renderer and the proxies. |
 | User agent (BB-07) | `browser/userAgent.ts` | Reduced Chrome string and `Accept-Language` on the partition. |
 | Prompts (BB-08) | `installContentsGuards`, the permission handlers | Certificate errors fail closed with **Open in default browser**; no client certificate is ever picked; HTTP authentication is cancelled with a note; `clipboard-sanitized-write` is the one grant. |
-| Bar and keys | `WebPagePreview.tsx` | Address field selects on focus, searches Google for text that is not an address, suggests from the person's own history and bookmarks; the ⋯ menu holds Open in default browser, Copy link, Find in page, zoom, bookmarks and Clear site data; Cmd or Ctrl L, R, `[`, `]`, F, W, plus, minus, 0 and Escape work while the page has focus. |
+| Bar and keys | `WebPagePreview.tsx` | Address field selects on focus, searches Google for text that is not an address, suggests from the person's own history and bookmarks; the ⋯ menu holds Open in default browser, Copy link, Find in page, zoom, bookmarks and Clear site data; the [browser keys](#toolbar-and-keyboard) work while the page has focus. |
 | History and bookmarks | `browser/store.ts` | `history.json` and `bookmarks.json` in the user data folder, mode 0600, 90 days and 5,000 pages, nothing with a one time credential in its query. |
 
 What the first build measured on Electron 39.8.10, answering the questions below:

@@ -2356,24 +2356,37 @@ biorouter session --name use-custom-theme
 
 ### Keyboard shortcuts
 
-**Session Control:**
+These are the keys of a chat in the terminal. The desktop app's are in [Keyboard shortcuts](../desktop-ui/keyboard-shortcuts.md).
 
-- **`Ctrl+C`** - Cancel the current turn. The chat keeps your message and stores one note that you cancelled the turn, which you see on screen and the model reads with your next message. Cancel at a tool approval ends the turn the same way. A turn that had already finished keeps no note.
-- **`Ctrl+J`** - Add a newline
-- **`Ctrl+T`** - Start or stop dictation into the prompt. Change the letter with `BIOROUTER_CLI_DICTATION_KEY`; an empty value turns the chord off, and `/dictate` still works. See [Dictation in terminal chats](#dictation-in-terminal-chats).
+**In the full screen chat** (`biorouter session`):
 
-**Navigation:**
+| Key | What it does |
+| --- | --- |
+| `Enter` | Send. During a turn the message waits and is sent when the turn ends. |
+| `Ctrl+J` | New line. `Shift+Enter` and `Alt+Enter` also work where the terminal reports them. |
+| `Ctrl+C` | Stop the running turn. With nothing running, clear the text; on an empty line, leave. |
+| `Ctrl+D` | Leave. |
+| `Up`, `Down` | Recall earlier messages while the text is one line and no turn runs. Otherwise move the cursor. |
+| `Page Up`, `Page Down` | Scroll the conversation. |
+| `/` | List commands, skills, extensions and knowledge bases. `Tab` or `Enter` picks one. |
+| `Ctrl+A`, `Ctrl+X`, `Ctrl+V` | Select all, cut and paste in the message. |
+| `Ctrl+T` | Start or stop [dictation](#dictation-in-terminal-chats). |
+| `Ctrl+B` | Show or hide the subagent pane. |
+| `Ctrl+O` | Move into the subagent pane and back. |
 
-- **`Cmd+Up/Down arrows`** - Navigate through command history
-- **`Ctrl+R`** - Interactive command history search (reverse search). [More info](#command-history-search).
+**In the classic prompt** (`BIOROUTER_CLI_CLASSIC=1 biorouter session`): `Enter`, `Ctrl+J`, `Ctrl+C` and `Ctrl+T` do the same, `Up` and `Down` go through earlier messages, and `Ctrl+R` searches them.
+
+`BIOROUTER_CLI_NEWLINE_KEY` changes the letter of `Ctrl+J`, and `BIOROUTER_CLI_DICTATION_KEY` the letter of `Ctrl+T`.
+
+When you stop a turn, the chat keeps your message and stores one note that you cancelled the turn, which you see on screen and the model reads with your next message. Cancel at a tool approval ends the turn the same way. A turn that had already finished keeps no note.
 
 ### Command history search
 
-The `Ctrl+R` shortcut provides interactive search through your stored CLI command history. This feature makes it easy to find and reuse recent commands without retyping them. When you type a search term, biorouter searches backwards through your history for matches.
+In the classic prompt, `Ctrl+R` searches the messages you sent earlier, so you can run one again without typing it. The full screen chat has no such search.
 
 **How it works:**
 
-1. Press `Ctrl+R` in your biorouter CLI session
+1. Press `Ctrl+R` at the classic prompt
 2. Type a search term
 3. Navigate through the results using:
    - `Ctrl+R` to cycle backwards through earlier matches

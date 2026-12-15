@@ -205,6 +205,17 @@ After a pointer pick the menu does not hand focus back to its trigger. Radix doe
 
 A dropdown menu opened with the pointer rings no row. The trigger opens on a cancelled `pointerdown`, so Radix's script focus on each row the pointer crosses read as keyboard focus and the row wore the 2px inset ring. The menu surface records how it is driven, `data-menu-input="pointer"` or `"key"` (from `ui/inputTrail.ts` when it opens, then from the keys and presses inside it), and a pointer menu's rows keep only their hover highlight. The first key pressed in the menu brings the ring back; a menu opened with Enter, Space or an arrow keeps it; `prefers-contrast: more` and forced colours keep their outline. A right-click context menu never had the problem and is unchanged.
 
+### Menu letters
+
+While an action menu is open, one letter runs one item, and the letter is drawn at the item's end. The letters are in `shortcuts/menuKeys.ts`, drawn and answered by `ui/menu-key.tsx`. [Keyboard shortcuts](keyboard-shortcuts.md#in-a-menu) has the table.
+
+- **A menu item names its `action` and never spells a letter.** Rename, Edit, Copy, Copy ID, Copy link, Export, Show details, Update and Delete keep their letters to themselves in the whole app. Other actions may share a letter if they never meet in one menu. `shortcuts/menuCensus.ts` lists every menu, and `menuKeys.test.ts` fails when two items of one menu share a letter.
+- **`action={null}` is no key on purpose**, for an item that destroys something with no question and no Undo, or a value among the actions.
+- **A list of values has no letters.** Typing finds an item there.
+- **A menu built by hand** puts `data-menu-keys` on its list, hands its key presses to `handleMenuKey`, and gives each item `menuKeyProps` and a `MenuKeyHint`.
+
+A control that has a key draws it in its tooltip from the registry, through `shortcuts/hint.ts`: `keyHint` for the text and `keyAria` for `aria-keyshortcuts`.
+
 ## Motion
 
 Layout snaps and content glides, so a control moves only when the person chose something.
@@ -323,7 +334,7 @@ A group heading is drawn only for a group that has a name. react-select draws a 
 
 A field that holds a machine string says so with `<Input machine />`: a command, a URL, a model id, a region, an environment variable or header name, a config value (V4-R7-5). Chromium underlines any word its dictionary does not know, and a correct `claude` or `us-west-2` drawn with a red dotted line reads as a mistake the person made. `machine` sets `spellCheck={false}`, `autoCorrect="off"` and `autoCapitalize="off"` ahead of the caller's own props, so one field can still opt back in. The same trio is exported as `machineStringProps` for the one place that builds a props table before the element exists (the provider form's field list; `settings/config/machineString.ts` re-exports it, so there is one spelling). A field that holds a person's own words (a name, a description, a message) never takes it, and a secret field needs nothing because `SecretInput` already switches spellcheck off. `ui/input.test.tsx` pins the markup; the engine's side is read in Chromium by `customProviderForm.browser.test.tsx` and `capabilities/settingsBFill.browser.test.tsx`.
 
-The filter field's tooltip ("Filter · ⌘F") is a hover hint for a field the person is not in. It never opens on focus, Tab included, or while the field holds focus, and focus closes it: it used to sit under History's band while the person typed. There is none when the placeholder already names the shortcut (History's "Search history… ⌘F") or when ⌘F is off. The shortcut reaches assistive tech as `aria-keyshortcuts`.
+The filter field's tooltip ("Filter · ⌘F") is a hover hint for a field the person is not in. It never opens on focus, Tab included, or while the field holds focus, and focus closes it: it used to sit under History's band while the person typed. There is none when the placeholder already names the shortcut (History's "Search history… ⌘F") or when ⌘F is off. The key comes from the registry (`find.open`) and reaches assistive tech as `aria-keyshortcuts`.
 
 ## How these are tested
 
