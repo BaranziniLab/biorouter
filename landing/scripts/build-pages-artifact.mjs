@@ -97,8 +97,8 @@ export const KEEP = [
   'robots.txt', 'llms.txt', 'sitemap.xml',
   // Search engines' site verification files; check-seo.mjs holds each one's exact text.
   ...SITE_VERIFICATION_FILES.keys(),
-  // Read by the installed app; registry.json and credits.json by the BAAM page too.
-  'registry.json', 'credits.json', 'declarations.json',
+  // Read by the installed app; registry.json, credits.json and icons.json by the BAAM page too.
+  'registry.json', 'credits.json', 'declarations.json', 'icons.json',
   // Sets the custom domain on every deploy.
   'CNAME',
 ];
@@ -108,18 +108,14 @@ export const GENERATED = ['sitemap.xml'];
 
 // Published whenever the tree holds it. The Baseten feed is written by the
 // deploy: fresh, carried forward from the live site, or absent when neither
-// was possible. icons.json is committed, written by write-icons.mjs from the
-// mirror in catalog/icons/; the app reads it as its market map and the BAAM
-// page draws each listing's icon from it. It is here, not in KEEP and
-// REQUIRED, only until its first copy lands; then it moves to both, as
-// registry.json and credits.json are.
-export const WHEN_PRESENT = ['provider-catalogs/baseten.json', 'icons.json'];
+// was possible.
+export const WHEN_PRESENT = ['provider-catalogs/baseten.json'];
 
 // Files a deploy must never go without. A list that loses one fails.
 export const REQUIRED = [
   ...FIELD_FONTS,
   ...PAGE_FILES,
-  'robots.txt', 'llms.txt', 'sitemap.xml', 'registry.json', 'credits.json', 'CNAME',
+  'robots.txt', 'llms.txt', 'sitemap.xml', 'registry.json', 'credits.json', 'icons.json', 'CNAME',
   'assets/og/biorouter-card.png',
   // Losing one unverifies the site in that search engine's console.
   ...SITE_VERIFICATION_FILES.keys(),

@@ -524,4 +524,16 @@ if (!existsSync(PLAYWRIGHT)) {
     assert.ok((await paint(idx.page, '.art-hub')).top.w >= 1, 'the art frame keeps an edge in forced colours');
     await idx.close();
   });
+
+  test('forced colours paint an icon\'s accents in the colour of its lines', async () => {
+    const { page, close } = await open('baam.html', 1440, { forcedColors: 'active' });
+    await page.waitForSelector('.icon-tile.pi .pi-f1');
+    const marks = await page.evaluate(() => [...document.querySelectorAll('.icon-tile.pi :is(.pi-f1, .pi-f2)')].map((mark) => {
+      const s = getComputedStyle(mark);
+      return s.fill === s.color;
+    }));
+    assert.ok(marks.length > 0, 'the page has an icon with an accent');
+    assert.ok(marks.every(Boolean), `${marks.filter((same) => !same).length} of ${marks.length} accents keep their own colour`);
+    await close();
+  });
 }

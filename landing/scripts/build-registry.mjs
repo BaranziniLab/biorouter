@@ -498,16 +498,7 @@ function loadRenames(source, label) {
 
 const html = readFileSync(INPUT, 'utf8');
 
-const stripTags = (s) =>
-  s
-    .replace(/<[^>]+>/g, '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/\s+/g, ' ')
-    .trim();
+const stripTags = (s) => decodeEntities(s.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
 
 const slugFromUrl = (url) => {
   const file = url.split('/').pop() || url;
@@ -531,8 +522,19 @@ const absolutize = (url) =>
 // A fourth, a `data-privacy` on a CHILD of the card, read as the card's own.
 // Every one of those fails in the open direction.
 
-const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'" };
-const decodeEntities = (s) => s.replace(/&(amp|lt|gt|quot|apos|#39);/g, (_, e) => ENTITIES[e]);
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+/**
+ * The characters a browser shows for the five basic names and for any numeric
+ * reference, decimal or hex. The list of spellings this replaced held `&#39;`
+ * and not `&#x27;`, so three descriptions reached the app as "journal&#x27;s".
+ * One pass, so `&amp;#x27;` stays the literal text `&#x27;`.
+ */
+const decodeEntities = (s) =>
+  s.replace(/&(?:(amp|lt|gt|quot|apos)|#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6}));/g, (whole, name, dec, hex) => {
+    if (name) return ENTITIES[name];
+    const code = dec ? parseInt(dec, 10) : parseInt(hex, 16);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+  });
 
 const isSpace = (c) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
 

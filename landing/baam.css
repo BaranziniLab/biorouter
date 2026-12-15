@@ -533,4 +533,6 @@ a.tl-feat-jump { white-space: normal; overflow-wrap: anywhere; }
   .tag.private::before, .tag.affiliation::after, .fchip[data-match="private"]::before {
     forced-color-adjust: none; background-color: CanvasText;
   }
+  /* A mark's own fill is not forced, so an accent could vanish into the system's ground. */
+  .icon-tile.pi :is(.pi-f1, .pi-f2) { fill: currentColor; }
 }

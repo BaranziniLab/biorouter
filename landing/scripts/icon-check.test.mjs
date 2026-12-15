@@ -270,13 +270,16 @@ test('the page\'s cards are found with the ids the registry and the app use', ()
   assert.ok(cards.every((c) => c.tile), 'every card has an icon tile');
 });
 
-test('with an empty mirror, write-icons writes an empty icons.json and leaves the page alone', (t) => {
+test('with an empty mirror, write-icons writes an empty icons.json and draws no listing an icon of its own', (t) => {
   const s = site(t);
   const res = run({ landing: s.dir, own: [] });
   assert.equal(res.code, 0, res.lines.join('\n'));
   assert.equal(s.read('icons.json'), serializeIcons({}));
   assert.deepEqual(JSON.parse(s.read('icons.json')), { version: ICONS_VERSION, source: ICONS_SOURCE, icons: {} });
-  assert.equal(s.read('baam.html'), HTML);
+  // The committed page carries the drawings of the real mirror, so each of those tiles is plain again.
+  const page = s.read('baam.html');
+  assert.equal(page, fillTiles(HTML, {}).html);
+  assert.ok(!page.includes('data-pi='), 'a tile kept a drawing its listing no longer has');
   assert.equal(run({ landing: s.dir, own: [], check: true }).code, 0);
 });
 
