@@ -50,6 +50,8 @@
     "check:themes": "node scripts/generate-themes.mjs --check",
     "settings-registry": "node scripts/generate-settings-registry.mjs",
     "check:settings-registry": "node scripts/generate-settings-registry.mjs --check",
+    "shortcuts": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-shortcuts.mjs",
+    "check:shortcuts": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-shortcuts.mjs --check",
     "cdp:viewport-check": "node scripts/cdp-viewport-check.mjs"
   },
   "dependencies": {

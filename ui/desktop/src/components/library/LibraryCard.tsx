@@ -175,7 +175,11 @@ export function LibraryCard({
             aria-label={copy.download + ' ' + download.filename}
             disabled={!!item.busy}
             onClick={() =>
-              run(item, { label: 'Downloading', onSelect: () => downloadListing(kind, item) })
+              run(item, {
+                label: 'Downloading',
+                action: null,
+                onSelect: () => downloadListing(kind, item),
+              })
             }
           >
             {download.filename}

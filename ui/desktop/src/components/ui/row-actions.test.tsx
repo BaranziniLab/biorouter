@@ -75,6 +75,21 @@ describe('RowActions', () => {
     expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeInTheDocument();
   });
 
+  it('gives an item one letter, the same from ⋯ and from a right-click', async () => {
+    const user = userEvent.setup();
+    const onRename = vi.fn();
+    render(<Row items={[{ label: 'Rename', action: 'rename', onSelect: onRename }]} />);
+    await user.click(screen.getByRole('button', { name: 'More actions' }));
+    expect(screen.getByRole('menuitem', { name: 'Rename' })).toHaveTextContent(/^RenameR$/);
+    await user.keyboard('r');
+    expect(onRename).toHaveBeenCalledTimes(1);
+
+    fireEvent.contextMenu(screen.getByTestId('row'));
+    expect(await screen.findByRole('menuitem', { name: 'Rename' })).toHaveTextContent(/^RenameR$/);
+    await user.keyboard('r');
+    expect(onRename).toHaveBeenCalledTimes(2);
+  });
+
   it('opens the context menu from Shift+F10 on the focused row', async () => {
     render(<Row items={[{ label: 'Rename', onSelect: () => {} }]} />);
     const row = screen.getByTestId('row');

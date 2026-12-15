@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-rou
 import ApplicationsView, { ApplicationItem } from './ApplicationsView';
 import { appsCopy } from './copy';
 import { notifySessionListChanged } from '../../utils/sessionListCache';
+import { menuKeys } from '../../test/menuKeys';
 
 vi.mock('../ConfigContext', () => ({ useConfig: () => ({ extensionsList: [] }) }));
 
@@ -87,10 +88,10 @@ describe('ApplicationItem', () => {
 
     openRowMenu();
     const items = await screen.findAllByRole('menuitem');
-    expect(items.map((item) => item.textContent)).toEqual([
-      appsCopy.openChat,
-      appsCopy.exportItem,
-      appsCopy.delete,
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      [appsCopy.openChat, 'O'],
+      [appsCopy.exportItem, 'X'],
+      [appsCopy.delete, 'Backspace'],
     ]);
     expect(items[2]).toHaveAttribute('data-variant', 'destructive');
     // The items that open a dialog carry the ellipsis (V3-21): Export… and Delete….
@@ -98,6 +99,11 @@ describe('ApplicationItem', () => {
     expect(items[2]).toHaveTextContent('Delete…');
     await user.click(items[0]);
     expect(onOpenConversation).toHaveBeenCalledTimes(1);
+
+    openRowMenu();
+    await screen.findByRole('menu');
+    await user.keyboard('o');
+    expect(onOpenConversation).toHaveBeenCalledTimes(2);
   });
 
   it('opens the same menu on a right-click of the row', async () => {

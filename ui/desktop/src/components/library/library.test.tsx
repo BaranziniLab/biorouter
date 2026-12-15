@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { client } from '../../api/client.gen';
+import { menuKeys } from '../../test/menuKeys';
 import { resetPackageIconsForTests } from '../../utils/packageIcons';
 import bundledCredits from '../baam/credits.fallback.json';
 import { readCreditsDocument, registryCredit } from '../baam/credits';
@@ -295,6 +296,32 @@ describe('a bundle in the library', () => {
 
     fireEvent.click(chevron());
     expect(ids()).toEqual(['bundle:writing', 'single:zotero']);
+  });
+
+  it('has the letters of its own menu, and its members have theirs', async () => {
+    const bundle = pack();
+    page([bundle]);
+    const keyOf = (label: string) => new Map(menuKeys(screen.getByRole('menu'))).get(label);
+    const open = async (name: string) => {
+      fireEvent.contextMenu(screen.getByRole('button', { name }));
+      return screen.findByRole('menu');
+    };
+    const menu = await open('writing');
+    expect(keyOf('Turn on')).toBe('T');
+    expect(keyOf('Show details')).toBe('V');
+    fireEvent.keyDown(menu, { key: 't', code: 'KeyT' });
+    await waitFor(() => expect(bundle.onToggle).toHaveBeenCalledWith(true));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    fireEvent.click(chevron());
+    const emails = bundle.members![1];
+    fireEvent.keyDown(await open('emails'), { key: 't', code: 'KeyT' });
+    await waitFor(() => expect(emails.onToggle).toHaveBeenCalledWith(true));
+    expect(bundle.onToggle).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    fireEvent.keyDown(await open('slides'), { key: 'v', code: 'KeyV' });
+    expect(await screen.findByRole('dialog', { name: 'slides' })).toBeInTheDocument();
   });
 
   it('has a switch that says some, and turns the rest on from there', () => {

@@ -12,6 +12,7 @@ import { resetMarketplaceCreditsForTest } from '../baam/credits';
 import type { CatalogBundle, CatalogSkill, CatalogView } from '../../api';
 import { resetPanelStoreForTests } from '../artifacts/panel/panelStore';
 import { writingBundle } from './bundleTestHelpers';
+import { itemLabel, menuKeys } from '../../test/menuKeys';
 
 const mocks = vi.hoisted(() => ({
   skillCatalogHandler: vi.fn(),
@@ -148,7 +149,7 @@ async function openRowMenu(name: string) {
   const row = await rowOf(name);
   await user.click(within(row).getByRole('button', { name: SKILLS_COPY.moreActionsNamed(name) }));
   await screen.findByRole('menu');
-  const items = screen.getAllByRole('menuitem').map((item) => item.textContent ?? '');
+  const items = screen.getAllByRole('menuitem').map(itemLabel);
   return { user, items };
 }
 
@@ -267,6 +268,41 @@ describe('SkillsView', () => {
     // One stretched opener for the whole row.
     const row = await rowOf('my-skill');
     expect(row.querySelectorAll('[data-library-open]')).toHaveLength(1);
+  });
+
+  it('gives each item of a skill row a letter, and runs the one pressed', async () => {
+    render(<SkillsView />);
+    const { user } = await openRowMenu('my-skill');
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      ['Turn off', 'T'],
+      [SKILLS_COPY.openFolder, 'O'],
+      [SKILLS_COPY.copySkillMd, 'C'],
+      [SKILLS_COPY.delete, 'Backspace'],
+      ['Show details', 'V'],
+    ]);
+    await user.keyboard('o');
+    expect(window.electron.openDirectoryInExplorer).toHaveBeenCalledWith('/skills/my-skill');
+
+    await openRowMenu('my-skill');
+    await user.keyboard('{Backspace}');
+    expect(await screen.findByRole('dialog')).toHaveTextContent('my-skill');
+    expect(mocks.removeSkillPackage).not.toHaveBeenCalled();
+  });
+
+  it('has the same letters in the card, less the switch and the details it already is', async () => {
+    const user = userEvent.setup();
+    render(<SkillsView />);
+    const card = await openCard('my-skill');
+    await user.click(
+      within(card).getByRole('button', { name: SKILLS_COPY.moreActionsNamed('my-skill') })
+    );
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      [SKILLS_COPY.openFolder, 'O'],
+      [SKILLS_COPY.copySkillMd, 'C'],
+      [SKILLS_COPY.delete, 'Backspace'],
+    ]);
+    await user.keyboard('o');
+    expect(window.electron.openDirectoryInExplorer).toHaveBeenCalledWith('/skills/my-skill');
   });
 
   it('names each ⋯ button by its row, so a screen reader can tell them apart', async () => {
@@ -542,11 +578,11 @@ describe('SkillsView', () => {
     expect(screen.queryByRole('button', { name: /Browse skills|Add custom skill/ })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: SKILLS_COPY.add }));
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      SKILLS_COPY.browse,
-      SKILLS_COPY.fromSource,
-      SKILLS_COPY.write,
-      SKILLS_COPY.bulk,
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      [SKILLS_COPY.browse, 'B'],
+      [SKILLS_COPY.fromSource, 'F'],
+      [SKILLS_COPY.write, 'N'],
+      [SKILLS_COPY.bulk, 'S'],
     ]);
   });
 });
@@ -701,6 +737,7 @@ describe('SkillsView built-in bundles', () => {
 
     const { items } = await openRowMenu('hyperframes');
     expect(items).toContain(SKILLS_COPY.delete);
+    expect(new Map(menuKeys(screen.getByRole('menu'))).get(SKILLS_COPY.delete)).toBe('Backspace');
   });
 });
 

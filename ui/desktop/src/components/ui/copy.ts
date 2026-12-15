@@ -1,3 +1,7 @@
+import { shortcutText } from '../../shortcuts/format';
+import { shortcutSystem } from '../../shortcuts/platform';
+import { shortcut } from '../../shortcuts/registry';
+
 /**
  * The words the shared primitives say themselves (spec 2.6, copy rules in section 1).
  *
@@ -5,20 +9,11 @@
  * component shows. A caller's own words (a row's label, an InfoTip's help) stay with the caller.
  */
 
-/** True on macOS, where the find shortcut reads ⌘F; elsewhere it reads Ctrl+F. */
-export function isMacPlatform(): boolean {
-  if (typeof window !== 'undefined') {
-    const electronPlatform = (window as Window & { electron?: { platform?: string } }).electron
-      ?.platform;
-    if (electronPlatform) return electronPlatform === 'darwin';
-  }
-  if (typeof navigator === 'undefined') return false;
-  const platform =
-    (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform ??
-    navigator.platform ??
-    '';
-  return /mac/i.test(platform);
-}
+/** Whether the person's keyboard has ⌘, for the words that name the find shortcut. */
+export const isMacPlatform = (): boolean => shortcutSystem() === 'mac';
+
+const findKey = (mac: boolean): string =>
+  shortcutText(shortcut('find.open'), mac ? 'mac' : 'linux', 'desktop') ?? '';
 
 export const uiCopy = {
   /** The InfoTip trigger's accessible name. */
@@ -30,10 +25,10 @@ export const uiCopy = {
   /** History's placeholder for the same field. */
   searchHistory: 'Search history',
   /** The find shortcut as the person's platform spells it. */
-  findShortcut: (mac: boolean = isMacPlatform()) => (mac ? '⌘F' : 'Ctrl+F'),
+  findShortcut: (mac: boolean = isMacPlatform()) => findKey(mac),
   /** The filter field's tooltip: its name and its shortcut. */
   filterTooltip: (label: string = 'Filter', mac: boolean = isMacPlatform()) =>
-    `${label} · ${mac ? '⌘F' : 'Ctrl+F'}`,
+    `${label} · ${findKey(mac)}`,
   /** A spinner's default spoken name, when it carries one. */
   loading: 'Loading…',
   /** A confirmation's button while the action it confirms is running. */

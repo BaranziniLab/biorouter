@@ -27,6 +27,7 @@ export function toggleAction(item: LibraryItem): LibraryAction {
   const on = item.switchState ? item.switchState === 'on' : !!item.enabled;
   return {
     label: on ? 'Turn off' : 'Turn on',
+    action: 'toggle',
     disabled: !!item.busy,
     onSelect: () => item.onToggle?.(!on),
   };
@@ -103,7 +104,7 @@ export function LibraryRow({
     menu.push(entry);
   }
   if (menu.length) menu.push({ kind: 'separator' });
-  menu.push({ label: 'Show details', onSelect: open });
+  menu.push({ label: 'Show details', action: 'details', onSelect: open });
   const label = 'More actions for ' + name;
   const directInstall = kind === 'skill' && !item.secondary && !item.notice;
   const bundle = members && item.members?.length ? members : undefined;

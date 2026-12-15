@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SkillsView from './SkillsView';
 import { SKILLS_COPY, SKILL_UPDATES_COPY } from './copy';
 import { resetMarketplaceCreditsForTest } from '../baam/credits';
+import { menuKeys } from '../../test/menuKeys';
 import { CARD_COPY } from '../library/copy';
 import { fact } from '../library/cardTestHelpers';
 import type {
@@ -411,6 +412,14 @@ describe('SkillsView BAAM updates', () => {
     expect(restores).toHaveLength(2);
     expect(restores[0]).toHaveTextContent('4 KB');
     expect(restores[1]).toHaveTextContent('2 KB');
+    // A saved copy is a value, so it has no letter; everything else in the menu has one.
+    const keys = menuKeys(screen.getByRole('menu'));
+    expect(keys.filter(([, key]) => key === null).map(([label]) => label)).toEqual(
+      restores.map((restore) => restore.textContent)
+    );
+    expect(new Map(keys).get(SKILL_UPDATES_COPY.checkNow)).toBe('K');
+    expect(new Map(keys).get(SKILL_UPDATES_COPY.stop)).toBe('A');
+    expect(new Map(keys).get(SKILL_UPDATES_COPY.deleteSaved)).toBe('S');
     await user.click(restores[0]);
     await waitFor(() =>
       expect(mocks.restoreSkillBackup).toHaveBeenCalledWith({

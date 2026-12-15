@@ -6,7 +6,7 @@ import { Button } from '../ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../ui/dropdown-menu';
 import { FilterInput } from '../ui/filter-input';
 import { InfoTip } from '../ui/info-tip';
-import { RowActionMenuItems } from '../ui/row-actions';
+import { RowActionMenuItems, type RowActionItem } from '../ui/row-actions';
 import { ShowAll, foldedCount } from '../ui/show-all';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip';
 import { CategoryIcon } from './Artwork';
@@ -297,7 +297,11 @@ function Page({
         ?.focus({ preventScroll: true });
     });
   }
-  const browseAction = { label: 'Browse the marketplace', onSelect: browse };
+  const browseAction: RowActionItem = {
+    label: 'Browse the marketplace',
+    action: 'browse',
+    onSelect: browse,
+  };
   const addActions = props.reviewOnly
     ? props.addActions
     : kind === 'workflow'
@@ -308,6 +312,7 @@ function Page({
     pageActions.push({
       // Workflows ships its listing with the app, so there it reads the person's own files again.
       label: kind === 'workflow' ? 'Refresh' : 'Refresh the marketplace',
+      action: kind === 'workflow' ? 'refresh' : 'refresh-marketplace',
       disabled: !!marketLoading,
       onSelect: () => {
         order.reset();

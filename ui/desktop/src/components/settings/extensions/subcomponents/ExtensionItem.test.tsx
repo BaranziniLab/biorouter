@@ -5,6 +5,7 @@ import type { FixedExtensionEntry } from '../../../ConfigContext';
 import ExtensionItem from './ExtensionItem';
 import { EXTENSION_ROW_COPY as COPY } from '../copy';
 import { loadRegistry } from '../../../baam/registry';
+import { menuKeys } from '../../../../test/menuKeys';
 
 const builtin = {
   type: 'builtin',
@@ -151,7 +152,11 @@ describe('ExtensionItem', () => {
     expect(onConfigure).toHaveBeenCalledWith(external);
 
     await user.click(screen.getByRole('button', { name: more }));
-    await user.click(await screen.findByRole('menuitem', { name: COPY.remove }));
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      [COPY.configure, 'F'],
+      [COPY.remove, 'Backspace'],
+    ]);
+    await user.keyboard('{Backspace}');
     expect(onRemove).toHaveBeenCalledWith(external);
   });
 

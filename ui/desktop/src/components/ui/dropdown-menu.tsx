@@ -4,6 +4,13 @@ import * as React from 'react';
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
 import { CheckIcon, ChevronRightIcon } from '../icons/app-icons';
 import { lastInputWasKey } from './inputTrail';
+import {
+  MenuKeyHint,
+  handleMenuKey,
+  menuKeyProps,
+  useCheckedMenu,
+  type MenuKeyAction,
+} from './menu-key';
 
 import { cn } from '../../utils';
 
@@ -418,14 +425,20 @@ function DropdownMenuContent({
     onKeyDownCapture: modality.onKeyDownCapture,
     onPointerDownCapture: modality.onPointerDownCapture,
   });
+  const checkedRef = useCheckedMenu(focusRule.ref);
   return (
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.Content
         data-slot="dropdown-menu-content"
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
-        onKeyDown={handleKeyDown}
         {...focusRule}
+        ref={checkedRef}
+        // An item's letter first: a press it takes is prevented, so typing to find leaves it alone.
+        onKeyDown={(event) => {
+          handleMenuKey(event);
+          handleKeyDown(event);
+        }}
         // design.md §4.5: --radius-container (12px) surface, 4px padding, 6px trigger offset.
         //
         // Z — deliberately --z-modal-dropdown (500), not --z-dropdown (200): this
@@ -481,14 +494,21 @@ export const MENU_ROW_TRAILING_CLASS_NAME =
 export const MENU_GROUP_LABEL_CLASS_NAME =
   'px-3 pt-1.5 pb-0.5 text-supporting font-medium text-text-muted';
 
+/**
+ * A menu item. `action` gives it its letter (`shortcuts/menuKeys.ts`): drawn at the end of the
+ * row, and pressed while the menu is open it runs the item. `action={null}` is no key on purpose.
+ */
 function DropdownMenuItem({
   className,
   inset,
   variant = 'default',
+  action,
+  children,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Item> & {
   inset?: boolean;
   variant?: 'default' | 'destructive';
+  action?: MenuKeyAction;
 }) {
   return (
     <DropdownMenuPrimitive.Item
@@ -500,8 +520,19 @@ function DropdownMenuItem({
         "data-[variant=destructive]:text-text-danger data-[variant=destructive]:focus:bg-background-danger/10 dark:data-[variant=destructive]:focus:bg-background-danger/20 data-[variant=destructive]:focus:text-text-danger data-[variant=destructive]:*:[svg]:!text-text-danger [&_svg:not([class*='text-'])]:text-text-muted data-[inset]:pl-8",
         className
       )}
+      {...menuKeyProps(action)}
       {...props}
-    />
+    >
+      {/* Without a letter the children go through untouched, so `asChild` still has one child. */}
+      {action ? (
+        <>
+          {children}
+          <MenuKeyHint action={action} />
+        </>
+      ) : (
+        children
+      )}
+    </DropdownMenuPrimitive.Item>
   );
 }
 
@@ -516,8 +547,11 @@ function DropdownMenuCheckboxItem({
   checked,
   showIndicator = true,
   value,
+  action,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.CheckboxItem> & {
+  /** Its letter, as on `DropdownMenuItem`. It follows the check. */
+  action?: MenuKeyAction;
   showIndicator?: boolean;
   /** A muted value before the check. */
   value?: React.ReactNode;
@@ -527,6 +561,7 @@ function DropdownMenuCheckboxItem({
       data-slot="dropdown-menu-checkbox-item"
       className={cn(MENU_ROW_CLASS_NAME, className)}
       checked={checked}
+      {...menuKeyProps(action)}
       {...props}
     >
       {children}
@@ -545,6 +580,7 @@ function DropdownMenuCheckboxItem({
           ) : null}
         </span>
       ) : null}
+      <MenuKeyHint action={action} />
     </DropdownMenuPrimitive.CheckboxItem>
   );
 }
@@ -640,13 +676,19 @@ function DropdownMenuSub({ ...props }: React.ComponentProps<typeof DropdownMenuP
   return <DropdownMenuPrimitive.Sub data-slot="dropdown-menu-sub" {...props} />;
 }
 
+/**
+ * The item that opens a submenu. It shows its chevron alone: the letter of its `action` opens it
+ * and a screen reader says it, but the place at the end of the row is the chevron's.
+ */
 function DropdownMenuSubTrigger({
   className,
   inset,
   children,
+  action,
   ...props
 }: React.ComponentProps<typeof DropdownMenuPrimitive.SubTrigger> & {
   inset?: boolean;
+  action?: MenuKeyAction;
 }) {
   return (
     <DropdownMenuPrimitive.SubTrigger
@@ -657,6 +699,7 @@ function DropdownMenuSubTrigger({
         'data-[state=open]:bg-overlay-hover data-[state=open]:text-text-default data-[inset]:pl-8',
         className
       )}
+      {...menuKeyProps(action)}
       {...props}
     >
       {children}
@@ -668,6 +711,7 @@ function DropdownMenuSubTrigger({
 function DropdownMenuSubContent({
   className,
   collisionPadding = MENU_COLLISION_PADDING,
+  onKeyDown,
   onKeyDownCapture,
   onPointerDownCapture,
   ref,
@@ -679,11 +723,17 @@ function DropdownMenuSubContent({
     onKeyDownCapture,
     onPointerDownCapture,
   });
+  const checkedRef = useCheckedMenu(modality.ref);
   return (
     <DropdownMenuPrimitive.SubContent
       data-slot="dropdown-menu-sub-content"
       collisionPadding={collisionPadding}
       {...modality}
+      ref={checkedRef}
+      onKeyDown={(event) => {
+        handleMenuKey(event);
+        onKeyDown?.(event);
+      }}
       className={cn(MENU_SURFACE_CLASS_NAME, 'overflow-hidden', MENU_EASE_CLASS_NAME, className)}
       {...props}
     />

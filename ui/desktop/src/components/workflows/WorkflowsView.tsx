@@ -482,23 +482,47 @@ export default function WorkflowsView() {
       ],
       primary: {
         label: copy.run,
+        action: 'run',
         onSelect: () => handleStartWorkflowChat(workflow),
         closeCard: true,
       },
       menu: [
         ...(!isBrowserSurface()
-          ? [{ label: copy.runInNewWindow, onSelect: () => handleStartWorkflowChatInNewWindow(id) }]
+          ? [
+              {
+                label: copy.runInNewWindow,
+                action: 'open-window' as const,
+                onSelect: () => handleStartWorkflowChatInNewWindow(id),
+              },
+            ]
           : []),
-        { label: copy.edit, onSelect: () => handleEditWorkflow(manifest) },
-        { label: copy.slashCommandItem, onSelect: () => handleOpenSlashCommandDialog(manifest) },
-        { label: copy.scheduleItem, onSelect: () => handleOpenScheduleDialog(manifest) },
+        { label: copy.edit, action: 'edit', onSelect: () => handleEditWorkflow(manifest) },
+        {
+          label: copy.slashCommandItem,
+          action: 'slash-command',
+          onSelect: () => handleOpenSlashCommandDialog(manifest),
+        },
+        {
+          label: copy.scheduleItem,
+          action: 'schedule',
+          onSelect: () => handleOpenScheduleDialog(manifest),
+        },
         { kind: 'separator' },
-        { label: copy.copyLink, onSelect: () => void handleCopyDeeplink(manifest) },
-        { label: copy.copyYaml, onSelect: () => void handleCopyYaml(manifest) },
-        { label: copy.exportToFile, onSelect: () => void handleExportFile(manifest) },
+        {
+          label: copy.copyLink,
+          action: 'copy-link',
+          onSelect: () => void handleCopyDeeplink(manifest),
+        },
+        { label: copy.copyYaml, action: 'copy', onSelect: () => void handleCopyYaml(manifest) },
+        {
+          label: copy.exportToFile,
+          action: 'export',
+          onSelect: () => void handleExportFile(manifest),
+        },
         { kind: 'separator' },
         {
           label: installed ? copy.remove : copy.delete,
+          action: 'delete',
           onSelect: () => setWorkflowToDelete(manifest),
           destructive: true,
         },
@@ -513,6 +537,7 @@ export default function WorkflowsView() {
       ? undefined
       : {
           label: copy.addToMine,
+          action: 'run',
           onSelect: addFromMarketplace,
           disabled: adding || loading || !!error || addError?.needsRefresh,
         },
@@ -530,8 +555,16 @@ export default function WorkflowsView() {
           filterLabel={copy.filterLabel}
           loading={loading && !adding && !savedWorkflows.length}
           addActions={[
-            { label: copy.newWorkflow + '…', onSelect: () => setShowCreateDialog(true) },
-            { label: copy.importWorkflow + '…', onSelect: () => setShowImportDialog(true) },
+            {
+              label: copy.newWorkflow + '…',
+              action: 'new',
+              onSelect: () => setShowCreateDialog(true),
+            },
+            {
+              label: copy.importWorkflow + '…',
+              action: 'import',
+              onSelect: () => setShowImportDialog(true),
+            },
           ]}
           onCreate={() => setShowCreateDialog(true)}
           onRefresh={() => {

@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { menuKeys } from '../test/menuKeys';
 import { onQuotedText, type QuotedText } from '../utils/quotedText';
 import { setTermDoor } from './dictionary/termDoor';
 import { QuotableBox, TranscriptSelectionMenu } from './TranscriptSelectionMenu';
@@ -126,8 +127,8 @@ describe("the conversation's selection menu", () => {
     select('Their words');
     fireEvent.contextMenu(screen.getByText('Their words'));
     const copy = await screen.findByRole('menuitem', { name: 'Copy' });
-    expect(screen.getAllByRole('menuitem')).toHaveLength(1);
-    expect(screen.getByRole('menu')).toHaveTextContent(/^Copy$/);
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([['Copy', 'C']]);
+    expect(screen.getByRole('menu')).toHaveTextContent(/^CopyC$/);
     fireEvent.click(copy);
     expect(copySelectedText).toHaveBeenCalledExactlyOnceWith('Their words');
   });
@@ -141,10 +142,10 @@ describe("the conversation's selection menu", () => {
     fireEvent.contextMenu(screen.getByText('The answer'), { clientX: 12, clientY: 34 });
     await screen.findByRole('menu');
     expect(door).toHaveBeenCalledExactlyOnceWith({ selectionText: 'The answer', x: 12, y: 34 });
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Ask about it',
-      'Copy',
-      'Add to Biorouter dictionary…',
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      ['Ask about it', 'A'],
+      ['Copy', 'C'],
+      ['Add to Biorouter dictionary…', 'B'],
     ]);
     expect(add).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Add to Biorouter dictionary…' }));
@@ -155,10 +156,14 @@ describe("the conversation's selection menu", () => {
     select('The answer');
     fireEvent.contextMenu(screen.getByText('The answer'));
     await screen.findByRole('menu');
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Ask about it',
-      'Copy',
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      ['Ask about it', 'A'],
+      ['Copy', 'C'],
     ]);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'a', code: 'KeyA' });
+    expect(quotes).toHaveLength(1);
+    expect(quotes[0].text).toBe('The answer');
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
   });
 
   it('names the Chat summary as the source of its words', async () => {

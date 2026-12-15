@@ -164,12 +164,17 @@ export default function ExtensionItem({
 
   const menu: RowActionItem[] = editable
     ? [
-        { label: EXTENSION_ROW_COPY.configure, onSelect: () => onConfigure?.(extension) },
+        {
+          label: EXTENSION_ROW_COPY.configure,
+          action: 'configure',
+          onSelect: () => onConfigure?.(extension),
+        },
         ...(removable
           ? ([
               { kind: 'separator' },
               {
                 label: EXTENSION_ROW_COPY.remove,
+                action: 'delete',
                 onSelect: () => onRemove?.(extension),
                 destructive: true,
               },

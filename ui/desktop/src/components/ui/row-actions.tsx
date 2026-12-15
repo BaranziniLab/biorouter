@@ -20,10 +20,10 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from './dropdown-menu';
 import { isContextMenuKey, openContextMenuFromKeyboard } from './keyboardContextMenu';
+import type { MenuKeyAction } from './menu-key';
 import { Tooltip, TooltipContent, TooltipTrigger } from './Tooltip';
 import { useSurfaceTriggerHint } from './surfaceTriggerHint';
 import { uiCopy } from './copy';
@@ -70,8 +70,9 @@ export type RowActionItem =
       /** Danger ink and wash: a destructive action. */
       destructive?: boolean;
       disabled?: boolean;
-      /** A shortcut hint at the trailing edge (`text-supporting` muted). */
-      shortcut?: string;
+      /** What it does, which gives it its letter, the same in both menus
+       * (`shortcuts/menuKeys.ts`). `null` is no key on purpose. */
+      action?: MenuKeyAction;
       testId?: string;
     }
   | { kind: 'separator' }
@@ -148,11 +149,11 @@ export function RowActionMenuItems({ items }: { items: ReadonlyArray<RowActionIt
             variant={item.destructive ? 'destructive' : 'default'}
             disabled={item.disabled}
             data-testid={item.testId}
+            action={item.action}
             onSelect={() => item.onSelect()}
           >
             {Icon ? <Icon aria-hidden /> : null}
             <span className="min-w-0 flex-1 truncate">{item.label}</span>
-            {item.shortcut ? <DropdownMenuShortcut>{item.shortcut}</DropdownMenuShortcut> : null}
           </DropdownMenuItem>
         );
       })}
@@ -176,13 +177,11 @@ export function RowContextMenuItems({ items }: { items: ReadonlyArray<RowActionI
             variant={item.destructive ? 'destructive' : 'default'}
             disabled={item.disabled}
             data-testid={item.testId}
+            action={item.action}
             onSelect={() => item.onSelect()}
           >
             {Icon ? <Icon aria-hidden /> : null}
             <span className="min-w-0 flex-1 truncate">{item.label}</span>
-            {item.shortcut ? (
-              <span className="ml-auto text-supporting text-text-muted">{item.shortcut}</span>
-            ) : null}
           </ContextMenuItem>
         );
       })}

@@ -204,6 +204,7 @@ export function ViewInteraction({ children, title = '', onAsk }: InteractionProp
         <ContextMenuContent onCloseAutoFocus={(event) => event.preventDefault()}>
           {onAsk && (
             <ContextMenuItem
+              action="ask"
               disabled={!snapshot?.text}
               onSelect={() => snapshot && onAsk(snapshot.text, snapshot.selection, snapshot.state)}
             >
@@ -211,6 +212,7 @@ export function ViewInteraction({ children, title = '', onAsk }: InteractionProp
             </ContextMenuItem>
           )}
           <ContextMenuItem
+            action="copy"
             disabled={!snapshot?.text}
             onSelect={() => {
               if (snapshot?.text) void copy(snapshot.text);

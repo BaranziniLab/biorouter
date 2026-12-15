@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { SwitchState } from '../../api';
 import type { ItemCredit } from '../baam/credits';
 import type { RegistryLoad } from '../baam/registry';
+import type { MenuKeyAction } from '../ui/menu-key';
 import type { RowActionItem } from '../ui/row-actions';
 
 export type { SwitchState };
@@ -9,6 +10,9 @@ export type LibraryKind = 'skill' | 'extension' | 'workflow';
 export type LibrarySource = 'personal' | 'installed' | 'builtin' | 'market';
 export interface LibraryAction {
   label: string;
+  /** What it does, which gives it its letter where a row's menu offers it too
+   * (`shortcuts/menuKeys.ts`). `null` for one that is only ever a button. */
+  action?: MenuKeyAction;
   onSelect: () => void | Promise<unknown>;
   disabled?: boolean;
   /** An action opening its own review or confirmation must release the detail dialog. */

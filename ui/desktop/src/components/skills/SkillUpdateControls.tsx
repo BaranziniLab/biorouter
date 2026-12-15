@@ -142,18 +142,24 @@ export function updateMenuItems(
   const { installId, summary, status } = updates;
   const tracked = Boolean(summary || (status && status.state !== 'notTracked'));
   if (tracked) {
-    items.push({ label: SKILL_UPDATES_COPY.checkNow, onSelect: handlers.onCheck });
+    items.push({
+      label: SKILL_UPDATES_COPY.checkNow,
+      action: 'check-updates',
+      onSelect: handlers.onCheck,
+    });
     const stopped = (summary?.updates ?? status?.updates) === 'off';
     if (summary || status?.managed === false) {
       items.push(
         stopped
           ? {
               label: SKILL_UPDATES_COPY.resume,
+              action: 'auto-updates',
               onSelect: () => handlers.onSetUpdates(installId, 'auto'),
               testId: 'skill-update-resume',
             }
           : {
               label: SKILL_UPDATES_COPY.stop,
+              action: 'auto-updates',
               onSelect: () => handlers.onSetUpdates(installId, 'off'),
               testId: 'skill-update-stop',
             }
@@ -166,12 +172,15 @@ export function updateMenuItems(
     for (const backup of backups) {
       items.push({
         label: backupText(backup),
+        // A saved version is a value: the arrows and typing to find reach it.
+        action: null,
         onSelect: () => handlers.onRestore(installId, backup.name),
         testId: 'skill-update-restore',
       });
     }
     items.push({
       label: SKILL_UPDATES_COPY.deleteSaved,
+      action: 'delete-saved',
       onSelect: () => handlers.onDeleteSaved(installId),
       testId: 'skill-update-delete-saved',
     });
@@ -179,6 +188,7 @@ export function updateMenuItems(
   if (!summary && updates.replaceable) {
     items.push({
       label: SKILL_UPDATES_COPY.replace,
+      action: 'replace',
       onSelect: () => handlers.onReplace(installId),
       testId: 'skill-update-replace',
     });

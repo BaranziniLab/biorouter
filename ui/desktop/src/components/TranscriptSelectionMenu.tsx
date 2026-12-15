@@ -130,6 +130,7 @@ export function TranscriptSelectionMenu({
               </p>
             )}
             <ContextMenuItem
+              action="ask"
               disabled={!current || !!reason}
               onSelect={() => {
                 if (!snapshot || !ask || !('text' in ask)) return;
@@ -145,6 +146,7 @@ export function TranscriptSelectionMenu({
           </>
         )}
         <ContextMenuItem
+          action="copy"
           onSelect={() => {
             if (snapshot) void copySelection(snapshot.selection.copy);
           }}
@@ -152,7 +154,7 @@ export function TranscriptSelectionMenu({
           Copy
         </ContextMenuItem>
         {snapshot?.addTerm && (
-          <ContextMenuItem onSelect={snapshot.addTerm}>
+          <ContextMenuItem action="add-to-dictionary" onSelect={snapshot.addTerm}>
             {BIOROUTER_DICTIONARY_LABEL}
           </ContextMenuItem>
         )}

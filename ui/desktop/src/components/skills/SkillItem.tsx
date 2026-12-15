@@ -67,11 +67,15 @@ export default function SkillItem({
   // Rust owns the seeder, so Rust owns the answer.
   const builtin = skill.builtin;
   const menu: RowActionItem[] = [
-    { label: SKILLS_COPY.openFolder, onSelect: onOpen },
-    { label: SKILLS_COPY.copySkillMd, onSelect: onShare },
+    { label: SKILLS_COPY.openFolder, action: 'open', onSelect: onOpen },
+    { label: SKILLS_COPY.copySkillMd, action: 'copy', onSelect: onShare },
     ...(onShowProvenance
       ? ([
-          { label: CREDITS_COPY.showProvenance, onSelect: onShowProvenance },
+          {
+            label: CREDITS_COPY.showProvenance,
+            action: 'provenance',
+            onSelect: onShowProvenance,
+          },
         ] satisfies RowActionItem[])
       : []),
     ...(updateHandlers ? updateMenuItems(updates, updateHandlers) : []),
@@ -80,6 +84,7 @@ export default function SkillItem({
           { kind: 'separator' },
           {
             label: SKILLS_COPY.delete,
+            action: 'delete',
             onSelect: onDelete,
             destructive: true,
             testId: 'skill-row-delete',

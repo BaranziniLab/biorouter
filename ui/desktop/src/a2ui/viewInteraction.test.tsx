@@ -4,6 +4,7 @@ import { foldMessages } from './engine';
 import { CATALOG_ID, type Prompt } from './protocol';
 import { SurfaceView } from './SurfaceView';
 import { inspectOnPress, useViewDetails, useItemMenu, ViewInteraction } from './viewInteraction';
+import { menuKeys } from '../test/menuKeys';
 
 function Mark({ zoom }: { zoom: number }) {
   const menu = useItemMenu();
@@ -184,13 +185,18 @@ describe('inspect a response', () => {
     const { rerender } = render(pair(125));
     fireEvent.contextMenu(screen.getAllByText('Target')[0]);
     const item = await screen.findByRole('menuitem', { name: 'Ask about it' });
-    expect(screen.getAllByRole('menuitem').map((node) => node.textContent)).toEqual([
-      'Ask about it',
-      'Copy',
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      ['Ask about it', 'A'],
+      ['Copy', 'C'],
     ]);
     rerender(pair(150));
     fireEvent.click(item);
     expect(ask).toHaveBeenCalledExactlyOnceWith('Day 4', { Day: 4 }, { Zoom: '125%' });
+
+    fireEvent.contextMenu(screen.getAllByText('Target')[0]);
+    fireEvent.keyDown(await screen.findByRole('menu'), { key: 'a', code: 'KeyA' });
+    expect(ask).toHaveBeenLastCalledWith('Day 4', { Day: 4 }, { Zoom: '150%' });
+    expect(ask).toHaveBeenCalledTimes(2);
   });
 
   it('offers only Copy in read-only viewers, even when a mark supplies details', async () => {

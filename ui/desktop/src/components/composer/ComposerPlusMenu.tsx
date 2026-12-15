@@ -6,6 +6,7 @@ import { cn } from '../../utils';
 import { Plus } from '../icons/app-icons';
 import { Button } from '../ui/button';
 import { MENU_ROW_CLASS_NAME, MENU_ROW_TRAILING_CLASS_NAME } from '../ui/dropdown-menu';
+import { MenuKeyHint, handleMenuKey, menuKeyProps, useCheckedMenu } from '../ui/menu-key';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { SegmentedControl, type SegmentedOption } from '../ui/segmented-control';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip';
@@ -117,6 +118,7 @@ export function ComposerPlusMenu({
   const [segment, setSegment] = useState<PlusSegment>('add');
   const inputRef = useRef<HTMLInputElement>(null);
   const addListRef = useRef<HTMLDivElement>(null);
+  const checkedAddListRef = useCheckedMenu(addListRef);
   // What to run once the popover has closed: a mention or a command (which puts
   // the caret in the text), or the monitors dialog (which takes focus itself).
   const afterClose = useRef<(() => void) | null>(null);
@@ -180,9 +182,10 @@ export function ComposerPlusMenu({
     onOpenChange(false);
   };
 
-  // The Add list is a menu: Up and Down move between its rows, Home and End jump
-  // to the ends, the way every menu in the app moves.
+  // The Add list is a menu: a row's letter runs it, Up and Down move between its
+  // rows, Home and End jump to the ends, the way every menu in the app works.
   const onAddListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    handleMenuKey(event);
     const rows = [
       ...(addListRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []),
     ];
@@ -288,8 +291,9 @@ export function ComposerPlusMenu({
           {segment === 'add' && (
             <div className="br-picker-panel br-plus-add" data-testid="composer-plus-add-panel">
               <div
-                ref={addListRef}
+                ref={checkedAddListRef}
                 role="menu"
+                data-menu-keys=""
                 aria-label={COPY.addListLabel}
                 className="br-plus-add__list"
                 onKeyDown={onAddListKeyDown}
@@ -298,6 +302,7 @@ export function ComposerPlusMenu({
                   type="button"
                   role="menuitem"
                   data-testid="composer-plus-attach"
+                  {...menuKeyProps('attach')}
                   className={cn(MENU_ROW_CLASS_NAME, 'br-plus-action')}
                   onClick={() => {
                     // The system dialog needs the click's activation, so it opens
@@ -307,11 +312,13 @@ export function ComposerPlusMenu({
                   }}
                 >
                   {COPY.attachFile}
+                  <MenuKeyHint action="attach" />
                 </button>
                 <button
                   type="button"
                   role="menuitem"
                   data-testid="composer-plus-quote"
+                  {...menuKeyProps('quote-file')}
                   className={cn(MENU_ROW_CLASS_NAME, 'br-plus-action')}
                   onClick={() => {
                     onQuoteFile();
@@ -319,26 +326,31 @@ export function ComposerPlusMenu({
                   }}
                 >
                   {COPY.quoteFile}
+                  <MenuKeyHint action="quote-file" />
                 </button>
                 <button
                   type="button"
                   role="menuitem"
                   data-testid="composer-plus-mention"
+                  {...menuKeyProps('mention')}
                   className={cn(MENU_ROW_CLASS_NAME, 'br-plus-action')}
                   onClick={() => closeThen(() => onInsertTrigger('@'))}
                 >
                   {COPY.mention}
                   <span className={MENU_ROW_TRAILING_CLASS_NAME}>{COPY.mentionHint}</span>
+                  <MenuKeyHint action="mention" />
                 </button>
                 <button
                   type="button"
                   role="menuitem"
                   data-testid="composer-plus-commands"
+                  {...menuKeyProps('commands')}
                   className={cn(MENU_ROW_CLASS_NAME, 'br-plus-action')}
                   onClick={() => closeThen(() => onInsertTrigger('/'))}
                 >
                   {COPY.commands}
                   <span className={MENU_ROW_TRAILING_CLASS_NAME}>{COPY.commandsHint}</span>
+                  <MenuKeyHint action="commands" />
                 </button>
                 {onOpenDecisionMonitors ? (
                   <>
@@ -347,10 +359,12 @@ export function ComposerPlusMenu({
                       type="button"
                       role="menuitem"
                       data-testid="composer-plus-decision-monitors"
+                      {...menuKeyProps('monitors')}
                       className={cn(MENU_ROW_CLASS_NAME, 'br-plus-action')}
                       onClick={() => closeThen(onOpenDecisionMonitors)}
                     >
                       {COPY.decisionMonitors}
+                      <MenuKeyHint action="monitors" />
                     </button>
                   </>
                 ) : null}

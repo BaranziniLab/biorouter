@@ -524,10 +524,18 @@ export default function SkillsView() {
     const registryId = row?.summary?.registryId;
     const listing = registryId ? market.find((skill) => skill.id === registryId) : undefined;
     const menu: RowActionItem[] = [
-      { label: SKILLS_COPY.openFolder, onSelect: () => openFolder(record.directory) },
+      {
+        label: SKILLS_COPY.openFolder,
+        action: 'open',
+        onSelect: () => openFolder(record.directory),
+      },
     ];
     if (entry.kind === 'single')
-      menu.push({ label: SKILLS_COPY.copySkillMd, onSelect: () => void copySkill(entry.skill) });
+      menu.push({
+        label: SKILLS_COPY.copySkillMd,
+        action: 'copy',
+        onSelect: () => void copySkill(entry.skill),
+      });
     const provenance = record.creditsFile;
     menu.push(...updateMenuItems(row, updateHandlers));
     if (removal !== 'none') {
@@ -535,6 +543,7 @@ export default function SkillsView() {
         { kind: 'separator' },
         {
           label: removal === 'link' ? SKILLS_COPY.removeLink : SKILLS_COPY.delete,
+          action: 'delete',
           onSelect: () => setPendingDelete(entry),
           destructive: true,
           testId: 'skill-row-delete',
@@ -608,15 +617,24 @@ export default function SkillsView() {
       busy: row && pending.includes(row.installId) ? 'Updating…' : undefined,
       updateVersion: ordinary ? status.availableVersion || SKILL_UPDATES_COPY.update : undefined,
       primary: retry
-        ? { label: SKILL_UPDATES_COPY.checkNow, onSelect: updateHandlers.onCheck }
+        ? {
+            label: SKILL_UPDATES_COPY.checkNow,
+            action: 'check-updates',
+            onSelect: updateHandlers.onCheck,
+          }
         : ordinary
-          ? { label: SKILL_UPDATES_COPY.update, onSelect: () => targetedUpdate([status.installId]) }
+          ? {
+              label: SKILL_UPDATES_COPY.update,
+              action: 'update',
+              onSelect: () => targetedUpdate([status.installId]),
+            }
           : row && edited && active
             ? {
                 label:
                   status?.action === 'switch'
                     ? SKILL_UPDATES_COPY.switch
                     : SKILL_UPDATES_COPY.update,
+                action: 'update',
                 onSelect: () => updateHandlers.onApply(row.installId),
               }
             : undefined,
@@ -624,6 +642,7 @@ export default function SkillsView() {
         row && edited && active
           ? {
               label: SKILL_UPDATES_COPY.keepMine,
+              action: null,
               onSelect: () => updateHandlers.onKeep(row.installId),
             }
           : undefined,
@@ -736,6 +755,7 @@ export default function SkillsView() {
             ? undefined
             : {
                 label: plan ? ADD_SKILL_COPY.installBundle : 'Install',
+                action: null,
                 disabled,
                 onSelect: () =>
                   runOnce([marketId(skill)], () => install(skill, plan ? 'bundle' : undefined)),
@@ -744,6 +764,7 @@ export default function SkillsView() {
             !installed && plan
               ? {
                   label: ADD_SKILL_COPY.installSeparately,
+                  action: null,
                   disabled,
                   onSelect: () => runOnce([marketId(skill)], () => install(skill, 'individual')),
                 }
@@ -799,10 +820,19 @@ export default function SkillsView() {
             filterLabel={SKILLS_COPY.filterLabel}
             moreLabel={SKILL_UPDATES_COPY.pageMenu}
             addActions={[
-              { label: SKILLS_COPY.fromSource, onSelect: () => setIsAddModalOpen(true) },
-              { label: SKILLS_COPY.write, onSelect: () => setIsCustomModalOpen(true) },
+              {
+                label: SKILLS_COPY.fromSource,
+                action: 'install-source',
+                onSelect: () => setIsAddModalOpen(true),
+              },
+              {
+                label: SKILLS_COPY.write,
+                action: 'new',
+                onSelect: () => setIsCustomModalOpen(true),
+              },
               {
                 label: SKILLS_COPY.bulk,
+                action: 'install-many',
                 onSelect: () => setIsBrowseModalOpen(true),
                 disabled: Boolean(catalog.error) || catalog.generation === 0 || pending.length > 0,
               },
@@ -810,11 +840,13 @@ export default function SkillsView() {
             pageActions={[
               {
                 label: SKILL_UPDATES_COPY.checkAll,
+                action: 'check-updates',
                 onSelect: updateHandlers.onCheck,
                 disabled: pending.includes('updates:check'),
               },
               {
                 label: SKILL_UPDATES_COPY.history,
+                action: 'history',
                 onSelect: () => setIsHistoryOpen(true),
                 testId: 'skill-update-history-open',
               },
@@ -824,6 +856,7 @@ export default function SkillsView() {
                 ? {
                     label:
                       ordinaryIds.length === 1 ? 'Update 1' : 'Update all ' + ordinaryIds.length,
+                    action: null,
                     disabled: ordinaryIds.some((id) => pending.includes(id)),
                     onSelect: () => targetedUpdate(ordinaryIds),
                   }

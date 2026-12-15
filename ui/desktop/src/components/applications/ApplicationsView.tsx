@@ -558,16 +558,22 @@ export function ApplicationItem({
           chat.kind === 'available' && chat.via === 'subagent'
             ? copy.openSubagentRun
             : copy.openChat,
+        action: 'open',
         onSelect: onOpenConversation,
         disabled: isOpeningChat,
       }
-    : { label: chatNote ?? copy.openChat, onSelect: onOpenConversation, disabled: true };
+    : {
+        label: chatNote ?? copy.openChat,
+        action: 'open',
+        onSelect: onOpenConversation,
+        disabled: true,
+      };
 
   const menu: RowActionItem[] = [
     chatItem,
-    { label: copy.exportItem, onSelect: onExport, disabled: isExporting },
+    { label: copy.exportItem, action: 'export', onSelect: onExport, disabled: isExporting },
     { kind: 'separator' },
-    { label: copy.delete, onSelect: onDelete, destructive: true },
+    { label: copy.delete, action: 'delete', onSelect: onDelete, destructive: true },
   ];
 
   return (
@@ -664,7 +670,9 @@ function BrokenApplicationItem({
   reason: string;
   onDelete: () => void;
 }) {
-  const menu: RowActionItem[] = [{ label: copy.delete, onSelect: onDelete, destructive: true }];
+  const menu: RowActionItem[] = [
+    { label: copy.delete, action: 'delete', onSelect: onDelete, destructive: true },
+  ];
   return (
     <RowContextMenu items={menu}>
       <div className="biorouter-list-row flex items-center gap-3" data-testid="app-row">
