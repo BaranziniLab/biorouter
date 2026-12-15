@@ -13417,6 +13417,76 @@
         ]
       }
     },
+    "/sessions/{session_id}/figures/{figure_id}/look": {
+      "post": {
+        "tags": [
+          "Session Management"
+        ],
+        "operationId": "set_figure_look",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "The chat the figure is in",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "figure_id",
+            "in": "path",
+            "description": "The figure, by the id its result gives it",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FigureLookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What is kept for the figure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FigureLookResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid session id, figure id or body (plain text)"
+          },
+          "401": {
+            "description": "Unauthorized - Invalid or missing API key"
+          },
+          "403": {
+            "description": "Refused: the chat is out of reach, or the request does not carry the person's proof (plain text)"
+          },
+          "404": {
+            "description": "Session not found (plain text)"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/sessions/{session_id}/name": {
       "put": {
         "tags": [
@@ -24023,6 +24093,37 @@
           "hidden"
         ]
       },
+      "FigureLookRequest": {
+        "type": "object",
+        "description": "Everything the person has chosen for one figure. An empty list is the figure as it was made.",
+        "required": [
+          "quick"
+        ],
+        "properties": {
+          "quick": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuickLook"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "FigureLookResponse": {
+        "type": "object",
+        "required": [
+          "quick"
+        ],
+        "properties": {
+          "quick": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuickLook"
+            },
+            "description": "What is kept for the figure, each look once."
+          }
+        }
+      },
       "FileCapability": {
         "type": "object",
         "description": "A file selection the person made, as `POST /crew/files` and its confirm route answer it:\nthe capability a transfer is started with, and what was chosen.",
@@ -30165,6 +30266,15 @@
           }
         },
         "additionalProperties": false
+      },
+      "QuickLook": {
+        "type": "string",
+        "description": "One of the looks offered under a figure. The page knows them by these names (`quick` in `figure-style.json`).",
+        "enum": [
+          "larger",
+          "fewer",
+          "other"
+        ]
       },
       "RawAudioContent": {
         "type": "object",

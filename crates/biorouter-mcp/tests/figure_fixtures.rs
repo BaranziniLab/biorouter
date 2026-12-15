@@ -57,8 +57,8 @@ async fn draw(kind: &str, data: &Value) -> CallToolResult {
         .unwrap_or_else(|error| panic!("{kind}: {}", error.message))
 }
 
-/// The template a kind is drawn with, and the text just before its payload.
-fn template_of(kind: &str) -> (String, String) {
+/// The text just before a kind's payload in its template.
+fn before_payload(kind: &str) -> String {
     let name = match kind {
         "calendar_heatmap" => "calendar",
         "flowchart" | "gantt" | "sequence" | "mindmap" | "er_diagram" | "state_diagram"
@@ -70,8 +70,7 @@ fn template_of(kind: &str) -> (String, String) {
         .join(format!("{name}_template.html"));
     let template = std::fs::read_to_string(&path).unwrap();
     let payload = regex::Regex::new(r"([^\n]*)\{\{[A-Z]+_(?:DATA|CODE)\}\}").unwrap();
-    let before = payload.captures(&template).expect("a payload slot")[1].to_owned();
-    (template, before)
+    payload.captures(&template).expect("a payload slot")[1].to_owned()
 }
 
 /// The payload a page was handed, read back off its script.
@@ -117,19 +116,18 @@ fn every_kind_has_one_example() {
 
 #[tokio::test]
 async fn every_example_draws_with_the_payload_it_says() {
-    // The older page script names `{{COMMON}}` in a comment.
-    let slot = regex::Regex::new(r"\{\{(?:ASSETS|FIGURE|TITLE|[A-Z]+_(?:DATA|CODE))\}\}").unwrap();
+    let slot = regex::Regex::new(r"\{\{[A-Z_]+\}\}").unwrap();
     for (kind, fixture) in fixtures() {
         let html = html_of(&draw(&kind, &fixture["data"]).await);
         assert!(!slot.is_match(&html), "{kind} left a slot unfilled");
-        let got = payload_of(&html, &template_of(&kind).1);
+        let got = payload_of(&html, &before_payload(&kind));
         let page = fixture.get("page").unwrap_or(&fixture["data"]);
         assert!(same(page, &got), "{kind}: {page}\n{got}");
     }
 }
 
-/// Every kind takes a title and a caption. A page drawn with `{{FIGURE}}` gets
-/// them as data: text that looks like markup or like a slot stays text.
+/// Every kind takes a title and a caption, as data: text that looks like
+/// markup or like a slot stays text.
 #[tokio::test]
 async fn every_kind_takes_a_title_and_a_caption() {
     const CAPTION: &str =
@@ -144,9 +142,6 @@ async fn every_kind_takes_a_title_and_a_caption() {
         data["caption"] = json!(CAPTION);
         let html = html_of(&draw(&kind, &data).await);
         assert!(!html.contains("<script>bad()"), "{kind}");
-        if !template_of(&kind).0.contains("{{FIGURE}}") {
-            continue;
-        }
         let words = payload_of(&html, "window.__BR_VIZ_TEXT__=");
         assert_eq!(words["title"], "What it shows", "{kind}");
         assert_eq!(
@@ -157,13 +152,52 @@ async fn every_kind_takes_a_title_and_a_caption() {
     }
 }
 
+/// Every kind as it is, with a look, and drawn from its own source as a custom figure, then
+/// reports of them all, plain and with a look.
 #[tokio::test]
 #[ignore = "writes every figure to $FIGURE_FIXTURE_DIR"]
 async fn dump_every_figure() {
     let out = PathBuf::from(std::env::var("FIGURE_FIXTURE_DIR").expect("set FIGURE_FIXTURE_DIR"));
     std::fs::create_dir_all(&out).unwrap();
+    let write = |name: String, result: &CallToolResult| {
+        std::fs::write(out.join(format!("{name}.html")), html_of(result)).unwrap()
+    };
+    let router = A2uiRouter::new();
+    let look = json!({
+        "text": "larger",
+        "legend": "bottom",
+        "rules": [{ "marks": { "top": 1 }, "color": "navy" }],
+    });
+    let figure =
+        |call: Value| router.render_figure(Parameters(serde_json::from_value(call).unwrap()));
+    let mut panels = Vec::new();
     for (kind, fixture) in fixtures() {
-        let html = html_of(&draw(&kind, &fixture["data"]).await);
-        std::fs::write(out.join(format!("{kind}.html")), html).unwrap();
+        let data = &fixture["data"];
+        write(kind.clone(), &draw(&kind, data).await);
+        let call = json!({ "kind": kind, "data": data, "look": look });
+        write(format!("{kind}.look"), &figure(call).await.unwrap());
+        panels.push(json!({ "figure": { "kind": kind, "data": data } }));
+
+        let asked = serde_json::from_value(json!({ "kind": kind, "source": true })).unwrap();
+        let told = router.describe_figure(Parameters(asked)).await.unwrap();
+        let told = &told.content[0].as_text().unwrap().text;
+        let mut call = serde_json::from_str::<Value>(told).unwrap()["source"].take();
+        if call.is_object() {
+            call["data"]["input"] = fixture.get("page").unwrap_or(data).clone();
+            write(format!("{kind}.source"), &figure(call).await.unwrap());
+        }
+    }
+    // A report takes 24 figures at most.
+    for (page, panels) in panels.chunks(17).enumerate() {
+        for look in [None, Some(&look)] {
+            let mut report = json!({ "title": "Every figure", "panels": panels });
+            if let Some(look) = look {
+                report["look"] = look.clone();
+            }
+            let params = serde_json::from_value(report).unwrap();
+            let drawn = router.render_dashboard(Parameters(params)).await.unwrap();
+            let name = if look.is_some() { ".look" } else { "" };
+            write(format!("report-{}{name}", page + 1), &drawn);
+        }
     }
 }

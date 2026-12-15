@@ -17,14 +17,7 @@ async fn cartesian_figures_preserve_literal_labels_and_readable_data() {
     ];
     for result in &results {
         let html = decode_html(result);
-        assert_figure_shell(
-            &html,
-            &[
-                "BioRouterViz.applyScientificStyles()",
-                "BioRouterViz.renderFigureData",
-                "role=\"img\"",
-            ],
-        );
+        assert_figure_shell(&html);
         assert!(html.contains("Δοκιμή 東京 \\u003cimg"));
         assert!(!html.contains(label));
     }

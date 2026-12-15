@@ -1018,6 +1018,7 @@ pub mod dictation;
 pub mod dictation_history;
 pub mod dictionary;
 pub mod errors;
+pub mod figures;
 pub mod folder_access;
 pub mod knowledge;
 pub mod llamacpp;
@@ -1083,6 +1084,7 @@ pub fn configure(state: Arc<crate::state::AppState>, secret_key: String) -> Rout
         .merge(decisions::routes(state.clone()))
         .merge(usage::routes(state.clone()))
         .merge(usage_limit::routes(state.clone()))
+        .merge(figures::routes(state.clone()))
         .merge(settings::routes(state.clone()))
         .merge(schedule::routes(state.clone()))
         .merge(setup::routes(state.clone()))

@@ -369,7 +369,11 @@
   "black": "ink",
   "text": "ink",
   "muted": "muted",
-  "ground": "ground"
+  "ground": "ground",
+  "accent": "accent",
+  "info": "info",
+  "success": "success",
+  "warning": "warning"
  },
  "brands": {
   "ucsf navy": "#052049",
@@ -880,5 +884,22 @@
   "other": [
    "palette"
   ]
+ },
+ "idle": {
+  "height": "its height follows what it holds",
+  "palette": "its parts share one quiet color, and a rule can color some of them",
+  "legend": "this figure has no key",
+  "place": "its color scale stays at the top",
+  "grid": "this figure draws no grid lines",
+  "labels": "this figure has no names to show or hide",
+  "shapes": "this figure has no groups of points or lines",
+  "gap": "this figure has no bars to space",
+  "axis": "this figure has no axis titles",
+  "tick": "this figure has no axis labels",
+  "key": "this figure has no key to style",
+  "name": "this figure has no names of its own to style",
+  "plain": "this diagram draws its parts in one quiet color",
+  "values": "this figure colors values, which take viridis, cividis, grey or two colors such as [\"light blue\", \"navy\"]",
+  "log": "this axis holds names or places, not numbers"
  }
 }

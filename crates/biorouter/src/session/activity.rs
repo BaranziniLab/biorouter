@@ -18,9 +18,11 @@
 //! An opening path runs its work inside [`opening`], and machine-wide
 //! housekeeping that sweeps many chats at once runs inside [`housekeeping`]
 //! (uninstalling an extension prunes it from every saved roster that names it:
-//! a cleanup the person did to the machine, not to any one chat). The two
-//! scopes are the same scope under two names, so a door says which it is.
-//! Inside either one the **setup** writes leave `updated_at` alone:
+//! a cleanup the person did to the machine, not to any one chat). How a chat's
+//! content is shown to the person reading it is kept inside [`viewing`] (a figure
+//! drawn with larger text: the figure, the answer and the chat are what they
+//! were). The three scopes are the same scope under three names, so a door says
+//! which it is. Inside any of them the **setup** writes leave `updated_at` alone:
 //!
 //! * the provider bind (`SessionStorage::bind_provider_if_allowed`);
 //! * the extension-data write (`SessionStorage::update_extension_data`, which
@@ -105,10 +107,20 @@ where
     NOT_ACTIVITY.scope((), f).await
 }
 
+/// Run `f` as a change to how a chat is shown, not to what is in it (the looks
+/// a person picks under a figure). The setup writes beneath it do not move the
+/// chat, exactly as inside [`opening`].
+pub async fn viewing<F>(f: F) -> F::Output
+where
+    F: std::future::Future,
+{
+    NOT_ACTIVITY.scope((), f).await
+}
+
 /// Does a setup write made right now count as activity in its chat?
 ///
-/// `true` outside any [`opening`] or [`housekeeping`] scope, which is the
-/// pre-R-30 behaviour.
+/// `true` outside any [`opening`], [`housekeeping`] or [`viewing`] scope, which
+/// is the pre-R-30 behaviour.
 pub(crate) fn setup_write_is_activity() -> bool {
     NOT_ACTIVITY.try_with(|_| ()).is_err()
 }
@@ -140,8 +152,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn housekeeping_is_the_same_scope_under_its_own_name() {
+    async fn housekeeping_and_viewing_are_the_same_scope_under_their_own_names() {
         assert!(housekeeping(async { !setup_write_is_activity() }).await);
+        assert!(viewing(async { !setup_write_is_activity() }).await);
         assert!(opening(housekeeping(async { !setup_write_is_activity() })).await);
         assert!(setup_write_is_activity());
     }
@@ -154,8 +167,9 @@ mod tests {
     /// `workspace_set_tools` aimed at it and a Crew grant on it. Their writes
     /// stamp because none of them runs inside a scope, so wrapping one of them
     /// would freeze a chat the person just changed while every other test
-    /// stayed green. This census is what fails instead. A new opening door, or
-    /// a new machine-wide sweep, adds its row here on purpose.
+    /// stayed green. This census is what fails instead. A new opening door, a
+    /// new machine-wide sweep, or a new choice of how a chat is shown, adds its
+    /// row here on purpose.
     #[test]
     fn only_the_opening_and_housekeeping_doors_enter_a_scope() {
         use std::collections::BTreeMap;
@@ -182,8 +196,9 @@ mod tests {
         let needles = [
             format!("activity::{}(", "opening"),
             format!("activity::{}(", "housekeeping"),
+            format!("activity::{}(", "viewing"),
         ];
-        let mut found: BTreeMap<String, [usize; 2]> = BTreeMap::new();
+        let mut found: BTreeMap<String, [usize; 3]> = BTreeMap::new();
         let mut files = Vec::new();
         for krate in std::fs::read_dir(&crates)
             .expect("crates/ is readable")
@@ -196,7 +211,7 @@ mod tests {
                 continue;
             }
             let source = std::fs::read_to_string(&file).expect("source is readable");
-            let mut counts = [0_usize; 2];
+            let mut counts = [0_usize; 3];
             for line in source.lines() {
                 if line.trim_start().starts_with("//") {
                     continue;
@@ -205,7 +220,7 @@ mod tests {
                     *count += line.matches(needle.as_str()).count();
                 }
             }
-            if counts != [0, 0] {
+            if counts != [0; 3] {
                 let relative = file
                     .strip_prefix(&crates)
                     .expect("under crates/")
@@ -215,25 +230,28 @@ mod tests {
             }
         }
 
-        // [opening, housekeeping]
-        let expected: BTreeMap<String, [usize; 2]> = [
+        // [opening, housekeeping, viewing]
+        let expected: BTreeMap<String, [usize; 3]> = [
             // A cold agent restores the model the chat records.
-            ("biorouter/src/agents/agent.rs", [1, 0]),
+            ("biorouter/src/agents/agent.rs", [1, 0, 0]),
             // Uninstalling an extension prunes every saved roster.
-            ("biorouter/src/extension_install/removal.rs", [0, 1]),
+            ("biorouter/src/extension_install/removal.rs", [0, 1, 0]),
             // Removing a skill's redirect stub pins, in every chat, the
             // choices it was carrying (J-P06).
-            ("biorouter/src/agents/skill_redirects.rs", [0, 1]),
+            ("biorouter/src/agents/skill_redirects.rs", [0, 1, 0]),
             // Only the initial stdio bind restores a model. An explicit switch is activity.
-            ("biorouter-acp/src/models.rs", [1, 0]),
+            ("biorouter-acp/src/models.rs", [1, 0, 0]),
             // The WebSocket bind and the load-time directory.
-            ("biorouter-acp/src/server.rs", [2, 0]),
+            ("biorouter-acp/src/server.rs", [2, 0, 0]),
+            // The looks a person picks under a figure, chosen and taken into
+            // the figure (one write for both).
+            ("biorouter/src/agents/figure_looks.rs", [0, 0, 1]),
             // The CLI resume's bind and its roster save.
-            ("biorouter-cli/src/session/builder.rs", [2, 0]),
+            ("biorouter-cli/src/session/builder.rs", [2, 0, 0]),
             // `POST /agent/resume`.
-            ("biorouter-server/src/routes/agent.rs", [1, 0]),
+            ("biorouter-server/src/routes/agent.rs", [1, 0, 0]),
             // An app page's connect.
-            ("biorouter-server/src/routes/apps.rs", [1, 0]),
+            ("biorouter-server/src/routes/apps.rs", [1, 0, 0]),
         ]
         .into_iter()
         .map(|(file, counts)| (file.to_owned(), counts))

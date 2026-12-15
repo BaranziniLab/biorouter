@@ -32,22 +32,12 @@ macro_rules! err_render {
     }};
 }
 
-/// Whether a page draws with `{{FIGURE}}`. Its script brings the styles, the
-/// data view and the labels of the drawing; an older template writes its own,
-/// which the assertions below read.
-fn draws_with_figure_runtime(html: &str) -> bool {
-    html.contains("const figureCore =")
-}
-
-/// The parts of an older template every scientific figure carries.
-fn assert_figure_shell(html: &str, parts: &[&str]) {
-    if draws_with_figure_runtime(html) {
-        assert!(!html.contains("BioRouterViz.applyScientificStyles()"));
-        return;
-    }
-    for part in parts {
-        assert!(html.contains(part), "the page lost {part}");
-    }
+/// Every page draws with the figure runtime, which brings the styles, the data
+/// view and the labels of the drawing.
+fn assert_figure_shell(html: &str) {
+    assert!(html.contains("const figureCore ="));
+    assert!(html.contains("window.__BR_VIZ_STYLE__="));
+    assert!(!html.contains("{{FIGURE}}"));
 }
 
 include!("tests_hierarchies.rs");
@@ -78,16 +68,7 @@ async fn specialized_figures_keep_academic_shells_and_complete_escaped_labels() 
     ];
     for result in &results {
         let html = decode_html(result);
-        assert_figure_shell(
-            &html,
-            &[
-                "BioRouterViz.applyPageTheme()",
-                "BioRouterViz.palette",
-                "id=\"figureData\"",
-                "cell.textContent = String(value",
-                "overflow-wrap: anywhere",
-            ],
-        );
+        assert_figure_shell(&html);
         assert!(html.contains("Δοκιμή 東京🧬 \\u003cimg"));
         assert!(!html.contains(label));
         assert!(!html.contains("d3.scaleOrdinal(d3.schemeCategory10)"));
@@ -124,15 +105,7 @@ async fn scientific_figures_keep_readable_data_and_escaped_labels() {
     ];
     for result in &results {
         let html = decode_html(result);
-        assert_figure_shell(
-            &html,
-            &[
-                "BioRouterViz.applyScientificStyles()",
-                "BioRouterViz.renderFigureData",
-                "id=\"figureData\"",
-                "tabindex=\"0\" role=\"region\"",
-            ],
-        );
+        assert_figure_shell(&html);
         assert!(html.contains("Δοκιμή 東京🧬 \\u003cimg"));
         assert!(!html.contains(label));
         assert!(!html.contains("font-size: 2.5em"));
@@ -300,8 +273,9 @@ async fn test_class_ok_and_empty() {
     });
     let html = decode_html(&r);
     assert!(html.contains("classDiagram"));
-    // The inheritance arrow `<|--` is present but `<` is escaped to < in the blob.
-    assert!(html.contains("\\u003c|--"));
+    // The arrow points from the subclass to the class it extends.
+    let arrow = format!("{} --|> {}", mermaid_id("Dog"), mermaid_id("Animal"));
+    assert!(html.contains(&arrow), "{arrow}");
     err_render!(render_class_diagram, RenderClassParams, {"data": {"classes": []}});
 }
 
@@ -596,14 +570,8 @@ async fn test_chart_blob_escapes_malicious_title() {
     .unwrap();
     let result = router.show_chart(Parameters(params)).await.unwrap();
     let html = decode_html(&result);
-    let start = html.find("const chartData =").unwrap();
-    let snippet: String = html
-        .get(start..)
-        .unwrap_or_default()
-        .chars()
-        .take(300)
-        .collect();
-    assert!(!snippet.contains("</script>"));
+    assert!(!html.contains("<script>alert(1)"));
+    assert!(html.contains("\\u003c/script>\\u003cscript>alert(1)"));
 }
 
 #[tokio::test]
@@ -658,7 +626,7 @@ async fn generate_gallery() {
     gen!("histogram", render_histogram, RenderHistogramParams, {"data":{"title":"Ages","values":[21,23,25,28,31,33,34,34,35,37,40,41,42,45,52,55,61],"bins":7}});
     gen!("bubble", render_bubble, RenderBubbleParams, {"data":{"title":"Markets","datasets":[{"label":"2024","data":[{"x":10,"y":20,"r":15,"label":"A"},{"x":30,"y":12,"r":8,"label":"B"},{"x":22,"y":28,"r":22,"label":"C"}]}]}});
     gen!("area", render_area, RenderAreaParams, {"data":{"title":"Traffic","labels":["Jan","Feb","Mar","Apr"],"stacked":true,"datasets":[{"label":"Web","data":[10,15,12,18]},{"label":"Mobile","data":[5,9,14,11]}]}});
-    gen!("gauge", render_gauge, RenderGaugeParams, {"data":{"title":"CPU","value":72,"min":0,"max":100,"label":"%","thresholds":[{"value":50,"color":"#2ecc71"},{"value":80,"color":"#f6c945"},{"value":100,"color":"#e74c3c"}]}});
+    gen!("gauge", render_gauge, RenderGaugeParams, {"data":{"title":"CPU","value":72,"min":0,"max":100,"label":"%","thresholds":[{"value":50},{"value":80},{"value":100}]}});
     gen!("volcano", render_volcano, RenderVolcanoParams, {"data":{"title":"DE","points":[{"label":"TP53","log2fc":2.4,"negLog10P":6.1},{"label":"MYC","log2fc":-2.1,"negLog10P":5.2},{"label":"GAPDH","log2fc":0.1,"negLog10P":0.3},{"label":"EGFR","log2fc":1.5,"negLog10P":3.0}]}});
     gen!("manhattan", render_manhattan, RenderManhattanParams, {"data":{"title":"GWAS","points":[{"chrom":"1","pos":100,"negLog10P":3.0},{"chrom":"1","pos":5000,"negLog10P":5.5},{"chrom":"2","pos":200,"negLog10P":8.2,"label":"rs1"},{"chrom":"X","pos":300,"negLog10P":2.0}]}});
 

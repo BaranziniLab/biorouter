@@ -5416,7 +5416,14 @@ struct RunningTurn {
     ceiling: crate::privacy::CallCapability,
     /// The provider its requests go to, once the loop pinned it.
     provider: Option<String>,
+    /// The figures it drew, each with the id it answers to and the newest last
+    /// (`agents::figure_source`).
+    figures: Vec<(String, Value)>,
 }
+
+/// The figures of one turn that can be changed again before their results are
+/// stored, at most. Each is bounded by its own source, 512 KiB.
+const MAX_TURN_FIGURES: usize = 16;
 
 impl TurnCeilings {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, RunningTurn>> {
@@ -5441,6 +5448,7 @@ impl TurnCeilings {
                 token,
                 ceiling,
                 provider: None,
+                figures: Vec::new(),
             },
         );
         TurnCeilingHeld {
@@ -5472,6 +5480,31 @@ impl TurnCeilings {
     /// The provider the running turn's requests go to, or `None` outside a turn.
     pub(super) fn pinned_provider(&self, session_id: &str) -> Option<String> {
         self.lock().get(session_id)?.provider.clone()
+    }
+
+    /// Keep what the running turn drew under `id`, in place of an earlier
+    /// version. `false` outside a turn: the result then goes to no chat.
+    pub(super) fn keep_figure(&self, session_id: &str, id: &str, figure: &Value) -> bool {
+        let mut by_session = self.lock();
+        let Some(turn) = by_session.get_mut(session_id) else {
+            return false;
+        };
+        turn.figures.retain(|(known, _)| known != id);
+        if turn.figures.len() == MAX_TURN_FIGURES {
+            turn.figures.remove(0);
+        }
+        turn.figures.push((id.to_string(), figure.clone()));
+        true
+    }
+
+    /// What the running turn drew under `id`.
+    pub(super) fn figure(&self, session_id: &str, id: &str) -> Option<Value> {
+        let by_session = self.lock();
+        let figures = &by_session.get(session_id)?.figures;
+        figures
+            .iter()
+            .find(|(known, _)| known == id)
+            .map(|(_, figure)| figure.clone())
     }
 }
 

@@ -60,7 +60,13 @@
                     // Only the bottom axis is drawn, and the names begin at the left as a table's do.
                     g.querySelector('path').setAttribute('d', `M${narrow ? 1 : p.left} ${p.bottom}H${p.right}`);
                     for (const n of g.querySelectorAll('line')) if (Number(n.getAttribute('x2')) === p.left) n.remove();
-                    for (const t of g.querySelectorAll('text[text-anchor="end"]')) { t.setAttribute('x', 0); t.setAttribute('text-anchor', 'start'); }
+                    g.querySelectorAll('text[text-anchor="end"]').forEach((t, k) => {
+                        const name = look.on ? named(k, rows[k].label, size, t.getAttribute('fill')) : null;
+                        t.setAttribute('x', 0); t.setAttribute('text-anchor', 'start');
+                        if (look.on && !name) return t.remove();
+                        if (name && name.text !== rows[k].label) t.textContent = name.text;
+                        if (name) t.setAttribute('fill', name.color);
+                    });
                     if (log) for (const v of ratioTicks(svg.axes.xd, p.right - p.left, tick.size)) {
                         V.el(g, 'line', { x1: a.x(to(v)), x2: a.x(to(v)), y1: p.bottom, y2: p.bottom + A.tick, stroke: S.ink, 'stroke-width': A.line });
                         if (!tick.hidden) V.write(g, V.format(v), { 'data-tick': 'x', x: a.x(to(v)), y: p.bottom + A.tick + A.tickGap + size * 0.78, 'text-anchor': 'middle', 'font-size': tick.size, fill: tick.color });

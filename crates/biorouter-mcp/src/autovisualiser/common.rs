@@ -7,10 +7,11 @@
 //! `CallToolResult` shape) plus the robustness guards (size limits, semantic
 //! checks, lenient enum parsing helpers).
 
+use super::look::{self, Checked, ReportLook};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rmcp::model::{CallToolResult, Content, ErrorCode, ErrorData, ResourceContents, Role};
-use serde_json::Value;
-use std::sync::LazyLock;
+use serde_json::{json, Map, Value};
+use std::sync::{Arc, LazyLock, Mutex};
 
 // ---------------------------------------------------------------------------
 // Limits — guard against pathological payloads that would freeze the renderer.
@@ -118,6 +119,8 @@ pub enum Asset {
     D3Sankey,
     ChartJs,
     Leaflet,
+    /// The coastlines and `offlineMap()`, which draws them in a figure's own picture.
+    Land,
     Mermaid,
 }
 
@@ -129,6 +132,7 @@ impl Asset {
             Asset::D3Sankey => "d3-sankey",
             Asset::ChartJs => "chartjs",
             Asset::Leaflet => "leaflet",
+            Asset::Land => "land",
             Asset::Mermaid => "mermaid",
         }
     }
@@ -147,6 +151,7 @@ impl Asset {
                 ("js", MARKERCLUSTER_JS),
                 ("js", OFFLINE_MAP),
             ],
+            Asset::Land => vec![("js", OFFLINE_MAP)],
             Asset::Mermaid => vec![("js", MERMAID_MIN)],
         }
     }
@@ -527,29 +532,42 @@ pub fn inline_pinned_cdn_assets(html: &str) -> String {
 // Template assembly + result construction
 // ---------------------------------------------------------------------------
 
-/// Shared client runtime (theme, palette, auto-resize, error card) injected via `{{COMMON}}`.
-pub const COMMON_JS: &str = include_str!("templates/_common.js");
-
-/// The figure runtime injected via `{{FIGURE}}`: the one style file, the drawing
-/// core the app shares, the page side, and the css. `{{COMMON}}` is the older
-/// runtime, kept for the templates that still name it.
+/// The figure runtime injected via `{{FIGURE}}`, the same for every figure: the one style file, the look
+/// layer's words, the drawing core the app shares, the look layer, the page side and the css.
+///
+/// `ui/desktop/src/a2ui/figures.browser.test.ts` puts the same files together in the same order and draws
+/// every figure with them, so a change here is a change there. It must begin with the style: a report takes
+/// its own runtime from there on for every panel (see [`FIGURE_MARK`]).
 pub static FIGURE_JS: LazyLock<String> = LazyLock::new(|| {
-    let style: Value = serde_json::from_str(include_str!("figure/figure-style.json"))
-        .expect("bundled figure style");
-    let style = js_data(&style).expect("figure style as JSON");
-    let css = js_data(&Value::from(include_str!("figure/figure.css"))).expect("css as JSON");
-    // The app imports this file as a module; a page runs it as a plain script.
-    let core = include_str!("figure/figure-core.mjs").replacen(
-        "export const figureCore",
-        "const figureCore",
-        1,
-    );
-    let page = include_str!("figure/figure.js");
-    format!(
-        "window.__BR_VIZ_STYLE__={style};\n{core}\n{page}\n\
-         document.head.append(Object.assign(document.createElement('style'),{{textContent:{css}}}));"
-    )
+    let json = |text: &str| {
+        let value: Value = serde_json::from_str(text).expect("bundled figure table");
+        js_data(&value).expect("figure table as JSON")
+    };
+    // The app imports these files as modules; a page runs them as plain scripts.
+    let plain = |text: &str, name: &str| {
+        text.trim()
+            .replacen(&format!("export const {name}"), &format!("const {name}"), 1)
+    };
+    let css = js_data(&Value::from(include_str!("figure/figure.css").trim())).expect("css as JSON");
+    [
+        format!(
+            "window.__BR_VIZ_STYLE__={};",
+            json(include_str!("figure/figure-style.json"))
+        ),
+        format!("window.__BR_VIZ_LOOK_WORDS__={};", json(look::WORDS_JSON)),
+        plain(include_str!("figure/figure-core.mjs"), "figureCore"),
+        plain(include_str!("figure/look.mjs"), "lookLayer"),
+        include_str!("figure/figure.js").trim().to_owned(),
+        format!("document.head.append(Object.assign(document.createElement('style'),{{textContent:{css}}}));"),
+    ]
+    .join("\n")
 });
+
+/// What a report's panel holds in place of [`FIGURE_JS`]. A report of six figures would otherwise carry the
+/// same 200 KB six times: it holds the runtime once, in its own head, and its page puts it back here. The
+/// mark stands right before the script's end, and nothing a figure is given can spell that: its `<` is
+/// escaped.
+pub const FIGURE_MARK: &str = "/*AUTOVIS_FIGURE*/";
 
 /// The title and caption the model gave with the figure's `data`. Every kind
 /// takes both, whatever its own payload is, and the page prints them.
@@ -559,34 +577,161 @@ pub struct FigureText {
     pub caption: Option<String>,
 }
 
+/// What a figure's page is told besides its payload.
+#[derive(Clone, Debug, Default)]
+pub struct Figure {
+    pub text: FigureText,
+    /// The kind, whose marks a look may name.
+    pub kind: &'static str,
+    /// The look sent with this call, as it was written.
+    pub look: Option<Value>,
+    /// The look the figure already had, which this one is laid over.
+    pub stored_look: Option<Value>,
+    /// The look of the report the figure is in, which lies under both.
+    pub report_look: Option<Arc<ReportLook>>,
+    /// The data is what the figure already had, so what its earlier look did not do was said before.
+    pub redrawn: bool,
+}
+
 tokio::task_local! {
-    static FIGURE_TEXT: FigureText;
+    static FIGURE: (Figure, Mutex<Checked>);
 }
 
-/// Run one figure tool with the words its page will print.
-pub async fn with_figure_text<F: std::future::Future>(text: FigureText, fut: F) -> F::Output {
-    FIGURE_TEXT.scope(text, fut).await
+/// Run one figure tool with what its page will be told. The look is checked where the page is put together,
+/// against the payload the page draws, so the second answer says exactly what the page will do with it.
+pub async fn with_figure<F: std::future::Future>(figure: Figure, fut: F) -> (F::Output, Checked) {
+    FIGURE
+        .scope((figure, Mutex::default()), async {
+            let out = fut.await;
+            let checked = FIGURE.with(|(_, checked)| {
+                std::mem::take(&mut *checked.lock().unwrap_or_else(|held| held.into_inner()))
+            });
+            (out, checked)
+        })
+        .await
 }
 
-/// What `{{FIGURE}}` becomes. A report prints each panel's title and caption
-/// itself, so a panel is given neither.
-fn figure_runtime() -> String {
-    let mut words = serde_json::Map::new();
-    if !fragment_mode() {
-        let _ = FIGURE_TEXT.try_with(|text| {
-            for (key, value) in [("title", &text.title), ("caption", &text.caption)] {
-                if let Some(value) = value {
-                    words.insert(key.to_owned(), Value::from(value.as_str()));
-                }
-            }
-        });
+/// The kind a page gives its look layer, and the payload in the shape it gives it.
+fn look_payload(kind: &'static str, payload: Value) -> (String, Value) {
+    match kind {
+        "chart" => {
+            let which = payload["type"].as_str().unwrap_or("line");
+            (format!("chart.{which}"), payload)
+        }
+        "donut" => (kind.to_owned(), json!({ "data": payload })),
+        _ => (kind.to_owned(), payload),
     }
-    // The page's own data is substituted next. Words that spell a placeholder
-    // must not be read as one.
-    let words = js_data(&Value::Object(words))
-        .expect("figure text as JSON")
-        .replace("{{", "{\\u007b");
-    format!("window.__BR_VIZ_TEXT__={words};\n{}", *FIGURE_JS)
+}
+
+/// The marks a page's look may name: its kind's entries, and its types' (`chart.bar`, `chart.line`). A
+/// custom figure that starts from another kind's drawing names that kind, so it gets those entries too.
+fn look_marks(kind: &str, payload: &Value) -> Value {
+    static ADAPTERS: LazyLock<Map<String, Value>> =
+        LazyLock::new(|| serde_json::from_str(look::ADAPTERS_JSON).expect("bundled look marks"));
+    static NAMED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"\buseLook\(\s*['"`]([a-z_]+)"#).expect("look call pattern")
+    });
+    let mut kinds = vec![kind];
+    if kind == "custom" {
+        for part in ["script", "html"] {
+            let text = payload[part].as_str().unwrap_or_default();
+            kinds.extend(
+                NAMED
+                    .captures_iter(text)
+                    .filter_map(|named| named.get(1))
+                    .map(|named| named.as_str()),
+            );
+        }
+    }
+    ADAPTERS
+        .iter()
+        .filter(|(name, _)| {
+            let own = name.split_once('.').map_or(name.as_str(), |(own, _)| own);
+            kinds.contains(&own)
+        })
+        .map(|(name, marks)| (name.clone(), marks.clone()))
+        .collect::<Map<_, _>>()
+        .into()
+}
+
+/// What `{{FIGURE}}` becomes: what this one figure is told, then the runtime every figure shares.
+fn figure_runtime(template: &str, subs: &[(&str, &str)]) -> String {
+    let told = FIGURE
+        .try_with(|(figure, checked)| told_of(figure, checked, template, subs))
+        // Outside a figure this is a report's page, which prints its own words.
+        .unwrap_or_else(|_| {
+            vec![
+                ("TEXT", json!({})),
+                ("LOOK_ADAPTERS", look_marks("dashboard", &Value::Null)),
+            ]
+        });
+    let mut lines: Vec<String> = told
+        .iter()
+        .map(|(name, value)| {
+            // The page's own data is substituted next: words that spell a slot must not be read as one.
+            let json = js_data(value).expect("figure words as JSON");
+            format!(
+                "window.__BR_VIZ_{name}__={};",
+                json.replace("{{", "{\\u007b")
+            )
+        })
+        .collect();
+    lines.push(if fragment_mode() {
+        FIGURE_MARK.to_owned()
+    } else {
+        FIGURE_JS.clone()
+    });
+    lines.join("\n")
+}
+
+/// The words, the marks, the look and, where the template has no place for it, the payload of one figure.
+fn told_of(
+    figure: &Figure,
+    checked: &Mutex<Checked>,
+    template: &str,
+    subs: &[(&str, &str)],
+) -> Vec<(&'static str, Value)> {
+    // A report prints each figure's title and caption itself.
+    let words: Map<String, Value> = [
+        ("title", &figure.text.title),
+        ("caption", &figure.text.caption),
+    ]
+    .into_iter()
+    .filter(|_| !fragment_mode())
+    .filter_map(|(key, words)| Some((key.to_owned(), Value::from(words.clone()?))))
+    .collect();
+    let unprinted: Vec<&'static str> = ["title", "caption"]
+        .into_iter()
+        .filter(|key| !words.contains_key(*key))
+        .collect();
+    let mut told = vec![("TEXT", Value::Object(words))];
+    let asked =
+        figure.look.is_some() || figure.stored_look.is_some() || figure.report_look.is_some();
+    let payload = subs.iter().find(|(slot, _)| slot.ends_with("_DATA}}"));
+    // A diagram's page is handed its source, so its payload is told beside it.
+    let beside = payload.is_some_and(|(slot, _)| !template.contains(slot));
+    let data = payload
+        .filter(|_| asked || beside || figure.kind == "custom")
+        .and_then(|(_, json)| serde_json::from_str(json).ok())
+        .unwrap_or(Value::Null);
+    told.push(("LOOK_ADAPTERS", look_marks(figure.kind, &data)));
+    if asked {
+        let (kind, data) = look_payload(figure.kind, data.clone());
+        let asked = look::Asked {
+            given: figure.look.as_ref(),
+            stored: figure.stored_look.as_ref(),
+            report: figure.report_look.as_deref(),
+            redrawn: figure.redrawn,
+            unprinted: &unprinted,
+        };
+        let read = look::check_panel(&asked, &kind, &data);
+        told.extend(read.look.clone().map(|look| ("LOOK", look)));
+        *checked.lock().unwrap_or_else(|held| held.into_inner()) = read;
+    }
+    if beside {
+        told.push(("PAYLOAD", data));
+    }
+    told
 }
 
 /// Put [`ATTRIBUTION_COMMENT`] at the top of a template's `<head>`.
@@ -626,15 +771,13 @@ fn with_attribution(template: &str) -> String {
     out
 }
 
-/// Assemble a template: inject the attribution notice and `{{ASSETS}}`,
-/// `{{COMMON}}` and `{{FIGURE}}`, then any extra `{{KEY}}` substitutions (which
-/// callers must have already escaped appropriately).
+/// Assemble a template: inject the attribution notice, `{{ASSETS}}` and
+/// `{{FIGURE}}`, then any extra `{{KEY}}` substitutions (which callers must have
+/// already escaped appropriately).
 pub fn assemble(template: &str, assets: &[Asset], subs: &[(&str, &str)]) -> String {
-    let mut html = with_attribution(template)
-        .replace("{{ASSETS}}", &asset_html(assets))
-        .replace("{{COMMON}}", COMMON_JS);
+    let mut html = with_attribution(template).replace("{{ASSETS}}", &asset_html(assets));
     if template.contains("{{FIGURE}}") {
-        html = html.replace("{{FIGURE}}", &figure_runtime());
+        html = html.replace("{{FIGURE}}", &figure_runtime(template, subs));
     }
     for (key, val) in subs {
         html = html.replace(key, val);

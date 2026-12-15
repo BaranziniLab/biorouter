@@ -29,6 +29,7 @@ use super::extension::{
     ExtensionClassification, ExtensionConfig, ExtensionError, ExtensionInfo, ExtensionResult,
     PlatformExtensionContext, ToolInfo, PLATFORM_EXTENSIONS,
 };
+use super::figure_source::FigureCall;
 use super::tool_execution::ToolCallResult;
 use super::types::SharedProvider;
 use crate::agents::extension::{Envs, ProcessExit};
@@ -5361,7 +5362,9 @@ impl ExtensionManager {
                 .await?;
         }
 
-        let arguments = tool_call.arguments.clone();
+        let (arguments, figure) = self
+            .with_its_figure(session_id, cap, &client_config, &tool_name, &tool_call)
+            .await?;
         // BR-54: on a shared (pooled) client this mints a per-dispatch progress
         // token and returns a receiver that gets ONLY this dispatch's
         // notifications; on an unpooled client it is the legacy broadcast
@@ -5431,17 +5434,39 @@ impl ExtensionManager {
             // Before the result is returned: a read of private content this
             // process cannot record is one it must not hand over.
             PrivateContentRead::ratchet_probed(private_content, &session_id, &result).await?;
+            FigureCall::finish(figure, &result).await;
             Ok(result)
         };
 
         Ok(ToolCallResult {
             result: Box::new(fut.boxed()),
-            notification_stream: if computer_use {
-                None
-            } else {
-                Some(Box::new(ReceiverStream::new(notifications_receiver)))
-            },
+            notification_stream: (!computer_use)
+                .then(|| Box::new(ReceiverStream::new(notifications_receiver)) as _),
         })
+    }
+
+    /// The call's arguments. One that names a figure of this chat also carries what that figure is
+    /// (`agents::figure_source`).
+    async fn with_its_figure(
+        &self,
+        session_id: &str,
+        cap: crate::privacy::CallCapability,
+        config: &ExtensionConfig,
+        tool_name: &str,
+        tool_call: &CallToolRequestParams,
+    ) -> Result<(Option<rmcp::model::JsonObject>, Option<FigureCall>)> {
+        let mut arguments = tool_call.arguments.clone();
+        let figure = Box::pin(FigureCall::prepare(
+            &self.turn_ceilings,
+            &self.context.session_manager,
+            session_id,
+            cap,
+            config,
+            tool_name,
+            &mut arguments,
+        ))
+        .await?;
+        Ok((arguments, figure))
     }
 
     /// DR-33, design §2.6: whether this call's result may carry private

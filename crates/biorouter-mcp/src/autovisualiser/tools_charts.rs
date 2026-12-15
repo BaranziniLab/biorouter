@@ -1,4 +1,4 @@
-// Chart.js-based tools: histogram, bubble, area, gauge, volcano, manhattan.
+// Cartesian figures: histogram, bubble, area, gauge, volcano, manhattan.
 
 // ----- render_histogram ----------------------------------------------------
 
@@ -6,13 +6,13 @@
 pub struct HistogramData {
     /// Raw numeric values to bin
     pub values: Vec<f64>,
-    /// Number of bins (optional; auto via Sturges if omitted)
+    /// About how many bins (optional; chosen from the data when left out)
     #[serde(default)]
     pub bins: Option<u32>,
     /// Optional title
     #[serde(default)]
     pub title: Option<String>,
-    /// Only when the person asks for this colour.
+    /// Only when the person asks for this color.
     #[serde(default)]
     pub color: Option<String>,
     /// Optional x-axis label
@@ -50,7 +50,7 @@ pub struct BubbleDataset {
     pub label: String,
     /// Bubble points
     pub data: Vec<BubblePoint>,
-    /// Only when the person asks for this colour.
+    /// Only when the person asks for this color.
     #[serde(default)]
     pub color: Option<String>,
 }
@@ -81,7 +81,7 @@ pub struct AreaDataset {
     pub label: String,
     /// Y values (one per x-axis label)
     pub data: Vec<f64>,
-    /// Only when the person asks for this colour.
+    /// Only when the person asks for this color.
     #[serde(default)]
     pub color: Option<String>,
 }
@@ -115,7 +115,7 @@ pub struct RenderAreaParams {
 pub struct GaugeThreshold {
     /// Upper bound of this band
     pub value: f64,
-    /// Only when the person asks for this colour.
+    /// Only when the person asks for this color.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
 }
@@ -226,8 +226,8 @@ impl AutoVisualiserRouter {
         description = r#"Render a histogram showing the distribution of a single numeric variable.
 
 - values (required): array of numbers
-- bins (optional): number of bins (auto if omitted)
-- title, xAxisLabel, yAxisLabel, color (optional)
+- bins (optional): about how many bins. The figure takes round edges near that number, or even cuts when no round width fits
+- title, xAxisLabel, yAxisLabel, color (optional); axis titles in Title Case, the unit in parentheses: "Concentration (mg/L)"
 
 Example:
 {"title":"Ages","values":[23,25,31,34,34,35,40,41,42,55],"bins":5}"#
@@ -250,7 +250,7 @@ Example:
             "histogram",
             "Histogram created.",
             include_str!("templates/histogram_template.html"),
-            &[Asset::ChartJs],
+            &[],
             &[("{{HISTOGRAM_DATA}}", &data_json)],
         )
     }
@@ -262,7 +262,7 @@ Example:
 
 - datasets (required): [{label, data: [{x, y, r, label?}], color?}]
 - Coordinates must be finite; r is a finite non-negative radius in pixels. Zero-radius observations remain in the data table without a visible marker.
-- title, xAxisLabel, yAxisLabel (optional)
+- title, xAxisLabel, yAxisLabel (optional); axis titles in Title Case, the unit in parentheses: "Concentration (mg/L)"
 
 Example:
 {"title":"Markets","datasets":[{"label":"2024","data":[{"x":10,"y":20,"r":15,"label":"A"},{"x":30,"y":12,"r":8,"label":"B"}]}]}"#
@@ -304,7 +304,7 @@ Example:
             "bubble",
             "Bubble chart created.",
             include_str!("templates/bubble_template.html"),
-            &[Asset::ChartJs],
+            &[],
             &[("{{BUBBLE_DATA}}", &data_json)],
         )
     }
@@ -318,7 +318,7 @@ Example:
 - datasets (required): [{label, data: [numbers], color?}]
 - stacked (optional, default false)
 - Observations must be finite. Signed values and straight segments are preserved.
-- title, xAxisLabel, yAxisLabel (optional)
+- title, xAxisLabel, yAxisLabel (optional); axis titles in Title Case, the unit in parentheses: "Concentration (mg/L)"
 
 Example:
 {"title":"Traffic","labels":["Jan","Feb","Mar"],"stacked":true,"datasets":[{"label":"Web","data":[10,15,12]},{"label":"Mobile","data":[5,9,14]}]}"#
@@ -364,7 +364,7 @@ Example:
             "area",
             "Area chart created.",
             include_str!("templates/area_template.html"),
-            &[Asset::ChartJs],
+            &[],
             &[("{{AREA_DATA}}", &data_json)],
         )
     }
@@ -401,7 +401,7 @@ Example:
             "gauge",
             "Gauge created.",
             include_str!("templates/gauge_template.html"),
-            &[Asset::ChartJs],
+            &[],
             &[("{{GAUGE_DATA}}", &data_json)],
         )
     }
@@ -417,7 +417,7 @@ Example:
 - All observations must be finite; negative-log p-values and thresholds must be non-negative. Supply already-transformed values; the renderer does not adjust p-values.
 - title (optional)
 
-Points are colored up/down/non-significant against the thresholds.
+Points are colored up/down/non-significant against the thresholds. Say in the caption what the thresholds mean.
 
 Example:
 {"title":"Tumor vs Normal","points":[{"label":"TP53","log2fc":2.4,"negLog10P":6.1},{"label":"GAPDH","log2fc":0.1,"negLog10P":0.3}]}"#
@@ -449,7 +449,7 @@ Example:
             "volcano",
             "Volcano plot created.",
             include_str!("templates/volcano_template.html"),
-            &[Asset::ChartJs],
+            &[],
             &[("{{VOLCANO_DATA}}", &data_json)],
         )
     }
@@ -495,7 +495,7 @@ Example:
             "manhattan",
             "Manhattan plot created.",
             include_str!("templates/manhattan_template.html"),
-            &[Asset::ChartJs],
+            &[],
             &[("{{MANHATTAN_DATA}}", &data_json)],
         )
     }

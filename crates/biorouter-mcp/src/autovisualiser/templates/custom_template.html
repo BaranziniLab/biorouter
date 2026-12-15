@@ -12,8 +12,17 @@
     <script>
         BioRouterViz.guard(() => {
             const parts = {{CUSTOM_DATA}};
-            const { text, style } = BioRouterViz;
+            if ('input' in parts) window.INPUT = parts.input;
+            const V = BioRouterViz, { text, style } = V;
             const main = document.querySelector('main'), root = document.documentElement.style;
+            // The page's own part of a look, in force whatever the script does: the title and caption, the text size, the
+            // width, the font and the series colors. `figure()` and the other helpers follow the rest by themselves.
+            const look = V.useLook('custom'), by = (part, base = {}) => look.style(part, null, base);
+            if (look.on) {
+                style.series = look.colors(style.series.map((_, i) => `Part ${i + 1}`));
+                style.series.forEach((color, i) => root.setProperty('--fig-series-' + (i + 1), color));
+                if (look.font) style.font = getComputedStyle(document.documentElement).getPropertyValue('--fig-font').trim();
+            }
             const add = (parent, name, words) => {
                 const node = document.createElement(name);
                 if (words) node.textContent = words;
@@ -22,28 +31,40 @@
             };
 
             // The words first, then gone from `text`: a `figure()` the script calls must not print them again.
-            if (text.title) add(main, 'h1', document.title = text.title);
+            const head = by('title', { color: style.ink });
+            if (text.title) document.title = text.title;
+            if (text.title && !head.hidden) add(main, 'h1', typeof head.label === 'string' ? head.label : text.title).style.color = head.color === style.ink ? '' : head.color;
             const view = add(main, 'div');
             view.id = 'figure';
-            if (text.caption) add(main, 'p', text.caption);
+            if (text.caption && !by('caption').hidden) add(main, 'p', text.caption);
             delete text.title;
             delete text.caption;
 
-            const core = figureCore(__BR_VIZ_STYLE__, BioRouterViz.measure);
+            const core = figureCore(__BR_VIZ_STYLE__, V.measure), helped = /\bfigure\s*\(/.test(parts.html + parts.script);
+            let size;
             const fit = () => {
+                // `figure()` narrows itself; a drawing of the script's own takes the width from the page.
+                if (look.look?.width && !helped) {
+                    const room = getComputedStyle(document.body);
+                    main.style.maxWidth = Math.floor(look.width(document.body.clientWidth - parseFloat(room.paddingLeft) - parseFloat(room.paddingRight))) + 'px';
+                }
+                const width = main.clientWidth, plain = core.textSize(width) * style.scale;
+                size = look.text(plain);
+                const part = (name, px) => root.setProperty('--fig-' + name, by(name, { size: (px * style.scale * size) / plain }).size + 'px');
                 root.setProperty('--fig-scale', style.scale);
-                root.setProperty('--fig-text', core.textSize(main.clientWidth) * style.scale + 'px');
-                root.setProperty('--fig-title', core.titleSize(main.clientWidth) * style.scale + 'px');
+                root.setProperty('--fig-text', size + 'px');
+                part('title', core.titleSize(width));
+                part('caption', __BR_VIZ_STYLE__.type.caption);
             };
             view.style.fontSize = 'var(--fig-text)';
             fit();
             addEventListener('resize', fit);
 
             if (window.Chart) {
-                Object.assign(Chart.defaults.font, { family: style.font, size: core.textSize(main.clientWidth) * style.scale });
+                Object.assign(Chart.defaults.font, { family: style.font, size });
                 Object.assign(Chart.defaults, { color: style.ink, borderColor: style.hairline, animation: false });
             }
-            if (window.mermaid) mermaid.initialize({ startOnLoad: true, theme: style.mode === 'dark' ? 'dark' : 'neutral', fontFamily: style.font });
+            if (window.mermaid) mermaid.initialize({ startOnLoad: true, theme: style.mode === 'dark' ? 'dark' : 'neutral', fontFamily: style.font, ...(look.look?.text && { themeVariables: { fontSize: size + 'px' } }) });
 
             // Parsed apart from the page, so nothing in it loads before it is sorted out. Scripts that arrive as markup never run: make each one anew, in order.
             const markup = document.createElement('template');
@@ -60,7 +81,7 @@
             if (parts.script) add(document.body, 'script', parts.script);
 
             // A window with no width is hidden, not empty.
-            setTimeout(() => { if (innerWidth && view.offsetHeight < 8) BioRouterViz.fail('Nothing was drawn.'); }, 1500);
+            setTimeout(() => { if (innerWidth && view.offsetHeight < 8) V.fail('Nothing was drawn.'); }, 1500);
         });
     </script>
 </body>

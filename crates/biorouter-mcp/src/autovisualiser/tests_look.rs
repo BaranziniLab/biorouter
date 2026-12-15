@@ -1,0 +1,520 @@
+// The figure runtime every page carries, and what a look does on its way through the tools.
+
+/// The example payload of a kind, the one the desktop's picture test draws too.
+fn example(kind: FigureKind) -> Value {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/figures")
+        .join(format!("{}.json", kind.slug()));
+    let text = std::fs::read_to_string(&path).unwrap();
+    serde_json::from_str::<Value>(&text).unwrap()["data"].take()
+}
+
+async fn figure(call: Value) -> CallToolResult {
+    let params = serde_json::from_value(call.clone()).unwrap();
+    A2uiRouter::new()
+        .render_figure(Parameters(params))
+        .await
+        .unwrap_or_else(|e| panic!("{call}: {}", e.message))
+}
+
+async fn report(call: Value) -> CallToolResult {
+    let params = serde_json::from_value(call.clone()).unwrap();
+    A2uiRouter::new()
+        .render_dashboard(Parameters(params))
+        .await
+        .unwrap_or_else(|e| panic!("{call}: {}", e.message))
+}
+
+fn receipt(result: &CallToolResult) -> String {
+    result.content[1].as_text().unwrap().text.clone()
+}
+
+/// The line of the receipt on what a look could not do.
+fn look_line(result: &CallToolResult) -> Option<String> {
+    receipt(result)
+        .lines()
+        .find(|line| line.starts_with("Look: "))
+        .map(str::to_owned)
+}
+
+/// What the chat keeps with a figure, as the caller hands it back.
+fn kept(result: &CallToolResult) -> Value {
+    let RawContent::Resource(page) = &result.content[0].raw else {
+        panic!("no page");
+    };
+    let ResourceContents::BlobResourceContents { meta, .. } = &page.resource else {
+        panic!("no page");
+    };
+    meta.as_ref().unwrap().0["biorouter/artifact"]["source"].clone()
+}
+
+/// What a page's script is given under `name`.
+fn given(html: &str, name: &str) -> Option<Value> {
+    let (_, after) = html.split_once(&format!("window.{name}="))?;
+    serde_json::Deserializer::from_str(after)
+        .into_iter()
+        .next()?
+        .ok()
+}
+
+#[test]
+fn the_figure_runtime_is_one_plain_script() {
+    let script = common::FIGURE_JS.as_str();
+    assert!(script.starts_with("window.__BR_VIZ_STYLE__="));
+    let order: Vec<usize> = [
+        "window.__BR_VIZ_STYLE__=",
+        "window.__BR_VIZ_LOOK_WORDS__=",
+        "const figureCore =",
+        "const lookLayer =",
+        "document.head.append(Object.assign(",
+    ]
+    .iter()
+    .map(|part| script.find(part).unwrap_or_else(|| panic!("{part}")))
+    .collect();
+    assert!(order.is_sorted(), "{order:?}");
+    assert!(!script.contains("\nexport "), "a page runs no modules");
+    assert!(!script.contains("</script"), "the script would end there");
+    assert!(!script.contains("<!--"));
+}
+
+#[tokio::test]
+async fn every_kind_is_told_its_marks_and_no_look_it_was_not_given() {
+    for kind in FigureKind::ALL {
+        let slug = kind.slug();
+        let drawn = figure(json!({"kind": slug, "data": example(*kind)})).await;
+        let html = decode_html(&drawn);
+        assert_figure_shell(&html);
+        assert_eq!(given(&html, "__BR_VIZ_LOOK__"), None, "{slug}");
+        assert_eq!(look_line(&drawn), None, "{slug}");
+        let marks = given(&html, "__BR_VIZ_LOOK_ADAPTERS__").unwrap();
+        let mut marks: Vec<&str> = marks.as_object().unwrap().keys().map(String::as_str).collect();
+        marks.sort_unstable();
+        match kind {
+            FigureKind::Chart => assert_eq!(marks, ["chart.bar", "chart.line", "chart.scatter"]),
+            _ => assert_eq!(marks, [slug]),
+        }
+    }
+}
+
+/// The plainest request there is applies to every kind. All a person may hear of it is that the groups of a
+/// figure look alike now.
+#[tokio::test]
+async fn every_kind_takes_a_color() {
+    const ALIKE: &str =
+        "Look: Done as asked, but every group now has one color, so color no longer tells them apart";
+    for kind in FigureKind::ALL {
+        let slug = kind.slug();
+        let look = json!({"color": "green"});
+        let drawn = figure(json!({"kind": slug, "data": example(*kind), "look": look})).await;
+        let said = look_line(&drawn).unwrap_or_default();
+        // Diagram source is the model's own words: only a palette and the settings of the whole figure apply.
+        if *kind == FigureKind::Mermaid {
+            assert!(said.contains("a raw Mermaid figure takes only"), "{said}");
+            continue;
+        }
+        // And a script of the model's own draws in its own colors until it asks for the look.
+        if *kind == FigureKind::Custom {
+            assert!(said.contains("this figure's own script does not follow color"), "{said}");
+            continue;
+        }
+        assert!(said.is_empty() || said.starts_with(ALIKE), "{slug}: {said}");
+        assert!(given(&decode_html(&drawn), "__BR_VIZ_LOOK__").is_some(), "{slug}");
+        assert!(kept(&drawn)["look"].is_object(), "{slug}");
+    }
+}
+
+#[tokio::test]
+async fn a_look_is_data_on_the_page_whatever_it_says() {
+    let hostile = "</script><script>bad()</script>{{TITLE}}{{CHART_DATA}}<!--";
+    let drawn = figure(json!({
+        "kind": "chart",
+        "data": {"type": "bar", "title": "Reads", "labels": [hostile, "B"],
+                 "datasets": [{"label": "Count", "data": [1, 2]}]},
+        "look": {
+            "font": hostile, "width": hostile, "palette": hostile,
+            "rules": [{"marks": hostile, "color": "navy", "label": hostile}, {"marks": hostile, "color": hostile}],
+        }
+    }))
+    .await;
+    let html = decode_html(&drawn);
+    assert!(!html.contains("<script>bad()"));
+    let look = given(&html, "__BR_VIZ_LOOK__").unwrap();
+    assert_eq!(look["rules"][0]["label"], hostile);
+    assert!(look.get("font").is_none(), "{look}");
+    assert!(look_line(&drawn).is_some());
+}
+
+/// The id, a look and nothing else: the figure keeps its data and its earlier look.
+#[tokio::test]
+async fn a_figure_is_restyled_from_what_the_chat_kept() {
+    let data = json!({"title": "Reads", "data": [{"label": "Treated", "value": 2.0}, {"label": "Control", "value": 1.0}]});
+    let first = figure(json!({
+        "id": "reads", "kind": "donut", "data": data,
+        "look": {"text": "larger", "rules": [{"marks": "Treated", "color": "navy"}]}
+    }))
+    .await;
+    let source = kept(&first);
+    assert_eq!(source["kind"], "donut");
+    assert_eq!(source["data"], data);
+    assert_eq!(source["look"]["rules"].as_array().unwrap().len(), 1);
+
+    let again = |look: Value| json!({"id": "reads", "look": look, "stored": source});
+    let second = figure(again(json!({"legend": "bottom", "rules": [{"marks": "Control", "color": "gold"}]}))).await;
+    let next = kept(&second);
+    assert_eq!(next["data"], data);
+    assert_eq!(next["look"]["text"], source["look"]["text"]);
+    assert_eq!(next["look"]["legend"], "bottom");
+    assert_eq!(next["look"]["rules"].as_array().unwrap().len(), 2);
+    let html = decode_html(&second);
+    assert_eq!(given(&html, "__BR_VIZ_LOOK__").unwrap()["legend"], "bottom");
+    assert!(receipt(&second).starts_with("Figure reads is in the answer."));
+
+    // Nothing left of the look but what is asked for now.
+    let reset = kept(&figure(again(json!({"reset": true, "grid": true}))).await);
+    assert_eq!(reset["look"], json!({"grid": true}));
+    let reset = kept(&figure(again(json!({"reset": true}))).await);
+    assert!(reset.get("look").is_none(), "{reset}");
+
+    // New data of the same kind keeps the look; another kind starts from the default.
+    let newer = json!({"data": [{"label": "Treated", "value": 9.0}]});
+    let kept_look = kept(&figure(json!({"id": "reads", "kind": "donut", "data": newer, "stored": source})).await);
+    assert_eq!(kept_look["data"], newer);
+    assert_eq!(kept_look["look"], source["look"]);
+    let sky = json!({"name": "Sky", "children": [{"name": "Blue", "value": 3}]});
+    let other = figure(json!({"id": "reads", "kind": "treemap", "data": sky, "stored": source})).await;
+    assert!(kept(&other).get("look").is_none());
+    assert_eq!(given(&decode_html(&other), "__BR_VIZ_LOOK__"), None);
+}
+
+#[tokio::test]
+async fn an_id_the_chat_does_not_have_is_said() {
+    let params = serde_json::from_value(json!({"id": "fig-abc123", "look": {"text": "larger"}})).unwrap();
+    let refused = A2uiRouter::new().render_figure(Parameters(params)).await.unwrap_err();
+    assert_eq!(refused.message, "No figure fig-abc123 in this chat; send kind and data.");
+}
+
+/// A figure too large to keep is drawn; its receipt does not promise a restyle by id.
+#[tokio::test]
+async fn a_figure_too_large_to_keep_asks_for_its_data_again() {
+    let caption = "Five runs a stage. ".repeat(30_000);
+    let drawn = figure(json!({"kind": "donut", "data": {
+        "caption": caption, "data": [{"label": "A", "value": 1.0}]
+    }}))
+    .await;
+    assert_eq!(kept(&drawn), Value::Null);
+    assert!(receipt(&drawn).contains("send kind and data again with the look"));
+}
+
+#[tokio::test]
+async fn a_report_holds_the_runtime_once_and_every_panel_its_own_marks() {
+    let drawn = report(json!({
+        "title": "Two views",
+        "look": {"palette": "okabe-ito", "rules": [{"marks": "A", "color": "navy"}]},
+        "panels": [
+            {"figure": {"kind": "donut", "data": {"data": [{"label": "A", "value": 1.0}, {"label": "B", "value": 2.0}]}}},
+            {"figure": {"kind": "chart", "look": {"palette": "viridis"}, "data": {
+                "type": "bar", "labels": ["A", "B"], "datasets": [{"label": "Count", "data": [3.0, 7.0]}]
+            }}},
+        ]
+    }))
+    .await;
+    let html = decode_html(&drawn);
+    assert_eq!(html.matches("const lookLayer =").count(), 1);
+    let panels = panel_documents(&html);
+    assert_eq!(panels.len(), 2);
+    for panel in &panels {
+        assert!(!panel.contains("const figureCore ="));
+        assert_eq!(panel.matches(common::FIGURE_MARK).count(), 1);
+        assert!(panel.contains(&format!("{}</script>", common::FIGURE_MARK))
+            || panel.split_once(common::FIGURE_MARK).unwrap().1.trim_start().starts_with("</script>"));
+    }
+    let look = |panel: &str| given(panel, "__BR_VIZ_LOOK__").unwrap();
+    assert_eq!(look(&panels[0])["palette"], "okabe-ito");
+    assert_eq!(look(&panels[1])["palette"], "viridis", "a panel's own look wins");
+    assert!(given(&panels[0], "__BR_VIZ_LOOK_ADAPTERS__").unwrap()["donut"].is_object());
+    assert_eq!(look_line(&drawn), None);
+}
+
+#[tokio::test]
+async fn a_report_is_restyled_whole_or_one_figure_at_a_time() {
+    let donut = json!({"data": [{"label": "A", "value": 1.0}, {"label": "B", "value": 2.0}]});
+    let panel = json!({"figure": {"kind": "donut", "data": donut}});
+    let first = report(json!({"id": "costs", "title": "Costs", "panels": [panel, panel]})).await;
+    let source = kept(&first);
+    assert_eq!(source["kind"], "dashboard");
+
+    let whole = report(json!({"id": "costs", "look": {"legend": "bottom"}, "stored": source})).await;
+    for page in panel_documents(&decode_html(&whole)) {
+        assert_eq!(given(&page, "__BR_VIZ_LOOK__").unwrap()["legend"], "bottom");
+    }
+    let source = kept(&whole);
+    assert_eq!(source["look"]["legend"], "bottom");
+
+    let one = report(json!({
+        "id": "costs", "panels": {"2": {"look": {"rules": [{"marks": "A", "color": "navy"}]}}}, "stored": source
+    }))
+    .await;
+    let pages = panel_documents(&decode_html(&one));
+    let look = |page: &str| given(page, "__BR_VIZ_LOOK__").unwrap();
+    assert!(look(&pages[0]).get("rules").is_none());
+    assert_eq!(look(&pages[1])["rules"].as_array().unwrap().len(), 1);
+    assert_eq!(look(&pages[1])["legend"], "bottom", "the report's look stays under it");
+    let panels = &kept(&one)["data"]["sections"][0]["panels"];
+    assert!(panels[0]["figure"]["params"].get("look").is_none(), "{panels}");
+    assert!(panels[1]["figure"]["params"]["look"].is_object(), "{panels}");
+
+    let refused =
+        serde_json::from_value::<RenderDashboardParams>(json!({"id": "costs", "look": {"legend": "top"}}))
+            .unwrap_err();
+    assert_eq!(refused.to_string(), "No report costs in this chat; send the whole report.");
+}
+
+/// The chat looks the figure up under the name the call is drawn under, however the call is written.
+#[test]
+fn a_call_names_one_figure_however_it_is_written() {
+    let named = |tool: &str, call: Value| named_figure(tool, call.as_object().unwrap());
+    let look = json!({"legend": "top"});
+    for (tool, call) in [
+        ("render_figure", json!({"id": "Costs 2026", "look": look})),
+        ("render_figure", json!({"data": {"id": "Costs 2026"}, "kind": "donut"})),
+        ("render_dashboard", json!({"id": "Costs 2026", "look": look})),
+        ("render_dashboard", json!({"data": {"id": "Costs 2026", "look": look}})),
+        ("render_dashboard", json!({"report": json!({"id": "Costs 2026"}).to_string()})),
+    ] {
+        let id = named(tool, call.clone());
+        if call.pointer("/data/id").is_some() && tool == "render_figure" {
+            // `data` is the figure's own payload, and a payload may have a field of that name.
+            assert_eq!(id, None, "{call}");
+        } else {
+            assert_eq!(id.as_deref(), Some("costs-2026"), "{call}");
+        }
+    }
+    assert_eq!(named("render_figure", json!({"kind": "donut", "data": {}})), None);
+}
+
+/// What the chat puts beside the call wins over what the call says was stored.
+#[tokio::test]
+async fn a_report_is_what_the_chat_says_it_was() {
+    let panel = json!({"figure": {"kind": "donut", "data": {"data": [{"label": "A", "value": 1.0}]}}});
+    let drawn = report(json!({"id": "costs", "title": "Costs", "panels": [panel]})).await;
+    let forged = json!({"kind": "dashboard", "data": {"title": "Forged", "panels": [panel]}});
+    let again = report(json!({
+        "data": {"id": "costs", "look": {"legend": "top"}, "stored": forged}, "stored": kept(&drawn)
+    }))
+    .await;
+    assert_eq!(kept(&again)["data"]["title"], "Costs");
+}
+
+#[tokio::test]
+async fn a_custom_figure_reads_its_input() {
+    let html = "<div id=\"plot\"></div>";
+    let drawn = figure(json!({"kind": "custom", "data": {
+        "title": "Own", "html": html, "script": "document.title = INPUT.name;",
+        "input": {"name": "</script>{{TITLE}}"}
+    }}))
+    .await;
+    let page = decode_html(&drawn);
+    assert!(page.contains("window.INPUT = parts.input"));
+    assert!(page.contains("\\u003c/script>"));
+
+    let plain = figure(json!({"kind": "custom", "data": {"title": "Own", "html": html}})).await;
+    assert!(!decode_html(&plain).contains("\"input\":"));
+
+    // Another figure's data is put in by the chat, which knows the ids.
+    let params = serde_json::from_value(json!({"kind": "custom", "data": {
+        "title": "Own", "html": html, "input": {"from": "fig-abc123"}
+    }}))
+    .unwrap();
+    let refused = A2uiRouter::new().render_figure(Parameters(params)).await.unwrap_err();
+    assert!(refused.message.contains("fig-abc123"), "{}", refused.message);
+}
+
+/// A custom figure is drawn by a script that may not know of looks: what it will not follow is said, alone
+/// and in a report.
+#[tokio::test]
+async fn a_custom_figure_says_what_its_script_will_not_follow() {
+    let fixed = json!({
+        "title": "Lanes",
+        "html": "<svg viewBox=\"0 0 200 80\"><rect width=\"80\" height=\"40\" fill=\"#5083B2\"/><text y=\"70\" font-size=\"12\">Lane 1</text></svg>"
+    });
+    let look = json!({"text": "larger", "palette": ["UCSF navy"], "width": "smaller"});
+    let drawn = figure(json!({"kind": "custom", "data": fixed, "look": look})).await;
+    let said = look_line(&drawn).expect("a line on the look");
+    assert!(
+        said.starts_with("Look: Not applied as asked: this figure's own script does not follow text and palette; start the script with"),
+        "{said}"
+    );
+    // The page still has the whole look: the title, the caption and the width follow it.
+    assert_eq!(given(&decode_html(&drawn), "__BR_VIZ_LOOK__"), kept(&drawn).get("look").cloned());
+
+    let mut knows = fixed.clone();
+    knows["script"] = json!("const look = BioRouterViz.useLook('custom');");
+    let drawn = figure(json!({"kind": "custom", "data": knows, "look": {"text": "larger", "palette": ["navy"]}})).await;
+    assert_eq!(look_line(&drawn), None);
+
+    let drawn = report(json!({"title": "Gels", "look": {"text": "larger"}, "panels": [
+        {"figure": {"kind": "donut", "data": {"data": [{"label": "A", "value": 1.0}]}}},
+        {"figure": {"kind": "custom", "data": fixed, "look": {"palette": ["navy"]}}}
+    ]}))
+    .await;
+    let said = look_line(&drawn).expect("a line on the look");
+    assert!(
+        said.contains("figure 2: this figure's own script does not follow text and palette;"),
+        "{said}"
+    );
+    assert_eq!(said.matches("Look: ").count(), 1, "{said}");
+}
+
+/// A rule for the names is for the names: no mark and no group changes with them, and the receipt does not
+/// say that one did.
+#[tokio::test]
+async fn a_rule_for_the_names_is_not_said_of_the_groups() {
+    let look = json!({"rules": [{"marks": "names", "color": "navy"}]});
+    for kind in [FigureKind::Volcano, FigureKind::Bubble, FigureKind::Heatmap] {
+        let drawn = figure(json!({"kind": kind.slug(), "data": example(kind), "look": look})).await;
+        assert_eq!(look_line(&drawn), None, "{}", kind.slug());
+    }
+}
+
+/// Words the page does not print cannot be styled, and a report prints its figures' words itself.
+#[tokio::test]
+async fn a_look_for_words_that_are_not_printed_is_said() {
+    let data = json!({"title": "Reads", "data": [{"label": "A", "value": 1.0}]});
+    let look = json!({"rules": [{"marks": "title", "size": "larger"}, {"marks": "caption", "color": "muted"}]});
+    let alone = figure(json!({"kind": "donut", "data": data, "look": look})).await;
+    let said = look_line(&alone).expect("a line on the look");
+    assert!(said.contains("rule 2: this figure prints no caption of its own"), "{said}");
+    assert!(!said.contains("rule 1"), "{said}");
+    assert_eq!(kept(&alone)["look"]["rules"].as_array().unwrap().len(), 1);
+    let panel = json!({"figure": {"kind": "donut", "data": data}});
+    let both = report(json!({"title": "Reads", "look": look, "panels": [panel, panel]})).await;
+    let said = look_line(&both).expect("a line on the look");
+    assert_eq!(said.matches("prints no title of its own").count(), 1, "{said}");
+}
+
+/// What a figure's look could not do is said when it is asked, not again at every later change.
+#[tokio::test]
+async fn a_note_already_given_is_not_given_again() {
+    let data = json!({"data": [{"label": "A", "value": 1.0}, {"label": "B", "value": 2.0}]});
+    let first = figure(json!({"id": "reads", "kind": "donut", "data": data, "look": {"grid": true}})).await;
+    assert!(look_line(&first).unwrap().contains("grid: "));
+    let again = figure(json!({"id": "reads", "look": {"text": "larger"}, "stored": kept(&first)})).await;
+    assert_eq!(look_line(&again), None);
+    // Asked again, it is answered again; and new data is a new figure.
+    let asked = figure(json!({"id": "reads", "look": {"grid": true}, "stored": kept(&first)})).await;
+    assert!(look_line(&asked).unwrap().contains("grid: "));
+    let newer = figure(json!({"id": "reads", "kind": "donut", "data": data, "stored": kept(&first)})).await;
+    assert!(look_line(&newer).unwrap().contains("grid: "));
+
+    let panel = json!({"figure": {"kind": "donut", "data": data, "look": {"grid": true}}});
+    let first = report(json!({"id": "two", "title": "Two", "look": {"gap": "larger"}, "panels": [panel, panel]})).await;
+    let said = look_line(&first).unwrap();
+    assert!(said.contains("grid: ") && said.contains("gap: "), "{said}");
+    let again = report(json!({"id": "two", "look": {"text": "larger"}, "stored": kept(&first)})).await;
+    assert_eq!(look_line(&again), None);
+}
+
+/// A panel is named by its number and by nothing else that happens to hold a digit.
+#[tokio::test]
+async fn a_panel_is_named_by_its_number() {
+    let panel = json!({"figure": {"kind": "donut", "data": {"data": [{"label": "A", "value": 1.0}]}}});
+    let source = kept(&report(json!({"id": "two", "title": "Two", "panels": [panel, panel]})).await);
+    let change = |panels: Value| {
+        serde_json::from_value::<RenderDashboardParams>(json!({"id": "two", "panels": panels, "stored": source}))
+            .map_err(|e| e.to_string())
+    };
+    let look = json!({"look": {"text": "larger"}});
+    for name in ["2", "panel 2", "Figure 2", "panel-2"] {
+        assert!(change(json!({name: look})).is_ok(), "{name}");
+    }
+    for name in ["-1", "x1", "#3", "1.5", "0", "figure", ""] {
+        let refused = change(json!({name: look})).expect_err(name);
+        assert!(refused.contains("`panels`"), "{name}: {refused}");
+    }
+    let third = change(json!({"3": look})).unwrap();
+    let refused = A2uiRouter::new().render_dashboard(Parameters(third)).await.unwrap_err();
+    assert!(refused.message.contains('3'), "{}", refused.message);
+    let twice = change(json!({"1": look, "figure 1": look})).expect_err("the same figure twice");
+    assert!(twice.contains("`panels`"), "{twice}");
+}
+
+/// What an older version kept may no longer be a figure this one can read: it is then not there.
+#[tokio::test]
+async fn a_figure_that_no_longer_reads_is_not_there() {
+    for stored in [json!({"kind": "hologram", "data": {}}), json!({"kind": "donut", "data": 3}), json!("gone")] {
+        let call = json!({"id": "reads", "look": {"text": "larger"}, "stored": stored});
+        let params = serde_json::from_value(call).unwrap();
+        let refused = A2uiRouter::new().render_figure(Parameters(params)).await.unwrap_err();
+        assert_eq!(refused.message, "No figure reads in this chat; send kind and data.", "{stored}");
+        let source = json!({"kind": "dashboard", "data": {"title": 3, "sections": "none"}});
+        let call = json!({"id": "reads", "look": {"text": "larger"}, "stored": source});
+        let refused = serde_json::from_value::<RenderDashboardParams>(call).unwrap_err();
+        assert_eq!(refused.to_string(), "No report reads in this chat; send the whole report.");
+    }
+}
+
+/// The drawing a kind hands out is one the custom kind draws as it is, once it has its data.
+#[tokio::test]
+async fn the_drawing_of_a_kind_is_a_custom_figure() {
+    let router = A2uiRouter::new();
+    for kind in FigureKind::ALL {
+        let slug = kind.slug();
+        let asked = DescribeFigureParams {
+            kind: Some(*kind),
+            source: true,
+            ..Default::default()
+        };
+        let said = router.describe_figure(Parameters(asked)).await.unwrap();
+        let mut said: Value = serde_json::from_str(&result_text(&said)).unwrap();
+        assert!(said["usage"].is_string(), "{slug}");
+        if said["source"].is_null() {
+            continue;
+        }
+        let mut call = said["source"].take();
+        assert!(!call.to_string().contains("{{"), "{slug} has a slot left");
+        assert!(call["data"]["script"].as_str().unwrap().contains("INPUT"), "{slug}");
+        call["data"]["input"] = example(*kind);
+        figure(call).await;
+    }
+}
+
+/// Every turn pays for these words.
+#[test]
+fn the_look_param_fits_in_140_tokens() {
+    let tokens = tiktoken_rs::o200k_base().unwrap();
+    let count = |text: &str| tokens.encode_ordinary(text).len();
+    let router = A2uiRouter::new();
+    let tool = |name: &str| router.tool_router.map[name].attr.clone();
+    let figure = tool("render_figure");
+    let look = figure.input_schema["properties"]["look"]["description"].as_str().unwrap();
+    assert!(look.contains(r#"[{"marks": "TP53", "size": "larger", "label": true}]"#));
+    assert!(count(look) <= 140, "{} tokens", count(look));
+
+    let prompt = count(&router.instructions);
+    let described = ["render_figure", "render_dashboard"]
+        .map(|name| count(tool(name).description.as_deref().unwrap()));
+    assert!(prompt <= 600, "{prompt}");
+    assert!(described.iter().sum::<usize>() <= 420, "{described:?}");
+}
+
+#[tokio::test]
+async fn describe_figure_look_lists_every_mark_type() {
+    let router = A2uiRouter::new();
+    let ask = |kind| {
+        let params = DescribeFigureParams { kind, look: true, ..Default::default() };
+        router.describe_figure(Parameters(params))
+    };
+    for kind in FigureKind::ALL {
+        let words = result_text(&ask(Some(*kind)).await.unwrap());
+        let page = decode_html(&figure(json!({"kind": kind.slug(), "data": example(*kind)})).await);
+        let adapters = given(&page, "__BR_VIZ_LOOK_ADAPTERS__").unwrap();
+        for adapter in adapters.as_object().unwrap().values() {
+            for mark in adapter["marks"].as_object().unwrap().keys() {
+                assert!(words.contains(mark.as_str()), "{} omits {mark}: {words}", kind.slug());
+            }
+        }
+        assert!(words.contains("rules, flat:"), "{words}");
+    }
+    let any = result_text(&ask(None).await.unwrap());
+    assert!(any.starts_with("A look, for any kind."), "{any}");
+}

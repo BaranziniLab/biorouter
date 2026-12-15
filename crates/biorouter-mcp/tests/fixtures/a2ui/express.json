@@ -934,6 +934,123 @@
           }
         }
       ]
+    },
+    {
+      "name": "look",
+      "source": "root = BarChart(points=[{x:1,y:2,label:\"A\"},{x:2,y:5,label:\"B\"}],look={text:\"larger\",palette:\"okabe-ito\",rules:[{marks:\"B\",color:\"navy\"},{marks:{where:\"y > 2 and x < 9\",top:1},label:true}]})",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "BarChart",
+                "points": [
+                  {
+                    "x": 1,
+                    "y": 2,
+                    "label": "A"
+                  },
+                  {
+                    "x": 2,
+                    "y": 5,
+                    "label": "B"
+                  }
+                ],
+                "look": {
+                  "text": "larger",
+                  "palette": "okabe-ito",
+                  "rules": [
+                    {
+                      "marks": "B",
+                      "color": "navy"
+                    },
+                    {
+                      "marks": {
+                        "where": "y > 2 and x < 9",
+                        "top": 1
+                      },
+                      "label": true
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "look-of-rules-alone",
+      "source": "root = BarChart(points=[{x:1,y:2,label:\"A\"},{x:2,y:5,label:\"B\"}],look=[{marks:\"points\",size:\"larger\"}])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "BarChart",
+                "points": [
+                  {
+                    "x": 1,
+                    "y": 2,
+                    "label": "A"
+                  },
+                  {
+                    "x": 2,
+                    "y": 5,
+                    "label": "B"
+                  }
+                ],
+                "look": [
+                  {
+                    "marks": "points",
+                    "size": "larger"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "look-as-json-text",
+      "source": "root = BarChart(points=[{x:1,y:2,label:\"A\"},{x:2,y:5,label:\"B\"}],look=\"{\\\"text\\\": \\\"larger\\\"}\")",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "BarChart",
+                "points": [
+                  {
+                    "x": 1,
+                    "y": 2,
+                    "label": "A"
+                  },
+                  {
+                    "x": 2,
+                    "y": 5,
+                    "label": "B"
+                  }
+                ],
+                "look": "{\"text\": \"larger\"}"
+              }
+            ]
+          }
+        }
+      ]
     }
   ],
   "invalid": [
@@ -1126,6 +1243,18 @@
     {
       "name": "bad-bins",
       "source": "root = Histogram(values=[1,2],bins=0)"
+    },
+    {
+      "name": "look-is-a-word",
+      "source": "root = BarChart(points=[{x:1,y:2,label:\"A\"},{x:2,y:5,label:\"B\"}],look=\"larger\")"
+    },
+    {
+      "name": "look-is-a-number",
+      "source": "root = BarChart(points=[{x:1,y:2,label:\"A\"},{x:2,y:5,label:\"B\"}],look=2)"
+    },
+    {
+      "name": "look-is-true",
+      "source": "root = BarChart(points=[{x:1,y:2,label:\"A\"},{x:2,y:5,label:\"B\"}],look=true)"
     }
   ],
   "markup": [

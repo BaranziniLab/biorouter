@@ -6,15 +6,7 @@ async fn mermaid_preserves_safe_source_and_readable_viewport() {
     });
     let html = decode_html(&result);
     assert!(html.contains("securityLevel: 'strict'"));
-    assert_figure_shell(
-        &html,
-        &[
-            "document.getElementById('diagramSource').textContent = mermaidCode",
-            "tabindex=\"0\" role=\"region\"",
-            "svg.style.width = bounds.width + 'px'",
-            "fontSize: '16px'",
-        ],
-    );
+    assert_figure_shell(&html);
     assert!(!html.contains(source));
     assert!(html.contains("\\u003cimg"));
 }
@@ -38,9 +30,6 @@ async fn dashboard_documented_example_renders_all_panels() {
     assert_eq!(receipt["figuresCreated"], 1);
     assert_eq!(receipt["figuresFailed"], 0);
     let html = decode_html(&result);
-    assert!(html.contains("updateExpandControl(fig.classList.contains('span-full'))"));
-    assert!(html.contains("expandBtn.setAttribute('aria-expanded', String(full))"));
-    assert!(html.contains("minmax(min(100%, 260px), 1fr)"));
     assert!(html.contains("f.el.contentWindow === event.source"));
 }
 

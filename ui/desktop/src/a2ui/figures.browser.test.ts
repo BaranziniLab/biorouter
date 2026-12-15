@@ -704,6 +704,92 @@ describe.skipIf(!browser)('a figure with a look', () => {
     expect(errors).toEqual([]);
   });
 
+  // A kind that draws its words itself has to read the look for them too.
+  it.each(['timeline', 'mindmap', 'mermaid', 'sequence', 'class_diagram', 'donut'])(
+    'makes every word of a %s larger, in the font asked for',
+    async (kind) => {
+      const example = EXAMPLES.find((one) => one.kind === kind)!;
+      const words = async (look?: unknown) => {
+        errors.length = 0;
+        await show(documentOf(example, { place: 'chat' }, look));
+        if (DIAGRAMS.includes(kind)) await page.locator('.fig-plot svg').first().waitFor();
+        await settle(page);
+        return page.evaluate(() => {
+          const found: Record<string, { size: number; font: string }> = {};
+          for (const node of document.querySelectorAll<HTMLElement | SVGGraphicsElement>(
+            'main *:not(style, script)'
+          )) {
+            const own = [...node.childNodes].some(
+              (child) => child.nodeType === Node.TEXT_NODE && child.textContent!.trim()
+            );
+            if (!own || !node.getBoundingClientRect().width) continue;
+            // Mermaid writes its words as HTML inside a drawing that is scaled to fit.
+            const within = (node.closest('foreignObject') ?? node) as SVGGraphicsElement;
+            const scale = within.getScreenCTM?.()?.a ?? 1;
+            const { fontSize, fontFamily } = getComputedStyle(node);
+            found[node.textContent!.trim()] = {
+              size: parseFloat(fontSize) * scale,
+              font: fontFamily,
+            };
+          }
+          return found;
+        });
+      };
+      const plain = await words();
+      const looked = await words({ text: 'x1.25', font: 'Georgia' });
+      expect(Object.keys(looked).length).toBeGreaterThan(3);
+      for (const [word, { size, font }] of Object.entries(looked)) {
+        expect(font, word).toMatch(/^"?Georgia/);
+        if (plain[word]) expect(size, word).toBeGreaterThan(plain[word].size * 1.1);
+      }
+      expect(errors).toEqual([]);
+      expect(await faults(page)).toEqual([]);
+    }
+  );
+
+  it('changes the names a rule is for, and no mark', async () => {
+    const names = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('.fig-plot > svg text')]
+          .filter((node) => /^(TP53|MYC)$/.test(node.textContent!))
+          .map((node) => node.getAttribute('fill'))
+      );
+    await open('volcano');
+    const [plain, marks] = [await names(), await dots()];
+    await open('volcano', { rules: [{ marks: 'names', color: 'navy' }] });
+    expect(await dots()).toEqual(marks);
+    expect(await names()).toHaveLength(plain.length);
+    expect(new Set([...plain, ...(await names())]).size).toBe(2);
+    expect(errors).toEqual([]);
+  });
+
+  it('keeps the numbers of a heatmap when its text is larger', async () => {
+    const heatmap = EXAMPLES.find(({ kind }) => kind === 'heatmap')!;
+    const names = (stem: string) => Array.from({ length: 12 }, (_, i) => `${stem}${i + 1}`);
+    const values = names('').map((_, i) =>
+      names('').map((_, j) => ((i * 7 + j * 5) % 23) / 10 - 1)
+    );
+    const payload = { xLabels: names('P'), yLabels: names('Gene '), values };
+    const dense = { ...heatmap, data: {}, page: { ...(heatmap.page as object), ...payload } };
+    const drawn = async (look?: unknown) => {
+      errors.length = 0;
+      await show(documentOf(dense, { place: 'chat' }, look));
+      await settle(page);
+      return page.evaluate(() =>
+        [...document.querySelectorAll('.fig-plot svg text')]
+          .filter((node) => /^[+−-]?\d\.\d$/.test(node.textContent!))
+          .map((node) => Number(node.getAttribute('font-size')))
+      );
+    };
+    const plain = await drawn();
+    expect(plain.length).toBeGreaterThanOrEqual(144);
+    const looked = await drawn({ text: 'x1.5' });
+    expect(looked).toHaveLength(plain.length);
+    expect(Math.min(...looked)).toBeGreaterThanOrEqual(Math.min(...plain));
+    expect(errors).toEqual([]);
+    expect(await faults(page)).toEqual([]);
+  });
+
   it('says in the figure what a look hides', async () => {
     await open('volcano', { rules: [{ marks: 'GAPDH', hidden: true }] });
     expect(await page.locator('.fig-look-note').textContent()).toBe(
@@ -1370,6 +1456,44 @@ describe.skipIf(!browser)('a custom view', () => {
       )
     );
     expect(new Set(fills.filter(Boolean)).size).toBeGreaterThan(1);
+  });
+
+  it('follows a look its script knows nothing of', async () => {
+    const parts = {
+      html: '<svg id="own" viewBox="0 0 400 60" width="100%"><rect width="90" height="40"/></svg><p id="told">Lane 1</p>',
+      css: '#own rect { fill: var(--fig-series-1) } #told { font-size: var(--fig-text) }',
+    };
+    const seen = () =>
+      page.evaluate(() => {
+        const of = (at: string) => getComputedStyle(document.querySelector(at)!);
+        return {
+          fill: of('#own rect').fill,
+          text: parseFloat(of('#told').fontSize),
+          font: of('#told').fontFamily,
+          title: of('h1').color,
+          width: document.querySelector('main')!.getBoundingClientRect().width,
+        };
+      });
+    await open(parts, { title: 'Gel' });
+    const plain = await seen();
+    await open(
+      parts,
+      { title: 'Gel' },
+      {
+        text: 'x1.25',
+        font: 'Georgia',
+        width: 'half',
+        palette: ['#AA3377'],
+        rules: [{ marks: 'title', color: '#AA3377' }],
+      }
+    );
+    const looked = await seen();
+    expect(looked.fill).toBe('rgb(170, 51, 119)');
+    expect(looked.title).toBe('rgb(170, 51, 119)');
+    expect(looked.text).toBeGreaterThan(plain.text * 1.1);
+    expect(looked.font).toMatch(/^"?Georgia/);
+    expect(looked.width).toBeLessThan(plain.width * 0.6);
+    expect(await faults(page)).toEqual([]);
   });
 
   it('runs its scripts in order, after its styles, and drops what cannot load', async () => {

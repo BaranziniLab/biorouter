@@ -5,6 +5,7 @@
 
 mod common;
 mod legacy_dashboard;
+pub(crate) mod look;
 
 pub use common::{html_from_result, inline_pinned_cdn_assets};
 
@@ -25,6 +26,7 @@ use rmcp::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 // ===========================================================================
 // Shared enums (lenient parsing: accept any case / surrounding whitespace).
@@ -265,19 +267,15 @@ pub struct MapMarker {
     /// Description text
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Custom popup text
+    /// Text of the readout
     #[serde(skip_serializing_if = "Option::is_none")]
     pub popup: Option<String>,
-    /// Only when the person asks for this colour.
+    /// Only when the person asks for this color.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     /// Custom marker label
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// Use default Leaflet icon
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(rename = "useDefaultIcon")]
-    pub use_default_icon: Option<bool>,
 }
 
 /// Map center point
@@ -306,13 +304,6 @@ pub struct MapData {
     /// Optional initial zoom level
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zoom: Option<f64>,
-    /// Optional boolean to enable/disable clustering
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub clustering: Option<bool>,
-    /// Optional cluster radius
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(rename = "clusterRadius")]
-    pub cluster_radius: Option<f64>,
     /// Optional boolean to auto-fit map to markers
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "autoFit")]
@@ -343,21 +334,14 @@ pub struct ChartDataset {
     pub label: String,
     /// Data points - can be numbers or x/y points
     pub data: ChartDataValues,
-    /// Only when the person asks for this colour.
+    /// Only when the person asks for this color.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "backgroundColor")]
     pub background_color: Option<String>,
-    /// Only when the person asks for this colour.
+    /// Only when the person asks for this color.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "borderColor")]
     pub border_color: Option<String>,
-    /// Optional border width for the dataset
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(rename = "borderWidth")]
-    pub border_width: Option<f64>,
-    /// Optional tension for line curves (0 = straight lines, higher = more curved)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tension: Option<f64>,
     /// Optional fill setting for area under the line
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<bool>,
@@ -669,10 +653,10 @@ impl A2uiRouter {
             5. A page the person wants as a file: write an `.html` file with the file tools.
             6. Something with its own agent, saved data or several screens: an application, not a figure.
 
-            Figures, reports and custom views appear in the answer where you make them. Each result gives the figure an id. To change one, call the same tool again with that `id` and the whole payload: the new version takes its place. Do not draw a figure again to show or confirm it, and do not claim you looked at it unless you did.
+            Figures, reports and custom views appear in the answer where you make them. Each result gives the figure an id. To change its data, call the same tool again with that `id` and the whole payload; a person's request about how a figure looks (colors, sizes, shapes, a highlight, text size) is a look: send the `id` and a `look`, never the data again. When the look line says something was not done as asked, tell the person. Do not draw a figure again to show or confirm it, and do not claim you looked at it unless you did.
 
             ## Style
-            The defaults are right for scientific work; override them only when asked. Title says what is shown. Axes carry quantity and unit. Start bars at zero. Few groups: label them directly. Use colour only for meaning, never red with green. Keep unrelated units in separate figures. Prefer bars to pies. Put source, sample size or uncertainty in the subtitle, and never invent them.
+            The defaults are right for scientific work; override them only when asked. Title says what is shown. A number axis carries a title with its unit; an axis of names needs none. Start bars at zero. Few groups: label them directly. Use color only for meaning, never red with green. Keep unrelated units in separate figures. Prefer bars to pies. Put source, sample size or uncertainty in the subtitle, and never invent them.
 
             ## Kinds
             Call `describe_figure` with a kind for its exact `data` and an example.
@@ -808,7 +792,7 @@ Example:
             "radar",
             "Radar chart created.",
             include_str!("templates/radar_template.html"),
-            &[Asset::ChartJs],
+            &[],
             &[("{{RADAR_DATA}}", &data_json)],
         )
     }
@@ -860,7 +844,7 @@ Example multiple charts:
             "donut",
             "Donut/pie chart created.",
             include_str!("templates/donut_template.html"),
-            &[Asset::ChartJs],
+            &[],
             &[("{{CHARTS_DATA}}", &data_json)],
         )
     }
@@ -906,7 +890,7 @@ Example:
             "treemap",
             "Treemap created.",
             include_str!("templates/treemap_template.html"),
-            &[Asset::D3],
+            &[],
             &[("{{TREEMAP_DATA}}", &data_json)],
         )
     }
@@ -970,17 +954,16 @@ Example:
     /// show an interactive map visualization with location markers
     #[tool(
         name = "render_map",
-        description = r#"Show locations on an offline Leaflet map with coordinates and generalized coastlines. Popups are plain text.
+        description = r#"Show places on an offline map with coordinates and generalized coastlines. A readout gives each marker's name, value and text, which is plain text.
 
 The data must contain:
 - markers: Array of objects with 'lat', 'lng', and optional properties
 - title/subtitle: Optional strings
 - center: Optional center point {lat, lng}
 - zoom: Optional initial zoom level (default 4)
-- clustering: Optional boolean (default true)
 - autoFit: Optional boolean (default true)
 
-Marker properties: lat (required), lng (required), name, value, description, popup, color, label, useDefaultIcon
+Marker properties: lat (required), lng (required), name, value, description, popup, color, label
 
 Example:
 {"title": "Store Locations", "markers": [
@@ -1017,7 +1000,7 @@ Example:
             "map",
             "Map created.",
             include_str!("templates/map_template.html"),
-            &[Asset::Leaflet],
+            &[Asset::Land],
             &[("{{MAP_DATA}}", &data_json)],
         )
     }
@@ -1043,7 +1026,7 @@ graph TD;
         &self,
         params: Parameters<RenderMermaidParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.render_mermaid_source(&params.0.mermaid_code, "Mermaid Diagram")
+        self.render_mermaid_source(&params.0.mermaid_code, "Mermaid Diagram", None)
     }
 
     /// show interactive line, scatter, or bar charts
@@ -1053,7 +1036,7 @@ graph TD;
 
 Required: type ('line', 'scatter', or 'bar'), datasets array
 Optional: labels, title, subtitle, xAxisLabel, yAxisLabel
-Use an informative title, quantity-and-unit axis labels and meaningful series names.
+Use an informative title, meaningful series names, and axis titles in Title Case with the unit in parentheses: "Concentration (mg/L)".
 The default is a minimal academic figure with readable text and restrained colors.
 Keep different units in separate figures; omit a subtitle if it adds no evidence or context.
 
@@ -1080,7 +1063,7 @@ Example:
             "chart",
             "Chart created.",
             include_str!("templates/chart_template.html"),
-            &[Asset::ChartJs],
+            &[],
             &[("{{CHART_DATA}}", &data_json)],
         )
     }
@@ -1089,10 +1072,13 @@ Example:
 
     /// Render Mermaid source through the mermaid template (shared by every
     /// Mermaid-backed tool). `source` is injected as a safely-escaped JS string.
+    /// `payload` is what the source was written from, as JSON: the page finds the
+    /// marks a look names in it.
     fn render_mermaid_source(
         &self,
         source: &str,
         title: &str,
+        payload: Option<&str>,
     ) -> Result<CallToolResult, ErrorData> {
         let trimmed = source.trim();
         if trimmed.is_empty() {
@@ -1116,16 +1102,21 @@ Example:
             return Err(invalid("Use an offline Mermaid diagram without configuration, external assets, links or callbacks."));
         }
         let code_json = js_data(&Value::String(trimmed.to_string()))?;
+        let title = html_escape(title).replace('{', "&#123;");
+        // The payload has no slot in the page, so it goes first: the diagram's words may spell one.
+        let mut subs: Vec<(&str, &str)> = Vec::new();
+        subs.extend(payload.map(|json| ("{{DIAGRAM_DATA}}", json)));
+        subs.extend([
+            ("{{TITLE}}", title.as_str()),
+            ("{{MERMAID_CODE}}", &code_json),
+        ]);
         render(
             "ui://mermaid/diagram",
             "mermaid",
             "Diagram created.",
             include_str!("templates/mermaid_template.html"),
             &[Asset::Mermaid],
-            &[
-                ("{{TITLE}}", &html_escape(title).replace('{', "&#123;")),
-                ("{{MERMAID_CODE}}", &code_json),
-            ],
+            &subs,
         )
     }
 }

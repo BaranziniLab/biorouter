@@ -80,6 +80,19 @@ fn treemap_figure() -> serde_json::Value {
     })
 }
 
+/// A figure that needs D3.
+fn network_figure() -> serde_json::Value {
+    json!({
+        "tool": "render_network",
+        "params": {
+            "data": {
+                "nodes": [{"id": "A"}, {"id": "B"}],
+                "links": [{"source": "A", "target": "B"}]
+            }
+        }
+    })
+}
+
 fn mermaid_figure() -> serde_json::Value {
     json!({
         "tool": "render_mermaid",
@@ -367,10 +380,10 @@ async fn test_bad_arguments_name_render_figure_and_the_kind() {
     let router = AutoVisualiserRouter::new();
     let err = router
         .render_figure(Parameters(RenderFigureParams {
-            id: None,
-            kind: FigureKind::Volcano,
+            kind: Some(FigureKind::Volcano),
             // `negLog10P` but no `log2fc` — the exact case in the issue.
-            data: json!({"points": [{"label": "MYC", "negLog10P": 4.0}]}),
+            data: Some(json!({"points": [{"label": "MYC", "negLog10P": 4.0}]})),
+            ..Default::default()
         }))
         .await
         .unwrap_err();
@@ -476,8 +489,8 @@ fn test_render_figure_call_unwraps_the_shapes_a_model_sends() {
     ] {
         let call = render_figure_call(payload.clone(), FigureVocabulary::RenderFigure)
             .unwrap_or_else(|e| panic!("{payload} was refused: {}", e.message));
-        assert_eq!(call.kind, FigureKind::Chart, "{payload}");
-        assert_eq!(call.data["type"], "bar", "{payload}");
+        assert_eq!(call.kind, Some(FigureKind::Chart), "{payload}");
+        assert_eq!(call.data.unwrap()["type"], "bar", "{payload}");
         assert_eq!(call.id, None, "{payload}");
     }
 
@@ -767,9 +780,10 @@ async fn test_dashboard_combines_multiple_figures() {
         assert_eq!(
             text.text,
             format!(
-                "Report {id} is in the answer with 2 figures. To change it, call render_dashboard \
-                 again with id \"{id}\" and the whole report. Do not call it again to show, \
-                 finalise or confirm it."
+                "Report {id} is in the answer with 2 figures. To change how it looks, call \
+                 render_dashboard with id \"{id}\" and a look only, or for one figure \"panels\": \
+                 {{\"2\": {{\"look\": {{...}}}}}}; to change its data, send the whole report too. Do not \
+                 call it again to show, finalize or confirm it."
             )
         );
     } else {
@@ -808,8 +822,8 @@ async fn test_panels_carry_placeholders_not_libraries() {
     let router = AutoVisualiserRouter::new();
     let result = router
         .render_dashboard(params_from(json!({
-            "title": "Two treemaps",
-            "panels": [{"figure": treemap_figure()}, {"figure": treemap_figure()}]
+            "title": "Two networks",
+            "panels": [{"figure": network_figure()}, {"figure": network_figure()}]
         })))
         .await
         .unwrap();
@@ -843,9 +857,9 @@ async fn test_shared_store_holds_each_library_once_across_types() {
         .render_dashboard(params_from(json!({
             "title": "Mixed",
             "panels": [
-                {"figure": treemap_figure()},   // D3
-                {"figure": {"kind": "sunburst",   // D3 again
-                    "data": treemap_figure()["params"]["data"]}},
+                {"figure": network_figure()},   // D3
+                {"figure": {"kind": "chord",      // D3 again
+                    "data": {"labels": ["A", "B"], "matrix": [[0, 1], [2, 0]]}}},
                 {"figure": mermaid_figure()},   // Mermaid
             ]
         })))
@@ -903,7 +917,7 @@ async fn test_panel_assets_are_declared_for_the_runtime() {
         &router
             .render_dashboard(params_from(json!({
                 "title": "Mixed",
-                "panels": [{"figure": treemap_figure()}, {"figure": mermaid_figure()}]
+                "panels": [{"figure": network_figure()}, {"figure": mermaid_figure()}]
             })))
             .await
             .unwrap(),
@@ -1648,9 +1662,9 @@ async fn the_entry_point_renders_what_the_legacy_call_rendered() {
             .unwrap_or_else(|e| panic!("legacy call for `{}` failed: {e:?}", kind.slug()));
         let via_entry = router
             .render_figure(Parameters(RenderFigureParams {
-                id: None,
-                kind,
-                data: payload,
+                kind: Some(kind),
+                data: Some(payload),
+                ..Default::default()
             }))
             .await
             .unwrap_or_else(|e| panic!("render_figure for `{}` failed: {e:?}", kind.slug()));
@@ -1699,9 +1713,9 @@ async fn mermaid_accepts_the_shapes_a_model_will_send_and_refuses_the_rest() {
     ] {
         let rendered = router
             .render_figure(Parameters(RenderFigureParams {
-                id: None,
-                kind: FigureKind::Mermaid,
-                data: shape.clone(),
+                kind: Some(FigureKind::Mermaid),
+                data: Some(shape.clone()),
+                ..Default::default()
             }))
             .await
             .unwrap_or_else(|e| panic!("mermaid rejected {shape}: {e:?}"));
@@ -1712,9 +1726,9 @@ async fn mermaid_accepts_the_shapes_a_model_will_send_and_refuses_the_rest() {
     // empty diagram.
     let err = router
         .render_figure(Parameters(RenderFigureParams {
-            id: None,
-            kind: FigureKind::Mermaid,
-            data: serde_json::json!({ "nodes": [] }),
+            kind: Some(FigureKind::Mermaid),
+            data: Some(serde_json::json!({ "nodes": [] })),
+            ..Default::default()
         }))
         .await
         .unwrap_err();
@@ -1728,7 +1742,7 @@ async fn describe_figure_answers_for_every_kind_and_lists_them_all() {
     let router = AutoVisualiserRouter::new();
 
     let catalog = router
-        .describe_figure(Parameters(DescribeFigureParams { kind: None }))
+        .describe_figure(Parameters(DescribeFigureParams::default()))
         .await
         .expect("catalog");
     let catalog = result_text(&catalog);
@@ -1742,7 +1756,7 @@ async fn describe_figure_answers_for_every_kind_and_lists_them_all() {
 
     for kind in FigureKind::ALL {
         let described = router
-            .describe_figure(Parameters(DescribeFigureParams { kind: Some(*kind) }))
+            .describe_figure(Parameters(DescribeFigureParams { kind: Some(*kind), ..Default::default() }))
             .await
             .unwrap_or_else(|e| panic!("describe_figure({}) failed: {e:?}", kind.slug()));
         let body: serde_json::Value =

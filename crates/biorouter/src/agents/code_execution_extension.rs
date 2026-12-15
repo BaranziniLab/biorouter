@@ -3053,7 +3053,7 @@ fn artifact_content_uri(content: &Content) -> Option<&str> {
     }
 }
 
-fn resource_meta(content: &Content) -> Option<&rmcp::model::Meta> {
+pub(super) fn resource_meta(content: &Content) -> Option<&rmcp::model::Meta> {
     match &content.as_resource()?.resource {
         ResourceContents::TextResourceContents { meta, .. }
         | ResourceContents::BlobResourceContents { meta, .. } => meta.as_ref(),
@@ -3071,7 +3071,7 @@ fn figure_id(content: &Content) -> Option<&str> {
 
 /// Whether a tool names the figures it returns. Only Biorouter's own two do; the
 /// older names are the same server.
-fn names_figures(tool_name: &str) -> bool {
+pub(super) fn names_figures(tool_name: &str) -> bool {
     matches!(
         tool_name.split_once("__"),
         Some((

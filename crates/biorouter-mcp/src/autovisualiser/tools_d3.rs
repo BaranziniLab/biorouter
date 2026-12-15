@@ -65,6 +65,9 @@ pub struct HeatmapData {
     pub y_labels: Vec<String>,
     /// values[row][col] — one row per y label, one entry per x label
     pub values: Vec<Vec<f64>>,
+    /// What the values are, with the unit; printed beside the color key
+    #[serde(default, rename = "valueLabel", skip_serializing_if = "Option::is_none")]
+    pub value_label: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default, rename = "xAxisLabel")]
@@ -109,6 +112,9 @@ pub struct CalendarDay {
 pub struct CalendarData {
     /// One entry per day
     pub values: Vec<CalendarDay>,
+    /// What the values are, with the unit; printed beside the color key
+    #[serde(default, rename = "valueLabel", skip_serializing_if = "Option::is_none")]
+    pub value_label: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
 }
@@ -177,6 +183,12 @@ pub struct KmPoint {
     pub time: f64,
     /// Survival probability at this time (0..1)
     pub survival: f64,
+    /// Lower bound of its confidence interval (0..1)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lower: Option<f64>,
+    /// Upper bound of its confidence interval (0..1)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upper: Option<f64>,
     /// Whether this is a censoring event (draws a tick)
     #[serde(default)]
     pub censored: Option<bool>,
@@ -188,7 +200,7 @@ pub struct KmGroup {
     pub label: String,
     /// Survival points (ascending time). The curve is drawn as a step function.
     pub points: Vec<KmPoint>,
-    /// Only when the person asks for this colour.
+    /// Only when the person asks for this color.
     #[serde(default)]
     pub color: Option<String>,
 }
@@ -236,7 +248,7 @@ pub struct ForestData {
     pub title: Option<String>,
     #[serde(default, rename = "xAxisLabel")]
     pub x_axis_label: Option<String>,
-    /// Reference line (null line). Default 1.0 (ratio scale); use 0 for differences.
+    /// Where no effect lies. Default 1, or 0 when the axis is linear and an interval reaches 0 or below.
     #[serde(default, rename = "referenceLine")]
     pub reference_line: Option<f64>,
     /// Use a log scale for the x-axis (typical for odds/hazard ratios)
@@ -313,7 +325,8 @@ Example:
 - xLabels (required): column labels
 - yLabels (required): row labels
 - values (required): values[row][col]; one row per yLabel, one entry per xLabel
-- title, xAxisLabel, yAxisLabel (optional)
+- valueLabel (optional): what the values are, with the unit, printed beside the color key
+- title, xAxisLabel, yAxisLabel (optional); axis titles in Title Case, the unit in parentheses: "Concentration (mg/L)"
 
 Example:
 {"xLabels":["S1","S2"],"yLabels":["GeneA","GeneB"],"values":[[1.2,-0.4],[0.0,2.1]]}"#
@@ -350,7 +363,7 @@ Example:
             "heatmap",
             "Heatmap created.",
             include_str!("templates/heatmap_template.html"),
-            &[Asset::D3],
+            &[],
             &[("{{HEATMAP_DATA}}", &data_json)],
         )
     }
@@ -394,7 +407,7 @@ Example:
             "sunburst",
             "Sunburst created.",
             include_str!("templates/sunburst_template.html"),
-            &[Asset::D3],
+            &[],
             &[("{{SUNBURST_DATA}}", &data_json)],
         )
     }
@@ -425,7 +438,7 @@ Example:
             "dendrogram",
             "Dendrogram created.",
             include_str!("templates/dendrogram_template.html"),
-            &[Asset::D3],
+            &[],
             &[("{{DENDROGRAM_DATA}}", &data_json)],
         )
     }
@@ -438,6 +451,7 @@ Example:
 - values (required): [{date: "YYYY-MM-DD", value}]
 - Dates must be valid calendar dates spanning no more than 3,660 days.
 - For duplicate dates, the last supplied value is used in the cells and scale.
+- valueLabel (optional): what the values are, with the unit, printed beside the color key
 - title (optional)
 
 Example:
@@ -483,7 +497,7 @@ Example:
             "calendar",
             "Calendar heatmap created.",
             include_str!("templates/calendar_template.html"),
-            &[Asset::D3],
+            &[],
             &[("{{CALENDAR_DATA}}", &data_json)],
         )
     }
@@ -495,7 +509,7 @@ Example:
 
 - groups (required): [{label, values: [numbers]}]
 - Mixed empty groups are retained as no-data groups. Observations must be finite.
-- title, yAxisLabel (optional)
+- title, yAxisLabel (optional); axis title in Title Case, the unit in parentheses: "Concentration (mg/L)"
 
 Example:
 {"title":"Expression","yAxisLabel":"TPM","groups":[{"label":"Control","values":[5,6,7,6,8,5,20]},{"label":"Treated","values":[10,12,11,13,12,11]}]}"#
@@ -530,7 +544,7 @@ Example:
             "boxplot",
             "Box plot created.",
             include_str!("templates/boxplot_template.html"),
-            &[Asset::D3],
+            &[],
             &[("{{BOXPLOT_DATA}}", &data_json)],
         )
     }
@@ -569,7 +583,7 @@ Example:
             "wordcloud",
             "Word cloud created.",
             include_str!("templates/wordcloud_template.html"),
-            &[Asset::D3],
+            &[],
             &[("{{WORDCLOUD_DATA}}", &data_json)],
         )
     }
@@ -579,9 +593,9 @@ Example:
         name = "render_kaplan_meier",
         description = r#"Render Kaplan–Meier survival curves (step functions, optional censoring ticks).
 
-- groups (required): [{label, points: [{time, survival (0..1), censored?}], color?}]
-  points should be ordered by ascending time; survival is the cumulative survival probability.
-- title, xAxisLabel, yAxisLabel (optional)
+- groups (required): [{label, points: [{time, survival (0..1), lower?, upper?, censored?}], color?}]
+  points should be ordered by ascending time; survival is the cumulative survival probability. lower and upper are its confidence interval, drawn as a band.
+- title, xAxisLabel, yAxisLabel (optional); axis titles in Title Case, the unit in parentheses: "Concentration (mg/L)"
 
 Example:
 {"title":"Survival","groups":[{"label":"Arm A","points":[{"time":0,"survival":1.0},{"time":5,"survival":0.8},{"time":10,"survival":0.6,"censored":true}]}]}"#
@@ -597,13 +611,23 @@ Example:
         if d.groups.iter().all(|g| g.points.is_empty()) {
             return Err(invalid("Kaplan–Meier groups require at least one point."));
         }
+        for p in d.groups.iter().flat_map(|g| &g.points) {
+            if let (Some(lower), Some(upper)) = (p.lower, p.upper) {
+                if lower > upper {
+                    return Err(invalid(format!(
+                        "The confidence interval at time {} has its lower bound above its upper bound.",
+                        p.time
+                    )));
+                }
+            }
+        }
         let data_json = js_value(d)?;
         render(
             "ui://kaplanmeier/chart",
             "kaplan_meier",
             "Kaplan–Meier plot created.",
             include_str!("templates/kaplan_meier_template.html"),
-            &[Asset::D3],
+            &[],
             &[("{{KM_DATA}}", &data_json)],
         )
     }
@@ -615,9 +639,9 @@ Example:
 
 - rows (required): [{label, estimate, lower, upper, weight?}]
 - Weights must be finite and non-negative. Omitted weights default to 1; zero retains a minimum visible marker.
-- referenceLine (optional): null line (default 1.0; use 0 for mean differences)
+- referenceLine (optional): where no effect lies (default 1, or 0 when the axis is linear and an interval reaches 0 or below)
 - logScale (optional): log x-axis (typical for ratios)
-- title, xAxisLabel (optional)
+- title, xAxisLabel (optional); axis title in Title Case, the unit in parentheses: "Concentration (mg/L)"
 
 Example:
 {"title":"Odds ratios","logScale":true,"rows":[{"label":"Study 1","estimate":1.4,"lower":1.1,"upper":1.8,"weight":3},{"label":"Study 2","estimate":0.9,"lower":0.6,"upper":1.3}]}"#
@@ -656,7 +680,7 @@ Example:
             "forest",
             "Forest plot created.",
             include_str!("templates/forest_template.html"),
-            &[Asset::D3],
+            &[],
             &[("{{FOREST_DATA}}", &data_json)],
         )
     }

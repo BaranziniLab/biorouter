@@ -15,6 +15,7 @@
         const V = BioRouterViz, L = V.style, main = document.querySelector('main');
         // The kind is the one whose marks a look may name. Its own data comes beside the source, when a look needs it.
         const KIND = Object.keys(window.__BR_VIZ_LOOK_ADAPTERS__ ?? {})[0] ?? 'mermaid', DATA = window.__BR_VIZ_PAYLOAD__ ?? {}, look = V.useLook(KIND, DATA);
+        const FONT = look.font ? getComputedStyle(document.documentElement).getPropertyValue('--fig-font').trim() : L.font;
 
         // Parse in an inert template. Keep local SVG references for markers,
         // but strip links, handlers and embedded content before attaching it.
@@ -56,9 +57,9 @@
             const colors = V.colors(Array.from({ length: 6 }, (_, i) => `Part ${i + 1}`)), lead = (kind, i) => (kind.test(mermaidCode) ? colors[i % 6] : L.fill), branch = (i) => lead(/^\s*gitGraph/m, i), twelve = (f) => Object.fromEntries(Array.from({ length: 12 }, (_, i) => f(i)).flat());
             const scale = twelve((i) => [[`cScale${i}`, lead(/^\s*radar-beta/m, i)], [`cScaleLabel${i}`, L.ink], [`cScaleInv${i}`, L.ink], [`cScalePeer${i}`, L.fill], [`git${i}`, branch(i)], [`gitInv${i}`, L.ink], [`gitBranchLabel${i}`, branch(i) === L.fill ? L.ink : V.inkOn(branch(i))], [`pie${i + 1}`, colors[i] ?? L.other]]);
             return {
-                startOnLoad: false, securityLevel: 'strict', theme: 'base', fontFamily: L.font, fontSize: size, suppressErrorRendering: true, handDrawnSeed: 1, // the same source draws the same pixels
+                startOnLoad: false, securityLevel: 'strict', theme: 'base', fontFamily: FONT, fontSize: size, suppressErrorRendering: true, handDrawnSeed: 1, // the same source draws the same pixels
                 themeVariables: {
-                    darkMode: L.mode === 'dark', fontFamily: L.font, fontSize: size + 'px', background: L.ground,
+                    darkMode: L.mode === 'dark', fontFamily: FONT, fontSize: size + 'px', background: L.ground,
                     primaryColor: L.fill, secondaryColor: L.fill, tertiaryColor: L.ground, mainBkg: L.fill, nodeBkg: L.fill, nodeBorder: L.fill, primaryBorderColor: L.fill, secondaryBorderColor: L.fill, tertiaryBorderColor: L.hairline,
                     primaryTextColor: L.ink, secondaryTextColor: L.ink, tertiaryTextColor: L.ink, textColor: L.ink, titleColor: L.ink, nodeTextColor: L.ink, lineColor: L.ink, arrowheadColor: L.ink,
                     edgeLabelBackground: L.ground, clusterBkg: L.ground, clusterBorder: L.hairline,
@@ -78,9 +79,9 @@
                     ${/^\s*journey/m.test(mermaidCode) ? colors.map((color, i) => `.actor-${i} { fill: ${color} !important }`).join(' ') : ''}
                     .edge, .section-edge-0, [class*="section-edge-"]${MINDMAP ? ', .flowchart-link' : ''} { stroke: ${L.other} !important; stroke-width: 1.25px !important }`,
                 flowchart: { useMaxWidth: false, htmlLabels: true, curve: 'linear', padding: 12, nodeSpacing: 32, rankSpacing: 44, ...(tight && MINDMAP && { nodeSpacing: 14, rankSpacing: 22, wrappingWidth: 120 }) },
-                sequence: { useMaxWidth: false, mirrorActors: false, ...(tight && { width: 64, height: 44, actorMargin: 8, diagramMarginX: 4, wrapPadding: 5, messageMargin: 30 }), actorFontSize: size, messageFontSize: size, noteFontSize: size, actorFontFamily: L.font, messageFontFamily: L.font, noteFontFamily: L.font },
+                sequence: { useMaxWidth: false, mirrorActors: false, ...(tight && { width: 64, height: 44, actorMargin: 8, diagramMarginX: 4, wrapPadding: 5, messageMargin: 30 }), actorFontSize: size, messageFontSize: size, noteFontSize: size, actorFontFamily: FONT, messageFontFamily: FONT, noteFontFamily: FONT },
                 state: { useMaxWidth: false }, class: { useMaxWidth: false }, er: { useMaxWidth: false, fontSize: size, rankSpacing: 88 }, mindmap: { useMaxWidth: false, padding: 12 }, timeline: { useMaxWidth: false, disableMulticolor: true },
-                pie: { useMaxWidth: false }, gitGraph: { useMaxWidth: false }, journey: { useMaxWidth: false, taskFontSize: size, taskFontFamily: L.font, titleFontFamily: L.font, titleColor: L.ink }, quadrantChart: { useMaxWidth: false }, xyChart: { useMaxWidth: false }, sankey: { useMaxWidth: false, linkColor: L.other },
+                pie: { useMaxWidth: false }, gitGraph: { useMaxWidth: false }, journey: { useMaxWidth: false, taskFontSize: size, taskFontFamily: FONT, titleFontFamily: FONT, titleColor: L.ink }, quadrantChart: { useMaxWidth: false }, xyChart: { useMaxWidth: false }, sankey: { useMaxWidth: false, linkColor: L.other },
             };
         };
 
@@ -141,10 +142,14 @@
                 const own = look.style('task', t.i, {}); t.said = own.hidden || own.label === false || look.labels === 'none' ? '' : typeof own.label === 'string' ? own.label : t.name;
             }
             // A bar of its own hue with the thin edge every bar has, so the quiet ones still stand on the ground: gray is done, light blue is to come.
-            const dark = L.mode === 'dark', tones = { Done: dark ? L.otherPoint : L.other, 'In progress': L.series[0], Planned: V.ramp(dark ? 0.5 : 0.3), Critical: L.series[1] }, states = Object.keys(tones).filter((s) => tasks.some((t) => t.state === s && !t.point)); if (states.length === 1) tones[states[0]] = L.series[0];
+            const dark = L.mode === 'dark', { mix } = figureCore(__BR_VIZ_STYLE__, V.measure), [going, late] = look.on ? V.colors(['In progress', 'Critical'], ['series:0', 'series:1']) : L.series;
+            const tones = { Done: dark ? L.otherPoint : L.other, 'In progress': going, Planned: going === L.series[0] ? L.ramp(dark ? 0.5 : 0.3) : mix(L.ground, going, dark ? 0.6 : 0.4), Critical: late }, states = Object.keys(tones).filter((s) => tasks.some((t) => t.state === s && !t.point)); if (states.length === 1) tones[states[0]] = going;
             // On a dark page a bar's edge is dark too, which leaves the gray of a finished one close to the ground: that gray gets a lighter edge.
             const edges = dark && tones.Done === L.otherPoint ? { [tones.Done]: L.other } : {};
-            const tone = (t) => look.style('task', t.i, { color: t.point ? L.ink : tones[t.state] });
+            // A palette that names sections colors their bars.
+            const parts = [...new Set(tasks.map((t) => t.part))], byPart = look.look?.palette?.map ? V.colors(parts, parts.map(() => 'fill')) : [];
+            const inPart = (t) => { const c = byPart[parts.indexOf(t.part)]; return c === L.fill ? null : c; };
+            const tone = (t) => look.style('task', t.i, { color: t.point ? L.ink : inPart(t) ?? tones[t.state] });
             const t0 = Math.min(...tasks.map((t) => t.start)), t1 = Math.max(...tasks.map((t) => t.end), t0 + 36e5), clock = !/[YMDXx]/.test(db.getDateFormat()), hours = tasks.some((t) => [t.start, t.end].some((v) => new Date(v).getHours() || new Date(v).getMinutes()));
             const say = (date, style) => new Intl.DateTimeFormat('en-US', style).format(date), DAY = { month: 'short', day: 'numeric' }, YEAR = { ...DAY, year: 'numeric' }, TIME = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
             const when = (v, style) => say(v, clock ? TIME : { ...style, ...(hours && TIME) }), span = (t) => (t.point ? when(t.start, YEAR) : `${when(t.start, new Date(t.start).getFullYear() === new Date(t.end).getFullYear() ? DAY : YEAR)} to ${when(t.end, YEAR)}`);
@@ -216,17 +221,18 @@
         V.guard(async () => {
             if (/<\/?(?:img|script|iframe|object|embed|svg|link|a)\b/i.test(mermaidCode)) return refuse('Diagram markup is unavailable. View the plain source below.');
             if (typeof mermaid === 'undefined') return refuse('The Mermaid library could not be loaded.');
-            const size = look.text(16 * L.scale), render = async (code, tight) => { mermaid.initialize(settings(size, tight)); const art = displayDiagram((await mermaid.render('biorouterMermaidSvg', code + lines())).svg); tint(art); return art; };
+            // "Larger text" from the row over the figure counts like a look that asks for it.
+            const base = 16 * L.scale, size = look.text(base * (L.look?.includes('larger') ? 1.15 : 1)), more = size / base, render = async (code, tight) => { mermaid.initialize(settings(size, tight)); const art = displayDiagram((await mermaid.render('biorouterMermaidSvg', code + lines())).svg); tint(art); return art; };
             const arts = [];
             try {
-                await document.fonts.load(`16px ${L.font}`).catch(() => {}); // Mermaid sizes its boxes by the words in them
+                await document.fonts.load(`16px ${FONT}`).catch(() => {}); // Mermaid sizes its boxes by the words in them
                 mermaid.initialize(settings(size));
                 if (/^\s*gantt\b/m.test(mermaidCode)) { const read = await mermaid.mermaidAPI.getDiagramFromText(mermaidCode); if (read.type === 'gantt') return gantt(read.db); }
                 arts.push(await render(mermaidCode));
                 // A wide one gets a second drawing for a narrow page: a flowchart from the top down, a sequence with its columns closer, a
                 // mindmap as a tree that grows to the right.
                 const across = /^(\s*(?:flowchart|graph)\s+)(?:LR|RL)\b/m, step = /^\s*sequenceDiagram\b/m;
-                if (arts[0].viewBox.baseVal.width * 12 > 320 * size) {
+                if (arts[0].viewBox.baseVal.width * (more === 1 ? Math.min(1, 12 / size) : 1) > 320) {
                     if (across.test(mermaidCode) || step.test(mermaidCode)) arts.push(await render(mermaidCode.replace(across, '$1TB'), true));
                     else if (MINDMAP) { const tree = outline((await mermaid.mermaidAPI.getDiagramFromText(mermaidCode)).db.getMindmap?.()); if (tree) arts.push(await render(tree, true)); }
                 }
@@ -234,8 +240,12 @@
                 if (!arts.length) return refuse('The diagram syntax could not be rendered.', error);
             }
             // Its own size up to the width of the page, then smaller, but the words never under 12px: past that it scrolls.
-            const least = Math.min(1, 12 / size), fit = (width, height = Infinity) => {
-                const art = arts.find((a) => a.viewBox.baseVal.width * least <= width) ?? arts.reduce((a, b) => (b.viewBox.baseVal.width < a.viewBox.baseVal.width ? b : a)), { x, y, width: wide, height: tall } = art.viewBox.baseVal, k = Math.max(Math.min(1, width / wide, height / tall), least);
+            // A text size a look asks for is a step from the size the words would have had at this width, so a diagram that was
+            // fitted to the page does not shrink it away again; a size in pixels is that size.
+            const exact = look.look?.text?.abs != null, floor = Math.min(1, 12 / base), least = exact ? 1 : Math.min(floor, 12 / size), fit = (width, height = Infinity) => {
+                const across = (a) => a.viewBox.baseVal.width, narrowest = arts.reduce((a, b) => (across(b) < across(a) ? b : a));
+                const usual = (arts.find((a) => (across(a) / more) * floor <= width) ?? narrowest), own = exact ? 1 : Math.max(Math.min(1, (width * more) / across(usual)), floor);
+                const art = more === 1 ? usual : (arts.find((a) => across(a) * own <= width) ?? narrowest), { x, y, width: wide, height: tall } = art.viewBox.baseVal, k = Math.max(Math.min(own, height / tall), least);
                 return { art, view: `${x} ${y} ${wide} ${tall}`, wide: wide * k, tall: Math.ceil(tall * k) };
             };
             V.figure(main, {

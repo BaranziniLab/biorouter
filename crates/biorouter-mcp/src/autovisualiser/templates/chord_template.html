@@ -29,14 +29,15 @@
                 const w = Math.max(0, ...lines.flat().map((t) => V.measure(t, st.size))), most = Math.max(0, ...[0, 1].map((s) => d3.sum(chords.groups.filter((g) => ((g.startAngle + g.endAngle) / 2 > Math.PI) === !!s), (g) => lines[g.index].length * lead + 4)));
                 return { st, lead, text, lines, w, most };
             };
-            const plan = (width, size) => {
+            const plan = (width, size, height) => {
                 const p = names(width, size), side = p.w ? p.w + 18 : 0, r = Math.min(210, (width - 2 * side) / 2), list = p.w > 0 && (r < 90 || p.most > 2 * r + 4 * p.lead);
                 if (!list) return { ...p, r, height: Math.max(2 * r + 2 * p.lead, p.most) };
                 // Too crowded round the ring: the names become a list under it, and the slices that share the gray share one line.
                 const gray = (i) => (own[i].color ?? color[i]) === S.other, rows = p.text.flatMap((t, i) => (t && !own[i].hidden && !gray(i) ? [{ i, t }] : [])), rest = labels.findIndex((_, i) => gray(i));
                 if (rest >= 0) rows.push({ i: rest, t: labels.filter((_, i) => gray(i)).length > 1 ? 'Other' : p.text[rest] });
-                const cols = Math.max(1, Math.floor(width / (Math.max(...rows.map(({ t }) => V.measure(t, p.st.size))) + 36))), big = Math.min(190, width / 2 - 4);
-                return { ...p, r: big, list: rows, cols, height: 2 * big + 24 + Math.ceil(rows.length / cols) * p.lead * 1.25 };
+                const cols = Math.max(1, Math.floor(width / (Math.max(...rows.map(({ t }) => V.measure(t, p.st.size))) + 36))), big = Math.min(190, width / 2 - 4), under = 24 + Math.ceil(rows.length / cols) * p.lead * 1.25, left = (height - under) / 2;
+                // A look can ask for larger words or a lower figure: the ring gives way, so the list stays inside.
+                return { ...p, r: left < big - 1 ? Math.max(48, left) : big, list: rows, cols, height: 2 * big + under };
             };
 
             V.figure(document.querySelector('main'), {
@@ -44,7 +45,7 @@
                 height: (width, size) => Math.round(plan(width, size).height),
                 data: { columns: both ? ['Between', 'And', 'Value'] : ['From', 'To', 'Value'], rows: matrix.flatMap((row, i) => row.flatMap((v, j) => (v && (!both || j >= i) ? [[labels[i], labels[j], v]] : []))) },
                 draw: (svg, { width, height, size }) => {
-                    const p = plan(width, size), { r, lead, st } = p, [cx, cy] = [width / 2, p.list ? r + 2 : height / 2], g = V.el(svg, 'g', { transform: `translate(${cx} ${cy})` }), ring = 12, inner = r - ring - 4, marks = [], flows = [];
+                    const p = plan(width, size, height), { r, lead, st } = p, [cx, cy] = [width / 2, p.list ? r + 2 : height / 2], g = V.el(svg, 'g', { transform: `translate(${cx} ${cy})` }), ring = 12, inner = r - ring - 4, marks = [], flows = [];
                     const ribbon = both ? d3.ribbon().radius(inner) : d3.ribbonArrow().radius(inner).headRadius(Math.min(14, inner * 0.08)), arc = d3.arc().innerRadius(r - ring).outerRadius(r);
                     for (const c of chords) {
                         const { source: a, target: b } = c, i = cell[a.index][b.index], e = look.style('edge', i < 0 ? cell[b.index][a.index] : i, { color: color[a.index], opacity: 0.35 });

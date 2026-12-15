@@ -1,6 +1,7 @@
 //! MCP transport for the embedded science catalog and the built-in figure renderers.
 
-use super::{parse_messages, summarize, validate, CATALOG, CATALOG_ID, MIME};
+use super::{children, parse_messages, summarize, validate, CATALOG, CATALOG_ID, MIME};
+use crate::autovisualiser::look;
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{
@@ -92,9 +93,14 @@ impl A2uiRouter {
         let text = serde_json::to_string(&messages)
             .map_err(|_| ErrorData::invalid_params("Invalid A2UI messages.", None))?;
         let messages = parse_messages(&text).map_err(|e| ErrorData::invalid_params(e, None))?;
+        let looks = look_line(&messages);
+        let mut summary = summarize(&messages);
+        if !looks.is_empty() {
+            summary.push_str(&format!("\n{looks}"));
+        }
         Ok(CallToolResult::success(vec![
             resource(Uuid::new_v4(), text),
-            Content::text(summarize(&messages)),
+            Content::text(summary),
         ]))
     }
 
@@ -134,6 +140,31 @@ impl A2uiRouter {
             Content::json(answer)?.with_audience(vec![Role::Assistant])
         ]))
     }
+}
+
+/// One line on what the view's looks could not do, or empty. The components are read in the order they are
+/// shown, with the values they are bound to.
+fn look_line(messages: &[Value]) -> String {
+    let mut looks = Vec::new();
+    for surface in super::fold(messages).unwrap_or_default() {
+        let mut pending = vec!["root"];
+        while let Some(id) = pending.pop() {
+            let Some(component) = surface.components.get(id) else {
+                continue;
+            };
+            if let (Some(look), Some(kind)) =
+                (component.get("look"), component["component"].as_str())
+            {
+                looks.push((
+                    id.to_owned(),
+                    look::check(Some(look), None, kind, component),
+                ));
+            }
+            let children: Vec<&str> = children(component).collect();
+            pending.extend(children.into_iter().rev());
+        }
+    }
+    look::say_each(&looks)
 }
 
 // A single component schema must resolve all its local references without
@@ -184,13 +215,18 @@ pub(crate) fn is_plain_text(text: &str) -> bool {
 /// Preserve the original HTML, assistant receipt, dashboard metadata and order.
 ///
 /// `figure` is the id a later call replaces the figure by. The client reads it,
-/// with the kind and title, from the HTML resource's `_meta`.
+/// with the kind and title, from the HTML resource's `_meta`. `source` is kept
+/// there too: what the figure was drawn from, so that a later call with the id
+/// and a look alone can draw it again. `look` is the line on what a look could
+/// not do; it is in the assistant's receipt and goes to structured clients here.
 pub(crate) fn attach_figure(
     mut result: CallToolResult,
     kind: &str,
     title: Option<&str>,
     summary: String,
     figure: &str,
+    look: &str,
+    source: Option<Value>,
 ) -> Result<CallToolResult, ErrorData> {
     let id = Uuid::new_v4();
     let title = title
@@ -216,13 +252,19 @@ pub(crate) fn attach_figure(
             _ => None,
         });
     if let Some(meta) = page {
-        meta.get_or_insert_default().0.insert(
-            ARTIFACT_META.to_owned(),
-            json!({ "id": figure, "kind": kind, "title": title }),
-        );
+        let mut about = json!({ "id": figure, "kind": kind, "title": title });
+        if let Some(source) = source {
+            about["source"] = source;
+        }
+        meta.get_or_insert_default()
+            .0
+            .insert(ARTIFACT_META.to_owned(), about);
     }
     if let Some(Value::Object(receipt)) = &mut result.structured_content {
         receipt.insert("id".to_owned(), json!(figure));
+        if !look.is_empty() {
+            receipt.insert("look".to_owned(), json!(look));
+        }
     }
     let source = json!([{
         "version": "1.0",
@@ -424,9 +466,9 @@ mod tests {
         let router = A2uiRouter::new();
         let figure = router
             .render_figure(Parameters(RenderFigureParams {
-                id: None,
-                kind: FigureKind::Flowchart,
-                data: json!({"title":"Example","edges":[{"from":"a","to":"b"}]}),
+                kind: Some(FigureKind::Flowchart),
+                data: Some(json!({"title":"Example","edges":[{"from":"a","to":"b"}]})),
+                ..Default::default()
             }))
             .await
             .unwrap();
@@ -455,6 +497,46 @@ mod tests {
         );
     }
 
+    /// A component takes a look as a figure does, and the answer says what it could not do.
+    #[tokio::test]
+    async fn a_views_looks_are_checked_like_a_figures() {
+        let present = |looks: [&str; 2]| {
+            let chart = |name: &str, look: &str| {
+                format!(
+                    "{name} = BarChart(points=[{{x:1,y:2,label:\"A\"}},{{x:2,y:5,label:\"B\"}}], look={look})"
+                )
+            };
+            let source = [
+                "root = Column([first, second])".to_owned(),
+                chart("first", looks[0]),
+                chart("second", looks[1]),
+            ]
+            .join("\n");
+            async move {
+                let params = serde_json::from_value(json!({ "express": source })).unwrap();
+                let shown = A2uiRouter::new()
+                    .present_surface(Parameters(params))
+                    .await
+                    .unwrap();
+                shown.content[1].as_text().unwrap().text.clone()
+            }
+        };
+        let fine = r#"{rules:[{marks:"B",color:"navy"}]}"#;
+        let said = present([fine, fine]).await;
+        assert!(!said.contains("Look: "), "{said}");
+        let said = present([r#"{rules:[{marks:"C",color:"navy"}]}"#, r#"{jitter:2}"#]).await;
+        let line = said.lines().last().unwrap();
+        assert!(
+            line.starts_with("Look: Not applied as asked: first: "),
+            "{line}"
+        );
+        assert!(
+            line.contains("nothing is named \"C\"") && line.contains("second: "),
+            "{line}"
+        );
+        assert_eq!(said.matches("Look: ").count(), 1, "{said}");
+    }
+
     async fn donut(call: Value) -> (Value, CallToolResult) {
         let params: RenderFigureParams = serde_json::from_value(call).unwrap();
         let result = A2uiRouter::new()
@@ -475,13 +557,18 @@ mod tests {
             let (meta, result) = donut(json!({"kind": "donut", "data": data})).await;
             let id = meta["id"].as_str().unwrap().to_owned();
             assert!(minted.is_match(&id), "{id}");
-            assert_eq!(meta, json!({"id": id, "kind": "donut", "title": "Reads"}));
+            assert_eq!(
+                meta,
+                json!({"id": id, "kind": "donut", "title": "Reads",
+                       "source": {"kind": "donut", "data": data}})
+            );
             read_figure(&result);
             assert_eq!(
                 result.content[1].as_text().unwrap().text,
                 format!(
-                    "Figure {id} is in the answer. To change it, call render_figure again with id \
-                     \"{id}\" and the whole payload. Do not draw it again to show or confirm it."
+                    "Figure {id} is in the answer. To change how it looks, call render_figure with id \
+                     \"{id}\" and a look only; to change its data, send kind and data too. Do not draw \
+                     it again to show or confirm it."
                 )
             );
             ids.insert(id);
@@ -494,7 +581,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(loose.id.as_deref(), Some("stage"));
-        assert_eq!(loose.data, json!({"name": "Reads", "children": []}));
+        assert_eq!(loose.data, Some(json!({"name": "Reads", "children": []})));
 
         // Written beside `data` or inside a wrapped call.
         for call in [
@@ -505,7 +592,7 @@ mod tests {
                    "params": {"kind": "donut", "data": data}}),
         ] {
             let params: RenderFigureParams = serde_json::from_value(call.clone()).unwrap();
-            assert!(params.data.get("id").is_none(), "{call}");
+            assert!(params.data.unwrap().get("id").is_none(), "{call}");
             let (meta, result) = donut(call.clone()).await;
             assert_eq!(meta["id"], "cost-by-stage", "{call}");
             let RawContent::Resource(page) = &result.content[0].raw else {
@@ -557,9 +644,25 @@ mod tests {
                 .render_dashboard(Parameters(params))
                 .await
                 .unwrap();
+            let mut meta = artifact_meta(&report);
+            let source = meta
+                .as_object_mut()
+                .unwrap()
+                .shift_remove("source")
+                .unwrap();
             assert_eq!(
-                artifact_meta(&report),
+                meta,
                 json!({"id": "costs", "kind": "dashboard", "title": "Monthly cost"}),
+                "{call}"
+            );
+            assert_eq!(
+                source,
+                json!({"kind": "dashboard", "data": {
+                    "title": "Monthly cost",
+                    "sections": [{"panels": [{"figure": {"tool": "render_figure", "params": {
+                        "kind": "donut", "data": {"data": [{"label": "A", "value": 1.0}]}
+                    }}}]}],
+                }}),
                 "{call}"
             );
             let RawContent::Resource(page) = &report.content[0].raw else {
@@ -617,6 +720,8 @@ mod tests {
                 None,
                 "Example".into(),
                 "fig-1",
+                "",
+                None,
             )
             .unwrap();
             let (_, messages) = read_surface(&result.content[0]);

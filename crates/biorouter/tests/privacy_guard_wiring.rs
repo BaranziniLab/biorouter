@@ -279,6 +279,17 @@ const REGISTRY: &[Guard] = &[
         status: Status::Wired,
         sites: &[
             Site {
+                file: "crates/biorouter/src/agents/figure_source.rs",
+                counts: c(1, 0, 1),
+                kind: SiteKind::Guard,
+                what: "`FigureCall::find`, which hands a chat's own stored figure to a call that \
+                       names it by id. A turn of a private chat runs at a private capability, but \
+                       `POST /agent/call_tool` dispatches at `public_enforced()` for any chat the \
+                       daemon secret names, so without this ask a secret-only caller could have a \
+                       private chat's figure drawn again and read it back. A refusal is answered \
+                       as a figure that is not there. Plus its import",
+            },
+            Site {
                 file: "crates/biorouter/src/agents/schedule_tool.rs",
                 counts: c(1, 0, 0),
                 kind: SiteKind::Guard,
@@ -704,10 +715,12 @@ const REGISTRY: &[Guard] = &[
                        (`routes/settings.rs`) calls before it reverts a change of the named chat, \
                        and that `PUT /settings/client-state` (`routes/settings.rs`, S4) calls on \
                        the chat a chat-scoped change was issued for before a window's answer to \
-                       it counts. The ref is the module qualifier on the same line as the call. \
+                       it counts, and that `POST /sessions/{id}/figures/{figure}/look` \
+                       (`routes/figures.rs`) calls before it keeps the look a person picked for a \
+                       figure. The ref is the module qualifier on the same line as the call. \
                        The PUT then also needs the user-action proof on a keyed daemon, so a \
-                       model cannot lift its own limit, and so do the Undo and the window \
-                       report; that proof is not this gate",
+                       model cannot lift its own limit, and so do the Undo, the window report \
+                       and the figure's look; that proof is not this gate",
             },
             Site {
                 file: SESSION_REACH,
@@ -5078,7 +5091,7 @@ fn only_the_provider_routes_adopt() {
 }
 
 /// **The person in the served page is admitted only where a record says so** (SD-18 to
-/// SD-24).
+/// SD-25).
 ///
 /// `auth::served_person_present` reads the served document's `HttpOnly` cookie and the
 /// Fetch Metadata of a same-origin page script. A function that asks it admits the person
@@ -5086,8 +5099,9 @@ fn only_the_provider_routes_adopt() {
 /// record. Each production caller below has one: SD-18's provider proof
 /// (`provider_choice_proof`), SD-19's update (`from_the_page`), SD-20's dictation history
 /// (`http_caller`'s `served_person` field), SD-21's skill updates and package removal
-/// (`a_person_asked`, `brxt_uninstall`), SD-23's window report (`report_surface`) and
-/// SD-24's fixed artifact repair (`reply`). The definition itself is the first row.
+/// (`a_person_asked`, `brxt_uninstall`), SD-23's window report (`report_surface`),
+/// SD-24's fixed artifact repair (`reply`) and SD-25's looks under a figure
+/// (`the_person_asks`). The definition itself is the first row.
 #[test]
 fn the_served_person_is_admitted_only_where_a_record_says() {
     const REPLY: &str = "crates/biorouter-server/src/routes/reply.rs";
@@ -5096,6 +5110,10 @@ fn the_served_person_is_admitted_only_where_a_record_says() {
         (SERVER_AUTH, "served_person_present"),
         (SERVER_AUTH, "provider_choice_proof"),
         (REPLY, "reply"),
+        (
+            "crates/biorouter-server/src/routes/figures.rs",
+            "the_person_asks",
+        ),
         (
             "crates/biorouter-server/src/routes/serve_update.rs",
             "from_the_page",

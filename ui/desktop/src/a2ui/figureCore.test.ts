@@ -42,7 +42,9 @@ interface Binding {
   gap(share: number): number;
   colors(names: string[], roles?: string[]): string[];
   style(type: string, i: number | null, base: Style): Style;
+  key(entries: KeyEntry[]): KeyEntry[];
 }
+type KeyEntry = { name: string; group?: string; color: string; mark?: string };
 interface Normalized {
   look: Json;
   issues: { say: string }[];
@@ -500,6 +502,45 @@ describe('look layer', () => {
       b.colors(b.groups);
       expect(b.style(s.type, s.i, s.base), `style ${s.type}[${s.i}] ${s.mode}`).toEqual(s.out);
     }
+  });
+
+  // On a dark page "navy" is tuned to the blue the first group already has.
+  it.each(MODES)('a highlight takes no color a group already has, on a %s page', (mode) => {
+    const draw = (kind: string, payload: unknown, rules: Json[]) => {
+      const b = LL.bind(LL.normalize({ rules }).look, kind, payload, env(mode));
+      const colors = b.colors(b.groups);
+      const mark = kind === 'chart.bar' ? 'bar' : 'point';
+      const key = b.key(b.groups.map((name, i) => ({ name, group: name, color: colors[i], mark })));
+      return { b, key: new Map(key.map((k) => [k.name, k.color])) };
+    };
+    const ground = C.look('parchment', mode).ground;
+    for (const word of ['navy', 'blue', 'light blue', 'orange', 'red', 'teal']) {
+      const { b, key } = draw('chart.bar', T.payloads.bar, [{ marks: { top: 1 }, color: word }]);
+      expect([...key.keys()], word).toEqual(['Baseline', 'Two years', 'Top 1']);
+      const mine = key.get('Top 1')!;
+      for (const name of ['Baseline', 'Two years'])
+        expect(deltaE00(mine, key.get(name)!), `${word} and ${name}`).toBeGreaterThan(5);
+      expect(contrast(mine, ground), word).toBeGreaterThanOrEqual(3);
+      expect(b.style('bar', 4, { color: key.get('Two years')! }).color, word).toBe(mine);
+    }
+    // Two words that read as one color here are two highlights still.
+    const two = draw('volcano', T.payloads.volcano, [
+      { marks: 'MYC', color: 'navy' },
+      { marks: 'TP53', color: 'blue' },
+    ]).key;
+    expect(new Set(two.values()).size).toBe(5);
+    // What was asked for twice, or given exactly, is drawn as it was asked.
+    const same = draw('volcano', T.payloads.volcano, [
+      { marks: 'Up', color: 'navy' },
+      { marks: 'TP53', color: 'navy' },
+    ]).key;
+    expect([...same.keys()]).toContain('TP53 and Up');
+    const blue = C.look('parchment', mode).series[0];
+    expect(
+      draw('chart.bar', T.payloads.bar, [{ marks: { top: 1 }, color: blue }]).key.get(
+        'Top 1 and Baseline'
+      )
+    ).toBe(blue);
   });
 
   it.each(T.merges.map((m) => [m.name, m] as const))('merges: %s', (_name, m) => {

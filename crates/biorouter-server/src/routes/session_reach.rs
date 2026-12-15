@@ -231,6 +231,7 @@
 //! | `POST /sessions/{session_id}/edit_message`, `editType: edit` | Truncates the chat in place. (`diverge` keeps DR-19's stricter proof gate.) |
 //! | `GET /sessions/{session_id}/extensions` · `usage` | The chat's extensions by name (M2's sibling); its usage, whose 200/404 was an existence oracle. |
 //! | `GET|PUT /sessions/{session_id}/usage-limit` | The chat's usage limit and what it used (`routes::usage_limit`, through its own `reach_chat`). The PUT also takes the user-action proof on a daemon that holds a key, so a model cannot lift its own limit, and refuses a subagent's chat, which is held to its parent's limit. |
+//! | `POST /sessions/{session_id}/figures/{figure_id}/look` | The looks the person picked under a figure of the chat (`routes::figures`, through `usage_limit::reach_chat`), which the chat's model is then told of. Then the user-action proof, or on a daemon that holds no key the person in the served page (SD-25). |
 //! | `GET|PUT /sessions/{session_id}/compaction` | Reads the chat's auto-compaction preference after session reach and checks it again in an identity-bound snapshot. The PUT requires session reach, user-action proof, and the issued chat incarnation. Only the matching stored chat can be updated, and writes to subagent chats are refused. |
 //! | `GET /agent/tools` | QA M2: a private chat's private-connector tool names, handed to a secret-only caller while `add_extension` on the same chat refused. Like the `callable_tool_count` row above it mints an agent for the chat, so the gate runs first. The empty `session_id` of the settings page names no chat and is not gated. |
 //! | `POST /workflows/create` | Loads the chat's whole transcript and returns what a model makes of it. |
@@ -2414,6 +2415,7 @@ mod tests {
         let dictionary_rs = include_str!("dictionary.rs");
         let subagents_rs = include_str!("session_subagents.rs");
         let usage_limit_rs = include_str!("usage_limit.rs");
+        let figures_rs = include_str!("figures.rs");
         for (src, func, gate_call, first_touch, what) in [
             // ── PR-16: a dictionary stamp read from a chat (O-35, O-36) ──
             //
@@ -2600,6 +2602,13 @@ mod tests {
                 "reach_chat(",
                 "set_for_session(",
                 "the per-chat limit write",
+            ),
+            (
+                figures_rs,
+                "pub async fn set_figure_look(",
+                "reach_chat(",
+                "figure_looks::set(",
+                "the figure's look write, which the chat's model is told of",
             ),
             (
                 subagents_rs,
@@ -4758,6 +4767,11 @@ mod bypass_tests {
                 "PUT",
                 format!("/sessions/{id}/usage-limit"),
                 Some(serde_json::json!({ "mode": "unlimited" })),
+            ),
+            (
+                "POST",
+                format!("/sessions/{id}/figures/fig-7k2m9q/look"),
+                Some(serde_json::json!({ "quick": ["larger"] })),
             ),
             (
                 "PUT",

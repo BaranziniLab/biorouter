@@ -42,12 +42,13 @@ async fn cdn_mode_still_produces_a_self_contained_report() {
             serde_json::from_value(json!({
                 "title": "CDN report",
                 "panels": [
-                    {"title": "Treemap", "figure": {"tool": "render_treemap", "params": {"data": {
-                        "name": "Reads", "children": [{"name": "A", "value": 1.0}]
+                    {"title": "Network", "figure": {"tool": "render_network", "params": {"data": {
+                        "nodes": [{"id": "TP53"}, {"id": "MDM2"}],
+                        "links": [{"source": "TP53", "target": "MDM2"}]
                     }}}},
                     // A second D3 panel: the library must still be stored once.
-                    {"title": "Sunburst", "figure": {"tool": "render_sunburst", "params": {"data": {
-                        "name": "Reads", "children": [{"name": "A", "value": 1.0}]
+                    {"title": "Shared", "figure": {"tool": "render_chord", "params": {"data": {
+                        "labels": ["A", "B"], "matrix": [[0.0, 2.0], [2.0, 0.0]]
                     }}}}
                 ]
             }))

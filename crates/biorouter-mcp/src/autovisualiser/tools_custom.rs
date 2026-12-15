@@ -9,6 +9,8 @@
 const MAX_CUSTOM_HTML: usize = 64 * 1024;
 const MAX_CUSTOM_CSS: usize = 32 * 1024;
 const MAX_CUSTOM_SCRIPT: usize = 256 * 1024;
+/// As much as another figure keeps of its own data (`MAX_FIGURE_SOURCE`).
+const MAX_CUSTOM_INPUT: usize = 512 * 1024;
 const MAX_CUSTOM_TITLE: usize = 160;
 const MAX_CUSTOM_CAPTION: usize = 600;
 
@@ -92,6 +94,10 @@ pub struct CustomData {
     /// Bundled libraries the script uses.
     #[serde(default)]
     pub libraries: Vec<CustomLibrary>,
+    /// Optional JSON your script reads as INPUT, or {"from": "<figure id>"} for that figure's data.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Value")]
+    pub input: Option<Value>,
 }
 
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
@@ -194,12 +200,29 @@ impl A2uiRouter {
             let length = text.map_or(0, String::len);
             if length > max {
                 return Err(invalid(format!(
-                    "`{field}` is {} KiB; the limit is {} KiB. Summarise the data or drop what the \
+                    "`{field}` is {} KiB; the limit is {} KiB. Summarize the data or drop what the \
                      view does not use.",
                     length.div_ceil(1024),
                     max / 1024
                 )));
             }
+        }
+
+        // The agent puts a named figure's data here before the call; what is left names none of its own.
+        let named = data.input.as_ref().and_then(Value::as_object).filter(|input| input.len() == 1);
+        if let Some(Value::String(id)) = named.and_then(|input| input.get("from")) {
+            return Err(invalid(format!(
+                "No figure {} in this chat; send its data as `input`.",
+                figure_id(Some(id))
+            )));
+        }
+        let input = data.input.as_ref().map_or(0, |input| input.to_string().len());
+        if input > MAX_CUSTOM_INPUT {
+            return Err(invalid(format!(
+                "`input` is {} KiB; the limit is {} KiB. Summarize the data.",
+                input.div_ceil(1024),
+                MAX_CUSTOM_INPUT / 1024
+            )));
         }
 
         let mut assets: Vec<Asset> = Vec::new();
@@ -210,7 +233,11 @@ impl A2uiRouter {
                 }
             }
         }
-        let parts = js_data(&json!({ "html": data.html, "css": data.css, "script": data.script }))?;
+        let mut parts = json!({ "html": data.html, "css": data.css, "script": data.script });
+        if let Some(input) = &data.input {
+            parts["input"] = input.clone();
+        }
+        let parts = js_data(&parts)?;
         render(
             "ui://custom/view",
             "custom",

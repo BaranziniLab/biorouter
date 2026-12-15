@@ -44,6 +44,10 @@ pub mod extension;
 pub mod extension_malware_check;
 pub mod extension_manager;
 pub mod extension_manager_extension;
+// The looks a person picked for a chat's figures, and the figure a call names
+// by its id.
+pub mod figure_looks;
+mod figure_source;
 pub mod final_output_tool;
 pub mod goal;
 mod install_retry_approval;

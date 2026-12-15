@@ -4280,6 +4280,20 @@ export type FieldKind = 'secret' | 'address' | 'setting';
 export type FieldPlace = 'main' | 'advanced' | 'hidden';
 
 /**
+ * Everything the person has chosen for one figure. An empty list is the figure as it was made.
+ */
+export type FigureLookRequest = {
+    quick: Array<QuickLook>;
+};
+
+export type FigureLookResponse = {
+    /**
+     * What is kept for the figure, each look once.
+     */
+    quick: Array<QuickLook>;
+};
+
+/**
  * A file selection the person made, as `POST /crew/files` and its confirm route answer it:
  * the capability a transfer is started with, and what was chosen.
  */
@@ -7606,6 +7620,11 @@ export type Question = {
     kind: DecisionKind;
     threshold?: Threshold | null;
 };
+
+/**
+ * One of the looks offered under a figure. The page knows them by these names (`quick` in `figure-style.json`).
+ */
+export type QuickLook = 'larger' | 'fewer' | 'other';
 
 export type RawAudioContent = {
     data: string;
@@ -20200,6 +20219,54 @@ export type GetSessionExtensionsResponses = {
 };
 
 export type GetSessionExtensionsResponse = GetSessionExtensionsResponses[keyof GetSessionExtensionsResponses];
+
+export type SetFigureLookData = {
+    body: FigureLookRequest;
+    path: {
+        /**
+         * The chat the figure is in
+         */
+        session_id: string;
+        /**
+         * The figure, by the id its result gives it
+         */
+        figure_id: string;
+    };
+    query?: never;
+    url: '/sessions/{session_id}/figures/{figure_id}/look';
+};
+
+export type SetFigureLookErrors = {
+    /**
+     * An invalid session id, figure id or body (plain text)
+     */
+    400: unknown;
+    /**
+     * Unauthorized - Invalid or missing API key
+     */
+    401: unknown;
+    /**
+     * Refused: the chat is out of reach, or the request does not carry the person's proof (plain text)
+     */
+    403: unknown;
+    /**
+     * Session not found (plain text)
+     */
+    404: unknown;
+    /**
+     * Internal server error
+     */
+    500: unknown;
+};
+
+export type SetFigureLookResponses = {
+    /**
+     * What is kept for the figure
+     */
+    200: FigureLookResponse;
+};
+
+export type SetFigureLookResponse = SetFigureLookResponses[keyof SetFigureLookResponses];
 
 export type UpdateSessionNameData = {
     body: UpdateSessionNameRequest;

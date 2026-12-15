@@ -482,13 +482,14 @@ pub struct RenderClassParams {
     pub data: ClassData,
 }
 
+/// The arrow of `from` to `to`: a subclass points at the class it extends.
 fn class_rel(t: Option<&str>) -> &'static str {
     match t.map(|s| s.trim().to_lowercase()).as_deref() {
-        Some("inheritance") | Some("extends") => "<|--",
+        Some("inheritance") | Some("extends") => "--|>",
         Some("composition") => "*--",
         Some("aggregation") => "o--",
         Some("dependency") => "..>",
-        Some("realization") | Some("implements") => "<|..",
+        Some("realization") | Some("implements") => "..|>",
         _ => "-->",
     }
 }
@@ -570,7 +571,7 @@ Example:
                 None => body.push_str(&format!("    {from} {arrow} {to}\n")),
             }
         }
-        self.render_mermaid_source(&body, d.title.as_deref().unwrap_or("Flowchart"))
+        self.render_mermaid_source(&body, d.title.as_deref().unwrap_or("Flowchart"), Some(&js_value(d)?))
     }
 
     /// Gantt chart / project timeline
@@ -635,7 +636,7 @@ Example:
                 ));
             }
         }
-        self.render_mermaid_source(&body, d.title.as_deref().unwrap_or("Gantt Chart"))
+        self.render_mermaid_source(&body, d.title.as_deref().unwrap_or("Gantt Chart"), Some(&js_value(d)?))
     }
 
     /// Sequence diagram
@@ -683,7 +684,7 @@ Example:
                 mermaid_label(&m.text)
             ));
         }
-        self.render_mermaid_source(&body, d.title.as_deref().unwrap_or("Sequence Diagram"))
+        self.render_mermaid_source(&body, d.title.as_deref().unwrap_or("Sequence Diagram"), Some(&js_value(d)?))
     }
 
     /// Mind map
@@ -704,7 +705,7 @@ Example:
         let d = &params.0.data;
         let mut body = String::from("mindmap\n");
         mindmap_lines(&d.root, 0, &mut body)?;
-        self.render_mermaid_source(&body, d.title.as_deref().unwrap_or("Mind Map"))
+        self.render_mermaid_source(&body, d.title.as_deref().unwrap_or("Mind Map"), Some(&js_value(d)?))
     }
 
     /// Timeline
@@ -812,7 +813,7 @@ Example:
                 label
             ));
         }
-        self.render_mermaid_source(&body, d.title.as_deref().unwrap_or("ER Diagram"))
+        self.render_mermaid_source(&body, d.title.as_deref().unwrap_or("ER Diagram"), Some(&js_value(d)?))
     }
 
     /// State diagram
@@ -864,7 +865,7 @@ Example:
                 )),
             }
         }
-        self.render_mermaid_source(&body, d.title.as_deref().unwrap_or("State Diagram"))
+        self.render_mermaid_source(&body, d.title.as_deref().unwrap_or("State Diagram"), Some(&js_value(d)?))
     }
 
     /// Class / UML diagram
@@ -936,7 +937,7 @@ Example:
                 )),
             }
         }
-        self.render_mermaid_source(&body, d.title.as_deref().unwrap_or("Class Diagram"))
+        self.render_mermaid_source(&body, d.title.as_deref().unwrap_or("Class Diagram"), Some(&js_value(d)?))
     }
 }
 

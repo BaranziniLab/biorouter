@@ -265,6 +265,58 @@
      "negLog10P": 6
     }
    ]
+  },
+  "gel": {
+   "title": "Lanes",
+   "caption": "Two lanes.",
+   "html": "<svg viewBox=\"0 0 200 80\"><rect class=\"a\" width=\"80\" height=\"40\"/><text y=\"70\">Lane 1</text></svg>",
+   "css": ".a { fill: var(--fig-series-1) }"
+  },
+  "gelFixed": {
+   "title": "Lanes",
+   "html": "<svg viewBox=\"0 0 200 80\"><rect width=\"80\" height=\"40\" fill=\"#5083B2\"/><text y=\"70\" font-size=\"12\">Lane 1</text></svg>"
+  },
+  "gelHelpers": {
+   "title": "Lanes",
+   "script": "const V = BioRouterViz; V.figure(document.querySelector('main'), { key: [{ name: 'A', color: V.colors(['A'])[0] }], draw(svg, { width, height, size }) { V.axes(svg, { width, height, size, x: { domain: [0, 1] }, y: { domain: [0, 1] } }); } });"
+  },
+  "gelLook": {
+   "title": "Lanes",
+   "script": "const V = BioRouterViz, look = V.useLook('custom'); look.use('bar', [{ name: 'A' }]);"
+  },
+  "flow": {
+   "nodes": [
+    {
+     "id": "a",
+     "label": "Sample"
+    },
+    {
+     "id": "b",
+     "label": "QC"
+    }
+   ],
+   "edges": [
+    {
+     "from": "a",
+     "to": "b",
+     "label": "pass"
+    }
+   ]
+  },
+  "raw": {
+   "code": "graph LR\n  A[Sample] --> B[QC]"
+  },
+  "bins": {
+   "values": [
+    1,
+    2,
+    2,
+    3,
+    4,
+    4,
+    5
+   ],
+   "xAxisLabel": "Weight (kg)"
   }
  },
  "cases": [
@@ -446,7 +498,7 @@
      },
      "mode": "dark",
      "out": {
-      "color": "#72A8DA",
+      "color": "#4277A6",
       "size": 8,
       "lift": true
      }
@@ -2273,7 +2325,7 @@
     "labels": "fewer",
     "font": "Arial"
    },
-   "say": "Look: Done as asked, but the default draws no grid, so nothing changed there; at this width the bars may run sideways so their names fit.",
+   "say": "Look: Not applied as asked: labels: this figure has no names to show or hide. Done as asked, but the default draws no grid, so nothing changed there; at this width the bars may run sideways so their names fit.",
    "labels": "fewer",
    "frame": {
     "text": 10.666666666666666,
@@ -4896,6 +4948,1021 @@
      }
     }
    ]
+  },
+  {
+   "name": "the app's own tone words on a part of the page",
+   "kind": "Text",
+   "payload": "bar",
+   "look": {
+    "color": "info"
+   },
+   "canonical": {
+    "rules": [
+     {
+      "color": "info"
+     }
+    ]
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "text",
+     "i": 0,
+     "base": {
+      "size": 14
+     },
+     "mode": "light",
+     "out": {
+      "size": 14,
+      "tone": "info"
+     }
+    }
+   ]
+  },
+  {
+   "name": "a tone word on a figure is a plain color",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "color": "success"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "color": "success"
+     }
+    ]
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#2394AF",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#359658",
+      "size": 8,
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#2394AF",
+      "size": 8
+     },
+     "mode": "dark",
+     "out": {
+      "color": "#5EBC7B",
+      "size": 8,
+      "lift": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "legend and labels take \"default\" back too",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "legend": "default",
+    "labels": "default",
+    "text": "larger"
+   },
+   "canonical": {
+    "text": "x1.2"
+   },
+   "say": "",
+   "styles": []
+  },
+  {
+   "name": "between reads a small number, and another test may follow",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "where": "p between 1e-12 and 1e-3"
+      },
+      "color": "green"
+     },
+     {
+      "marks": {
+       "where": "x between 0 and 3 and y > 3"
+      },
+      "size": "larger"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "where": "p between 1e-12 and 0.001"
+      },
+      "color": "green"
+     },
+     {
+      "marks": {
+       "where": "x between 0 and 3 and y > 3"
+      },
+      "size": "x1.5"
+     }
+    ]
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "point",
+     "i": 1,
+     "base": {
+      "color": "#2394AF",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#359658",
+      "size": 12,
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 1,
+     "base": {
+      "color": "#2394AF",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#359658",
+      "size": 12,
+      "lift": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "a test that cannot be read skips its rule, so no other mark changes",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "where": "significant"
+      },
+      "color": "green"
+     },
+     {
+      "marks": {
+       "foo": "bar"
+      },
+      "color": "green"
+     },
+     {
+      "marks": {
+       "top": "many"
+      },
+      "size": "larger"
+     }
+    ]
+   },
+   "canonical": null,
+   "say": "Look: Not applied as asked: where \"significant\" is not a test such as \"y > 2\", \"p < 1e-10\" or \"group = Control\"; rule 1 was skipped, since its marks could not be read; marks.\"foo\" is not a selector (mark, name, group, where, top, bottom, by, not); rule 2 was skipped, since its marks could not be read; top must be a whole number; rule 3 was skipped, since its marks could not be read.",
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#2394AF",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#2394AF",
+      "size": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "a word the tables happen to inherit is no color, palette or setting",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "color": "constructor",
+    "palette": "toString",
+    "valueOf": 1
+   },
+   "canonical": null,
+   "say": "Look: Not applied as asked: palette \"toString\" is not known (palettes: default, other, okabe-ito, tol-muted, tol-bright, grey, viridis, cividis, a list of colors, or {\"group\": \"color\"}); \"valueOf\" is not a look setting (settings: text, width, height, gap, palette, legend, grid, labels, font, x, y, shapes, rules, preset, reset); color \"constructor\" is not a color (green, light blue, #1b9e77, a CSS name, {light, dark} or \"default\").",
+   "styles": []
+  },
+  {
+   "name": "an opacity that adds is not read",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "opacity": "+0.2"
+   },
+   "canonical": null,
+   "say": "Look: Not applied as asked: opacity \"+0.2\" is not an opacity from 0.15 to 1, or \"more transparent\".",
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#2394AF",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#2394AF",
+      "size": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "a custom figure's axes are judged in the page",
+   "kind": "custom",
+   "payload": "gelLook",
+   "look": {
+    "y": {
+     "log": true
+    }
+   },
+   "canonical": {
+    "y": {
+     "log": true
+    }
+   },
+   "say": "",
+   "styles": []
+  },
+  {
+   "name": "a list of marks skips what is no mark",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": [
+       false,
+       "TP53"
+      ],
+      "color": "green"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "color": "green"
+     }
+    ]
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#2394AF",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#359658",
+      "size": 8,
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 1,
+     "base": {
+      "color": "#2394AF",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#2394AF",
+      "size": 8
+     }
+    }
+   ]
+  },
+  {
+   "name": "\"not: false\" leaves nothing out",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "where": "p < 0.001",
+       "not": false
+      },
+      "size": "larger"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "where": "p < 0.001"
+      },
+      "size": "x1.5"
+     }
+    ]
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "point",
+     "i": 1,
+     "base": {
+      "color": "#2394AF",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#2394AF",
+      "size": 12,
+      "lift": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "an order that is no order leaves the earlier one",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "order": "front",
+      "color": "green"
+     },
+     {
+      "marks": "TP53",
+      "order": "middle"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "TP53",
+      "order": "front",
+      "color": "green"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: order \"middle\" is not front or back; rule 2 sets nothing, so it was skipped.",
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#2394AF",
+      "size": 8
+     },
+     "mode": "light",
+     "out": {
+      "color": "#359658",
+      "size": 8,
+      "order": "front",
+      "lift": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "custom: the page itself follows text, title, palette and width",
+   "kind": "custom",
+   "payload": "gel",
+   "look": {
+    "text": "larger",
+    "palette": [
+     "UCSF navy",
+     "gold"
+    ],
+    "width": "smaller",
+    "rules": [
+     {
+      "marks": "title",
+      "size": "larger"
+     }
+    ]
+   },
+   "canonical": {
+    "text": "x1.2",
+    "palette": [
+     "UCSF navy",
+     "gold"
+    ],
+    "width": "x0.7",
+    "rules": [
+     {
+      "marks": "title",
+      "size": "x1.5"
+     }
+    ]
+   },
+   "say": "Look: Done as asked, but UCSF navy would be hard to see on the dark ground, so dark mode draws it #1E3A66 (give {\"light\": ..., \"dark\": ...} to choose); a narrower figure with larger text holds fewer names, so some labels may drop.",
+   "styles": []
+  },
+  {
+   "name": "custom: what only the script could follow is said",
+   "kind": "custom",
+   "payload": "gel",
+   "look": {
+    "legend": "bottom",
+    "shapes": true,
+    "rules": [
+     {
+      "marks": "Lane 1",
+      "color": "navy"
+     }
+    ]
+   },
+   "canonical": {
+    "legend": "bottom",
+    "shapes": true,
+    "rules": [
+     {
+      "marks": "Lane 1",
+      "color": "navy"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: this figure's own script does not follow shapes, legend and rule 1; start the script with const look = V.useLook('custom') and draw with look.colors and look.style (describe_figure has the words).",
+   "styles": []
+  },
+  {
+   "name": "custom: sizes and colors the script fixes itself are said",
+   "kind": "custom",
+   "payload": "gelFixed",
+   "look": {
+    "text": "larger",
+    "palette": "okabe-ito",
+    "preset": "grey"
+   },
+   "canonical": {
+    "text": "x1.2",
+    "palette": "okabe-ito",
+    "preset": "grey"
+   },
+   "say": "Look: Not applied as asked: this figure's own script does not follow text, palette and preset; start the script with const look = V.useLook('custom') and draw with look.colors and look.style (describe_figure has the words).",
+   "styles": []
+  },
+  {
+   "name": "custom: what its helpers follow is not said",
+   "kind": "custom",
+   "payload": "gelHelpers",
+   "look": {
+    "text": "larger",
+    "height": "taller",
+    "legend": "bottom",
+    "grid": true,
+    "x": "Dose",
+    "palette": {
+     "A": "navy"
+    }
+   },
+   "canonical": {
+    "text": "x1.2",
+    "height": "x1.3",
+    "legend": "bottom",
+    "grid": true,
+    "x": {
+     "title": "Dose"
+    },
+    "palette": {
+     "A": "navy"
+    }
+   },
+   "say": "",
+   "styles": []
+  },
+  {
+   "name": "custom: a log axis needs the script",
+   "kind": "custom",
+   "payload": "gelHelpers",
+   "look": {
+    "x": {
+     "log": true
+    },
+    "rules": [
+     {
+      "marks": "lines",
+      "width": "thicker"
+     }
+    ]
+   },
+   "canonical": {
+    "x": {
+     "log": true
+    },
+    "rules": [
+     {
+      "marks": "lines",
+      "width": "x1.5"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: this figure's own script does not follow x and rule 1; start the script with const look = V.useLook('custom') and draw with look.colors and look.style (describe_figure has the words).",
+   "styles": []
+  },
+  {
+   "name": "custom: a script that asks for the look gets all of it",
+   "kind": "custom",
+   "payload": "gelLook",
+   "look": {
+    "shapes": true,
+    "legend": "bottom",
+    "rules": [
+     {
+      "marks": "A",
+      "color": "navy"
+     }
+    ]
+   },
+   "canonical": {
+    "shapes": true,
+    "legend": "bottom",
+    "rules": [
+     {
+      "marks": "A",
+      "color": "navy"
+     }
+    ]
+   },
+   "say": "",
+   "styles": []
+  },
+  {
+   "name": "names: a rule for the names leaves the marks and groups alone",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "names",
+      "color": "navy",
+      "size": "larger"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "names",
+      "color": "navy",
+      "size": "x1.5"
+     }
+    ]
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "mode": "light",
+     "base": {
+      "color": "#AAAAAA",
+      "size": 6
+     },
+     "out": {
+      "color": "#AAAAAA",
+      "size": 6
+     }
+    },
+    {
+     "type": "point",
+     "i": 0,
+     "mode": "dark",
+     "base": {
+      "color": "#AAAAAA",
+      "size": 6
+     },
+     "out": {
+      "color": "#AAAAAA",
+      "size": 6
+     }
+    },
+    {
+     "type": "name",
+     "i": null,
+     "mode": "light",
+     "base": {
+      "size": 14,
+      "color": "#22221F"
+     },
+     "out": {
+      "size": 21,
+      "color": "#03266D"
+     }
+    },
+    {
+     "type": "name",
+     "i": null,
+     "mode": "dark",
+     "base": {
+      "size": 14,
+      "color": "#22221F"
+     },
+     "out": {
+      "size": 21,
+      "color": "#72A8DA"
+     }
+    }
+   ]
+  },
+  {
+   "name": "names: some of names that take one style are said",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "mark": "name",
+       "top": 2
+      },
+      "color": "navy"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "mark": "name",
+       "top": 2
+      },
+      "color": "navy"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: rule 1: the names here take one style, so style them all ({\"marks\": \"names\"}).",
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "mode": "light",
+     "base": {
+      "color": "#AAAAAA",
+      "size": 6
+     },
+     "out": {
+      "color": "#AAAAAA",
+      "size": 6
+     }
+    },
+    {
+     "type": "point",
+     "i": 0,
+     "mode": "dark",
+     "base": {
+      "color": "#AAAAAA",
+      "size": 6
+     },
+     "out": {
+      "color": "#AAAAAA",
+      "size": 6
+     }
+    },
+    {
+     "type": "name",
+     "i": null,
+     "mode": "light",
+     "base": {
+      "size": 14,
+      "color": "#22221F"
+     },
+     "out": {
+      "size": 14,
+      "color": "#22221F"
+     }
+    },
+    {
+     "type": "name",
+     "i": null,
+     "mode": "dark",
+     "base": {
+      "size": 14,
+      "color": "#22221F"
+     },
+     "out": {
+      "size": 14,
+      "color": "#22221F"
+     }
+    }
+   ]
+  },
+  {
+   "name": "names: what names do not take is said of names",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "names",
+      "shape": "star"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "names",
+      "shape": "star"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: rule 1: shape does not apply to name marks here (they take color, size, hidden).",
+   "styles": []
+  },
+  {
+   "name": "names: line names styled one by one still are",
+   "kind": "chart.line",
+   "payload": "line",
+   "look": {
+    "rules": [
+     {
+      "marks": "names",
+      "color": "navy"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "names",
+      "color": "navy"
+     }
+    ]
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "name",
+     "i": 0,
+     "mode": "light",
+     "base": {
+      "size": 14,
+      "color": "#22221F"
+     },
+     "out": {
+      "size": 14,
+      "color": "#03266D"
+     }
+    },
+    {
+     "type": "name",
+     "i": 0,
+     "mode": "dark",
+     "base": {
+      "size": 14,
+      "color": "#22221F"
+     },
+     "out": {
+      "size": 14,
+      "color": "#72A8DA"
+     }
+    },
+    {
+     "type": "line",
+     "i": 0,
+     "mode": "light",
+     "base": {
+      "color": "#AAAAAA",
+      "width": 2
+     },
+     "out": {
+      "color": "#AAAAAA",
+      "width": 2
+     }
+    },
+    {
+     "type": "line",
+     "i": 0,
+     "mode": "dark",
+     "base": {
+      "color": "#AAAAAA",
+      "width": 2
+     },
+     "out": {
+      "color": "#AAAAAA",
+      "width": 2
+     }
+    }
+   ]
+  },
+  {
+   "name": "idle: settings a kind never has",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "labels": "fewer",
+    "shapes": true,
+    "gap": "larger"
+   },
+   "canonical": {
+    "labels": "fewer",
+    "shapes": true,
+    "gap": "x1.5"
+   },
+   "say": "Look: Not applied as asked: labels: this figure has no names to show or hide; shapes: this figure has no groups of points or lines.",
+   "styles": []
+  },
+  {
+   "name": "idle: a diagram has no axes, key or bars",
+   "kind": "flowchart",
+   "payload": "flow",
+   "look": {
+    "grid": true,
+    "legend": "right",
+    "gap": "larger",
+    "palette": "okabe-ito",
+    "height": "larger",
+    "preset": "colorblind"
+   },
+   "canonical": {
+    "grid": true,
+    "legend": "right",
+    "gap": "x1.5",
+    "palette": "okabe-ito",
+    "height": "x1.5",
+    "preset": "colorblind"
+   },
+   "say": "Look: Not applied as asked: gap: this figure has no bars to space; palette: its parts share one quiet color, and a rule can color some of them; grid: this figure draws no grid lines; legend: this figure has no key; preset: this figure has no groups of points or lines. Done as asked, but a diagram uses more height only where it was shrunk to fit; larger text makes it bigger.",
+   "styles": []
+  },
+  {
+   "name": "idle: a diagram draws its marks always",
+   "kind": "flowchart",
+   "payload": "flow",
+   "look": {
+    "rules": [
+     {
+      "marks": "nodes",
+      "hidden": true
+     },
+     {
+      "marks": "names",
+      "color": "navy"
+     },
+     {
+      "marks": "Sample",
+      "color": "gold"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "nodes",
+      "hidden": true
+     },
+     {
+      "marks": "names",
+      "color": "navy"
+     },
+     {
+      "marks": "Sample",
+      "color": "gold"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: rule 1: hidden does not apply to node marks here (they take color, edge); rule 2: this figure has no names of its own to style.",
+   "styles": []
+  },
+  {
+   "name": "idle: raw code in one quiet color",
+   "kind": "mermaid",
+   "payload": "raw",
+   "look": {
+    "palette": [
+     "navy",
+     "gold"
+    ],
+    "text": "larger"
+   },
+   "canonical": {
+    "palette": [
+     "navy",
+     "gold"
+    ],
+    "text": "x1.2"
+   },
+   "say": "Look: Not applied as asked: palette: this diagram draws its parts in one quiet color.",
+   "styles": []
+  },
+  {
+   "name": "idle: group colors on values",
+   "kind": "heatmap",
+   "payload": "heatmap",
+   "look": {
+    "palette": "okabe-ito",
+    "legend": "bottom"
+   },
+   "canonical": {
+    "palette": "okabe-ito",
+    "legend": "bottom"
+   },
+   "say": "Look: Not applied as asked: palette: this figure colors values, which take viridis, cividis, grey or two colors such as [\"light blue\", \"navy\"]; legend: its color scale stays at the top.",
+   "styles": []
+  },
+  {
+   "name": "idle: two colors on values are fine",
+   "kind": "heatmap",
+   "payload": "heatmap",
+   "look": {
+    "palette": [
+     "light blue",
+     "navy"
+    ],
+    "legend": "none"
+   },
+   "canonical": {
+    "palette": [
+     "light blue",
+     "navy"
+    ],
+    "legend": "none"
+   },
+   "say": "Look: Done as asked, but the key is hidden; the text alternative still names the colors, so say them in your answer if the reader needs them.",
+   "styles": []
+  },
+  {
+   "name": "idle: a part of the page that is not there",
+   "kind": "histogram",
+   "payload": "bins",
+   "look": {
+    "rules": [
+     {
+      "marks": "names",
+      "color": "navy"
+     },
+     {
+      "marks": "key",
+      "size": "larger"
+     }
+    ],
+    "legend": "auto"
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "names",
+      "color": "navy"
+     },
+     {
+      "marks": "key",
+      "size": "x1.5"
+     }
+    ],
+    "legend": "auto"
+   },
+   "say": "Look: Not applied as asked: rule 1: this figure has no names of its own to style; rule 2: this figure has no key to style. Done as asked, but legend \"auto\" is the default, so nothing changed there.",
+   "styles": []
+  },
+  {
+   "name": "idle: a log axis over names",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "x": {
+     "log": true
+    }
+   },
+   "canonical": {
+    "x": {
+     "log": true
+    }
+   },
+   "say": "Look: Not applied as asked: x log scale: this axis holds names or places, not numbers.",
+   "styles": []
   }
  ],
  "merges": [

@@ -65,7 +65,13 @@
     }
    },
    "name": {
-    "of": "point"
+    "of": "point",
+    "whole": true,
+    "can": [
+     "color",
+     "size",
+     "hidden"
+    ]
    },
    "rule": {}
   }
@@ -120,12 +126,24 @@
        "bar"
       ]
      }
-    }
+    },
+    "can": [
+     "color",
+     "opacity",
+     "edge",
+     "hidden",
+     "key"
+    ]
    },
    "name": {
     "of": "bar"
    }
-  }
+  },
+  "idle": [
+   "labels",
+   "shapes",
+   "name"
+  ]
  },
  "chart.line": {
   "main": "line",
@@ -147,7 +165,15 @@
     ],
     "name": "label",
     "group": "label",
-    "fields": {}
+    "fields": {},
+    "can": [
+     "color",
+     "width",
+     "dash",
+     "opacity",
+     "hidden",
+     "key"
+    ]
    },
    "point": {
     "each": [
@@ -185,7 +211,14 @@
        "weeks"
       ]
      }
-    }
+    },
+    "can": [
+     "color",
+     "size",
+     "shape",
+     "hollow",
+     "ring"
+    ]
    },
    "name": {
     "of": "line"
@@ -246,7 +279,12 @@
     "of": "cell"
    }
   },
-  "colorBy": "value"
+  "colorBy": "value",
+  "idle": [
+   "place",
+   "shapes",
+   "key"
+  ]
  },
  "ScatterPlot": {
   "main": "point",
@@ -325,7 +363,13 @@
     }
    },
    "name": {
-    "of": "point"
+    "of": "point",
+    "whole": true,
+    "can": [
+     "color",
+     "size",
+     "hidden"
+    ]
    }
   }
  },
@@ -363,9 +407,23 @@
       ]
      }
     },
-    "note": "bins are computed in the page"
+    "note": "bins are computed in the page",
+    "can": [
+     "color",
+     "opacity",
+     "edge",
+     "hidden"
+    ]
    }
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "labels",
+   "shapes",
+   "gap",
+   "name"
+  ]
  },
  "bubble": {
   "main": "point",
@@ -416,7 +474,13 @@
     }
    },
    "name": {
-    "of": "point"
+    "of": "point",
+    "whole": true,
+    "can": [
+     "color",
+     "size",
+     "hidden"
+    ]
    }
   }
  },
@@ -439,7 +503,13 @@
     "fields": {}
    },
    "line": {
-    "of": "area"
+    "of": "area",
+    "can": [
+     "color",
+     "width",
+     "dash",
+     "key"
+    ]
    },
    "point": {
     "each": [
@@ -464,7 +534,14 @@
      "x": {
       "at": "/labels/#1"
      }
-    }
+    },
+    "can": [
+     "color",
+     "size",
+     "shape",
+     "hollow",
+     "ring"
+    ]
    },
    "name": {
     "of": "area"
@@ -523,10 +600,20 @@
     }
    },
    "name": {
-    "of": "point"
+    "of": "point",
+    "whole": true,
+    "can": [
+     "color",
+     "size",
+     "hidden"
+    ]
    },
    "rule": {}
-  }
+  },
+  "idle": [
+   "legend",
+   "key"
+  ]
  },
  "kaplan_meier": {
   "main": "line",
@@ -548,7 +635,15 @@
     ],
     "name": "label",
     "group": "label",
-    "fields": {}
+    "fields": {},
+    "can": [
+     "color",
+     "width",
+     "dash",
+     "opacity",
+     "hidden",
+     "key"
+    ]
    },
    "censor": {
     "each": [
@@ -571,7 +666,13 @@
      "survival": {
       "at": "survival"
      }
-    }
+    },
+    "can": [
+     "color",
+     "size",
+     "opacity",
+     "hidden"
+    ]
    },
    "name": {
     "of": "line"
@@ -593,7 +694,12 @@
     ],
     "name": "label",
     "group": "label",
-    "fields": {}
+    "fields": {},
+    "can": [
+     "color",
+     "opacity",
+     "hidden"
+    ]
    },
    "point": {
     "each": [
@@ -613,12 +719,34 @@
      "value": {
       "at": "."
      }
-    }
+    },
+    "can": [
+     "color",
+     "size",
+     "shape",
+     "hollow",
+     "opacity",
+     "edge",
+     "hidden",
+     "ring"
+    ]
    },
    "name": {
-    "of": "box"
+    "of": "box",
+    "whole": true,
+    "can": [
+     "color",
+     "size",
+     "hidden"
+    ]
    }
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "labels",
+   "name"
+  ]
  },
  "forest": {
   "main": "point",
@@ -655,13 +783,34 @@
      "weight": {
       "at": "weight"
      }
-    }
+    },
+    "can": [
+     "color",
+     "size",
+     "shape",
+     "hollow",
+     "opacity",
+     "edge",
+     "hidden",
+     "ring"
+    ]
    },
    "name": {
-    "of": "point"
+    "of": "point",
+    "can": [
+     "color",
+     "hidden",
+     "label"
+    ]
    },
    "rule": {}
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "shapes",
+   "grid"
+  ]
  },
  "donut": {
   "main": "slice",
@@ -694,19 +843,33 @@
        "."
       ]
      }
-    }
+    },
+    "can": [
+     "color",
+     "opacity",
+     "hidden"
+    ]
    },
    "name": {
     "of": "slice"
    }
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "shapes"
+  ]
  },
  "gauge": {
   "main": "arc",
   "marks": {
    "arc": {
     "single": true,
-    "name": "value"
+    "name": "value",
+    "can": [
+     "color",
+     "opacity"
+    ]
    },
    "rule": {
     "each": [
@@ -719,7 +882,15 @@
      }
     }
    }
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "palette",
+   "labels",
+   "shapes",
+   "name"
+  ]
  },
  "radar": {
   "main": "area",
@@ -733,7 +904,13 @@
     "fields": {}
    },
    "line": {
-    "of": "area"
+    "of": "area",
+    "can": [
+     "color",
+     "dash",
+     "hidden",
+     "key"
+    ]
    },
    "point": {
     "each": [
@@ -752,12 +929,23 @@
      "value": {
       "at": "."
      }
-    }
+    },
+    "can": [
+     "color",
+     "size",
+     "shape",
+     "hollow",
+     "ring"
+    ]
    },
    "name": {
     "of": "area"
    }
-  }
+  },
+  "idle": [
+   "labels",
+   "name"
+  ]
  },
  "calendar_heatmap": {
   "main": "cell",
@@ -779,9 +967,24 @@
        "day"
       ]
      }
-    }
+    },
+    "can": [
+     "color",
+     "opacity",
+     "ring",
+     "hidden"
+    ]
    }
-  }
+  },
+  "idle": [
+   "height",
+   "place",
+   "key",
+   "labels",
+   "shapes",
+   "name"
+  ],
+  "directKey": false
  },
  "treemap": {
   "main": "node",
@@ -806,12 +1009,22 @@
        "level"
       ]
      }
-    }
+    },
+    "can": [
+     "color",
+     "opacity",
+     "hidden",
+     "key"
+    ]
    },
    "name": {
     "of": "node"
    }
-  }
+  },
+  "idle": [
+   "labels",
+   "shapes"
+  ]
  },
  "sunburst": {
   "main": "slice",
@@ -834,12 +1047,22 @@
        "level"
       ]
      }
-    }
+    },
+    "can": [
+     "color",
+     "opacity",
+     "hidden",
+     "key"
+    ]
    },
    "name": {
     "of": "slice"
    }
-  }
+  },
+  "idle": [
+   "labels",
+   "shapes"
+  ]
  },
  "dendrogram": {
   "main": "node",
@@ -857,15 +1080,36 @@
        "level"
       ]
      }
-    }
+    },
+    "can": [
+     "color",
+     "size",
+     "shape",
+     "hollow",
+     "label",
+     "hidden",
+     "ring"
+    ]
    },
    "edge": {
-    "of": "node"
+    "of": "node",
+    "can": [
+     "color",
+     "width",
+     "dash",
+     "opacity",
+     "hidden"
+    ]
    },
    "name": {
     "of": "node"
    }
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "palette"
+  ]
  },
  "wordcloud": {
   "main": "word",
@@ -887,7 +1131,15 @@
      }
     }
    }
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "height",
+   "labels",
+   "shapes",
+   "name"
+  ]
  },
  "network": {
   "main": "node",
@@ -932,10 +1184,23 @@
        "weight"
       ]
      }
-    }
+    },
+    "can": [
+     "color",
+     "width",
+     "dash",
+     "opacity",
+     "hidden"
+    ]
    },
    "name": {
-    "of": "node"
+    "of": "node",
+    "whole": true,
+    "can": [
+     "color",
+     "size",
+     "hidden"
+    ]
    }
   }
  },
@@ -948,7 +1213,14 @@
     ],
     "name": "name",
     "group": "category",
-    "fields": {}
+    "fields": {},
+    "can": [
+     "color",
+     "opacity",
+     "edge",
+     "label",
+     "hidden"
+    ]
    },
    "edge": {
     "each": [
@@ -971,12 +1243,26 @@
        "weight"
       ]
      }
-    }
+    },
+    "can": [
+     "color",
+     "opacity",
+     "hidden"
+    ]
    },
    "name": {
-    "of": "node"
+    "of": "node",
+    "whole": true,
+    "can": [
+     "color",
+     "size",
+     "hidden"
+    ]
    }
-  }
+  },
+  "idle": [
+   "shapes"
+  ]
  },
  "chord": {
   "main": "slice",
@@ -987,7 +1273,13 @@
     ],
     "name": ".",
     "group": ".",
-    "fields": {}
+    "fields": {},
+    "can": [
+     "color",
+     "opacity",
+     "label",
+     "hidden"
+    ]
    },
    "edge": {
     "each": [
@@ -1008,12 +1300,28 @@
      "value": {
       "at": "."
      }
-    }
+    },
+    "can": [
+     "color",
+     "opacity",
+     "hidden"
+    ]
    },
    "name": {
-    "of": "slice"
+    "of": "slice",
+    "whole": true,
+    "can": [
+     "color",
+     "size",
+     "hidden"
+    ]
    }
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "shapes"
+  ]
  },
  "map": {
   "main": "point",
@@ -1044,9 +1352,21 @@
     }
    },
    "name": {
-    "of": "point"
+    "of": "point",
+    "whole": true,
+    "can": [
+     "color",
+     "size",
+     "hidden"
+    ]
    }
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "palette",
+   "shapes"
+  ]
  },
  "choropleth": {
   "main": "region",
@@ -1066,9 +1386,18 @@
     }
    },
    "name": {
-    "of": "region"
+    "of": "region",
+    "can": [
+     "hidden"
+    ],
+    "whole": true
    }
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "shapes"
+  ]
  },
  "flowchart": {
   "main": "node",
@@ -1089,7 +1418,11 @@
      "shape": {
       "at": "shape"
      }
-    }
+    },
+    "can": [
+     "color",
+     "edge"
+    ]
    },
    "edge": {
     "each": [
@@ -1106,9 +1439,21 @@
      "label": {
       "at": "label"
      }
-    }
+    },
+    "can": [
+     "color",
+     "width"
+    ]
    }
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "palette",
+   "labels",
+   "shapes",
+   "name"
+  ]
  },
  "sequence": {
   "main": "node",
@@ -1119,7 +1464,11 @@
      "participants"
     ],
     "name": ".",
-    "fields": {}
+    "fields": {},
+    "can": [
+     "color",
+     "edge"
+    ]
    },
    "edge": {
     "each": [
@@ -1134,9 +1483,21 @@
      "to": {
       "at": "to"
      }
-    }
+    },
+    "can": [
+     "color",
+     "width"
+    ]
    }
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "palette",
+   "labels",
+   "shapes",
+   "name"
+  ]
  },
  "state_diagram": {
   "main": "edge",
@@ -1161,12 +1522,28 @@
      "to": {
       "at": "to"
      }
-    }
+    },
+    "can": [
+     "color",
+     "width"
+    ]
    },
    "node": {
-    "note": "states are named by the transitions; the page declares them with look.use"
+    "note": "states are named by the transitions; the page declares them with look.use",
+    "can": [
+     "color",
+     "edge"
+    ]
    }
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "palette",
+   "labels",
+   "shapes",
+   "name"
+  ]
  },
  "class_diagram": {
   "main": "node",
@@ -1177,7 +1554,11 @@
      "classes"
     ],
     "name": "name",
-    "fields": {}
+    "fields": {},
+    "can": [
+     "color",
+     "edge"
+    ]
    },
    "edge": {
     "each": [
@@ -1194,9 +1575,21 @@
      "type": {
       "at": "type"
      }
-    }
+    },
+    "can": [
+     "color",
+     "width"
+    ]
    }
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "palette",
+   "labels",
+   "shapes",
+   "name"
+  ]
  },
  "er_diagram": {
   "main": "node",
@@ -1207,7 +1600,11 @@
      "entities"
     ],
     "name": "name",
-    "fields": {}
+    "fields": {},
+    "can": [
+     "color",
+     "edge"
+    ]
    },
    "edge": {
     "each": [
@@ -1220,9 +1617,21 @@
      ],
      "join": " → "
     },
-    "fields": {}
+    "fields": {},
+    "can": [
+     "color",
+     "width"
+    ]
    }
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "palette",
+   "labels",
+   "shapes",
+   "name"
+  ]
  },
  "mindmap": {
   "main": "node",
@@ -1242,9 +1651,21 @@
        "level"
       ]
      }
-    }
+    },
+    "can": [
+     "color",
+     "edge"
+    ]
    }
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "palette",
+   "labels",
+   "shapes",
+   "name"
+  ]
  },
  "gantt": {
   "main": "task",
@@ -1263,7 +1684,11 @@
      }
     }
    }
-  }
+  },
+  "idle": [
+   "height",
+   "shapes"
+  ]
  },
  "timeline": {
   "main": "step",
@@ -1284,13 +1709,27 @@
     "group": "../period",
     "fields": {}
    }
-  }
+  },
+  "idle": [
+   "legend",
+   "key",
+   "height",
+   "labels",
+   "shapes"
+  ]
  },
  "mermaid": {
   "main": "node",
   "engine": "mermaid",
   "marks": {},
-  "note": "a raw Mermaid figure takes only figure-wide settings and a palette; style one node with a classDef line in its code"
+  "note": "a raw Mermaid figure takes only figure-wide settings and a palette; style one node with a classDef line in its code",
+  "idle": [
+   "legend",
+   "key",
+   "labels",
+   "shapes",
+   "name"
+  ]
  },
  "LineChart": {
   "main": "line",

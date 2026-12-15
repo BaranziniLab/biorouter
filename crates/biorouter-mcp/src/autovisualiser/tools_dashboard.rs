@@ -87,8 +87,19 @@ impl<'de> Deserialize<'de> for DashboardFigure {
         // the object *is* the tool's arguments.
         let params = ["params", "arguments", "args", "input"]
             .iter()
-            .find_map(|key| map.remove(*key))
-            .unwrap_or(Value::Object(map));
+            .find_map(|key| map.remove(*key));
+        let params = match (params.map(de_stringified), map.remove("look")) {
+            // A look written beside `params` is still this figure's.
+            (Some(Value::Object(mut params)), Some(look)) => {
+                params.entry("look").or_insert(look);
+                Value::Object(params)
+            }
+            (Some(params), _) => params,
+            (None, look) => {
+                map.extend(look.map(|look| ("look".to_owned(), look)));
+                Value::Object(map)
+            }
+        };
 
         Ok(DashboardFigure { tool, params })
     }
@@ -116,6 +127,10 @@ pub struct DashboardPanel {
     pub height: Option<u32>,
     /// The visualization to render here.
     pub figure: DashboardFigure,
+    /// A look written beside the figure and not in it.
+    #[serde(default, skip_serializing)]
+    #[schemars(skip)]
+    look: Option<Value>,
 }
 
 /// A titled group of panels.
@@ -158,7 +173,7 @@ impl DashboardTheme {
 }
 
 /// Bake a locked theme into an assembled report: `window.__BR_VIZ_THEME__` runs
-/// before the report's `{{COMMON}}` (right after `<head>`), so `resolveTheme`
+/// before the report's `{{FIGURE}}` (right after `<head>`), so the figure runtime
 /// honours it and the report propagates it down to every panel.
 fn inject_forced_theme(html: String, theme: &str) -> String {
     let tag = format!("<script>window.__BR_VIZ_THEME__=\"{theme}\";</script>");
@@ -181,7 +196,8 @@ pub struct RenderDashboardParams {
     /// Only to change a report already in this chat: its id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// The report's title, e.g. "Differential expression: tumour vs normal".
+    /// The report's title, e.g. "Differential Expression: Tumor vs Normal".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
     /// Optional one-line standfirst under the title.
     #[serde(default)]
@@ -204,6 +220,81 @@ pub struct RenderDashboardParams {
     /// background; leave it `auto` to match whatever theme the app is in.
     #[serde(default)]
     pub theme: DashboardTheme,
+    /// A look at the top applies to every panel; a panel's own look wins.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "serde_json::Map<String, Value>")]
+    pub look: Option<Value>,
+    /// What the report with this `id` already was.
+    #[serde(skip)]
+    earlier: EarlierReport,
+}
+
+/// The report an `id` names, where the caller has found it (see [`FIGURE_SOURCE`]).
+#[derive(Debug, Default)]
+struct EarlierReport {
+    look: Option<Value>,
+    /// Each figure's tool and look, in order.
+    figures: Vec<(String, Option<Value>)>,
+    /// The figures drawn are the earlier ones: only looks or words were sent.
+    redrawn: bool,
+    /// Looks sent by figure number, as the report prints it: `{"2": {"look": {…}}}`.
+    changes: std::collections::BTreeMap<usize, Value>,
+}
+
+/// The argument that carries what a figure already is: `{kind, data, look}`, the `source` this server put
+/// in the earlier result's `_meta`. The agent adds it when a call names an `id` of its own chat; a model
+/// is never shown it.
+pub const FIGURE_SOURCE: &str = "stored";
+
+/// A source larger than this is not kept: it would travel and be saved with every copy of the result.
+const MAX_FIGURE_SOURCE: usize = 512 * 1024;
+
+/// What `_meta` keeps of a figure, so that a later look can be applied without its data being sent again.
+fn figure_source(kind: &str, data: Value, look: Option<Value>) -> Option<Value> {
+    let mut source = json!({ "kind": kind, "data": data });
+    if let Some(look) = look {
+        source["look"] = look;
+    }
+    (source.to_string().len() <= MAX_FIGURE_SOURCE).then_some(source)
+}
+
+/// Looks by figure number, from `{"2": {"look": {…}}}` in place of the list of panels.
+fn panel_changes(
+    panels: serde_json::Map<String, Value>,
+) -> Result<std::collections::BTreeMap<usize, Value>, String> {
+    let mut changes = std::collections::BTreeMap::new();
+    for (name, panel) in panels {
+        let number = panel_number(&name)
+            .ok_or_else(|| format!("`panels` names a figure by its number, not {name:?}"))?;
+        let look = match panel {
+            Value::Object(mut panel) if panel.len() == 1 => panel.remove("look"),
+            _ => None,
+        };
+        let look = look.ok_or_else(|| {
+            format!(
+                "for figure {number}, send {{\"look\": {{…}}}} and nothing else; to change its data or \
+                 words, send the whole report"
+            )
+        })?;
+        if changes.insert(number, look).is_some() {
+            return Err(format!("`panels` names figure {number} twice"));
+        }
+    }
+    Ok(changes)
+}
+
+/// `2`, `panel 2` or `Figure 2`, and nothing that only has a number in it: `-1` and `x1` name no figure.
+fn panel_number(name: &str) -> Option<usize> {
+    let name = name.trim().to_lowercase();
+    let number = ["panel", "figure"]
+        .iter()
+        .find_map(|word| name.strip_prefix(word))
+        .map_or(name.as_str(), |rest| rest.trim_start_matches([' ', '-', '_']));
+    let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    digits
+        .then(|| number.parse().ok())
+        .flatten()
+        .filter(|number| *number > 0)
 }
 
 /// The exact shape, deserialized once [`normalize_dashboard_args`] has coaxed the
@@ -225,6 +316,8 @@ struct RenderDashboardParamsRaw {
     footer: Option<String>,
     #[serde(default)]
     theme: DashboardTheme,
+    #[serde(default)]
+    look: Option<Value>,
 }
 
 /// Parse a value that may have arrived as a JSON string instead of JSON.
@@ -253,9 +346,16 @@ fn normalize_dashboard_args(value: Value) -> Value {
                 .find_map(|key| map.get(*key))
             {
                 if let Value::Object(mut unwrapped) = de_stringified(inner.clone()) {
-                    // An id written beside the envelope still names the report.
-                    if let Some(id) = map.get("id") {
-                        unwrapped.entry("id").or_insert_with(|| id.clone());
+                    // An id or a look written beside the envelope is still the report's.
+                    for key in ["id", "look"] {
+                        if let Some(beside) = map.get(key) {
+                            unwrapped.entry(key).or_insert_with(|| beside.clone());
+                        }
+                    }
+                    // The caller puts what the report already is beside the envelope, never in it.
+                    unwrapped.shift_remove(FIGURE_SOURCE);
+                    if let Some(stored) = map.get(FIGURE_SOURCE) {
+                        unwrapped.insert(FIGURE_SOURCE.to_owned(), stored.clone());
                     }
                     value = Value::Object(unwrapped);
                 }
@@ -274,10 +374,60 @@ fn normalize_dashboard_args(value: Value) -> Value {
     value
 }
 
+/// Take the earlier report out of a call's arguments. A call with no figures of its own is a change to that
+/// report: its figures and the words the call does not give are then the earlier ones.
+fn take_earlier(value: &mut Value) -> Result<EarlierReport, String> {
+    let mut earlier = EarlierReport::default();
+    let Value::Object(map) = value else {
+        return Ok(earlier);
+    };
+    if let Some(Value::Object(panels)) = map.get("panels") {
+        earlier.changes = panel_changes(panels.clone())?;
+        map.remove("panels");
+    }
+    // A report kept by another version, or damaged since, may no longer read: then there is none here.
+    let stored = map
+        .remove(FIGURE_SOURCE)
+        .filter(|stored| stored["kind"] == "dashboard" && stored["data"].is_object())
+        .and_then(|stored| {
+            let report = RenderDashboardParamsRaw::deserialize(&stored["data"]).ok()?;
+            Some((stored, report))
+        });
+    map.retain(|_, given| !given.is_null());
+    earlier.redrawn = !map.contains_key("panels") && !map.contains_key("sections");
+    let Some((mut stored, report)) = stored else {
+        let id = map.get("id").cloned().and_then(id_text);
+        return match id.filter(|_| earlier.redrawn) {
+            Some(id) => Err(format!(
+                "No report {} in this chat; send the whole report.",
+                figure_id(Some(&id))
+            )),
+            None => Ok(earlier),
+        };
+    };
+    earlier.look = stored.get_mut("look").map(Value::take);
+    let data = stored["data"].take();
+    let sections = report.sections.into_iter().flatten();
+    earlier.figures = sections
+        .flat_map(|section| section.panels)
+        .chain(report.panels.into_iter().flatten())
+        .map(|panel| {
+            FigureCall::of_panel(&panel).map_or_else(|_| Default::default(), |call| (call.tool, call.look))
+        })
+        .collect();
+    if let Value::Object(data) = data {
+        for (key, value) in data.into_iter().filter(|_| earlier.redrawn) {
+            map.entry(key).or_insert(value);
+        }
+    }
+    Ok(earlier)
+}
+
 impl<'de> Deserialize<'de> for RenderDashboardParams {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         use serde::de::Error as DeError;
-        let value = normalize_dashboard_args(Value::deserialize(d)?);
+        let mut value = normalize_dashboard_args(Value::deserialize(d)?);
+        let earlier = take_earlier(&mut value).map_err(DeError::custom)?;
         let raw: RenderDashboardParamsRaw = serde_json::from_value(value).map_err(|e| {
             DeError::custom(format!(
                 "{e}. `render_dashboard` takes the report directly \
@@ -293,6 +443,8 @@ impl<'de> Deserialize<'de> for RenderDashboardParams {
             panels: raw.panels,
             footer: raw.footer,
             theme: raw.theme,
+            look: raw.look,
+            earlier,
         })
     }
 }
@@ -313,8 +465,8 @@ fn normalize_tool_name(raw: &str) -> String {
     }
 }
 
-/// Lower case words joined by single hyphens, at most `max` characters: "Tumour
-/// vs Normal" -> "tumour-vs-normal". Empty when nothing usable is left.
+/// Lower case words joined by single hyphens, at most `max` characters: "Tumor
+/// vs Normal" -> "tumor-vs-normal". Empty when nothing usable is left.
 fn slug(text: &str, max: usize) -> String {
     let dashed: String = text
         .to_lowercase()
@@ -367,6 +519,18 @@ fn figure_id(given: Option<&str>) -> String {
     "fig-".chars().chain(tail).collect()
 }
 
+/// The id that a call to `render_figure` or `render_dashboard` names, read as the call itself will read it.
+/// The agent looks that figure up in its own chat before the call (see [`FIGURE_SOURCE`]).
+pub fn named_figure(tool: &str, args: &serde_json::Map<String, Value>) -> Option<String> {
+    let args = Value::Object(args.clone());
+    let id = if tool == RENDER_FIGURE {
+        render_figure_call(args, FigureVocabulary::RenderFigure).ok()?.id?
+    } else {
+        id_text(normalize_dashboard_args(args).get_mut("id")?.take())?
+    };
+    Some(slug(&id, 40)).filter(|id| !id.is_empty())
+}
+
 /// The title and caption given with a figure's `data`, whatever the kind. A
 /// subtitle is printed as the start of the caption.
 fn figure_text(params: &Value) -> common::FigureText {
@@ -386,28 +550,33 @@ fn figure_text(params: &Value) -> common::FigureText {
             .map(str::trim)
             .filter(|text| !text.is_empty())
     };
-    let caption = match (words("subtitle"), words("caption")) {
-        (Some(subtitle), Some(caption)) => {
-            let stop = if subtitle.ends_with(['.', '!', '?', ':', ';', ',']) {
-                ""
-            } else {
-                "."
-            };
-            Some(format!("{subtitle}{stop} {caption}"))
-        }
-        (subtitle, caption) => subtitle.or(caption).map(str::to_owned),
-    };
     common::FigureText {
         title: words("title").map(str::to_owned),
-        caption,
+        caption: joined(words("subtitle"), words("caption")),
     }
+}
+
+/// Two pieces of one caption, as sentences. The same words twice are said once.
+fn joined(first: Option<&str>, then: Option<&str>) -> Option<String> {
+    let (Some(first), Some(then)) = (first, then) else {
+        return first.or(then).map(str::to_owned);
+    };
+    if first == then {
+        return Some(first.to_owned());
+    }
+    let stop = if first.ends_with(['.', '!', '?', ':', ';', ',']) {
+        ""
+    } else {
+        "."
+    };
+    Some(format!("{first}{stop} {then}"))
 }
 
 fn check_prose(value: &Option<String>, what: &str) -> Result<(), ErrorData> {
     if let Some(text) = value {
         if text.len() > MAX_PROSE_LEN {
             return Err(invalid(format!(
-                "{what} is too long ({} chars, max {MAX_PROSE_LEN}). Summarise it.",
+                "{what} is too long ({} chars, max {MAX_PROSE_LEN}). Summarize it.",
                 text.len()
             )));
         }
@@ -433,59 +602,127 @@ fn asset_store_entry(key: &str, kind: &str, src: &str) -> String {
     }
 }
 
+/// One figure to draw: the tool that draws it, that tool's own arguments, and the look, taken off them.
+struct FigureCall {
+    tool: String,
+    args: Value,
+    look: Option<Value>,
+}
+
+impl FigureCall {
+    /// `render_figure` is the ONLY figure tool a chat model is offered, so it
+    /// is also the name it reaches for inside a dashboard panel — measured
+    /// live on Versa, which sent `{"tool": "render_figure", "params":
+    /// {"kind": …, "data": …}}` and was told the visualization did not exist
+    /// (#142).
+    //
+    // Two callers write that name here: a dashboard panel, and
+    // `render_standalone_figure` (Application Drafter's `ui_figure`, whose `tool`
+    // argument a model also fills in). The declared `render_figure` does
+    // NOT — it resolves its own `kind` and calls in as `kind.tool_name()`,
+    // which is why one unwrap is always enough.
+    fn new(name: &str, args: Value, vocab: FigureVocabulary) -> Result<Self, ErrorData> {
+        if name == RENDER_FIGURE {
+            let call = render_figure_call(args, vocab)?;
+            let kind = call.kind.ok_or_else(|| invalid(missing_kind_error(vocab)))?;
+            return Ok(Self {
+                tool: kind.tool_name().to_owned(),
+                args: figure_arguments(call.data.unwrap_or_else(|| json!({}))),
+                look: call.look,
+            });
+        }
+        let mut args = args;
+        let look = args.as_object_mut().and_then(take_look);
+        Ok(Self {
+            tool: name.to_owned(),
+            args,
+            look,
+        })
+    }
+
+    /// A panel is written by a chat agent, whose figure vocabulary is
+    /// `render_figure` + `kind` — the per-kind names it may also have used
+    /// are back-compat, not something it can look up.
+    fn of_panel(panel: &DashboardPanel) -> Result<Self, ErrorData> {
+        let name = normalize_tool_name(&panel.figure.tool);
+        let params = panel.figure.params.clone();
+        let mut call = Self::new(&name, params, FigureVocabulary::RenderFigure)?;
+        call.look = call.look.or_else(|| panel.look.clone());
+        Ok(call)
+    }
+
+    fn kind(&self) -> Option<FigureKind> {
+        FigureKind::ALL
+            .iter()
+            .copied()
+            .find(|kind| kind.tool_name() == self.tool)
+    }
+
+    /// The call as a report's source keeps it.
+    fn stored(mut self, look: Option<Value>) -> DashboardFigure {
+        let (tool, mut params) = match (self.kind(), self.args.get_mut("data").map(Value::take)) {
+            (Some(kind), Some(data)) => (RENDER_FIGURE, json!({ "kind": kind.slug(), "data": data })),
+            _ => (self.tool.as_str(), self.args),
+        };
+        if let (Some(look), Some(params)) = (look, params.as_object_mut()) {
+            params.insert("look".into(), look);
+        }
+        DashboardFigure {
+            tool: tool.to_owned(),
+            params,
+        }
+    }
+}
+
+/// A figure's look, from beside its payload or from inside it.
+fn take_look(args: &mut serde_json::Map<String, Value>) -> Option<Value> {
+    let inside = args
+        .get_mut("data")
+        .and_then(Value::as_object_mut)
+        .and_then(|data| data.shift_remove("look"));
+    args.shift_remove("look").or(inside).filter(|look| !look.is_null())
+}
+
 /// The outcome of rendering one panel's figure.
+#[derive(Default)]
 struct BuiltPanel {
     /// The figure's HTML, still carrying `ASSET_PLACEHOLDER`. `None` on failure.
     html: Option<String>,
-    /// Library keys this figure needs, in load order.
-    assets: Vec<String>,
+    /// The libraries this figure needs.
+    assets: Vec<Asset>,
+    /// The title and caption given with the figure's own payload.
+    text: common::FigureText,
+    /// What came of the figure's look.
+    look: look::Checked,
     /// Why the figure could not be rendered.
     error: Option<String>,
 }
 
 #[tool_router(router = dashboard_router)]
 impl A2uiRouter {
-    /// Render every panel, keeping failures local to their own panel.
-    async fn build_panels(&self, panels: &[DashboardPanel]) -> Vec<BuiltPanel> {
-        let mut built = Vec::with_capacity(panels.len());
-        for panel in panels {
-            built.push(self.build_panel(&panel.figure).await);
-        }
-        built
-    }
-
-    async fn build_panel(&self, figure: &DashboardFigure) -> BuiltPanel {
-        match self.render_figure_fragment(figure).await {
-            Ok((html, assets)) => BuiltPanel {
+    /// Render one panel, keeping a failure local to it.
+    ///
+    /// The real figure tool draws it in fragment mode, so every panel inherits
+    /// that tool's validation, limits and template verbatim — a dashboard
+    /// volcano plot is byte-for-byte the same figure as a standalone one, minus
+    /// the duplicated libraries and runtime.
+    async fn build_panel(&self, tool: &str, args: Value, figure: common::Figure) -> BuiltPanel {
+        let text = figure_text(&args);
+        let draw = self.draw_figure(tool, args, figure, FigureVocabulary::RenderFigure);
+        let ((result, look), assets) = common::render_fragment(draw).await;
+        match result.and_then(|result| common::html_from_result(&result)) {
+            Ok(html) => BuiltPanel {
                 html: Some(html),
-                assets: assets.iter().map(|a| a.key().to_string()).collect(),
+                assets,
+                text,
+                look,
                 error: None,
             },
             Err(e) => BuiltPanel {
-                html: None,
-                assets: Vec::new(),
                 error: Some(e.message.to_string()),
+                ..BuiltPanel::default()
             },
         }
-    }
-
-    /// Call the real figure tool in fragment mode and recover its HTML.
-    ///
-    /// Every panel therefore inherits that tool's validation, limits and
-    /// template verbatim — a dashboard volcano plot is byte-for-byte the same
-    /// figure as a standalone one, minus the duplicated libraries.
-    async fn render_figure_fragment(
-        &self,
-        figure: &DashboardFigure,
-    ) -> Result<(String, Vec<Asset>), ErrorData> {
-        let name = normalize_tool_name(&figure.tool);
-        let params = figure.params.clone();
-        // A panel is written by a chat agent, whose figure vocabulary is
-        // `render_figure` + `kind` — the per-kind names it may also have used
-        // are back-compat, not something it can look up.
-        let call = self.call_figure_tool(&name, params, FigureVocabulary::RenderFigure);
-        let (result, assets) = common::render_fragment(call).await;
-        Ok((common::html_from_result(&result?)?, assets))
     }
 
     /// Dispatch a normalized single-figure tool name to its implementation.
@@ -507,25 +744,27 @@ impl A2uiRouter {
         params: Value,
         vocab: FigureVocabulary,
     ) -> Result<CallToolResult, ErrorData> {
-        // `render_figure` is the ONLY figure tool a chat model is offered, so it
-        // is also the name it reaches for inside a dashboard panel — measured
-        // live on Versa, which sent `{"tool": "render_figure", "params":
-        // {"kind": …, "data": …}}` and was told the visualization did not exist
-        // (#142).
-        //
-        // Two callers reach this branch: a dashboard panel, and
-        // `render_standalone_figure` (Application Drafter's `ui_figure`, whose `tool`
-        // argument a model also fills in). The declared `render_figure` does
-        // NOT — it resolves its own `kind` and calls in as `kind.tool_name()`,
-        // which is why one unwrap is always enough: `tool_name()` never returns
-        // `render_figure`, so this cannot recurse.
-        let (name, params) = if name == RENDER_FIGURE {
-            let call = render_figure_call(params, vocab)?;
-            (call.kind.tool_name(), figure_arguments(call.data))
-        } else {
-            (name, params)
+        let call = FigureCall::new(name, params, vocab)?;
+        let figure = common::Figure {
+            look: call.look,
+            ..common::Figure::default()
         };
+        self.draw_figure(&call.tool, call.args, figure, vocab).await.0
+    }
 
+    /// Draw a figure with the look it was given, and say what came of the look.
+    async fn draw_figure(
+        &self,
+        name: &str,
+        params: Value,
+        mut figure: common::Figure,
+        vocab: FigureVocabulary,
+    ) -> (Result<CallToolResult, ErrorData>, look::Checked) {
+        figure.kind = FigureKind::ALL
+            .iter()
+            .find(|kind| kind.tool_name() == name)
+            .map_or("", |kind| kind.slug());
+        figure.text = figure_text(&params);
         // Deserialize into the tool's own parameter struct, then call it.
         macro_rules! dispatch {
             ($($tool:literal => ($method:ident, $params_ty:ty)),+ $(,)?) => {
@@ -542,8 +781,7 @@ impl A2uiRouter {
             };
         }
 
-        let text = figure_text(&params);
-        common::with_figure_text(text, async move { dispatch! {
+        common::with_figure(figure, async move { dispatch! {
             "show_chart"             => (show_chart, ShowChartParams),
             "render_sankey"          => (render_sankey, RenderSankeyParams),
             "render_radar"           => (render_radar, RenderRadarParams),
@@ -595,7 +833,8 @@ A panel's `figure` is a render_figure call. `width` is full (default) or half. G
         &self,
         params: Parameters<RenderDashboardParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let p = params.0;
+        let mut p = params.0;
+        let mut earlier = std::mem::take(&mut p.earlier);
         // Copy out the theme before `p`'s other fields are moved below.
         let forced_theme = p.theme.forced();
 
@@ -634,6 +873,19 @@ A panel's `figure` is a render_figure call. `width` is full (default) or half. G
             ));
         }
         check_limit(total_panels, MAX_PANELS, "dashboard panels")?;
+        if let Some((number, _)) = earlier.changes.iter().find(|(n, _)| !(1..=total_panels).contains(*n)) {
+            return Err(invalid(format!(
+                "There is no figure {number} in this report. Its figures are numbered 1 to {total_panels}."
+            )));
+        }
+
+        // A report sent whole says every look it wants, so a look it repeats must not be laid over itself.
+        // What it leaves out stays as it was.
+        let keeps = earlier.redrawn || p.look.is_none();
+        let report_look = Arc::new(look::ReportLook::read(
+            p.look.as_ref(),
+            earlier.look.as_ref().filter(|_| keeps),
+        ));
 
         for section in &sections {
             check_prose(&section.description, "a section `description`")?;
@@ -660,17 +912,57 @@ A panel's `figure` is a render_figure call. `width` is full (default) or half. G
         let mut json_sections = Vec::with_capacity(sections.len());
         let mut panel_index = 0usize;
         let mut figure_number = 0usize;
+        let mut looks = Vec::new();
 
-        for section in &sections {
-            let built = self.build_panels(&section.panels).await;
+        for section in &mut sections {
             let mut json_panels = Vec::with_capacity(section.panels.len());
 
-            for (panel, built) in section.panels.iter().zip(built) {
+            for panel in &mut section.panels {
                 figure_number += 1;
+                let tool = panel.figure.tool.clone();
+                let changed = earlier.changes.remove(&figure_number);
+                let built = match FigureCall::of_panel(panel) {
+                    Ok(mut call) => {
+                        let own = call.look.take();
+                        let (given, stored) = if earlier.redrawn {
+                            (changed, own)
+                        } else {
+                            let given = changed.or(own);
+                            let before = earlier.figures.get(figure_number - 1);
+                            let stored = before
+                                .filter(|(tool, _)| given.is_none() && *tool == call.tool)
+                                .and_then(|(_, look)| look.clone());
+                            (given, stored)
+                        };
+                        let written = given.clone().or_else(|| stored.clone());
+                        let figure = common::Figure {
+                            look: given,
+                            stored_look: stored,
+                            report_look: report_look.asks().then(|| Arc::clone(&report_look)),
+                            redrawn: earlier.redrawn,
+                            ..common::Figure::default()
+                        };
+                        let args = call.args.clone();
+                        let built = self.build_panel(&call.tool, args, figure).await;
+                        panel.figure = call.stored(if built.error.is_none() {
+                            built.look.own.clone()
+                        } else {
+                            written
+                        });
+                        built
+                    }
+                    Err(e) => BuiltPanel {
+                        error: Some(e.message.to_string()),
+                        ..BuiltPanel::default()
+                    },
+                };
+                // The report prints what the figure itself was given, or its page would lose it.
+                let title = panel.title.as_ref().or(built.text.title.as_ref());
+                let caption = joined(panel.caption.as_deref(), built.text.caption.as_deref());
 
                 let mut entry = serde_json::Map::new();
-                entry.insert("title".into(), json!(panel.title));
-                entry.insert("caption".into(), json!(panel.caption));
+                entry.insert("title".into(), json!(title));
+                entry.insert("caption".into(), json!(caption));
                 entry.insert("notes".into(), json!(panel.notes));
                 entry.insert("height".into(), json!(panel.height));
                 entry.insert(
@@ -685,42 +977,40 @@ A panel's `figure` is a render_figure call. `width` is full (default) or half. G
                 match built.html {
                     Some(html) => {
                         // Share one local copy even across many panels.
-                        for key in &built.assets {
-                            if let Some(asset) = ASSET_ORDER.iter().find(|a| a.key() == key.as_str())
-                            {
-                                if !stored_assets.contains(asset) {
-                                    stored_assets.push(*asset);
-                                    for (kind, src) in asset.sources() {
-                                        asset_store
-                                            .push_str(&asset_store_entry(asset.key(), kind, src));
-                                    }
+                        for asset in &built.assets {
+                            if !stored_assets.contains(asset) {
+                                stored_assets.push(*asset);
+                                for (kind, src) in asset.sources() {
+                                    asset_store.push_str(&asset_store_entry(asset.key(), kind, src));
                                 }
                             }
                         }
+                        let keys: Vec<&str> = built.assets.iter().map(Asset::key).collect();
 
                         panel_store.push_str(&format!(
                             "<script type=\"text/plain\" id=\"autovis-panel-{panel_index}\">{}</script>\n",
                             STANDARD.encode(html.as_bytes())
                         ));
                         entry.insert("index".into(), json!(panel_index));
-                        entry.insert("assets".into(), json!(built.assets.clone()));
+                        entry.insert("assets".into(), json!(keys));
                         entry.insert("error".into(), Value::Null);
                         panel_index += 1;
+                        looks.push((figure_number, built.look));
                     }
                     None => {
                         let message = built.error.unwrap_or_else(|| "unknown error".to_string());
                         if failure_receipts.len() < MAX_RECEIPT_FAILURES {
                             failure_receipts.push(json!({
                                 "figure": figure_number,
-                                "tool": panel.figure.tool.chars().take(64).collect::<String>(),
+                                "tool": tool.chars().take(64).collect::<String>(),
                                 "error": message.chars().take(128).collect::<String>(),
-                                "detailsTruncated": panel.figure.tool.chars().nth(64).is_some()
+                                "detailsTruncated": tool.chars().nth(64).is_some()
                                     || message.chars().nth(128).is_some(),
                             }));
                         }
                         failures.push(format!(
                             "Figure {figure_number} ({}): {message}",
-                            panel.title.as_deref().unwrap_or(&panel.figure.tool)
+                            title.unwrap_or(&tool)
                         ));
                         entry.insert("index".into(), Value::Null);
                         entry.insert("assets".into(), json!([] as [&str; 0]));
@@ -781,6 +1071,18 @@ A panel's `figure` is a render_figure call. `width` is full (default) or half. G
             None => html,
         };
 
+        let (own_look, said) = report_look.close(&looks);
+        let mut kept = json!({
+            "title": p.title,
+            "subtitle": p.subtitle,
+            "summary": p.summary,
+            "sections": sections,
+            "footer": p.footer,
+            "theme": forced_theme,
+        });
+        drop_nulls(&mut kept);
+        let source = figure_source("dashboard", kept, own_look);
+
         let rendered = total_panels - failures.len();
         let id = figure_id(p.id.as_deref());
         let figures = |count: usize| if count == 1 { "figure" } else { "figures" };
@@ -791,10 +1093,23 @@ A panel's `figure` is a render_figure call. `width` is full (default) or half. G
         // Discourage duplicate generation without claiming that the client has
         // rendered or visually verified the HTML this function returns.
         let mut receipt = format!(
-            "Report {id} is in the answer with {count}. To change it, call render_dashboard \
-             again with id \"{id}\" and the whole report. Do not call it again to show, finalise \
-             or confirm it."
+            "Report {id} is in the answer with {count}. {} Do not call it again to show, finalize \
+             or confirm it.",
+            match source {
+                Some(_) => format!(
+                    "To change how it looks, call render_dashboard with id \"{id}\" and a look only, \
+                     or for one figure \"panels\": {{\"2\": {{\"look\": {{...}}}}}}; to change its data, \
+                     send the whole report too."
+                ),
+                None => format!(
+                    "To change how it looks or its data, call render_dashboard again with id \"{id}\" \
+                     and the whole report."
+                ),
+            }
         );
+        if !said.is_empty() {
+            receipt.push_str(&format!("\n{said}"));
+        }
         if !failures.is_empty() {
             // render_dashboard is stateless and re-renders the WHOLE report, so ask
             // for every panel, not only the failed ones: otherwise a retry drops the
@@ -823,7 +1138,7 @@ A panel's `figure` is a render_figure call. `width` is full (default) or half. G
             "failuresOmitted": failures.len().saturating_sub(failure_receipts.len()),
             "failures": failure_receipts,
             "recovery": if failures.is_empty() {
-                "To change the report, call render_dashboard again with this id and the whole report. Do not call it again to show or confirm it."
+                "To change the report, call render_dashboard again with this id and a look or the whole report. Do not call it again to show or confirm it."
             } else {
                 "Send the whole report again with this id. Keep the figures that worked and fix the ones in `failures`."
             },
@@ -848,19 +1163,28 @@ A panel's `figure` is a render_figure call. `width` is full (default) or half. G
             Some(&p.title),
             format!("{rendered} of {total_panels} figures created. {} failed.", failures.len()),
             &id,
+            &said,
+            source,
         )
     }
 }
 
-/// Every asset, in the order libraries must load. Used to map the string keys a
-/// panel reports back onto the `Asset` values that own the sources.
-const ASSET_ORDER: [Asset; 5] = [
-    Asset::D3,
-    Asset::D3Sankey,
-    Asset::ChartJs,
-    Asset::Leaflet,
-    Asset::Mermaid,
-];
+/// Leave out of a report's source what was never given.
+fn drop_nulls(value: &mut Value) {
+    if let Value::Object(map) = value {
+        map.retain(|key, value| !value.is_null() || key == "data");
+    }
+    let parts: Vec<&mut Value> = match value {
+        Value::Object(map) => map
+            .iter_mut()
+            .filter(|(key, _)| ["sections", "panels"].contains(&key.as_str()))
+            .map(|(_, value)| value)
+            .collect(),
+        Value::Array(list) => list.iter_mut().collect(),
+        _ => Vec::new(),
+    };
+    parts.into_iter().for_each(drop_nulls);
+}
 
 /// Render one named Auto Visualiser figure as a complete, self-contained
 /// HTML document (inlined assets), for embedding in a sandboxed iframe.
@@ -1201,6 +1525,8 @@ fn render_figure_call(
 
     // Taken off first: whatever is left on the object can become the payload.
     let mut id = map.remove("id").and_then(id_text);
+    let stored = map.remove(FIGURE_SOURCE);
+    let mut look = take_look(&mut map);
 
     // A call wrapped the way a dashboard panel writes one:
     // `{"tool": "render_figure", "params": {"kind": …, "data": …}}`. Descend
@@ -1220,12 +1546,19 @@ fn render_figure_call(
         {
             map = inner;
             id = map.remove("id").and_then(id_text).or(id);
+            look = take_look(&mut map).or(look);
         }
     }
 
-    let raw_kind = map
-        .remove("kind")
-        .ok_or_else(|| invalid(missing_kind_error(vocab)))?;
+    let raw_kind = map.remove("kind").filter(|kind| !kind.is_null());
+    let Some(raw_kind) = raw_kind else {
+        // An id can stand for both: the figure it names has a kind and data.
+        if id.is_none() {
+            return Err(invalid(missing_kind_error(vocab)));
+        }
+        let data = map.remove("data");
+        return Ok(RenderFigureParams { id, kind: None, data, look, stored });
+    };
     let kind: FigureKind = serde_json::from_value(raw_kind.clone()).map_err(|_| {
         invalid(format!(
             "Unknown figure kind {raw_kind}. Call describe_figure for the list of kinds."
@@ -1238,11 +1571,11 @@ fn render_figure_call(
     let mut data = ["data", "params", "arguments", "args"]
         .iter()
         .find_map(|key| map.remove(*key))
-        .unwrap_or(Value::Object(map));
+        .or_else(|| (!map.is_empty()).then_some(Value::Object(map)));
 
     // `{"kind": "bar", …}` already named the chart type; see `implied_chart_type`.
     if kind == FigureKind::Chart {
-        if let (Some(implied), Value::Object(fields)) = (
+        if let (Some(implied), Some(Value::Object(fields))) = (
             raw_kind
                 .as_str()
                 .map(|raw| normalize_tool_name(raw).trim_start_matches("render_").replace('_', ""))
@@ -1255,7 +1588,13 @@ fn render_figure_call(
                 .or_insert_with(|| Value::String(implied.to_string()));
         }
     }
-    Ok(RenderFigureParams { id, kind, data })
+    Ok(RenderFigureParams {
+        id,
+        kind: Some(kind),
+        data,
+        look,
+        stored,
+    })
 }
 
 /// The example a missing `kind` is answered with, in the caller's own vocabulary.
@@ -1368,18 +1707,30 @@ fn unknown_figure_error(vocab: FigureVocabulary, name: &str) -> String {
 }
 
 /// Parameters for `render_figure`.
-#[derive(Debug, Serialize, rmcp::schemars::JsonSchema)]
+#[derive(Debug, Default, Serialize, rmcp::schemars::JsonSchema)]
 pub struct RenderFigureParams {
     /// Only to change a figure already in this chat: its id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     /// Which figure to draw.
-    pub kind: FigureKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "FigureKind")]
+    pub kind: Option<FigureKind>,
     /// The figure's payload. Its shape depends on `kind` — call
     /// `describe_figure` with that kind for the exact schema and a worked
     /// example. For `kind: "chart"`: {"type": "bar", "labels": ["a", "b"],
     /// "datasets": [{"label": "Value", "data": [1, 2]}]}.
-    pub data: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Value")]
+    pub data: Option<Value>,
+    /// Only what differs from the default. Settings: text, width, height ("larger", "x1.2", "85mm"), palette, legend, grid, labels (a word or a count), shapes, font, preset, x, y. rules, later wins: [{"marks": "TP53", "size": "larger", "label": true}]; marks: a name, group, "points" or {"where": "p < 0.01", "top": 10}; also color, shape, width, opacity, dash, hidden. To restyle send only id and look. All words: describe_figure look: true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "serde_json::Map<String, Value>")]
+    pub look: Option<Value>,
+    /// What the figure with this `id` already is (see [`FIGURE_SOURCE`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub stored: Option<Value>,
 }
 
 /// ⚠ **Hand-written, and this is the fix.** The declared `render_figure` had a
@@ -1442,13 +1793,115 @@ fn with_figure_words(mut schema: serde_json::Map<String, Value>) -> Value {
     Value::Object(schema)
 }
 
+/// The words a look takes, for a kind. A chart's types have marks of their own and share the rest.
+fn look_words(kind: Option<FigureKind>) -> String {
+    let marks = |text: &str| text.lines().nth(1).unwrap_or_default().to_owned();
+    match kind {
+        Some(FigureKind::Chart) => {
+            let bar = look::reference("chart.bar");
+            let types = ["bar", "line", "scatter"].map(|kind| {
+                format!("{kind}: {}", marks(&look::reference(&format!("chart.{kind}"))))
+            });
+            bar.replacen("chart.bar", "chart", 1)
+                .replacen(&marks(&bar), &types.join("\n"), 1)
+        }
+        Some(kind) => look::reference(kind.slug()),
+        None => {
+            let words = look::reference("custom");
+            words
+                .replacen("Look for custom.", "A look, for any kind.", 1)
+                .replacen(&marks(&words), "Marks: ask again with a `kind` for its marks and fields.", 1)
+        }
+    }
+}
+
+/// The drawing of a standard kind as the start of a `custom` figure, or why there is none.
+fn drawing(kind: FigureKind) -> Value {
+    use FigureKind::*;
+    let (template, libraries): (&str, &[&str]) = match kind {
+        Chart => (include_str!("templates/chart_template.html"), &[]),
+        Histogram => (include_str!("templates/histogram_template.html"), &[]),
+        Boxplot => (include_str!("templates/boxplot_template.html"), &[]),
+        Bubble => (include_str!("templates/bubble_template.html"), &[]),
+        Area => (include_str!("templates/area_template.html"), &[]),
+        Radar => (include_str!("templates/radar_template.html"), &[]),
+        Donut => (include_str!("templates/donut_template.html"), &[]),
+        Gauge => (include_str!("templates/gauge_template.html"), &[]),
+        Volcano => (include_str!("templates/volcano_template.html"), &[]),
+        Manhattan => (include_str!("templates/manhattan_template.html"), &[]),
+        KaplanMeier => (include_str!("templates/kaplan_meier_template.html"), &[]),
+        Forest => (include_str!("templates/forest_template.html"), &[]),
+        Network => (include_str!("templates/network_template.html"), &["d3"]),
+        Sankey => (include_str!("templates/sankey_template.html"), &["d3"]),
+        Chord => (include_str!("templates/chord_template.html"), &["d3"]),
+        Heatmap => (include_str!("templates/heatmap_template.html"), &[]),
+        Treemap => (include_str!("templates/treemap_template.html"), &[]),
+        Sunburst => (include_str!("templates/sunburst_template.html"), &[]),
+        Dendrogram => (include_str!("templates/dendrogram_template.html"), &[]),
+        Wordcloud => (include_str!("templates/wordcloud_template.html"), &[]),
+        CalendarHeatmap => (include_str!("templates/calendar_template.html"), &[]),
+        Timeline => (include_str!("templates/timeline_template.html"), &[]),
+        // `offlineMap()` comes with Leaflet.
+        Map => (include_str!("templates/map_template.html"), &["leaflet"]),
+        Choropleth => (include_str!("templates/choropleth_template.html"), &["leaflet"]),
+        Mermaid | Flowchart | Gantt | Sequence | Mindmap | ErDiagram | StateDiagram | ClassDiagram => {
+            return json!({
+                "kind": kind.slug(),
+                "source": Value::Null,
+                "usage": "Mermaid draws this kind. In kind `custom`, put a diagram's source in `html` as \
+                          <pre class=\"mermaid\">...</pre> and name `mermaid` in `libraries`.",
+            });
+        }
+        Custom => {
+            return json!({
+                "kind": kind.slug(),
+                "source": Value::Null,
+                "usage": "A custom figure's drawing is the `script` you gave. Ask for a standard kind's \
+                          source to start from it.",
+            });
+        }
+    };
+    let script = template
+        .rsplit_once("<script>")
+        .and_then(|(_, rest)| rest.split_once("</script>"))
+        .map_or("", |(script, _)| script.trim());
+    static DATA: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"\{\{[A-Z_]+_DATA\}\}").expect("payload slot pattern")
+    });
+    let script = DATA
+        .replace(script, "INPUT")
+        .replace("document.querySelector('main')", "document.getElementById('plot')");
+    json!({
+        "kind": kind.slug(),
+        "source": {
+            "kind": "custom",
+            "data": {
+                "title": "What the figure shows",
+                "html": "<div id=\"plot\"></div>",
+                "libraries": libraries,
+                "input": { "from": "the figure's id" },
+                "script": script,
+            },
+        },
+        "usage": "Change `script`, then send `source` to render_figure. The script reads its payload as INPUT: \
+                  name a figure of this chat with {\"from\": \"<its id>\"}, or give the payload itself with the \
+                  fields describe_figure lists. The same look works there.",
+    })
+}
+
 /// Parameters for `describe_figure`.
-#[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
+#[derive(Debug, Default, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct DescribeFigureParams {
     /// A single kind to describe in full. Omit for the one-line catalog of
     /// every kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<FigureKind>,
+    /// true: the look words for this kind (its marks, fields and every setting).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub look: bool,
+    /// true: this kind's drawing script, to start a custom figure from.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub source: bool,
 }
 
 #[tool_router(router = entry_router)]
@@ -1462,32 +1915,64 @@ impl A2uiRouter {
     // `describe_figure`, which has no such budget because it is a RESULT.
     #[tool(
         name = "render_figure",
-        description = "Draw one figure in the answer. `kind` picks it, `data` is that kind's payload. Example: {\"kind\": \"chart\", \"data\": {\"type\": \"bar\", \"labels\": [\"a\", \"b\", \"c\"], \"datasets\": [{\"label\": \"Value\", \"data\": [1, 2, 3]}]}}. Call describe_figure with a kind for its exact schema and an example. Kind `custom` draws your own HTML, CSS and script. The result gives the figure an id; pass that `id` with the whole payload to replace the figure. For two or more figures, call render_dashboard once instead."
+        description = "Draw one figure in the answer. `kind` picks it, `data` is that kind's payload. Example: {\"kind\": \"chart\", \"data\": {\"type\": \"bar\", \"labels\": [\"a\", \"b\", \"c\"], \"datasets\": [{\"label\": \"Value\", \"data\": [1, 2, 3]}]}}. Call describe_figure with a kind for its exact schema and an example. Kind `custom` draws your own HTML, CSS and script. The result gives the figure an id: to change its data, call again with that id and the whole payload; to change only how it looks, send the id and a look. For two or more figures, call render_dashboard once instead."
     )]
     pub async fn render_figure(
         &self,
         Parameters(params): Parameters<RenderFigureParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let RenderFigureParams { id, kind, data, look, stored } = params;
+        let named = id.is_some();
+        let id = figure_id(id.as_deref());
+        // What the figure already is, when the caller has found it.
+        let mut stored = stored.filter(Value::is_object).unwrap_or_default();
+        let before = serde_json::from_value::<FigureKind>(stored["kind"].take()).ok();
+        let same = kind.is_none() || kind == before;
+        let missing = || invalid(format!("No figure {id} in this chat; send kind and data."));
+        let redrawn = data.is_none() && named;
+        let data = data.or_else(|| same.then(|| stored.get_mut("data").map(Value::take)).flatten());
+        let (Some(kind), Some(data)) = (kind.or(before), data.or_else(|| (!named).then(|| json!({})))) else {
+            return Err(missing());
+        };
+        // A figure of another kind starts from the default look.
+        let stored_look = stored.get_mut("look").map(Value::take).filter(|_| same);
+
         // Resolved here, so the dispatcher is entered as e.g. `render_volcano`
         // and the `render_figure` unwrap inside it is never reached from this
         // door. It is reached from the two doors whose `tool` is model-written.
-        let RenderFigureParams { id, kind, data } = params;
-        let id = figure_id(id.as_deref());
         let arguments = figure_arguments(data);
         let text = figure_text(&arguments);
         let summary = figure_summary(kind, &arguments["data"], text.caption.as_deref());
-        let mut result = self
-            .call_figure_tool(kind.tool_name(), arguments, FigureVocabulary::RenderFigure)
-            .await?;
+        let figure = common::Figure {
+            look,
+            stored_look,
+            redrawn,
+            ..common::Figure::default()
+        };
+        let vocab = FigureVocabulary::RenderFigure;
+        let (result, look) = self
+            .draw_figure(kind.tool_name(), arguments.clone(), figure, vocab)
+            .await;
+        // Data the chat kept that no longer draws, after an update or damage, is as good as none.
+        let mut result = result.map_err(|e| if redrawn { missing() } else { e })?;
+        let said = look.say();
+        let source = figure_source(kind.slug(), arguments["data"].clone(), look.own);
         // `finish` puts the receipt after the page. A report writes its own.
         if let Some(receipt) = result.content.get_mut(1) {
+            let change = match source {
+                Some(_) => format!(
+                    "To change how it looks, call render_figure with id \"{id}\" and a look only; to \
+                     change its data, send kind and data too."
+                ),
+                None => "To change how it looks, send kind and data again with the look.".to_owned(),
+            };
+            let line = if said.is_empty() { said.clone() } else { format!("\n{said}") };
             *receipt = rmcp::model::Content::text(format!(
-                "Figure {id} is in the answer. To change it, call render_figure again with id \
-                 \"{id}\" and the whole payload. Do not draw it again to show or confirm it."
+                "Figure {id} is in the answer. {change} Do not draw it again to show or confirm it.{line}"
             ))
             .with_audience(vec![rmcp::model::Role::Assistant]);
         }
-        attach_figure(result, kind.slug(), text.title.as_deref(), summary, &id)
+        attach_figure(result, kind.slug(), text.title.as_deref(), summary, &id, &said, source)
     }
 
     /// The per-kind schema and worked example, read off the real tool.
@@ -1499,6 +1984,10 @@ impl A2uiRouter {
         &self,
         Parameters(params): Parameters<DescribeFigureParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let text = |text: String| CallToolResult::success(vec![rmcp::model::Content::text(text)]);
+        if params.look {
+            return Ok(text(look_words(params.kind)));
+        }
         let Some(kind) = params.kind else {
             let catalog: Vec<Value> = FigureKind::ALL
                 .iter()
@@ -1513,6 +2002,10 @@ impl A2uiRouter {
                 .unwrap_or_default(),
             )]));
         };
+
+        if params.source {
+            return Ok(text(drawing(kind).to_string()));
+        }
 
         // Read the REAL declaration rather than a second copy of it. The 33
         // tools keep their `#[tool]` attributes precisely so this cannot drift.

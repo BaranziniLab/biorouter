@@ -129,7 +129,7 @@
                 key: many && names.map((name, k) => ({ name, group: name, color: color[k], mark: filled ? 'bar' : 'line', dash: filled || named ? undefined : __BR_VIZ_STYLE__.dash[k] })),
                 data: { columns: [xTitle, ...(many ? names : [yTitle || names[0]])], rows: labels.map((label, j) => [label, ...sets.map((s) => s.data[j])]) },
                 draw(svg, { width, height, size }) {
-                    const shown = names.map((_, k) => k).filter((k) => !look.style(filled ? 'area' : 'line', k, {}).hidden);
+                    const styled = (k, st) => (filled ? look.style('area', k, st) : look.style('line', k, look.style('area', k, st))), shown = names.map((_, k) => k).filter((k) => !styled(k, {}).hidden);
                     const ends = named === 'right' && V.ends(), printed = names.map((n) => (ends ? cut(n, width * 0.4, size) : '')), right = ends ? 16 + Math.max(...printed.map((n) => V.measure(n, size))) : 0;
                     const a = V.axes(svg, {
                         width, height, size, right, zero: true,
@@ -139,7 +139,7 @@
                     if (!run.numbers) printRun(svg, a, run, xs, width, size);
                     const p = a.plot, hold = (y) => Math.max(p.top, Math.min(p.bottom, y)), marks = [], dots = [], last = [], lines = [];
                     for (const k of shown) {
-                        const st = look.style(filled ? 'area' : 'line', k, { color: color[k], width: M.line, dash: filled || named ? null : __BR_VIZ_STYLE__.dash[k] || null });
+                        const st = styled(k, { color: color[k], width: M.line, dash: filled || named ? null : __BR_VIZ_STYLE__.dash[k] || null });
                         const pts = layers[k].map((q, j) => ({ ...q, j, x: a.x(xs[j]) })).filter((q) => filled || !q.none), wide = pts.length === 1 ? (a.x(1) - a.x(0)) * 0.35 : 0, edges = wide ? [-wide, wide].map((by) => ({ ...pts[0], x: pts[0].x + by })) : pts, over = edges.map((q) => [q.x, hold(a.y(q.hi))]);
                         if (filled) V.region(V.el(svg, 'g', { 'clip-path': a.clip }), path([...over, ...edges.map((q) => [q.x, hold(a.y(q.lo))]).reverse()]) + 'Z', color[k], { 'data-s': k, look: st });
                         else V.el(svg, 'path', { 'data-s': k, 'clip-path': a.clip, d: path(over), fill: 'none', stroke: V.lineOf(st.color), 'stroke-width': st.width, 'stroke-dasharray': st.dash, opacity: st.opacity, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });

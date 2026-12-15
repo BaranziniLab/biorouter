@@ -6,14 +6,16 @@
     <title>Timeline</title>
     {{ASSETS}}
     <script>{{FIGURE}}</script>
+    <style>.fig-time dd::before { outline: var(--fig-dot-ring, none); outline-offset: 2px }</style>
 </head>
 <body>
     <main class="fig"></main>
     <script>
         const DATA = {{TIMELINE_DATA}};
         BioRouterViz.guard(() => {
-            const { text, style } = BioRouterViz;
+            const V = BioRouterViz, { text, style } = V;
             const main = document.querySelector('main'), root = document.documentElement.style;
+            const look = V.useLook('timeline', DATA), by = (part, base = {}) => look.style(part, null, base);
             const add = (parent, name, words) => {
                 const node = document.createElement(name);
                 if (words) node.textContent = words;
@@ -21,21 +23,50 @@
                 return node;
             };
 
-            if (text.title) add(main, 'h1', document.title = text.title);
+            // Only what a look changed is written on a part, so without one the style sheet says it all.
+            const paint = (node, name, value, usual) => { if (value != null && value !== usual) node.style.setProperty(name, value); };
+            const legible = (color) => color && look.paint({ exact: color, said: '' }, null, true), said = (own, words) => (typeof own.label === 'string' ? own.label : words);
+
+            const head = by('title', { color: style.ink });
+            if (text.title) document.title = text.title;
+            if (text.title && !head.hidden) paint(add(main, 'h1', said(head, text.title)), 'color', head.color, style.ink);
             const list = add(main, 'dl');
             list.className = 'fig-time';
-            for (const { period, events } of DATA.periods) {
-                add(list, 'dt', period);
-                const told = add(list, 'dd');
-                for (const event of events) add(told, 'div', event);
-            }
-            if (text.caption) add(main, 'p', text.caption);
+            // One quiet color for every dot, unless a palette gives each period its own.
+            const tinted = look.look?.palette || look.look?.preset?.some((name) => __BR_VIZ_LOOK_WORDS__.presets[name]?.palette);
+            const dots = tinted ? look.colors(DATA.periods.map(({ period }) => period)) : [], name = by('name', { color: style.ink });
+            let at = 0;
+            DATA.periods.forEach(({ period, events }, i) => {
+                const own = look.style('step', i, {}), told = events.map((event) => [event, look.style('event', at++, {})]);
+                if (own.hidden) return;
+                const when = add(list, 'dt', name.hidden || own.label === false ? '' : said(own, period)), rows = add(list, 'dd');
+                paint(when, 'color', legible(own.color) ?? name.color, style.ink);
+                paint(rows, '--fig-series-1', own.color ?? dots[i]);
+                paint(rows, '--fig-dot-ring', own.ring && `2px solid ${own.ring}`);
+                for (const [event, mine] of told) {
+                    if (mine.hidden) continue;
+                    const row = add(rows, 'div', mine.label === false ? '' : said(mine, event));
+                    paint(row, 'color', legible(mine.color));
+                    if (mine.ring) row.style.cssText += `width: fit-content; border-radius: 4px; outline: 1.5px solid ${mine.ring}; outline-offset: 3px`;
+                }
+            });
+            if (text.caption && !by('caption').hidden) add(main, 'p', text.caption);
+            if (look.notes?.length) add(main, 'p', look.notes.join(' ')).className = 'fig-look-note';
 
-            const core = figureCore(__BR_VIZ_STYLE__, BioRouterViz.measure);
+            const core = figureCore(__BR_VIZ_STYLE__, V.measure);
             const fit = () => {
+                if (look.look?.width) {
+                    const room = getComputedStyle(document.body);
+                    main.style.maxWidth = Math.floor(look.width(document.body.clientWidth - parseFloat(room.paddingLeft) - parseFloat(room.paddingRight))) + 'px';
+                }
+                const width = main.clientWidth, plain = core.textSize(width) * style.scale, size = look.text(plain);
+                const part = (name, px) => root.setProperty('--fig-' + name, by(name, { size: (px * style.scale * size) / plain }).size + 'px');
                 root.setProperty('--fig-scale', style.scale);
-                root.setProperty('--fig-text', core.textSize(main.clientWidth) * style.scale + 'px');
-                root.setProperty('--fig-title', core.titleSize(main.clientWidth) * style.scale + 'px');
+                root.setProperty('--fig-text', size + 'px');
+                const names = by('name', { size }).size;
+                for (const when of list.querySelectorAll('dt')) paint(when, 'font-size', names + 'px', size + 'px');
+                part('title', core.titleSize(width));
+                part('caption', __BR_VIZ_STYLE__.type.caption);
             };
             fit();
             addEventListener('resize', fit);

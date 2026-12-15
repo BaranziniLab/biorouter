@@ -385,14 +385,11 @@ async fn test_render_map() {
                 popup: None,
                 color: None,
                 label: None,
-                use_default_icon: None,
             }],
             title: None,
             subtitle: None,
             center: None,
             zoom: None,
-            clustering: None,
-            cluster_radius: None,
             auto_fit: None,
         },
     });
@@ -414,14 +411,11 @@ async fn test_render_map_rejects_bad_coords() {
                 popup: None,
                 color: None,
                 label: None,
-                use_default_icon: None,
             }],
             title: None,
             subtitle: None,
             center: None,
             zoom: None,
-            clustering: None,
-            cluster_radius: None,
             auto_fit: None,
         },
     });
@@ -442,8 +436,6 @@ async fn test_show_chart() {
                 ]),
                 background_color: None,
                 border_color: None,
-                border_width: None,
-                tension: None,
                 fill: None,
             }],
             labels: None,
@@ -476,22 +468,12 @@ async fn academic_chart_defaults_preserve_labels_styles_and_script_escaping() {
     .await
     .expect("academic chart renders");
 
-    assert!(!html.contains("linear-gradient"));
     assert!(!html.contains("Interactive data visualization"));
-    assert_figure_shell(
-        &html,
-        &[
-            "BioRouterViz.applyChartDefaults()",
-            "BioRouterViz.wrapLabel",
-            "role=\"img\"",
-            "<table",
-        ],
-    );
+    assert_figure_shell(&html);
     assert!(html.contains("Δοκιμή 東京 — study outcome"));
     assert!(html.contains("Outcome (mg/L)"));
     assert!(html.contains("#123456"));
     assert!(html.contains("#654321"));
-    assert!(html.contains("\"tension\":0.2"));
     assert!(html.contains("\"fill\":true"));
     assert!(!html.contains("</script><script>bad()"));
     assert!(html.contains("\\u003c/script>\\u003cscript>bad()"));
@@ -502,7 +484,8 @@ fn academic_figure_guidance_is_part_of_the_capability_prompt() {
     let router = AutoVisualiserRouter::new();
     for guidance in [
         "The defaults are right for scientific work",
-        "Axes carry quantity and unit",
+        "A number axis carries a title with its unit",
+        "never the data again",
         "Start bars at zero",
         "never red with green",
         "never invent them",
@@ -564,13 +547,11 @@ async fn test_mermaid_blob_has_escaped_code() {
 #[tokio::test]
 async fn standalone_figure_returns_self_contained_html() {
     let html = render_standalone_figure(
-        "render_treemap",
-        json!({"data": {"name": "Reads", "children": [
-            {"name": "A", "value": 1.0}, {"name": "B", "value": 2.0}
-        ]}}),
+        "render_network",
+        json!({"data": {"nodes": [{"id": "A"}, {"id": "B"}], "links": [{"source": "A", "target": "B"}]}}),
     )
     .await
-    .expect("render_treemap should render");
+    .expect("render_network should render");
 
     // A complete standalone document...
     assert!(html.contains("<!DOCTYPE") || html.contains("<html"));
@@ -716,9 +697,10 @@ fn dashboard_links_and_marker_popups_are_plain_text() {
     assert!(!report.contains("target=\"_blank\""));
     assert!(report.contains("inlineMd(escapeHtml(panel.caption))"));
     assert!(report.contains("frame.setAttribute('sandbox', 'allow-scripts')"));
-    let map = include_str!("templates/map_template.html");
-    assert!(map.contains("popup.textContent = point.popup"));
-    for template in [map, include_str!("templates/choropleth_template.html")] {
+    for template in [
+        include_str!("templates/map_template.html"),
+        include_str!("templates/choropleth_template.html"),
+    ] {
         assert!(template.contains("offlineMap()"));
         assert!(!template.contains("tileLayer("));
     }
@@ -727,8 +709,8 @@ fn dashboard_links_and_marker_popups_are_plain_text() {
 #[tokio::test]
 async fn standalone_figure_has_only_local_assets() {
     let html = render_standalone_figure(
-        "render_treemap",
-        json!({"data": {"name": "Reads", "children": [{"name": "A", "value": 1.0}]}}),
+        "render_network",
+        json!({"data": {"nodes": [{"id": "A"}, {"id": "B"}], "links": [{"source": "A", "target": "B"}]}}),
     )
     .await
     .unwrap();
@@ -1124,8 +1106,8 @@ fn the_attribution_notice_lands_in_the_head_and_never_twice() {
 #[tokio::test]
 async fn a_generated_figure_carries_the_attribution_beside_the_libraries() {
     let html = render_standalone_figure(
-        "render_treemap",
-        json!({"data": {"name": "Reads", "children": [{"name": "A", "value": 1.0}]}}),
+        "render_network",
+        json!({"data": {"nodes": [{"id": "A"}, {"id": "B"}], "links": [{"source": "A", "target": "B"}]}}),
     )
     .await
     .unwrap();
@@ -1142,28 +1124,26 @@ async fn a_generated_figure_carries_the_attribution_beside_the_libraries() {
     assert!(html.contains("https://d3js.org v7.9.0"));
 }
 
-/// Missing offline assets cannot be repaired by regenerating the figure. Both
-/// page scripts say so: `{{COMMON}}` and `{{FIGURE}}`.
+/// Missing offline assets cannot be repaired by regenerating the figure. The
+/// figure runtime says so.
 #[test]
-fn the_page_scripts_name_a_missing_library_plainly() {
+fn the_figure_runtime_names_a_missing_library_plainly() {
     const SENTENCE: &str =
         "A local chart library is unavailable. Reopen the figure in an updated Biorouter app.";
     const GLOBAL: &str = "__biorouterUnavailableLibraries";
-    let scripts = [common::COMMON_JS, common::FIGURE_JS.as_str()];
-    for script in scripts {
-        assert!(
-            script.contains(&format!("'{SENTENCE}'")),
-            "the plain sentence"
-        );
-        assert!(
-            script.contains("'library-unavailable'"),
-            "the reason the panel skips"
-        );
-        assert!(
-            script.contains(&format!("window.{GLOBAL}")),
-            "reads the desktop's record"
-        );
-    }
+    let script = common::FIGURE_JS.as_str();
+    assert!(
+        script.contains(&format!("'{SENTENCE}'")),
+        "the plain sentence"
+    );
+    assert!(
+        script.contains("'library-unavailable'"),
+        "the reason the panel skips"
+    );
+    assert!(
+        script.contains(&format!("window.{GLOBAL}")),
+        "reads the desktop's record"
+    );
 
     let desktop = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../ui/desktop/src/utils/artifactCdnAssets.ts");
@@ -1178,15 +1158,12 @@ fn the_page_scripts_name_a_missing_library_plainly() {
     for red in [
         "#9b2c2c", "#f3c2c2", "#fff5f5", "#5b2a2a", "#2a1f22", "#f3b0b0",
     ] {
-        for script in scripts {
-            assert!(!script.contains(red), "the error card still paints {red}");
-        }
+        assert!(!script.contains(red), "the error card still paints {red}");
     }
 }
 
-/// Templates drawn with `{{FIGURE}}` take every colour, size and font from the
-/// figure style, so a theme or a fix there reaches all of them. The list grows
-/// by itself as the older templates are rewritten.
+/// Every template takes every colour, size and font from the figure style, so a
+/// theme or a fix there reaches all of them.
 #[test]
 fn templates_take_their_look_from_the_figure_style() {
     // Mermaid is styled by its own `themeCSS`, which needs the family by name.
@@ -1203,7 +1180,6 @@ fn templates_take_their_look_from_the_figure_style() {
             "-apple-system",
             "box-shadow",
             "gradient",
-            "{{COMMON}}",
         ] {
             assert!(!source.contains(own), "{name} writes its own {own}");
         }
@@ -1217,11 +1193,14 @@ fn templates_take_their_look_from_the_figure_style() {
             continue;
         }
         let source = std::fs::read_to_string(&path).unwrap();
-        if source.contains("{{FIGURE}}") {
-            check(&name, &source);
-            checked.push(name);
-        }
+        assert!(
+            source.contains("{{FIGURE}}"),
+            "{name} has a runtime of its own"
+        );
+        check(&name, &source);
+        checked.push(name);
     }
+    assert_eq!(checked.len(), 27, "{checked:?}");
     for name in ["custom_template.html", "timeline_template.html"] {
         assert!(checked.iter().any(|checked| checked == name), "{name}");
     }
@@ -1235,3 +1214,4 @@ include!("tests_extra.rs");
 include!("tests_dashboard.rs");
 include!("tests_distributions.rs");
 include!("tests_cartesian.rs");
+include!("tests_look.rs");

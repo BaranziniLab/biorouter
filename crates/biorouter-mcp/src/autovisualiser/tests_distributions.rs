@@ -11,15 +11,7 @@ async fn distribution_figures_keep_academic_shells_and_exact_data_alternatives()
     ];
     for result in &results {
         let html = decode_html(result);
-        assert_figure_shell(
-            &html,
-            &[
-                "BioRouterViz.applyScientificStyles()",
-                "BioRouterViz.renderFigureData",
-                "role=\"img\"",
-                "tabindex=\"0\" role=\"region\"",
-            ],
-        );
+        assert_figure_shell(&html);
         assert!(html.contains("Δοκιμή 東京 \\u003cimg"));
         assert!(!html.contains(label));
     }
