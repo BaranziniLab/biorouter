@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { getSession, setFigureLook } from '../api';
 import { QUICK_LOOKS, type QuickLook } from '../components/artifacts/quickLooks';
-import { toastWarning } from '../toasts';
 import { userActionHeaders } from '../utils/userAction';
 
 /**
@@ -25,13 +24,15 @@ const KEPT_AS = 'figure_looks.v1';
 /** A slow daemon holds a figure back no longer than this. */
 const WAIT_MS = 600;
 export const NO_LOOKS: readonly QuickLook[] = [];
+/** The line beside a figure whose look the chat did not take. The look stays on screen. */
+export const LOOK_NOT_SAVED = 'This look was not saved with the chat.';
 
 interface Entry {
   version: string;
   quick: readonly QuickLook[];
   /** When it last changed, against when a read was asked for: an older read says nothing of it. */
   at: number;
-  /** The chat did not take it: it stays on the page only. */
+  /** The chat did not take it: it stays on the page only, and the figure says so beside itself. */
   unsaved?: boolean;
 }
 
@@ -179,7 +180,8 @@ async function save(figure: KeptFigure) {
   const now = entries.get(key);
   if (now && now.version === sent?.version) {
     entries.set(key, { ...now, at: ++clock, unsaved: failed });
-    if (failed && !sent.unsaved) toastWarning({ title: 'This look was not saved with the chat.' });
+    // The figure says beside itself whether the chat kept what it shows.
+    if (failed !== (now.unsaved === true)) tell();
   } else {
     // The figure was drawn again meanwhile. The chat knows what it kept.
     void read(figure.chat);
@@ -218,14 +220,15 @@ export function useQuickLooks(block: string): readonly QuickLook[] {
 }
 
 /**
- * The looks a block draws its figure with, and whether what the chat keeps is still being read. An
- * earlier version keeps the looks it was last read with, and takes none of the newer one's.
+ * The looks a block draws its figure with, whether what the chat keeps is still being read, and
+ * whether the chat refused the looks on screen. An earlier version keeps the looks it was last read
+ * with, and takes none of the newer one's.
  */
 export function useFigureLooks(
   block: string,
   kept?: KeptFigure,
   earlier = false
-): { quick: readonly QuickLook[]; waiting: boolean } {
+): { quick: readonly QuickLook[]; waiting: boolean; unsaved: boolean } {
   const { chat, figure, version } = kept ?? {};
   useLayoutEffect(() => {
     if (!chat || !figure || !version) return;
@@ -251,9 +254,21 @@ export function useFigureLooks(
     subscribe,
     useCallback(() => !!chat && !settled.has(chat), [chat])
   );
+  const unsaved = useSyncExternalStore(
+    subscribe,
+    useCallback(() => {
+      if (!chat || !figure || !version) return false;
+      const entry = entries.get(keyOf({ chat, figure, version }));
+      return entry?.version === version && entry.unsaved === true;
+    }, [chat, figure, version])
+  );
   const last = useRef(NO_LOOKS);
   if (!earlier) last.current = quick;
-  return { quick: earlier ? last.current : quick, waiting: waiting && !earlier };
+  return {
+    quick: earlier ? last.current : quick,
+    waiting: waiting && !earlier,
+    unsaved: unsaved && !earlier,
+  };
 }
 
 export function resetFigureLooksForTests() {

@@ -204,7 +204,7 @@ it('lets only the listed files send a message for the person', () => {
     'a2ui/InlineQuestion.tsx: 1',
     'a2ui/askPane.ts: 1',
     // Where the delivery is declared and carried out.
-    'a2ui/composerDraft.ts: 3',
+    'a2ui/composerDraft.ts: 2',
     'a2ui/protocol.ts: 1',
   ]);
 });

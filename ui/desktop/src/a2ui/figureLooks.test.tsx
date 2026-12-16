@@ -49,9 +49,13 @@ describe('the looks a person picks under a figure', () => {
     const first = draw('a', 'call-1');
     const second = draw('b', 'call-2', 'fig-2');
     const third = draw('c', 'call-3', 'fig-3');
-    expect(first.result.current).toEqual({ quick: [], waiting: true });
+    expect(first.result.current).toEqual({ quick: [], waiting: true, unsaved: false });
     await waitFor(() =>
-      expect(first.result.current).toEqual({ quick: ['larger', 'other'], waiting: false })
+      expect(first.result.current).toEqual({
+        quick: ['larger', 'other'],
+        waiting: false,
+        unsaved: false,
+      })
     );
     expect(second.result.current.quick).toEqual([]);
     expect(third.result.current.quick).toEqual([]);
@@ -105,7 +109,7 @@ describe('the looks a person picks under a figure', () => {
     expect(sent()).toEqual(['larger', 'larger fewer other']);
   });
 
-  it('stay on the page when the chat does not take them, and that is said once', async () => {
+  it('stay on the page when the chat does not take them, and the figure says so', async () => {
     // What the client throws for a plain text 403 or 404 is the text itself.
     api.setFigureLook.mockRejectedValue('There is no chat with that id.');
     const { result, unmount } = draw('a', 'call-1');
@@ -114,15 +118,14 @@ describe('the looks a person picks under a figure', () => {
     await settle();
     act(() => toggleQuickLook('a', 'other'));
     await settle();
-    expect(result.current.quick).toEqual(['larger', 'other']);
-    expect(toastWarning).toHaveBeenCalledExactlyOnceWith({
-      title: 'This look was not saved with the chat.',
-    });
+    expect(result.current).toEqual({ quick: ['larger', 'other'], waiting: false, unsaved: true });
+    // Beside the figure (`ScientificView.tsx`), and never in a toast.
+    expect(toastWarning).not.toHaveBeenCalled();
     // Opened again, the chat shows what it kept.
     unmount();
     const again = draw('a', 'call-1');
     await settle();
-    expect(again.result.current.quick).toEqual([]);
+    expect(again.result.current).toEqual({ quick: [], waiting: false, unsaved: false });
   });
 
   it('are read again when another window says that the chat keeps others', async () => {
@@ -167,7 +170,7 @@ describe('the looks a person picks under a figure', () => {
     expect(sent()).toEqual(['other']);
     // An earlier version that is looked at later is as it was made.
     const shown = renderHook(() => useFigureLooks('c', figure('call-1'), true));
-    expect(shown.result.current).toEqual({ quick: [], waiting: false });
+    expect(shown.result.current).toEqual({ quick: [], waiting: false, unsaved: false });
   });
 
   it('are not undone by a read that was asked for before the press', async () => {
@@ -185,7 +188,7 @@ describe('the looks a person picks under a figure', () => {
     api.getSession.mockRejectedValueOnce('refused');
     const refused = draw('a', 'call-1');
     await settle();
-    expect(refused.result.current).toEqual({ quick: [], waiting: false });
+    expect(refused.result.current).toEqual({ quick: [], waiting: false, unsaved: false });
 
     vi.useFakeTimers();
     api.getSession.mockImplementationOnce(() => new Promise(() => {}));

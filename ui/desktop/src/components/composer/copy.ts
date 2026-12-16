@@ -142,6 +142,12 @@ export const COMPOSER_COPY = {
   continueAnswer: 'Continue',
   /** Beside a question whose answer did not reach the agent, before the reason. It is still there. */
   answerNotSent: 'Biorouter did not get the answer.',
+  /** The same, when the background service restarted while the question waited. */
+  answerNotSentRestarted:
+    'Biorouter did not get the answer because its background service restarted.',
+  /** The same, when the background service could not be reached at all. */
+  answerNotSentUnreachable:
+    'Biorouter did not get the answer because it could not reach its background service.',
 
   /** Warnings the composer raises when something is kept or refused. */
   toasts: {

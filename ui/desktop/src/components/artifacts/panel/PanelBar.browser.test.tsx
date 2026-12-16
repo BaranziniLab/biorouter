@@ -58,6 +58,9 @@ const KINDS = {
   app: { tree: null, history: false, reload: true, spec: { more }, text: { kind: 'named' } },
   figure: { tree: null, history: false, reload: true, spec: { copy, more }, text: { kind: 'named' } },
   decisions: { tree: null, history: false, reload: false, area: null, spec: { more }, text: { kind: 'named' } },
+  // Two files side by side in one folder, one with a short name.
+  notes: { ...FILE, spec: { copy, more }, text: path('home', 'paneltest', 'notes.md') },
+  picture: { ...FILE, spec: { copy, more }, text: path('home', 'paneltest', 'pic.png') },
 };
 const AREA = { active: false, unavailable: null, toggle: nothing };
 
@@ -120,6 +123,8 @@ const KINDS = [
   'decisions',
 ] as const;
 type Kind = (typeof KINDS)[number];
+/** Two files of one folder, drawn alike. */
+const NEIGHBORS = ['notes', 'picture'] as const;
 
 const launchChromium = async (): Promise<Browser | null> => {
   for (const options of [{}, { channel: 'chromium' }, { channel: 'chrome' }] as const) {
@@ -133,7 +138,7 @@ const launchChromium = async (): Promise<Browser | null> => {
 };
 
 interface Show {
-  kind?: Kind;
+  kind?: Kind | (typeof NEIGHBORS)[number];
   width?: number;
   editing?: boolean;
   /** The content has not declared its part of the bar yet. */
@@ -218,6 +223,9 @@ describe('the side panel’s bar, laid out', () => {
       const name = bar.querySelector<HTMLElement>('.br-panel-location__name');
       const folders = bar.querySelector<HTMLElement>('.br-panel-location__folders');
       const location = bar.querySelector('[data-testid="panel-location"]')?.getBoundingClientRect();
+      const rest = folders?.querySelector<HTMLElement>('.br-panel-location__rest');
+      const cut = (box: HTMLElement | null | undefined) =>
+        !!box && box.scrollWidth > box.clientWidth + 0.5;
       return {
         height: frame.height,
         width: frame.width,
@@ -241,6 +249,10 @@ describe('the side panel’s bar, laid out', () => {
           location !== undefined &&
           folders.getBoundingClientRect().top < location.bottom - 2 &&
           folders.getBoundingClientRect().bottom > location.top + 2,
+        /** The folders are cut short, and how much of them is still read. */
+        foldersCut: cut(rest),
+        foldersRead: rest?.getBoundingClientRect().width ?? 0,
+        nameCut: cut(name),
       };
     });
 
@@ -376,6 +388,28 @@ describe('the side panel’s bar, laid out', () => {
     const narrow = await read();
     expect(narrow.name?.shown).toBe(true);
     expect(narrow.foldersShown).toBe(false);
+  });
+
+  it('shows the folders whole or with room to be read, never as a stub, whatever the name', async (ctx) => {
+    if (!browser) return ctx.skip();
+    // A short name ('pic.png') used to leave just the room for a stub of the folders ("hom… /")
+    // where a longer one ('notes.md') left the name alone, so two files of one folder read apart.
+    for (let width = 340; width <= 900; width += 10) {
+      for (const kind of NEIGHBORS) {
+        await show({ kind, width });
+        const bar = await read();
+        expect(bar.name?.shown, `${kind} at ${width}`).toBe(true);
+        expect(bar.nameCut, `${kind} at ${width}`).toBe(false);
+        // Six letters of a folder at the least: "home / pa…", never "hom…".
+        if (bar.foldersShown && bar.foldersCut)
+          expect(bar.foldersRead, `${kind} at ${width}`).toBeGreaterThanOrEqual(6 * 14);
+      }
+    }
+    // At the panel's usual width both files read as their names alone, as every kind does.
+    for (const kind of NEIGHBORS) {
+      await show({ kind, width: 370 });
+      expect((await read()).foldersShown, kind).toBe(false);
+    }
   });
 
   it('no hint of the strip or the bar reaches the content under them', async (ctx) => {

@@ -24,7 +24,7 @@ import {
 import { canSavePictures, savePicture } from '../components/artifacts/figureFile';
 import { A2UIFrame } from './A2UIFrame';
 import { forgetFigure, type AskedFigure } from './composerDraft';
-import { useFigureLooks, type KeptFigure } from './figureLooks';
+import { LOOK_NOT_SAVED, useFigureLooks, type KeptFigure } from './figureLooks';
 import { FigurePlaceContext } from './figurePlace';
 import type { Component, ScientificProps } from './protocol';
 import { barsShown, LineChart, BarChart, ScatterPlot, Histogram } from './science/Charts';
@@ -116,13 +116,17 @@ function Frame(props: ScientificViewProps & { title: string }) {
   const { item, figure } = props;
   const id = useId();
   const host = useContext(HostFigureContext);
-  const { quick, waiting } = useFigureLooks(id, figure ? host?.kept : undefined, host?.earlier);
+  const { quick, waiting, unsaved } = useFigureLooks(
+    id,
+    figure ? host?.kept : undefined,
+    host?.earlier
+  );
   useEffect(() => () => forgetFigure(id), [id]);
   if (!views.has(item.component) && item.component !== 'Figure')
     return <p className="br-a2ui-fallback">This view is unavailable.</p>;
   return (
     <FigureLookContext.Provider value={quick}>
-      <Block {...props} id={id} quick={quick} waiting={waiting} />
+      <Block {...props} id={id} quick={quick} waiting={waiting} unsaved={unsaved} />
     </FigureLookContext.Provider>
   );
 }
@@ -131,6 +135,7 @@ function Block({
   id,
   quick,
   waiting,
+  unsaved,
   item,
   title,
   figure,
@@ -144,6 +149,8 @@ function Block({
   id: string;
   quick: FigureSlot['quick'];
   waiting: boolean;
+  /** The chat did not keep the looks on screen. */
+  unsaved: boolean;
 }) {
   const current = useViewState();
   const host = useContext(HostFigureContext);
@@ -247,6 +254,12 @@ function Block({
         </FigureHostContext.Provider>
       )}
       {figure && <FigureSlotContext.Provider value={slot}>{figure}</FigureSlotContext.Provider>}
+      {/* Said once, beside the figure, for as long as the look on screen is not the chat's. */}
+      {figure && unsaved && (
+        <p role="status" className="text-supporting text-text-muted">
+          {LOOK_NOT_SAVED}
+        </p>
+      )}
       {item.component === 'Figure' && !figure && (
         <p className="br-a2ui-text" dir="auto">
           {summary}

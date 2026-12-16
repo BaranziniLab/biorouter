@@ -8,7 +8,7 @@ import { getToolRequests, getToolResponses } from '../types/message';
 import { createAskHost, type AskHost } from './ask/askHost';
 import { continueFits } from './ask/openState';
 import type { AskState } from './ask/types';
-import { ADDED_TO_DRAFT, literal } from './composerDraft';
+import { literal } from './composerDraft';
 import { VERSION, type Prompt, type RendererAction } from './protocol';
 
 /** What the composer does for the questions of its pane. `ChatInput` fills it in. */
@@ -88,8 +88,8 @@ export function createAskPane(parts: () => AskPaneParts): AskPane {
       const text = literal(words);
       const earlier = key === undefined ? undefined : drafted.get(key);
       if (key !== undefined && earlier !== undefined && parts().swap?.(earlier, text)) {
+        // The draft shows the new words in place of the old: nothing else to say.
         drafted.set(key, text);
-        toastWarning(ADDED_TO_DRAFT);
         return false;
       }
       const added = parts().prompt?.(text, pressed('answer'), 'submit');

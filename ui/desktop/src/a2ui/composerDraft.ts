@@ -14,12 +14,6 @@ export interface AnswerEditor {
   requestSubmit: (expected: string) => boolean;
 }
 
-/** What a press says when its words went into the person's draft and were not sent. */
-export const ADDED_TO_DRAFT = {
-  title: 'Added to your draft',
-  msg: 'Review the message in the composer and send it when ready.',
-} as const;
-
 /**
  * The draft with its last paragraph that reads exactly `old` changed to `text`, so an answer pressed
  * again takes the place of the one before it. `undefined` when no paragraph reads `old`.
@@ -312,9 +306,8 @@ export function useAnswerDraft(
         writeOn(text);
         rememberAsked(sessionId, event);
       }
-      if (mode === 'submit' && !(submit && editor.current?.requestSubmit(text))) {
-        toastWarning(ADDED_TO_DRAFT);
-      }
+      // Words that were not sent stay in the field, where the person sees them: nothing to announce.
+      if (submit) editor.current?.requestSubmit(text);
       return true;
     };
     return { editor, prompt };

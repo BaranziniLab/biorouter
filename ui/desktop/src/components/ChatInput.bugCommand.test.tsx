@@ -501,9 +501,8 @@ describe('drafting a follow-up beside commands and reference chips', () => {
     });
     expect(composer().value).toBe('stop');
     expect(submit).not.toHaveBeenCalled();
-    expect(toastWarning).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'Added to your draft' })
-    );
+    // The words wait in the field the person sees, so nothing announces them.
+    expect(toastWarning).not.toHaveBeenCalled();
   });
 
   it('checks provider key shapes before a reviewed message can leave the field', () => {
@@ -543,9 +542,7 @@ describe('drafting a follow-up beside commands and reference chips', () => {
       });
       expect(composer().value).toBe(what === 'note' ? 'My note\n\nExplain' : 'Explain');
       expect(submit).not.toHaveBeenCalled();
-      expect(toastWarning).toHaveBeenCalledWith(
-        expect.objectContaining({ title: 'Added to your draft' })
-      );
+      expect(toastWarning).not.toHaveBeenCalled();
     }
   );
 

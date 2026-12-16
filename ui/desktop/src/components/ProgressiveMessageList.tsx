@@ -1,3 +1,4 @@
+import { inCallOrder } from '../a2ui/ask/callOrder';
 import type { Prompt } from '../a2ui/protocol';
 import { withSteerRecoveries, type SteerRecovery } from '../utils/steerRecovery';
 /**
@@ -166,8 +167,9 @@ export default function ProgressiveMessageList({
   onSendAgain,
   canStopTurn = true,
 }: ProgressiveMessageListProps) {
+  // A question is kept before the call that asked it, so a reloaded chat draws them as they came.
   const messages = useMemo(
-    () => withSteerRecoveries(storedMessages, steerRecoveries),
+    () => inCallOrder(withSteerRecoveries(storedMessages, steerRecoveries)),
     [storedMessages, steerRecoveries]
   );
   const recoveryIds = useMemo(

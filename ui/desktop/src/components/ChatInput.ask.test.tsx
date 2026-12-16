@@ -49,6 +49,7 @@ import type { Ask, AskState } from '../a2ui/ask/types';
 import { useNewAskPane } from '../a2ui/askPane';
 import { useAnswerDraft } from '../a2ui/composerDraft';
 import type { DroppedFile } from '../hooks/useFileDrop';
+import { toastWarning } from '../toasts';
 import { ChatState } from '../types/chatState';
 import { KEY_PASTE_COPY } from '../utils/apiKeyShape';
 import { resetComposerDraftsForTests } from '../utils/composerDrafts';
@@ -262,6 +263,8 @@ describe('the answers above the card', () => {
     await press('Stage III');
     expect(field().value).toBe('Something half written\n\nStage III');
     expect(send).not.toHaveBeenCalled();
+    // The field shows each press, so no toast says it again.
+    expect(toastWarning).not.toHaveBeenCalled();
     // Once the draft no longer holds it, the next press is a message of its own.
     type('');
     await press('All stages');

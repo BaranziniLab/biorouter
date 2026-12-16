@@ -567,9 +567,10 @@ canvas.br-preview-page[data-rendered='true'] {
   text-overflow: ellipsis;
 }
 
-/* A stub of a folder says nothing: with no room for 4em of them the folders go and the name stays.
-   They are then a line of their own under the name's, outside the box (`wrap-reverse` puts the
-   second line, the name's, first). */
+/* A stub of a folder says nothing ("hom… /"): with no room for 8em of them, or for all of them when
+   they are shorter, the folders go and the name stays, whatever the name's length. They are then a
+   line of their own under the name's, outside the box (`wrap-reverse` puts the second line, the
+   name's, first). */
 .br-panel-location[data-location='path'] {
   position: relative;
   flex-wrap: wrap-reverse;
@@ -579,7 +580,7 @@ canvas.br-preview-page[data-rendered='true'] {
 
 .br-panel-location__folders {
   display: flex;
-  flex: 1 1 4em;
+  flex: 1 1 8em;
   align-items: center;
   min-width: 0;
   max-width: max-content;

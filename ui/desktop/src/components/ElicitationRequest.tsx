@@ -1,6 +1,7 @@
 import { useContext, useMemo, useState } from 'react';
 import { answerData, askFromJsonSchema } from '../a2ui/ask/fromJsonSchema';
 import { hasFreeWords, wordsByField } from '../a2ui/ask/answerWords';
+import { answerFailureText } from '../a2ui/ask/answerFailure';
 import { AskBlock } from '../a2ui/ask/AskBlock';
 import type { Answer, Ask } from '../a2ui/ask/types';
 import { AskStateContext, useAskPane } from '../a2ui/askPane';
@@ -12,7 +13,6 @@ import type { ActionRequiredData } from '../api';
 import { describeRequestFailure } from '../utils/conversionUtils';
 import { isBrowserSurface } from '../utils/surface';
 import type { ArtifactSource } from './artifacts/artifactTypes';
-import { COMPOSER_COPY } from './composer/copy';
 import { extensionDisplayName } from './settings/extensions/extensionDisplayName';
 
 interface ElicitationRequestProps {
@@ -69,7 +69,9 @@ export default function ElicitationRequest({
     try {
       return await run();
     } catch (failure) {
-      setError(`${COMPOSER_COPY.answerNotSent} ${describeRequestFailure(failure)}`);
+      // One sentence for the person; the whole failure, with its fields, for whoever debugs it.
+      setError(answerFailureText(failure));
+      console.warn('An answer to a question did not arrive:', describeRequestFailure(failure));
       throw failure;
     }
   };

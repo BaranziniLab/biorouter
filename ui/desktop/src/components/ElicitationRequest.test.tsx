@@ -68,6 +68,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   delete document.documentElement.dataset.biorouterSurface;
+  vi.restoreAllMocks();
 });
 
 describe('a question of another extension, while its call waits', () => {
@@ -155,6 +156,61 @@ describe('a question of another extension, while its call waits', () => {
     );
     expect(toastWarning).not.toHaveBeenCalled();
     expect(button('Skip')).toBeEnabled();
+  });
+
+  it('says in one plain sentence that the background service restarted, and keeps the question', async () => {
+    // What the desktop's proxy answers once the service it was talking to is gone.
+    const restarted = {
+      error: "Biorouter's background service restarted.",
+      message: "Biorouter's background service restarted.",
+      code: 'daemon_restarted',
+    };
+    chat.parts.answerWaiting.mockRejectedValueOnce(restarted);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(chat.inChat(<ElicitationRequest request={stages} />, 'waiting'));
+    fireEvent.click(screen.getByRole('radio', { name: 'Delete them' }));
+    fireEvent.click(button('Send'));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(
+      'Biorouter did not get the answer because its background service restarted.'
+    );
+    expect(alert.textContent).not.toMatch(/=|code|daemon_/);
+    expect(toastWarning).not.toHaveBeenCalled();
+    // The question and its choices stay, to be sent again.
+    expect(screen.getByRole('group', { name: 'Delete the old counts?' })).toBeVisible();
+    expect(screen.getByRole('radio', { name: 'Delete them' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Only the copies' })).toBeEnabled();
+    expect(button('Send')).toBeEnabled();
+  });
+
+  it.for([
+    {
+      what: 'an unreachable service',
+      failure: { error: 'x', message: 'x', code: 'daemon_unavailable' },
+    },
+    { what: 'a request that never left', failure: new TypeError('Failed to fetch') },
+  ])('says plainly that $what could not be reached', async ({ failure }) => {
+    chat.parts.answerWaiting.mockRejectedValueOnce(failure);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(chat.inChat(<ElicitationRequest request={form} />, 'waiting'));
+    fireEvent.click(button('Skip'));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Biorouter did not get the answer because it could not reach its background service.'
+    );
+  });
+
+  it('says a refusal’s own words once, without the names of its fields', async () => {
+    chat.parts.answerWaiting.mockRejectedValueOnce({
+      error: 'The question was already answered.',
+      message: 'The question was already answered.',
+      code: 'conflict',
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(chat.inChat(<ElicitationRequest request={form} />, 'waiting'));
+    fireEvent.click(button('Skip'));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Biorouter did not get the answer. The question was already answered.'
+    );
   });
 
   it('closes once its call is over: nobody else can take its answer', () => {
