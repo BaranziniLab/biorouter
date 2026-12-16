@@ -250,7 +250,7 @@ test('mutant caught: a card version that is not the catalog version', () => {
 test('mutant caught: a download that is not the catalog release', () => {
   const r = clone(REGISTRY);
   const card = r.extensions.find((e) => e.id === 'idc');
-  card.download = card.download.replace('/v0.2.1/', '/v0.1.0-brxt/');
+  card.download = card.download.replace('/v0.2.2/', '/v0.1.0-brxt/');
   assert.ok(fails(check({ registry: r }), 'card', 'download:idc'));
 });
 
