@@ -1,13 +1,18 @@
 /**
- * E2E test: Full SPOKEAgent .brxt install flow
+ * E2E test: Full SPOKE .brxt install flow
  *
  * Connects to the forge-launched Electron app via Chrome DevTools Protocol on
  * port 9222 (enabled by ENABLE_PLAYWRIGHT=true → app.commandLine.appendSwitch).
  * PLAYWRIGHT_BRXT_FILE bypasses the native file dialog in main.ts.
  *
+ * SPOKE 0.5.3 and later need no passcode: they connect through the SPOKE
+ * gateway with a shared read-only account. The manifest declares only optional
+ * settings, so the install needs nothing typed in.
+ *
  * Prerequisites:
  *  - biorouterd backend running on port 3000 (start with: just debug-server)
- *  - /tmp/bundle-work/spokeagent.brxt must exist
+ *  - /tmp/bundle-work/spokeagent.brxt must exist: the v0.5.4 release asset,
+ *    https://github.com/BaranziniLab/biorouter-spoke/releases/download/v0.5.4/spokeagent.brxt
  */
 
 import { test, expect, chromium } from '@playwright/test';
@@ -18,10 +23,16 @@ import { createSandbox, type Sandbox } from './helpers/sandbox';
 import { openSidebarEntry } from './helpers/sidebar';
 
 const BRXT_PATH = '/tmp/bundle-work/spokeagent.brxt';
-// ⚠ Read from the environment, never committed. This was a literal in the
-// repository — SPOKEAgent's real passcode, in a public tree — and a credential
-// checked into a test is still a published credential.
-const SPOKE_PASSCODE = process.env.SPOKEAGENT_PASSCODE ?? '';
+// What the v0.5.4 manifest declares: five settings, none required. The four
+// KNOWLEDGE_GRAPH_* ones choose another server or a personal account.
+const SPOKE_VERSION = '0.5.4';
+const OPTIONAL_SETTINGS = [
+  'SPOKE_LOG_LEVEL',
+  'KNOWLEDGE_GRAPH_URI',
+  'KNOWLEDGE_GRAPH_USERNAME',
+  'KNOWLEDGE_GRAPH_PASSWORD',
+  'KNOWLEDGE_GRAPH_DATABASE',
+];
 const CDP_PORT = 9223; // use non-standard port to avoid colliding with existing apps
 
 let browser: Browser;
@@ -29,10 +40,10 @@ let mainWindow: Page;
 let forgeProcess: ReturnType<typeof spawn>;
 let sandbox: Sandbox;
 
-test.describe('SPOKEAgent .brxt install flow', () => {
+test.describe('SPOKE .brxt install flow', () => {
   test.skip(
-    process.env.BIOROUTER_E2E_EXTERNAL !== '1' || SPOKE_PASSCODE === '',
-    'Set BIOROUTER_E2E_EXTERNAL=1 and SPOKEAGENT_PASSCODE, with the backend and bundle in place.'
+    process.env.BIOROUTER_E2E_EXTERNAL !== '1',
+    'Set BIOROUTER_E2E_EXTERNAL=1, with the backend and bundle in place.'
   );
 
   test.setTimeout(300_000); // 5 min — uv sync downloads deps
@@ -155,40 +166,50 @@ test.describe('SPOKEAgent .brxt install flow', () => {
     console.log('✓ Manifest preview loaded: the drop zone opens the file picker');
   });
 
-  test('4. Manifest info card shows name, version, description', async () => {
+  test('4. Manifest info card shows name, version, two skills and no required setting', async () => {
+    const dialog = mainWindow.locator('[role="dialog"]');
     // Use .first() to avoid strict-mode on multiple SPOKEAgent text nodes
-    await expect(mainWindow.locator('text=SPOKEAgent').first()).toBeVisible();
-    await expect(mainWindow.locator('text=0.1.0').first()).toBeVisible();
-    const nextBtn = mainWindow.locator('button:has-text("Next")');
+    await expect(dialog.locator('text=SPOKEAgent').first()).toBeVisible();
+    await expect(dialog.getByText(`v${SPOKE_VERSION}`).first()).toBeVisible();
+    await expect(dialog.getByText('2 skills', { exact: false }).first()).toBeVisible();
+    await expect(
+      dialog.getByText('0 required env vars, 5 optional', { exact: false })
+    ).toBeVisible();
+    // Only optional settings, so the first step's button says so.
+    const nextBtn = dialog.getByRole('button', { name: 'Next: optional settings' });
     await expect(nextBtn).toBeEnabled({ timeout: 5000 });
     await mainWindow.screenshot({ path: 'test-results/brxt-spoke-4-manifest-card.png' });
-    console.log('✓ Manifest card OK, Next enabled');
+    console.log('✓ Manifest card OK, Next: optional settings enabled');
   });
 
-  test('5. Click Next → env var configure step shows SPOKEAGENT_PASSCODE', async () => {
-    await mainWindow.click('button:has-text("Next")', { timeout: 5000 });
-    await expect(mainWindow.locator('text=Configure SPOKEAgent')).toBeVisible({ timeout: 5000 });
-    await expect(mainWindow.locator('text=SPOKEAGENT_PASSCODE')).toBeVisible();
-    const installBtn = mainWindow.locator('button:has-text("Install Extension")');
-    // Pressable (Crew's dialogs); with the passcode empty, a press says which value is missing.
-    await expect(installBtn).toBeEnabled();
-    await installBtn.click();
-    await expect(mainWindow.locator('[role="dialog"]').getByText('Enter a value')).toBeVisible();
+  test('5. Next → the optional settings, and no passcode', async () => {
+    const dialog = mainWindow.locator('[role="dialog"]');
+    await dialog.getByRole('button', { name: 'Next: optional settings' }).click({ timeout: 5000 });
+    await expect(dialog.getByText('Configure SPOKEAgent')).toBeVisible({ timeout: 5000 });
+    await expect(dialog.getByText('Optional settings', { exact: true })).toBeVisible();
+    for (const key of OPTIONAL_SETTINGS)
+      await expect(dialog.getByText(key, { exact: true })).toBeVisible();
+    await expect(dialog.getByText('SPOKEAGENT_PASSCODE')).toHaveCount(0);
     await mainWindow.screenshot({ path: 'test-results/brxt-spoke-5-env-form.png' });
-    console.log('✓ Configure step shown, Install says what is missing');
+    console.log('✓ Optional settings shown, no passcode asked for');
   });
 
-  test('6. Enter passcode → Install enabled', async () => {
-    await mainWindow.fill('input[type="password"]', SPOKE_PASSCODE);
-    const installBtn = mainWindow.locator('button:has-text("Install Extension")');
+  test('6. Every setting left as it is → Install asks for nothing', async () => {
+    const dialog = mainWindow.locator('[role="dialog"]');
+    for (const key of OPTIONAL_SETTINGS.filter((k) => k !== 'SPOKE_LOG_LEVEL'))
+      await expect(dialog.getByLabel(key, { exact: true })).toHaveValue('');
+    const installBtn = dialog.getByRole('button', { name: 'Install extension' });
     await expect(installBtn).toBeEnabled({ timeout: 3000 });
-    await expect(mainWindow.locator('[role="dialog"]').getByText('Enter a value')).toHaveCount(0);
-    await mainWindow.screenshot({ path: 'test-results/brxt-spoke-6-passcode-entered.png' });
-    console.log('✓ Passcode entered, Install enabled');
+    await expect(dialog.getByText('Enter a value')).toHaveCount(0);
+    await mainWindow.screenshot({ path: 'test-results/brxt-spoke-6-nothing-required.png' });
+    console.log('✓ Nothing required, Install enabled');
   });
 
-  test('7. Install SPOKEAgent (uv sync runs)', async () => {
-    await mainWindow.click('button:has-text("Install Extension")');
+  test('7. Install SPOKE (uv sync runs)', async () => {
+    await mainWindow
+      .locator('[role="dialog"]')
+      .getByRole('button', { name: 'Install extension' })
+      .click();
     await expect(mainWindow.locator('button:has-text("Installing")')).toBeVisible({
       timeout: 5000,
     });
@@ -219,12 +240,13 @@ test.describe('SPOKEAgent .brxt install flow', () => {
     console.log('✓ Install succeeded');
   });
 
-  test('8. SPOKEAgent appears in Extensions list', async () => {
-    // After modal closes, the extension appears as "Spokeagent" in the list
-    await expect(mainWindow.locator('text=/spokeagent/i').first()).toBeVisible({
+  test('8. SPOKE appears in Extensions list', async () => {
+    // After modal closes, the extension appears in the list. Biorouter renamed
+    // spokeagent to spoke locally, so either spelling may be shown.
+    await expect(mainWindow.locator('text=/spoke/i').first()).toBeVisible({
       timeout: 10000,
     });
     await mainWindow.screenshot({ path: 'test-results/brxt-spoke-8-extension-listed.png' });
-    console.log('✓ SPOKEAgent in Extensions list');
+    console.log('✓ SPOKE in Extensions list');
   });
 });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { EXTENSION_RENAMES } from '../../utils/extensionRenames';
 import { MARKETPLACE_EXTENSIONS, MARKETPLACE_SKILLS } from './marketplace.fixture';
 import {
   FALLBACK_REGISTRY,
@@ -656,6 +657,19 @@ describe('rankExtensions — the same matcher over the extensions catalog', () =
       'knowledge',
       'graph',
     ]);
+  });
+
+  /// The rows are frozen for the rankings, but a reader still takes them as
+  /// what each extension asks for. A setting name stays only while the
+  /// published row names it too.
+  it('names no setting its published row no longer asks for', () => {
+    for (const row of MARKETPLACE_EXTENSIONS) {
+      const id = EXTENSION_RENAMES.find((rename) => rename.from === row.id)?.to ?? row.id;
+      const published = FALLBACK_REGISTRY.extensions.find((entry) => entry.id === id);
+      expect(published, `${row.id} is published as ${id}`).toBeDefined();
+      for (const setting of row.description.match(/\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b/g) ?? [])
+        expect(published?.description, `${row.id} names ${setting}`).toContain(setting);
+    }
   });
 });
 

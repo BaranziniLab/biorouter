@@ -3209,7 +3209,7 @@ These are pluggable MCP extensions distributed via the marketplace; each lives i
 
 | Extension | Purpose | GitHub | Notes |
 |-------|---------|--------|-------|
-| **SPOKE Knowledge Graph** (`spoke`) | Cypher queries on the SPOKE biomedical knowledge graph (diseases, genes, proteins, drugs, pathways); bundles a `spoke-knowledge-graph` skill. | https://github.com/BaranziniLab/biorouter-spoke | Needs `SPOKEAGENT_PASSCODE` (UCSF wiki credentials page). |
+| **SPOKE Knowledge Graph** (`spoke`) | Cypher queries on the SPOKE biomedical knowledge graph (diseases, genes, proteins, drugs, pathways); bundles a `spoke-knowledge-graph` skill. | https://github.com/BaranziniLab/biorouter-spoke | Needs no passcode: it connects through the SPOKE gateway with a shared read-only account, and a personal account (`KNOWLEDGE_GRAPH_USERNAME`, `KNOWLEDGE_GRAPH_PASSWORD`) is optional. |
 | **UCSF OMOP** (`ucsfomop`) | Natural-language SQL over the UCSF OMOP de-identified clinical database (OMOP CDM EHR data, read-only). | https://github.com/BaranziniLab/biorouter-ucsf-omop | Requires UCSF credentials. |
 | **UCSF Clinical Data Warehouse** (`cdw`) | Multimodal natural-language access to the UCSF Clinical Data Warehouse (cohorts, labs, imaging, notes/NLP); read-only. | https://github.com/BaranziniLab/biorouter-ucsf-cdw | Requires UCSF network credentials (`CAMPUS\username`). |
 | **Playwright for Biorouter** (`biorouter-playwright`) | Browser automation via Microsoft's `@playwright/mcp` (navigate, extract, fill forms); no vision model needed, needs Node.js. | https://github.com/BaranziniLab/biorouter-playwright | |

@@ -935,7 +935,7 @@
       ],
       "job": "knowledge-graph.spoke",
       "role": "tool",
-      "summary": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Connects through the SPOKE gateway with its shared public read-only account; no passcode is needed. Requires network access to the UCSF-hosted gateway. Replaces SPOKEAgent.",
+      "summary": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and two bundled skills, spoke-knowledge-graph and spokeagent-query-jobs. Connects through the SPOKE gateway with its shared public read-only account; no passcode is needed. Requires network access to the UCSF-hosted gateway. Replaces SPOKEAgent.",
       "keywords": [
         "UCSF",
         "MCP",
@@ -982,6 +982,11 @@
         {
           "name": "spoke-knowledge-graph",
           "job": "knowledge-graph.spoke.tool-usage",
+          "method_skill": null
+        },
+        {
+          "name": "spokeagent-query-jobs",
+          "job": "knowledge-graph.spoke.query-jobs.tool-usage",
           "method_skill": null
         }
       ],

@@ -122,7 +122,8 @@ export const MARKETPLACE_SKILLS: RegistrySkill[] = [
 /**
  * Four extension rows copied VERBATIM from `landing/registry.json` at 7c96d796,
  * in that document's order: three about knowledge graphs, and one private row
- * that is about none.
+ * that is about none. One sentence is gone: SPOKEAgent's row asked for a
+ * SPOKE passcode, and SPOKE has needed none since 0.5.3.
  */
 export const MARKETPLACE_EXTENSIONS: RegistryExtension[] = [
   {
@@ -148,7 +149,7 @@ export const MARKETPLACE_EXTENSIONS: RegistryExtension[] = [
     organization: 'BaranziniLab · UCSF',
     version: 'v0.4.1',
     description:
-      'Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways. Includes a bundled spoke-knowledge-graph skill. Requires a SPOKEAGENT_PASSCODE (see credentials page).',
+      'Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways. Includes a bundled spoke-knowledge-graph skill.',
     tags: ['UCSF', 'MCP', 'Knowledge Graph'],
     github: 'https://github.com/BaranziniLab/SPOKEAgent',
     download:

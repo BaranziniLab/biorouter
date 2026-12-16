@@ -39,10 +39,10 @@ function ToastFrame({ children }: { children: React.ReactNode }) {
 const FAILED_EXTS = [
   { name: 'developer', status: 'success' as const },
   {
-    name: 'spoke-knowledge-graph',
+    name: 'example-service',
     status: 'error' as const,
-    error: 'Failed to add extension: SPOKEAGENT_PASSCODE not set',
-    recoverHints: 'Set the SPOKE passcode',
+    error: 'Failed to add extension: EXAMPLE_SERVICE_API_KEY not set',
+    recoverHints: 'Set the Example Service API key',
   },
   {
     name: 'ucsf-omop-agent',
@@ -77,7 +77,7 @@ function Column({ theme }: { theme: 'light' | 'dark' }) {
           <NotificationContent
             status="error"
             title="2 extensions failed to load"
-            message="Failed: SPOKE Knowledge Graph, UCSF OMOP Agent"
+            message="Failed: Example Service, UCSF OMOP Agent"
             actions={
               <>
                 <Button size="sm" variant="secondary">Ask biorouter</Button>
@@ -112,9 +112,9 @@ function App() {
     toastLoading({ title: 'Loading extensions…', msg: 'Starting Developer, Memory, SPOKE…' });
     toastError({
       title: '2 extensions failed to load',
-      msg: 'Failed: SPOKE Knowledge Graph, UCSF OMOP Agent',
-      traceback: 'Error: SPOKEAGENT_PASSCODE not set',
-      recoverHints: 'Set the SPOKE passcode',
+      msg: 'Failed: Example Service, UCSF OMOP Agent',
+      traceback: 'Error: EXAMPLE_SERVICE_API_KEY not set',
+      recoverHints: 'Set the Example Service API key',
     });
     toastService.extensionLoading(FAILED_EXTS, 3, true);
   }, []);
