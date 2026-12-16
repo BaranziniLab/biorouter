@@ -93,23 +93,47 @@ describe('PackageIcon', () => {
     expect(tile.style).toHaveLength(0);
   });
 
-  /** Nothing is drawn and then swapped: not a guess before the answer, not one after a failure. */
-  it('keeps its empty place through an answer that fails, and draws once one comes', async () => {
-    let send: (response: Response) => void = () => {};
-    vi.mocked(fetch).mockReturnValueOnce(new Promise((resolve) => (send = resolve)));
-    const { container } = render(<PackageIcon kind="extension" id="own" size={36} />);
-    const place = container.firstElementChild as HTMLElement;
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-    expect(container.childElementCount).toBe(1);
-    expect(place).toBeEmptyDOMElement();
-    send(new Response('', { status: 404 }));
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(container.firstElementChild).toBe(place);
-    expect(place).toBeEmptyDOMElement();
+  /**
+   * No guess is drawn before the first answer, and a failure is not left empty: an older daemon's
+   * 404 or a 500 draws the kind's plain mark, the same an item with no icon draws, and the icon an
+   * answer brings later replaces it.
+   */
+  it.each([404, 500])(
+    'draws the plain mark after a %i, and the icon once an answer brings it',
+    async (status) => {
+      let send: (response: Response) => void = () => {};
+      vi.mocked(fetch).mockReturnValueOnce(new Promise((resolve) => (send = resolve)));
+      const Plain = ENTITY_ICONS.extension;
+      const plain = render(<Plain />).container.innerHTML;
+      const { container } = render(<PackageIcon kind="extension" id="own" size={36} />);
+      const place = container.firstElementChild as HTMLElement;
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+      expect(container.childElementCount).toBe(1);
+      expect(place).toBeEmptyDOMElement();
+      expect(place).not.toBeVisible();
 
-    answer = () => Response.json({ revision: '1', extensions: { own: icon } });
-    window.dispatchEvent(new Event('focus'));
-    await waitFor(() => expect(container.querySelectorAll('path')).toHaveLength(3));
+      send(new Response('', { status }));
+      await waitFor(() => expect(container.querySelector('svg')).not.toBeNull());
+      const tile = container.firstElementChild as HTMLElement;
+      expect(tile).toHaveClass('br-package-icon');
+      expect(tile).toHaveAttribute('data-size', '36');
+      expect(tile).not.toHaveAttribute('data-own');
+      expect(tile.innerHTML).toBe(plain);
+
+      answer = () => Response.json({ revision: '1', extensions: { own: icon } });
+      window.dispatchEvent(new Event('focus'));
+      await waitFor(() => expect(container.querySelectorAll('path')).toHaveLength(3));
+      expect(container.firstElementChild).toHaveAttribute('data-own');
+    }
+  );
+
+  it.each([404, 500])('draws the plain row mark after a %i', async (status) => {
+    answer = () => new Response('', { status });
+    const Plain = ENTITY_ICONS.skill;
+    const plain = render(<Plain className="slot" />).container.innerHTML;
+    const { container } = render(<PackageIcon kind="skill" id="own" size={16} className="slot" />);
+    await waitFor(() => expect(container.querySelector('svg')).not.toBeNull());
+    expect(container.innerHTML).toBe(plain);
   });
 
   it.each([16, 36, 56] as const)(
@@ -127,7 +151,7 @@ describe('PackageIcon', () => {
     }
   );
 
-  it("keeps an application row's place from the first frame, through an answer that fails", async () => {
+  it("keeps an application row's place from the first frame, and its plain tile after an answer that fails", async () => {
     const app = { id: 'own', title: 'Own', description: '' } as Parameters<
       typeof ApplicationItem
     >[0]['app'];
@@ -150,11 +174,11 @@ describe('PackageIcon', () => {
     const first = row();
     const place = first.firstElementChild;
     expect(place).toHaveStyle({ width: '36px', height: '36px', visibility: 'hidden' });
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    // The title never moves: the place stays, empty, until an answer comes.
-    expect(first.firstElementChild).toBe(place);
-    expect(place).toBeEmptyDOMElement();
+    // The title never moves: the place is held at the tile's size, and after a failure the tile
+    // that takes it is the plain one, the same size.
+    await waitFor(() => expect(first.firstElementChild).toHaveClass('br-package-icon'));
+    expect(first.firstElementChild).toHaveAttribute('data-size', '36');
+    expect(first.firstElementChild).not.toHaveAttribute('data-own');
 
     answer = () => Response.json({ revision: '1', applications: { own: icon } });
     window.dispatchEvent(new Event('focus'));

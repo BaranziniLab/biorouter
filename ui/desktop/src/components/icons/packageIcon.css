@@ -13,7 +13,11 @@
 }
 
 /* The tile. Its ground and ink as they stand here are the plain mark's, for an item with no icon.
-   Its transparent border is the edge it has in forced colours, where every ground is Canvas. */
+   Its transparent border is the edge it has in forced colors, where every ground is Canvas.
+   The plain ground is one step deeper than what is under it, as a neutral track is (main.css, THE
+   GROUNDS): the rest fill on a page, the strong step in a filled box, on a recessed ground and on a
+   washed row, where the hover wash composites to the rest fill and the tile vanished (1.00:1 in
+   light, 1.06:1 in dark; `packageIconGrounds.browser.test.tsx`). */
 .br-package-icon[data-size] {
   flex: none;
   display: inline-grid;
@@ -22,8 +26,24 @@
   height: 36px;
   border: 1px solid transparent;
   border-radius: var(--shape-block);
-  background: var(--background-fill);
+  background: var(--br-track-ground, var(--background-fill));
   color: var(--text-muted);
+}
+
+/* The library's rows (library.css, `.br-library-ground`) wash under the pointer, while their menu is
+   open and while pressed, but name no grounds for what is in them, so these name the one the tile
+   reads. The hover wash lands on the rest fill, so the tile steps one deeper; the press wash lands
+   on the strong step, so it steps back to the page, as a control in a filled box does. A selected
+   row keeps its wash through both, and the rest fill stands off it as it is. */
+.br-library-ground:is(:hover, :has([data-slot='row-actions'][data-state='open'])):not(
+    :active,
+    [data-selected='true'],
+    [data-selected='true'] > *
+  ) {
+  --br-track-ground: var(--background-fill-strong);
+}
+.br-library-ground:active:not([data-selected='true'], [data-selected='true'] > *) {
+  --br-track-ground: var(--background-default);
 }
 .br-package-icon[data-size='56'] {
   --shape-icon-stroke: 1.5px;

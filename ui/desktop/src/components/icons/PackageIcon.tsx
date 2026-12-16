@@ -54,8 +54,9 @@ interface PackageIconProps {
 }
 
 /**
- * The icon an item's maker shipped with it, or the plain mark of its kind. Until the daemon has
- * answered for the item, an empty place of the same size, so nothing is drawn and then swapped.
+ * The icon an item's maker shipped with it, or the plain mark of its kind. Until the first ask for
+ * icons has come back, an empty place of the same size, so no guess is drawn and then swapped. An
+ * ask that fails draws the plain mark, and an icon that comes later replaces it.
  *
  * ⚠ Never on an approval card or a permission prompt. A maker chooses this drawing, and a card that
  * asks for a decision names its item in words beside the plain mark, so no drawing can dress a

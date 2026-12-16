@@ -344,16 +344,17 @@ describe('external extensions draw their own icon, or the Puzzle', () => {
   });
 
   /**
-   * Nothing is drawn and then swapped: until the daemon answers, and through an answer that
-   * fails, the row keeps a 16px place for the mark and draws no Puzzle in it.
+   * Nothing is guessed: until the daemon answers, the row keeps a 16px place for the mark, empty.
+   * An answer that fails draws the Puzzle, as an extension that ships no icon does.
    */
-  it('keeps an empty place of the mark until the daemon answers for the extension', async () => {
+  it('keeps an empty place of the mark until the daemon answers, and the Puzzle after a failure', async () => {
     client.setConfig({ headers: { 'X-Secret-Key': 'test' } });
     const answers = [
       async () => new Response('', { status: 404 }),
       async () => Response.json({ revision: '1', extensions: {} }),
     ];
     vi.stubGlobal('fetch', () => answers.shift()!());
+    const puzzle = drawn(ENTITY_ICONS.extension);
     const { container } = render(
       createElement(toolGlyphFor('acme__query').Icon, { className: 'mark' })
     );
@@ -362,12 +363,10 @@ describe('external extensions draw their own icon, or the Puzzle', () => {
     expect(place).toHaveClass('mark');
     expect(place).toHaveStyle({ width: '16px', height: '16px', visibility: 'hidden' });
     await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
-    expect(container.firstElementChild).toBe(place);
-    expect(place).toBeEmptyDOMElement();
+    expect(container.innerHTML).toBe(puzzle);
     await act(async () => refreshPackageIcons());
     await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
-    const html = container.innerHTML;
-    expect(html).toBe(drawn(ENTITY_ICONS.extension));
+    expect(container.innerHTML).toBe(puzzle);
   });
 
   describe('once the daemon sends the icons', () => {

@@ -90,11 +90,12 @@ describe('the store', () => {
     ]);
   });
 
-  it('sends nothing before the window knows its secret', async () => {
+  it('sends nothing before the window knows its secret, and keeps every place empty', async () => {
     client.setConfig({ headers: { 'X-Secret-Key': null } });
-    read('skill', 'a');
+    const a = read('skill', 'a');
     await settled();
     expect(asked()).toBe(0);
+    expect(a.current).toBeUndefined();
   });
 
   it('finds an item where the daemon files it', async () => {
@@ -174,7 +175,8 @@ describe('the store', () => {
     for (const times of [1, 2, 3]) {
       await settled();
       expect(asked()).toBe(times);
-      expect(a.current).toBeUndefined();
+      // No answer says what the item has, so it draws its plain mark.
+      expect(a.current).toBeNull();
       window.dispatchEvent(new Event('focus'));
     }
     await settled();
@@ -187,8 +189,8 @@ describe('the store', () => {
   });
 
   /**
-   * Only a whole answer says an item has no icon. A body that is not one, an empty one included,
-   * leaves every place empty rather than drawing the plain mark over an icon still to come.
+   * A body that names no revision, an empty one included, is no answer: nothing in it is drawn, and
+   * every place draws its plain mark until an answer comes.
    */
   it('takes nothing from an answer that names no revision', async () => {
     answers = [
@@ -202,10 +204,50 @@ describe('the store', () => {
     for (const times of [1, 2, 3, 4]) {
       await settled();
       expect(asked()).toBe(times);
-      expect([a.current, b.current]).toEqual([undefined, undefined]);
+      expect([a.current, b.current]).toEqual([null, null]);
       window.dispatchEvent(new Event('focus'));
     }
     await settled();
+    expect([a.current?.color, b.current]).toEqual(['#82508e', null]);
+  });
+
+  /**
+   * A failed ask is not the end: every place draws its kind's plain mark, as an item with no icon
+   * does, and the next moment asks again. Before the first ask comes back, the place stays empty.
+   */
+  it.each([404, 500])(
+    'draws the plain mark after a %i, and the icon a later answer brings',
+    async (status) => {
+      let send: (response: Response) => void = () => {};
+      answers = [
+        () => new Promise((resolve) => (send = resolve)),
+        answer({ revision: '1', skills: { a: icon() } }),
+      ];
+      const [a, b] = [read('skill', 'a'), read('skill', 'b')];
+      await settled();
+      expect([a.current, b.current]).toEqual([undefined, undefined]);
+      send(new Response('', { status }));
+      await settled();
+      expect([a.current, b.current]).toEqual([null, null]);
+
+      window.dispatchEvent(new CustomEvent(CATALOG_CHANGED_EVENT));
+      await settled();
+      expect(asked()).toBe(2);
+      expect([a.current?.color, b.current]).toEqual(['#82508e', null]);
+    }
+  );
+
+  it('keeps what a pending answer drew, and the plain mark elsewhere, when the next ask fails', async () => {
+    vi.useFakeTimers();
+    answers = [
+      answer({ revision: '1', pending: true, skills: { a: icon() } }),
+      () => new Response('', { status: 500 }),
+    ];
+    const [a, b] = [read('skill', 'a'), read('skill', 'b')];
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect([a.current?.color, b.current]).toEqual(['#82508e', undefined]);
+    await act(() => vi.advanceTimersByTimeAsync(250));
+    expect(asked()).toBe(2);
     expect([a.current?.color, b.current]).toEqual(['#82508e', null]);
   });
 

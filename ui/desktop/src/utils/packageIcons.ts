@@ -6,8 +6,8 @@
  *
  * It asks when the first icon is drawn, then whenever the catalog changes, the window is focused or
  * a page that lists items opens ({@link refreshPackageIcons}). A failure is quiet: what is drawn
- * stays, an item not yet answered for keeps its empty place, and the next of those moments asks
- * again.
+ * stays, an item not yet answered for draws its kind's plain mark, and the next of those moments
+ * asks again. An icon that a later answer brings replaces the mark.
  *
  * ⚠ The answer is not trusted to be drawable. {@link readPackageIcon} checks every icon before
  * anything reads a path or a colour from it, and one that fails is no icon at all.
@@ -78,17 +78,23 @@ let icons = noIcons();
 let revision: unknown;
 /** Whether a whole answer has arrived, so an item that is not in it has no icon. */
 let answered = false;
+/** Whether an ask came back with no answer, so an item no answer has named draws its plain mark. */
+let failed = false;
 let asking = false;
 let changedWhileAsking = false;
 let listening = false;
 const checked = new WeakMap<object, PackageIconDrawing | null>();
 const listeners = new Set<() => void>();
 
-/** One answer from `GET /icons`, or null for anything that is not one. */
-async function ask(): Promise<Record<string, unknown> | null> {
+/**
+ * One answer from `GET /icons`, null for anything that is not one (an older daemon's 404, a 500,
+ * no daemon, a body with no revision), and undefined when there was nobody to ask.
+ */
+async function ask(): Promise<Record<string, unknown> | null | undefined> {
   // Before `renderer.tsx` has told the client where its daemon is, there is nobody to ask.
   const { baseUrl, headers } = client.getConfig();
-  if (!baseUrl || !new Headers(headers as HeadersInit | undefined).get('X-Secret-Key')) return null;
+  if (!baseUrl || !new Headers(headers as HeadersInit | undefined).get('X-Secret-Key'))
+    return undefined;
   try {
     // Read as JSON whatever the answer says it is; anything else is no answer.
     const { data } = await packageIcons({ parseAs: 'json' });
@@ -122,9 +128,14 @@ async function refresh() {
     for (let left = PENDING_ASKS; left > 0; ) {
       changedWhileAsking = false;
       const body = await ask();
+      if (body === undefined) break;
       const pending = body?.pending === true;
       if (pending) left -= 1;
       if (body) take(body, !pending || left === 0);
+      else if (!answered && !failed) {
+        failed = true;
+        tell();
+      }
       if (pending) await new Promise((resolve) => setTimeout(resolve, PENDING_DELAY_MS));
       else if (!changedWhileAsking) break;
     }
@@ -190,12 +201,13 @@ function find(
     const drawing = checked.get(value);
     if (drawing) return drawing;
   }
-  return answered ? null : undefined;
+  return answered || failed ? null : undefined;
 }
 
 /**
- * The icon an item ships: `null` when it ships none that can be drawn, and `undefined` until the
- * daemon has answered for it. `market` reads a marketplace listing, where `id` is its registry id.
+ * The icon an item ships: `null` when it ships none that can be drawn or the daemon could not say,
+ * and `undefined` until the first ask has come back. `market` reads a marketplace listing, where
+ * `id` is its registry id.
  */
 export function usePackageIcon(
   kind: PackageIconKind,
@@ -212,6 +224,6 @@ export function resetPackageIconsForTests() {
   window.removeEventListener('focus', refreshPackageIcons);
   icons = noIcons();
   revision = undefined;
-  answered = asking = changedWhileAsking = listening = false;
+  answered = failed = asking = changedWhileAsking = listening = false;
   listeners.clear();
 }

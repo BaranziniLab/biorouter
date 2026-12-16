@@ -175,7 +175,8 @@ describe("an item's own icon", () => {
 
   /**
    * The app holds no picture for any item: not by its name, its words or its topic. Until the
-   * daemon answers, and through an answer that fails, the tile's place is there and empty.
+   * daemon answers, the tile's place is there and empty; an answer that fails draws the plain mark
+   * of its kind.
    */
   it('never draws a picture of its own choosing, before an answer or after a failed one', async () => {
     const named = {
@@ -202,13 +203,14 @@ describe("an item's own icon", () => {
     resetPackageIconsForTests();
 
     const failed = tile();
+    const plain = render(<ENTITY_ICONS.skill />).container.innerHTML;
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(failed).toBeEmptyDOMElement();
+    await waitFor(() => expect(failed.innerHTML).toBe(plain));
+    expect(failed).not.toHaveAttribute('data-own');
 
     window.dispatchEvent(new Event('focus'));
-    await waitFor(() => expect(failed.querySelector('svg')).not.toBeNull());
-    const plain = render(<ENTITY_ICONS.skill />).container.innerHTML;
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    await new Promise((resolve) => setTimeout(resolve, 5));
     expect(failed.innerHTML).toBe(plain);
     expect(failed).not.toHaveAttribute('data-own');
   });
