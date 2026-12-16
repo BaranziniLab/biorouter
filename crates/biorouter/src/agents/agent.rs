@@ -166,6 +166,93 @@ fn finish_allows_empty_reply_retry(finish_reason: Option<&str>) -> bool {
     )
 }
 
+/// Said when a content filter stopped a reply that holds nothing.
+const EMPTY_REPLY_FILTERED_NOTICE: &str = "The provider's content filter stopped this reply before the model wrote anything. You can rephrase your message and send it again, or switch to another model.";
+/// Said when the model refused and wrote nothing.
+const EMPTY_REPLY_REFUSED_NOTICE: &str = "The model declined to answer, so this reply is empty. You can rephrase your message and send it again, or switch to another model.";
+/// Said when the output limit came before any text.
+const EMPTY_REPLY_LENGTH_NOTICE: &str = "The model reached its output limit before writing anything. You can send your message again, or switch to another model.";
+/// Said when the conversation filled the model's window before any text.
+const EMPTY_REPLY_WINDOW_NOTICE: &str = "This chat no longer fits the model's context window, so the reply is empty. Start a new chat, or switch to a model with a larger window.";
+/// Said for any other stop that left the reply empty.
+const EMPTY_REPLY_UNEXPLAINED_NOTICE: &str = "The model returned an empty reply, with no text and no tool call. You can send your message again, or switch to another model.";
+
+/// What the person reads when a reply holds no text and no tool call and the
+/// provider's stop is one a second attempt would only repeat
+/// ([`finish_allows_empty_reply_retry`] is false). Live check 2026-12-15 (F3):
+/// Claude Opus on Versa Bedrock stopped with `content_filter` after 0 output
+/// tokens, and the chat showed the person's message and nothing else, its
+/// title still their own words.
+///
+/// A user-only inline notice, stored like "Nothing ran"
+/// (`reply_parts::unrun_call_notice`), so a reload shows it and no model ever
+/// reads it. `finish_reason` is what the decoders map a provider's stop onto
+/// (`formats::bedrock::map_bedrock_stop_reason`,
+/// `formats::anthropic::map_stop_reason`); the raw spellings are read too, for
+/// a decoder that passes them through.
+fn empty_reply_notice(finish_reason: Option<&str>) -> Message {
+    let said = match finish_reason {
+        Some("content_filter" | "content_filtered" | "guardrail_intervened") => {
+            EMPTY_REPLY_FILTERED_NOTICE
+        }
+        Some("refusal") => EMPTY_REPLY_REFUSED_NOTICE,
+        Some("length" | "max_tokens") => EMPTY_REPLY_LENGTH_NOTICE,
+        Some("model_context_window_exceeded") => EMPTY_REPLY_WINDOW_NOTICE,
+        _ => EMPTY_REPLY_UNEXPLAINED_NOTICE,
+    };
+    Message::assistant()
+        .with_system_notification(SystemNotificationType::InlineMessage, said)
+        .user_only()
+}
+
+#[cfg(test)]
+mod empty_reply_notice_tests {
+    use super::*;
+
+    fn said(message: &Message) -> &str {
+        match message.content.as_slice() {
+            [MessageContent::SystemNotification(notice)]
+                if notice.notification_type == SystemNotificationType::InlineMessage =>
+            {
+                notice.msg.as_str()
+            }
+            other => panic!("expected one inline notice, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn each_stop_a_provider_explains_is_named_in_its_own_words() {
+        for (reason, expected) in [
+            ("content_filter", EMPTY_REPLY_FILTERED_NOTICE),
+            ("content_filtered", EMPTY_REPLY_FILTERED_NOTICE),
+            ("guardrail_intervened", EMPTY_REPLY_FILTERED_NOTICE),
+            ("refusal", EMPTY_REPLY_REFUSED_NOTICE),
+            ("length", EMPTY_REPLY_LENGTH_NOTICE),
+            ("max_tokens", EMPTY_REPLY_LENGTH_NOTICE),
+            ("model_context_window_exceeded", EMPTY_REPLY_WINDOW_NOTICE),
+            ("malformed_model_output", EMPTY_REPLY_UNEXPLAINED_NOTICE),
+            ("pause_turn", EMPTY_REPLY_UNEXPLAINED_NOTICE),
+        ] {
+            let notice = empty_reply_notice(Some(reason));
+            assert_eq!(said(&notice), expected, "{reason}");
+            assert!(notice.is_user_visible(), "{reason}");
+            assert!(
+                !notice.is_agent_visible(),
+                "{reason}: a model never reads it"
+            );
+            // One plain sentence for a person: no reason code, no key=value.
+            assert!(
+                !expected.contains(reason) && !expected.contains('='),
+                "{reason}"
+            );
+        }
+        assert_eq!(
+            said(&empty_reply_notice(None)),
+            EMPTY_REPLY_UNEXPLAINED_NOTICE
+        );
+    }
+}
+
 #[derive(Default)]
 struct MirroredCatalogRefresh {
     pending: HashMap<String, bool>,
@@ -18755,6 +18842,22 @@ impl Agent {
                             ));
                         }
                         } else {
+                        if !made_user_visible_progress
+                            && !is_token_cancelled(&cancel_token)
+                            && !finish_allows_empty_reply_retry(last_finish_reason.as_deref())
+                        {
+                            // F3: the provider stopped the reply before any text
+                            // (a content filter, a refusal) and a retry would only
+                            // repeat it. Without this the turn ended as a normal
+                            // finish and the chat showed nothing at all.
+                            warn!(
+                                finish_reason = ?last_finish_reason,
+                                "Reply ended with no text and no tool call; telling the person why"
+                            );
+                            let notice = named(empty_reply_notice(last_finish_reason.as_deref()));
+                            yield AgentEvent::Message(notice.clone());
+                            messages_to_add.push(notice);
+                        }
                         match self.handle_retry_logic(&mut conversation, &session_config, initial_messages.messages()).await {
                             Ok(should_retry) => {
                                 if should_retry {

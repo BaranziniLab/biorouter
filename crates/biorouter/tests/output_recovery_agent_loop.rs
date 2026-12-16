@@ -3066,3 +3066,321 @@ async fn issue_548_a_retried_follow_up_replays_one_merged_reasoning_array() {
     )
     .await;
 }
+
+/// How a provider ended a reply that holds nothing (live check 2026-12-15,
+/// F3). Each goes through that provider's real stream decoder.
+#[derive(Clone, Copy, Debug)]
+enum EmptyStop {
+    /// A Converse `stopReason`, as the guard driver saw it from Claude Opus on
+    /// Versa Bedrock: `content_filtered` after 0 output tokens.
+    #[cfg(feature = "aws-providers")]
+    Bedrock(&'static str),
+    /// A Messages API `stop_reason`.
+    Anthropic(&'static str),
+}
+
+struct EmptyStopProvider {
+    stop: EmptyStop,
+    calls: AtomicUsize,
+    sent: Mutex<Vec<Vec<Message>>>,
+}
+
+impl EmptyStopProvider {
+    fn new(stop: EmptyStop) -> Self {
+        Self {
+            stop,
+            calls: AtomicUsize::new(0),
+            sent: Mutex::default(),
+        }
+    }
+
+    /// The empty reply, decoded the way the provider's own stream is.
+    fn empty_reply(&self) -> MessageStream {
+        match self.stop {
+            #[cfg(feature = "aws-providers")]
+            EmptyStop::Bedrock(reason) => {
+                use aws_sdk_bedrockruntime::types::{
+                    ConversationRole, ConverseStreamMetadataEvent, ConverseStreamOutput,
+                    MessageStartEvent, MessageStopEvent, StopReason, TokenUsage,
+                };
+                let events = [
+                    ConverseStreamOutput::MessageStart(
+                        MessageStartEvent::builder()
+                            .role(ConversationRole::Assistant)
+                            .build()
+                            .unwrap(),
+                    ),
+                    ConverseStreamOutput::MessageStop(
+                        MessageStopEvent::builder()
+                            .stop_reason(StopReason::from(reason))
+                            .build()
+                            .unwrap(),
+                    ),
+                    ConverseStreamOutput::Metadata(
+                        ConverseStreamMetadataEvent::builder()
+                            .usage(
+                                TokenUsage::builder()
+                                    .input_tokens(10)
+                                    .output_tokens(0)
+                                    .total_tokens(10)
+                                    .build()
+                                    .unwrap(),
+                            )
+                            .build(),
+                    ),
+                ];
+                let mut decoder = biorouter::providers::formats::bedrock::BedrockStreamDecoder::new(
+                    "synthetic-claude-opus",
+                );
+                let mut items: Vec<_> = events
+                    .iter()
+                    .flat_map(|event| decoder.on_event(event))
+                    .collect();
+                items.extend(decoder.finish());
+                Box::pin(futures::stream::iter(
+                    items
+                        .into_iter()
+                        .map(|(message, usage)| Ok((message, usage, None))),
+                ))
+            }
+            EmptyStop::Anthropic(reason) => {
+                let lines = vec![
+                    r#"data: {"type":"message_start","message":{"id":"msg_empty","model":"synthetic-claude","usage":{"input_tokens":10,"output_tokens":0}}}"#.to_string(),
+                    format!(
+                        r#"data: {{"type":"message_delta","delta":{{"stop_reason":"{reason}","stop_sequence":null}},"usage":{{"output_tokens":0}}}}"#
+                    ),
+                    r#"data: {"type":"message_stop"}"#.to_string(),
+                ];
+                let decoded =
+                    biorouter::providers::formats::anthropic::response_to_streaming_message(
+                        futures::stream::iter(lines.into_iter().map(Ok)),
+                    );
+                Box::pin(decoded.map(|item| {
+                    item.map_err(|error| ProviderError::RequestFailed(error.to_string()))
+                }))
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl Provider for EmptyStopProvider {
+    async fn complete_with_model(
+        &self,
+        _model: &ModelConfig,
+        _system: &str,
+        _messages: &[Message],
+        _tools: &[Tool],
+    ) -> Result<(Message, ProviderUsage), ProviderError> {
+        Ok((
+            Message::assistant().with_text("synthetic name"),
+            ProviderUsage::new("mock-model".into(), Usage::default()),
+        ))
+    }
+
+    async fn stream(
+        &self,
+        _system: &str,
+        messages: &[Message],
+        _tools: &[Tool],
+    ) -> Result<MessageStream, ProviderError> {
+        self.sent.lock().unwrap().push(messages.to_vec());
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Ok(self.empty_reply());
+        }
+        let mut usage =
+            ProviderUsage::new("mock-model".into(), Usage::new(Some(1), Some(1), Some(2)));
+        usage.finish_reason = Some("stop".into());
+        Ok(Box::pin(futures::stream::iter(vec![Ok((
+            Some(Message::assistant().with_text("finished")),
+            Some(usage),
+            None,
+        ))])))
+    }
+
+    fn supports_streaming(&self) -> bool {
+        true
+    }
+    fn get_model_config(&self) -> ModelConfig {
+        ModelConfig::new_or_fail("mock-model")
+    }
+    fn metadata() -> ProviderMetadata {
+        AlternatingStormProvider::metadata()
+    }
+    fn get_name(&self) -> &str {
+        "output-recovery-mock"
+    }
+}
+
+/// The inline notices a message carries for the person.
+fn inline_notices(message: &Message) -> Vec<String> {
+    message
+        .content
+        .iter()
+        .filter_map(|content| match content {
+            MessageContent::SystemNotification(notice)
+                if notice.notification_type
+                    == biorouter::conversation::message::SystemNotificationType::InlineMessage =>
+            {
+                Some(notice.msg.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+struct EmptyStopReply {
+    aborted: bool,
+    /// The inline notices the first turn yielded to the client.
+    shown: Vec<String>,
+    stored: Vec<Message>,
+}
+
+/// Two turns: the one the provider ends empty, then the person's next message,
+/// whose request shows what the model is sent afterwards.
+async fn empty_stop_reply(provider: Arc<EmptyStopProvider>) -> EmptyStopReply {
+    let (agent, sessions, id, _work, _data, _permissions) = test_agent(provider.clone()).await;
+    let mut aborted = false;
+    let mut shown = Vec::new();
+    for (turn, text) in ["Complete the synthetic task.", "Send it again."]
+        .into_iter()
+        .enumerate()
+    {
+        let stream = agent
+            .reply(
+                Message::user().with_text(text),
+                SessionConfig {
+                    id: id.clone(),
+                    schedule_id: None,
+                    max_turns: Some(8),
+                    max_tool_calls: None,
+                    budget: None,
+                    retry_config: None,
+                    reasoning_effort: None,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        tokio::pin!(stream);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while let Some(event) = stream.next().await {
+                let event = event.unwrap();
+                if let AgentEvent::Message(message) = &event {
+                    if turn == 0 && message.is_user_visible() {
+                        shown.extend(inline_notices(message));
+                    }
+                }
+                aborted |= matches!(event, AgentEvent::TurnAborted { .. });
+            }
+        })
+        .await
+        .expect("bounded synthetic reply");
+    }
+    let stored = sessions
+        .get_session(&id, true)
+        .await
+        .unwrap()
+        .conversation
+        .unwrap()
+        .messages()
+        .to_vec();
+    EmptyStopReply {
+        aborted,
+        shown,
+        stored,
+    }
+}
+
+/// F3: a reply the provider stopped before any text (a content filter, a
+/// refusal) used to end as a normal finish, and the chat showed the person's
+/// message and nothing else. It now ends with one stored notice that says why,
+/// for the person only: never retried, and never sent to a model.
+#[tokio::test]
+async fn an_empty_reply_the_provider_explains_ends_with_one_notice_that_names_why() {
+    let mut cases = vec![
+        (EmptyStop::Anthropic("refusal"), "declined to answer"),
+        (
+            EmptyStop::Anthropic("model_context_window_exceeded"),
+            "context window",
+        ),
+    ];
+    #[cfg(feature = "aws-providers")]
+    cases.extend([
+        (EmptyStop::Bedrock("content_filtered"), "content filter"),
+        (EmptyStop::Bedrock("guardrail_intervened"), "content filter"),
+        (EmptyStop::Bedrock("malformed_model_output"), "empty reply"),
+    ]);
+    for (stop, words) in cases {
+        let provider = Arc::new(EmptyStopProvider::new(stop));
+        let reply = empty_stop_reply(provider.clone()).await;
+        assert_eq!(
+            provider.calls.load(Ordering::SeqCst),
+            2,
+            "{stop:?}: the empty reply is not asked again"
+        );
+        assert!(!reply.aborted, "{stop:?}");
+        assert_eq!(reply.shown.len(), 1, "{stop:?}: {:?}", reply.shown);
+        assert!(
+            reply.shown[0].contains(words),
+            "{stop:?}: {:?}",
+            reply.shown
+        );
+
+        let notices: Vec<&Message> = reply
+            .stored
+            .iter()
+            .filter(|message| !inline_notices(message).is_empty())
+            .collect();
+        assert_eq!(
+            notices.len(),
+            1,
+            "{stop:?}: stored once, so a reload shows it"
+        );
+        assert_eq!(inline_notices(notices[0]), reply.shown, "{stop:?}");
+        assert!(notices[0].is_user_visible(), "{stop:?}");
+        assert!(!notices[0].is_agent_visible(), "{stop:?}");
+        assert!(
+            reply
+                .stored
+                .iter()
+                .any(|message| message.as_concat_text() == "finished"),
+            "{stop:?}: the chat goes on"
+        );
+
+        // What the model is sent next, through the provider's own format.
+        let next = provider.sent.lock().unwrap()[1].clone();
+        let notice = &reply.shown[0];
+        match stop {
+            #[cfg(feature = "aws-providers")]
+            EmptyStop::Bedrock(_) => {
+                use aws_sdk_bedrockruntime::types::{ContentBlock, ConversationRole};
+                let wire = biorouter::providers::formats::bedrock::to_bedrock_messages(
+                    "synthetic-claude-opus",
+                    &next,
+                )
+                .unwrap();
+                assert!(
+                    wire.iter().flat_map(|message| message.content()).all(
+                        |block| !matches!(block, ContentBlock::Text(text) if text.contains(notice.as_str()) || text.trim().is_empty())
+                    ),
+                    "{stop:?}: {wire:?}"
+                );
+                assert!(
+                    wire.windows(2).all(|pair| pair[0].role() != pair[1].role()),
+                    "{stop:?}: Converse needs the roles to alternate: {wire:?}"
+                );
+                assert_eq!(
+                    wire.first().map(|m| m.role()),
+                    Some(&ConversationRole::User)
+                );
+            }
+            EmptyStop::Anthropic(_) => {
+                let wire = biorouter::providers::formats::anthropic::format_messages(&next);
+                let sent = serde_json::to_string(&wire).unwrap();
+                assert!(!sent.contains(notice.as_str()), "{stop:?}: {sent}");
+                assert!(sent.contains("Send it again."), "{stop:?}: {sent}");
+            }
+        }
+    }
+}
