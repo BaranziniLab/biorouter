@@ -10,7 +10,8 @@
 //! that may not read the chat (`POST /agent/call_tool` runs at a public capability) finds nothing in it either.
 //!
 //! A custom figure can draw from another figure's data in the same way: `"input": {"from": "fig-7k2m9q"}` is
-//! replaced with that figure's stored data.
+//! replaced with that figure's stored data. So can a plot, in `table` or in one member of a `table` of several,
+//! and what it gets from another plot is that plot's table.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -110,26 +111,37 @@ impl FigureCall {
         for (key, value) in arguments.iter_mut() {
             borrowed_inputs(key, value, &mut inputs);
         }
-        let mut wanted: Vec<&str> = inputs.iter().map(|(id, _)| id.as_str()).collect();
+        let mut wanted: Vec<&str> = inputs.iter().map(|borrow| borrow.id.as_str()).collect();
         wanted.extend(changes.as_deref());
         if wanted.is_empty() {
             return Ok(Some(call));
         }
         let mut figures = call.find(&wanted, cap).await;
 
-        for (id, input) in inputs {
+        // The server's 512 KiB check on what a figure keeps reads the call after this, with the data put in.
+        for Borrow { id, into, field } in inputs {
             let data = figures
                 .get(&id)
-                .map(|figure| figure.pointer("/source/data"));
-            let Some(Some(data)) = data else {
-                let problem = match data {
-                    Some(_) => format!("Figure {id} is too large to draw from by its id"),
-                    None => format!("No figure {id} in this chat"),
-                };
-                let say = format!("{problem}; put the data itself in `input`.");
-                return Err(ErrorData::new(ErrorCode::INVALID_PARAMS, say, None));
+                .map(|figure| match figure["kind"].as_str() {
+                    // As the plot was sent: `input` is the older spelling of `table`.
+                    Some("plot") => figure.pointer("/source/data").map(|data| {
+                        data.get("table")
+                            .or(data.get("input"))
+                            .unwrap_or(&Value::Null)
+                    }),
+                    _ => figure.pointer("/source/data"),
+                });
+            let problem = match data {
+                Some(Some(table @ (Value::String(_) | Value::Array(_) | Value::Object(_)))) => {
+                    *into = table.clone();
+                    continue;
+                }
+                Some(Some(_)) => format!("Figure {id} holds no table"),
+                Some(None) => format!("Figure {id} is too large to draw from by its id"),
+                None => format!("No figure {id} in this chat"),
             };
-            *input = data.clone();
+            let say = format!("{problem}; put the data itself in `{field}`.");
+            return Err(ErrorData::new(ErrorCode::INVALID_PARAMS, say, None));
         }
         // A figure that is not here is the server's to answer: with its data in the call, it is simply drawn.
         if let Some((id, mut figure)) = changes.and_then(|id| figures.remove_entry(&id)) {
@@ -198,9 +210,18 @@ impl FigureCall {
     }
 }
 
-/// Every `"input": {"from": "<id>"}` of a custom figure, which may be one of a report's. A call's nested
-/// arguments can arrive as JSON in a string, so those are opened.
-fn borrowed_inputs<'a>(key: &str, value: &'a mut Value, found: &mut Vec<(String, &'a mut Value)>) {
+/// A `{"from": "<id>"}` in a call, and what the data of that figure goes into.
+struct Borrow<'a> {
+    id: String,
+    into: &'a mut Value,
+    /// What the call names the place, for the sentence that asks for the data itself.
+    field: &'static str,
+}
+
+/// Every `"input": {"from": "<id>"}` of a custom figure, and every `"table": {"from": "<id>"}` of a plot, or of one
+/// member of its `table` of several, which may be one of a report's. A call's nested arguments can arrive as JSON
+/// in a string, so those are opened.
+fn borrowed_inputs<'a>(key: &str, value: &'a mut Value, found: &mut Vec<Borrow<'a>>) {
     const NESTED: [&str; 9] = [
         "data",
         "params",
@@ -229,12 +250,39 @@ fn borrowed_inputs<'a>(key: &str, value: &'a mut Value, found: &mut Vec<(String,
         }
         Value::Object(fields) => {
             let custom = fields.contains_key("html");
+            // `input` is a plot's older spelling of `table`.
+            let plot = !custom && (fields.contains_key("script") || fields.contains_key("layers"));
             for (key, value) in fields {
-                match (custom && key == "input")
-                    .then(|| borrowed(value))
-                    .flatten()
-                {
-                    Some(id) => found.push((id, value)),
+                let field = match key.as_str() {
+                    "input" if custom => "input",
+                    "table" | "input" if plot => "table",
+                    _ => {
+                        borrowed_inputs(key, value, found);
+                        continue;
+                    }
+                };
+                match borrowed(value) {
+                    Some(id) => found.push(Borrow {
+                        id,
+                        into: value,
+                        field,
+                    }),
+                    // A table of several: `{"a": {"from": "<id>"}, "b": [...]}`.
+                    None if field == "table" && value.is_object() => {
+                        let Value::Object(tables) = value else {
+                            continue;
+                        };
+                        for (name, table) in tables {
+                            match borrowed(table) {
+                                Some(id) => found.push(Borrow {
+                                    id,
+                                    into: table,
+                                    field,
+                                }),
+                                None => borrowed_inputs(name, table, found),
+                            }
+                        }
+                    }
                     None => borrowed_inputs(key, value, found),
                 }
             }

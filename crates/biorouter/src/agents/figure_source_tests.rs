@@ -159,6 +159,12 @@ fn custom(input: Value) -> Value {
     json!({"title": "Mine", "html": "<div id=\"root\"></div>", "input": input})
 }
 
+fn plot(table: Value) -> Value {
+    json!({"kind": "plot", "data": {"title": "Weights", "table": table, "script": "plot({x: 'genotype', y: 'weight'}).points()"}})
+}
+
+const WEIGHTS: &str = "genotype,weight\nWT,24.1\nKO,30.2";
+
 fn values(source: &Value) -> Value {
     source
         .pointer("/data/datasets/0/data")
@@ -226,6 +232,10 @@ async fn a_private_chats_figure_is_not_there_for_a_public_call() {
         (
             borrow,
             "No figure mine in this chat; put the data itself in `input`.",
+        ),
+        (
+            plot(json!({"from": "mine"})),
+            "No figure mine in this chat; put the data itself in `table`.",
         ),
     ] {
         let refused = chats.call(FIGURE, call).await.unwrap_err();
@@ -426,6 +436,127 @@ async fn a_custom_figure_draws_from_another_figures_data() {
         .await
         .unwrap();
     assert_eq!(source(&drawn)["data"]["input"], own);
+}
+
+/// 6.4: a plot's `table`, or one member of a `table` of several, draws from another figure: a plot's table, or
+/// another kind's data as it is, which the script reshapes.
+#[tokio::test]
+async fn a_plot_draws_from_another_figures_table() {
+    let chats = Chats::new().await;
+    let mut weights = plot(json!(WEIGHTS));
+    weights["id"] = json!("weights");
+    chats.draw(FIGURE, weights).await;
+    let chart = json!({"id": "costs", "kind": "chart", "data": bars("Costs", [1, 2, 3])});
+    let chart_data = source(&chats.draw(FIGURE, chart).await)["data"].clone();
+
+    let drawn = chats
+        .call(FIGURE, plot(json!({"from": "weights"})))
+        .await
+        .unwrap();
+    assert_eq!(source(&drawn)["data"]["table"], json!(WEIGHTS));
+    let drawn = chats
+        .call(FIGURE, plot(json!({"from": "costs"})))
+        .await
+        .unwrap();
+    assert_eq!(source(&drawn)["data"]["table"], chart_data);
+    // One member of several, beside a table of its own.
+    let several =
+        json!({"mice": {"from": "weights"}, "doses": [{"dose": 1}], "costs": {"from": "costs"}});
+    let drawn = chats.call(FIGURE, plot(several)).await.unwrap();
+    let table = &source(&drawn)["data"]["table"];
+    assert_eq!(
+        table,
+        &json!({"mice": WEIGHTS, "doses": [{"dose": 1}], "costs": chart_data})
+    );
+    // The older spelling, a call sent as text, a report's panel and a custom figure borrowing a plot.
+    let mut by_input = plot(json!({"from": "weights"}));
+    let link = by_input["data"]
+        .as_object_mut()
+        .unwrap()
+        .remove("table")
+        .unwrap();
+    by_input["data"]["input"] = link;
+    by_input["id"] = json!("by-input");
+    let drawn = chats.draw(FIGURE, by_input).await;
+    assert_eq!(source(&drawn)["data"]["input"], json!(WEIGHTS));
+    // And a plot sent that way is drawn from in turn.
+    let drawn = chats
+        .call(FIGURE, plot(json!({"from": "by-input"})))
+        .await
+        .unwrap();
+    assert_eq!(source(&drawn)["data"]["table"], json!(WEIGHTS));
+    let as_text =
+        json!({"kind": "plot", "data": plot(json!({"from": "weights"}))["data"].to_string()});
+    let drawn = chats.call(FIGURE, as_text).await.unwrap();
+    assert_eq!(source(&drawn)["data"]["table"], json!(WEIGHTS));
+    let panel = json!({"title": "Mice", "figure": {"tool": "render_figure", "params": plot(json!({"from": "weights"}))}});
+    let drawn = chats
+        .call(REPORT, json!({"title": "The year", "panels": [panel]}))
+        .await
+        .unwrap();
+    assert!(
+        source(&drawn).to_string().contains("WT,24.1"),
+        "{}",
+        source(&drawn)
+    );
+    let drawn = chats
+        .call(
+            FIGURE,
+            json!({"kind": "custom", "data": custom(json!({"from": "weights"}))}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(source(&drawn)["data"]["input"], json!(WEIGHTS));
+
+    // Refused with the word the plot uses.
+    let refused = chats
+        .call(FIGURE, plot(json!({"from": "nowhere"})))
+        .await
+        .unwrap_err();
+    assert!(
+        refused.contains("No figure nowhere in this chat; put the data itself in `table`."),
+        "{refused}"
+    );
+    let mut own = plot(json!(null));
+    own["id"] = json!("own");
+    own["data"].as_object_mut().unwrap().remove("table");
+    own["data"]["script"] = json!("TABLE.push({a: 1, b: 2});\nplot({x: 'a', y: 'b'}).points()");
+    chats.draw(FIGURE, own).await;
+    let refused = chats
+        .call(FIGURE, plot(json!({"from": "own"})))
+        .await
+        .unwrap_err();
+    assert!(
+        refused.contains("Figure own holds no table; put the data itself in `table`."),
+        "{refused}"
+    );
+    // Data that only has a field of that name is data.
+    let data = json!({"from": "weights", "to": "costs"});
+    assert_eq!(
+        source(&chats.call(FIGURE, plot(data.clone())).await.unwrap())["data"]["table"],
+        data
+    );
+}
+
+/// What a plot keeps is judged with the table put in: a link of a few bytes to a table too large for a plot is
+/// refused by the plot's own limit.
+#[tokio::test]
+async fn a_plot_is_judged_with_the_table_it_draws_from() {
+    let chats = Chats::new().await;
+    let rows: Vec<Value> = (0..9_000)
+        .map(|i| json!({"sample": format!("S{i:05}"), "weight": i as f64 / 7.0}))
+        .collect();
+    let large = json!({"id": "large", "kind": "custom", "data": custom(json!(rows))});
+    let large = chats.draw(FIGURE, large).await;
+    assert!(source(&large)["data"].to_string().len() > 300 * 1024);
+    let refused = chats
+        .call(FIGURE, plot(json!({"from": "large"})))
+        .await
+        .unwrap_err();
+    assert!(
+        refused.contains("`table` is") && refused.contains("the limit is 256 KiB"),
+        "{refused}"
+    );
 }
 
 /// The chips' looks join the figure's own the next time it changes, and are then no longer the person's layer:

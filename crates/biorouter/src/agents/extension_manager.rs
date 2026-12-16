@@ -1565,7 +1565,8 @@ mod figure_scripts {
 
     use biorouter_mcp::agent_drafter::control::FigureParams;
     use biorouter_mcp::autovisualiser::{
-        FigureKind, RenderCustomParams, RenderDashboardParams, RenderFigureParams, FIGURE_SOURCE,
+        FigureKind, RenderCustomParams, RenderDashboardParams, RenderFigureParams,
+        RenderPlotParams, FIGURE_SOURCE,
     };
     use rmcp::model::JsonObject;
     use serde_json::Value;
@@ -1677,15 +1678,27 @@ mod figure_scripts {
         }
     }
 
-    /// `render_figure`: the script of the figure, when its kind is `custom`.
-    /// The server hands a figure's payload on as `{"data": payload}`
+    /// `render_figure`: the script of the figure, when its kind is `custom` or
+    /// `plot`. The server hands a figure's payload on as `{"data": payload}`
     /// (`figure_arguments`), to the tool of its kind.
     fn figure(call: Value) -> Option<String> {
         let call: RenderFigureParams = serde_json::from_value(call).ok()?;
-        if call.kind? != FigureKind::Custom {
-            return None;
+        match call.kind? {
+            FigureKind::Custom => custom(serde_json::json!({ "data": call.data? })),
+            FigureKind::Plot => plot(serde_json::json!({ "data": call.data? })),
+            _ => None,
         }
-        custom(serde_json::json!({ "data": call.data? }))
+    }
+
+    /// `render_plot`: the script, read with the server's own type, whose lenient
+    /// forms (`input` for `table`, controls keyed by name, a stringified `data`)
+    /// are aliases on that one type. A call it cannot read gives nothing, so its
+    /// `script` keeps the strictest reading.
+    fn plot(arguments: Value) -> Option<String> {
+        serde_json::from_value::<RenderPlotParams>(arguments)
+            .ok()?
+            .data
+            .script
     }
 
     /// `render_custom`: the script, read the way `render_custom` reads it. A
@@ -1715,12 +1728,13 @@ mod figure_scripts {
     }
 
     /// The script a figure tool, named as a panel or `ui_figure` names it, runs
-    /// with these arguments: `render_figure` that of a custom figure, and
-    /// `render_custom` its own.
+    /// with these arguments: `render_figure` that of a custom figure or a plot,
+    /// and `render_custom` and `render_plot` their own.
     fn drawn_by(tool: &str, arguments: Value) -> Option<String> {
         match normalize_tool_name(tool).as_str() {
             "render_figure" => figure(arguments),
             "render_custom" => custom(arguments),
+            "render_plot" => plot(arguments),
             _ => None,
         }
     }

@@ -38,6 +38,8 @@ fn main() -> ExitCode {
     biorouter::fork_safety::complete_libnotify_init(); // before any thread; see fork_safety
     #[cfg(feature = "local-dictation")]
     biorouter_dictation::worker::run_if_invoked(); // returns only when argv[1] is not the marker
+    biorouter::figure_worker::run_if_invoked(); // the plot dry run's worker (generic-plot.md 9.3)
+    biorouter::figure_worker::install_runner(); // so a plot is dry-run in that worker, never here
     biorouter::execution::runtime::run_on_agent_stack(|| {
         biorouter::execution::runtime::build_agent_runtime()
             .expect("build the agent runtime")

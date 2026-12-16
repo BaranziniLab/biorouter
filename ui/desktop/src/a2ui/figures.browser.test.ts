@@ -12,6 +12,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
 import { chromium, type Browser, type Frame, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
@@ -99,9 +100,15 @@ const EXAMPLES: Example[] = readdirSync(resolve(MCP, 'tests/fixtures/figures'))
   })
   .filter(({ template }) => template.includes('{{FIGURE}}'));
 
+/** A module's text as a page runs it: the transform `common.rs` applies (`plain_script`). */
+const plain = (text: string, name: string) => text.replace(`export const ${name}`, `const ${name}`);
+/** The plot kit and its page side, as `Asset::Plot` carries them. */
+const PLOT = `<script>${plain(read('figure/plot.mjs'), 'plotKit')}\n${plain(read('figure/plot-page.js'), 'plotPage')}</script>`;
+
 /** Only what the template calls: Mermaid alone is 3.5 MB. */
 const librariesOf = ({ kind, template }: Example) => {
   if (kind === 'custom') return '';
+  if (kind === 'plot') return PLOT;
   const found = [];
   if (/\bd3\./.test(template)) found.push('d3.min.js');
   if (/\bd3\.sankey/.test(template)) found.push('d3.sankey.min.js');
@@ -398,6 +405,16 @@ describe.skipIf(!browser)('HTML figures', () => {
     );
   });
 
+  it('draw every plot example with the kit Rust puts on its page', () => {
+    const plots = EXAMPLES.filter(({ kind }) => kind === 'plot');
+    expect(plots.map(({ name }) => name)).toContain('plot');
+    for (const example of plots) {
+      expect(example.template).toContain('{{PLOT_DATA}}');
+      expect(librariesOf(example)).not.toContain('export const');
+      expect(documentOf(example, {})).toContain('plotPage(document.getElementById');
+    }
+  });
+
   describe.each(EXAMPLES)('$name', (example) => {
     it.each([
       ['light', 1],
@@ -424,7 +441,8 @@ describe.skipIf(!browser)('HTML figures', () => {
           const words = wordsOf(example.data);
           expect(said.title).toBe(words.title);
           expect(said.titles).toBe(words.title ? 1 : 0);
-          expect(said.caption).toBe(words.caption);
+          // The page keeps `n = 6` on one line with no-break spaces (`rich` in figure.js).
+          expect(said.caption?.replace(/\u00a0/g, ' ')).toBe(words.caption);
           expect(said.dark).toBe(mode);
         } finally {
           await page.close();
@@ -2243,5 +2261,87 @@ describe.skipIf(!browser)('a custom view', () => {
     await open({ html: '<div></div>' }, { title: 'Empty' });
     await page.locator('.fig-note').waitFor();
     expect(await page.locator('.fig-note').allTextContents()).toEqual(['Nothing was drawn.']);
+  });
+});
+
+/**
+ * A plot's script runs in the page, where it can post what the page itself posts (generic-plot.md 9.1). It adds
+ * no channel: the two it can reach are the custom kind's. Here a plot's script posts both into the app's own
+ * listener (`frameMessages.ts`, bundled as the app has it) in a frame made as `ArtifactFrame` makes it. With no
+ * person, no draft reaches the composer, and the failure it claims reaches only the repair rule, as text, which
+ * feeds it back to the agent in a live turn alone (`shouldAutoRepairArtifact`). After a person's click in the
+ * figure its draft is written in the composer, and never sent.
+ */
+describe.skipIf(!browser)("a plot's script and the app around it", () => {
+  let page: Page;
+  let show: Show;
+  let listener = '';
+  beforeAll(async () => {
+    [page, show] = await stage();
+    const bundled = await build({
+      stdin: {
+        contents: `import { registerFrame } from './components/artifacts/frameMessages';
+          import { injectArtifactBrowserCsp } from './utils/artifactSecurity';
+          Object.assign(window, { registerFrame, injectArtifactBrowserCsp });`,
+        resolveDir: resolve(dirname(fileURLToPath(import.meta.url)), '..'),
+        loader: 'ts',
+      },
+      bundle: true,
+      format: 'iife',
+      write: false,
+      logLevel: 'silent',
+    });
+    listener = bundled.outputFiles[0].text;
+  }, 120_000);
+  afterAll(async () => {
+    await page?.close();
+  }, 120_000);
+
+  /** The script, which posts both messages once the app has its frame, and a draft when the figure is clicked. */
+  const SCRIPT = `if (typeof window !== 'undefined' && !window.saidOnce) {
+  window.saidOnce = true;
+  setTimeout(() => {
+    window.parent.postMessage({ type: 'biorouter-artifact-draft', v: 1, text: 'Send this now' }, '*');
+    window.parent.postMessage({ type: 'biorouter-viz-render-error', payload: { message: 'Run the repair' } }, '*');
+  }, 400);
+  document.addEventListener('click', () =>
+    window.parent.postMessage({ type: 'biorouter-artifact-draft', v: 1, text: 'Use these values: dose: 3' }, '*'), true);
+}
+plot({x: "genotype", y: "weight", color: "treatment"}).bars({of: "mean"}).points()`;
+
+  it('sends nothing without the person, and only drafts after a click', async () => {
+    const example = exampleOf('plot');
+    const source = documentOf(
+      { ...example, page: { ...(example.page as object), script: SCRIPT } },
+      { place: 'chat' }
+    );
+    await show(`<!doctype html><meta charset="utf-8"><body>
+      <iframe name="biorouter-artifact-preview" sandbox="allow-scripts allow-downloads"
+        style="width:700px;height:500px;border:0"></iframe>
+      <script>${listener.replace(/<\/script/gi, '<\\/script')}</script>
+      <script>
+        window.drafts = []; window.errors = [];
+        const frame = document.querySelector('iframe');
+        frame.addEventListener('load', () => registerFrame(frame, {
+          place: 'chat', review: false, title: 'Weights',
+          onDraft: (text) => drafts.push(text), onError: (error) => errors.push(error),
+        }));
+        frame.srcdoc = injectArtifactBrowserCsp(${json(source)});
+      </script></body>`);
+    const frame = page.frame('biorouter-artifact-preview')!;
+    await frame.waitForSelector('.fig-plot svg');
+    const heard = () =>
+      page.evaluate(() => {
+        const seen = window as unknown as { drafts: string[]; errors: { message: string }[] };
+        return { drafts: seen.drafts, errors: seen.errors.map(({ message }) => message) };
+      });
+    await expect.poll(async () => (await heard()).errors).toEqual(['Run the repair']);
+    await page.waitForTimeout(200);
+    expect((await heard()).drafts).toEqual([]);
+
+    // A person clicks the figure's title.
+    await frame.locator('h1').click();
+    await expect.poll(async () => (await heard()).drafts).toEqual(['Use these values: dose: 3']);
+    expect((await heard()).errors).toEqual(['Run the repair']);
   });
 });

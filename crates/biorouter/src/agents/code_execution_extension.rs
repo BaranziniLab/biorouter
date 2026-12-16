@@ -96,6 +96,10 @@ const MAX_JS_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
 const MAX_JS_TOOL_RESULT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_JS_LOOP_ITERATIONS: u64 = 1_000_000;
 const MAX_JS_ARRAY_BUFFER_BYTES: u64 = 32 * 1024 * 1024;
+/// How deep a script may call, and how deep Boa's value stack may grow. The plot dry run
+/// (`crate::figure_worker`) runs the model's figure scripts under the same two.
+pub(crate) const MAX_JS_RECURSION: usize = 256;
+pub(crate) const MAX_JS_STACK: usize = 4096;
 const MAX_JS_TOOL_CALLS: usize = 256;
 const MAX_MODULE_SEARCH_RESULTS: usize = 12;
 const MAX_MODULE_SEARCH_TERMS: usize = 16;
@@ -253,7 +257,9 @@ struct PreDispatchRefusal {
     error: String,
 }
 
-struct SandboxHooks;
+/// No `eval`, no `Function` from a string, and a cap on array buffers. Shared with the plot dry
+/// run (`crate::figure_worker`), which runs the model's figure scripts under the same hooks.
+pub(crate) struct SandboxHooks;
 
 impl HostHooks for SandboxHooks {
     fn ensure_can_compile_strings(
@@ -2426,8 +2432,8 @@ fn run_js_module_inner(code: &str, tools: &[ToolInfo]) -> Result<ScriptOutput, S
         .map_err(|e| format!("Failed to create JS context: {e}"))?;
     let limits = ctx.runtime_limits_mut();
     limits.set_loop_iteration_limit(MAX_JS_LOOP_ITERATIONS);
-    limits.set_recursion_limit(256);
-    limits.set_stack_size_limit(4096);
+    limits.set_recursion_limit(MAX_JS_RECURSION);
+    limits.set_stack_size_limit(MAX_JS_STACK);
 
     let record_result = NativeFunction::from_copy_closure(|_this, args, ctx| {
         let value = args.first().cloned().unwrap_or(JsValue::undefined());

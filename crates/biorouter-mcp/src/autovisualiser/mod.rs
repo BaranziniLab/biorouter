@@ -6,10 +6,24 @@
 mod common;
 mod legacy_dashboard;
 pub(crate) mod look;
+pub mod plot_runner;
 mod spread;
 mod survival;
 
-pub use common::{html_from_result, inline_pinned_cdn_assets};
+pub use common::{html_from_result, inline_pinned_cdn_assets, plain_script};
+
+/// The plot kit and what it reads, for the dry-run worker (generic-plot.md 9.3). The worker evaluates the two
+/// modules in their [`plain_script`] forms (`figureCore`, `plotKit`), as a page does, and measures words with the
+/// font width table rather than a page.
+pub const PLOT_KIT: &str = include_str!("figure/plot.mjs");
+/// The drawing core the kit lays out with.
+pub const FIGURE_CORE: &str = include_str!("figure/figure-core.mjs");
+/// The one style file every figure reads.
+pub const FIGURE_STYLE: &str = include_str!("figure/figure-style.json");
+/// The look's words, which the kit reads for its option names.
+pub const LOOK_WORDS: &str = look::WORDS_JSON;
+/// The advance width of every character of the bundled Schibsted Grotesk, in font units.
+pub const FONT_WIDTHS: &str = include_str!("figure/font-widths.json");
 
 /// Source compatibility for callers that still import the old router name.
 pub use crate::a2ui::tools::A2uiRouter as AutoVisualiserRouter;
@@ -20,7 +34,6 @@ use common::{
     check_limit, html_escape, invalid, js_data, js_value, render, Asset, MAX_LABELS, MAX_LINKS,
     MAX_MARKERS, MAX_MATRIX_DIM, MAX_MERMAID_LEN, MAX_NODES, MAX_TREE_DEPTH, MAX_VALUES,
 };
-use indoc::indoc;
 use rmcp::{
     handler::server::wrapper::Parameters,
     model::{CallToolResult, ErrorData, ResourceContents},
@@ -683,36 +696,13 @@ impl<'de> Deserialize<'de> for RenderMermaidParams {
 #[tool_router(router = tool_router)]
 impl A2uiRouter {
     pub fn new() -> Self {
-        let instructions = indoc! {r#"
-            Put data in the answer itself, by the lightest route that fits:
-            1. A table, simple chart, graph, form or choice: an A2UI Express block in your answer, or `present_surface` with raw `express` source. `describe_catalog` lists the components.
-            2. One figure of a kind below: `render_figure`.
-            3. Two or more figures that tell one story: call `render_dashboard` once, with a caption for every figure and a summary.
-            4. A view no kind covers, such as linked charts or a model to explore: `render_figure` with kind `custom` and your own HTML, CSS and script.
-            5. A page the person wants as a file: write an `.html` file with the file tools.
-            6. Something with its own agent, saved data or several screens: an application, not a figure.
-
-            Figures, reports and custom views appear in the answer where you make them. To change the data of one, call the same tool again with its `id` and the whole payload; a request about how it looks (color, size, a highlight, text) is a look: send the `id` and a `look`, never the data again. When the look line says something was not done as asked, tell the person. Do not draw a figure again to show or confirm it, and do not claim you looked at it unless you did.
-
-            ## Style
-            The defaults are right for scientific work; override them only when asked. Title says what is shown. A number axis carries a title with its unit; an axis of names needs none. Start bars at zero. Few groups: label them directly. Use color only for meaning, never red with green. One unit per figure. Prefer bars to pies. Put source, sample size or uncertainty in the subtitle, and never invent them.
-
-            ## Kinds
-            Call `describe_figure` with a kind for its exact `data` and an example.
-            - Compare and distribute: chart (line, bar, scatter; error bars: `error`, or `low` and `high`), histogram, boxplot, bubble, area, radar, donut, gauge
-            - Biomedical: volcano, manhattan, kaplan_meier (survival, number at risk), forest
-            - Relations and matrices: network, sankey, chord, heatmap, treemap, sunburst, dendrogram, wordcloud, calendar_heatmap
-            - Diagrams: flowchart, sequence, gantt, timeline, mindmap, er_diagram, state_diagram, class_diagram, mermaid (source)
-            - Maps: map (points), choropleth (regions)
-            - Your own: custom
-
-            Views run offline in a sandbox. Never put links, remote files, credentials or permission requests in them.
-        "#}
-        .trim_end()
-        .to_owned();
+        // The words every turn reads (generic-plot.md 4.1); `figure_text_budget.rs` counts them.
+        let instructions = include_str!("figure/text/instructions.md")
+            .trim_end()
+            .to_owned();
 
         Self {
-            // Keep all 33 schemas available to `describe_figure` without
+            // Keep all 34 schemas available to `describe_figure` without
             // spending a provider tool slot on each underlying renderer.
             tool_router: Self::surface_router() + Self::dashboard_router() + Self::entry_router(),
             figure_router: Self::tool_router()
@@ -720,7 +710,8 @@ impl A2uiRouter {
                 + Self::charts_router()
                 + Self::d3_router()
                 + Self::geo_router()
-                + Self::custom_router(),
+                + Self::custom_router()
+                + Self::plot_router(),
             instructions,
         }
     }
@@ -1188,6 +1179,7 @@ fn treemap_stats(node: &TreemapNode, depth: usize) -> (usize, usize) {
 
 include!("tools_extra.rs");
 include!("tools_custom.rs");
+include!("tools_plot.rs");
 include!("tools_dashboard.rs");
 
 #[cfg(test)]

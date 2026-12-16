@@ -836,6 +836,7 @@ impl A2uiRouter {
             "render_class_diagram"   => (render_class_diagram, RenderClassParams),
             "render_choropleth"      => (render_choropleth, RenderChoroplethParams),
             "render_custom"          => (render_custom, RenderCustomParams),
+            "render_plot"            => (render_plot, RenderPlotParams),
         } })
         .await
     }
@@ -1258,16 +1259,16 @@ pub async fn render_standalone_figure(tool: &str, args: Value) -> Result<String,
 // nearly free, because the 33 single-figure tools are one tool with a
 // discriminator and the codebase already said so twice:
 //
-//   1. All 33 run the same pipeline in `common.rs` — validate, `js_data`,
+//   1. All 34 run the same pipeline in `common.rs` — validate, `js_data`,
 //      `assemble`, `finish`.
-//   2. `call_figure_tool` below is ALREADY a 33-way dispatcher keyed on exactly
+//   2. `call_figure_tool` below is ALREADY a 34-way dispatcher keyed on exactly
 //      these names, and `render_dashboard` already ships a production feature
 //      where the model emits `{"tool": "render_volcano", "params": {…}}` per
 //      panel. Kind-dispatched figure calls are therefore measured to work with
 //      real models here, not a hypothesis.
 //
 // So this promotes the existing dispatcher to a declared tool. It moves no
-// rendering code, and the 33 `#[tool]` methods keep their names, schemas and
+// rendering code, and the 34 `#[tool]` methods keep their names, schemas and
 // worked-example descriptions — they are simply routed into `figure_router`,
 // which is held for metadata rather than advertised. That is what lets
 // `describe_figure` hand back each kind's REAL schema and REAL example instead
@@ -1326,6 +1327,8 @@ macro_rules! figure_kinds {
 }
 
 figure_kinds! {
+    // First: free drawing is the first route for a figure (generic-plot.md 4).
+    Plot            => ("plot",             "render_plot"),
     Chart           => ("chart",            "show_chart"),
     Histogram       => ("histogram",        "render_histogram"),
     Boxplot         => ("boxplot",          "render_boxplot"),
@@ -1434,7 +1437,7 @@ impl<'de> Deserialize<'de> for FigureKind {
 
 /// Turn a `render_figure` payload into the arguments the underlying tool takes.
 ///
-/// All thirty-three land on `{"data": …}` — including `donut`, whose
+/// All thirty-four land on `{"data": …}` — including `donut`, whose
 /// `#[serde(flatten)]` looks irregular in Rust but flattens a struct whose only
 /// field is itself named `data`, so its wire shape is the same as the rest.
 ///
@@ -1676,7 +1679,7 @@ enum FigureVocabulary {
 
 /// Report a bad figure payload against a call the caller can actually make.
 ///
-/// The 33 per-figure tools still dispatch, but they left the advertised roster
+/// The 34 per-figure tools still dispatch, but they left the advertised roster
 /// when `render_figure` took over. Handing one of their names back to a CHAT
 /// agent — "`render_volcano` arguments are invalid: missing field `log2fc`" —
 /// gives it an identifier it cannot call, so it either retries the rejected
@@ -1706,7 +1709,7 @@ fn figure_argument_error(vocab: FigureVocabulary, tool: &str, detail: &str) -> S
         // `figure_kinds!` to the ROUTER, not to the hand-written dispatch table,
         // so it cannot see an extra table entry. What is pinned is the branch
         // that matters — `every_kind_reports_bad_arguments_against_render_figure`
-        // walks all 33 kinds through the real dispatcher and asserts none of
+        // walks all 34 kinds through the real dispatcher and asserts none of
         // them lands here. A table entry outside `figure_kinds!` would be a tool
         // reached only by its own name, and naming it back is then correct.
         None => by_tool_name(),
@@ -1842,6 +1845,8 @@ fn look_words(kind: Option<FigureKind>) -> String {
                 1,
             )
         }
+        // A plot's marks are the kit's ten types, the same under every main mark (`plot.point`, `plot.bar` ...).
+        Some(FigureKind::Plot) => look::reference("plot.point").replacen("plot.point", "plot", 1),
         Some(kind) => look::reference(kind.slug()),
         None => {
             let words = look::reference("custom");
@@ -1897,6 +1902,14 @@ fn drawing(kind: FigureKind) -> Value {
                           source to start from it.",
             });
         }
+        Plot => {
+            return json!({
+                "kind": kind.slug(),
+                "source": Value::Null,
+                "usage": "A plot's drawing is the `script` you gave. Call describe_figure with kind `plot` \
+                          for its words.",
+            });
+        }
     };
     let script = template
         .rsplit_once("<script>")
@@ -1943,17 +1956,16 @@ pub struct DescribeFigureParams {
 
 #[tool_router(router = entry_router)]
 impl A2uiRouter {
-    /// The declared entry point for every single-figure visualization.
+    // The declared entry point for every single-figure visualization. Its description is
+    // `figure/text/render-figure.md` (generic-plot.md 4.2).
     //
     // ⚠ Keep this description SHORT. Azure/OpenAI cap
     // `tools[n].function.description` at 1024 characters and reject the whole
     // request — a second non-retryable 400 on the same provider this
     // consolidation exists to avoid. Per-kind documentation belongs in
     // `describe_figure`, which has no such budget because it is a RESULT.
-    #[tool(
-        name = "render_figure",
-        description = "Draw one figure in the answer. `kind` picks it, `data` is that kind's payload. Example: {\"kind\": \"chart\", \"data\": {\"type\": \"bar\", \"labels\": [\"a\", \"b\", \"c\"], \"datasets\": [{\"label\": \"Value\", \"data\": [1, 2, 3]}]}}. Call describe_figure with a kind for its exact schema and an example. Kind `custom` draws your own HTML, CSS and script. The result gives the figure an id: to change its data, call again with that id and the whole payload; to change only how it looks, send the id and a look. For two or more figures, call render_dashboard once instead."
-    )]
+    #[doc = include_str!("figure/text/render-figure.md")]
+    #[tool(name = "render_figure")]
     pub async fn render_figure(
         &self,
         Parameters(params): Parameters<RenderFigureParams>,
@@ -1993,7 +2005,15 @@ impl A2uiRouter {
         let said = look.say();
         // The words the figure stands for in text say nothing of what its look hides.
         let text = figure_text(kind.tool_name(), &arguments, &[], &look.hides);
-        let summary = figure_summary(kind, &arguments["data"], text.caption.as_deref());
+        let summary = match kind {
+            // What a plot drew is in its receipt, which only the dry run knows (6.8).
+            FigureKind::Plot => {
+                let receipt = result.content.get(1).and_then(|content| content.as_text());
+                let receipt = receipt.map_or("", |receipt| receipt.text.as_str());
+                plot_summary(&arguments["data"], receipt, text.caption.as_deref())
+            }
+            _ => figure_summary(kind, &arguments["data"], text.caption.as_deref()),
+        };
         let source = figure_source(kind.slug(), arguments["data"].clone(), look.own);
         // `finish` puts the receipt after the page. A report writes its own.
         if let Some(receipt) = result.content.get_mut(1) {
@@ -2022,11 +2042,10 @@ impl A2uiRouter {
         attach_figure(result, kind.slug(), text.title.as_deref(), summary, &id, &said, source)
     }
 
-    /// The per-kind schema and worked example, read off the real tool.
-    #[tool(
-        name = "describe_figure",
-        description = "Get the exact `data` schema and a worked example for one render_figure kind, or omit `kind` for the catalog of every kind. Call this before render_figure whenever you are unsure of a payload's shape."
-    )]
+    // The per-kind schema and worked example, read off the real tool; for `plot`, the plot guide. Its
+    // description is `figure/text/describe-figure.md` (generic-plot.md 4.3).
+    #[doc = include_str!("figure/text/describe-figure.md")]
+    #[tool(name = "describe_figure")]
     pub async fn describe_figure(
         &self,
         Parameters(params): Parameters<DescribeFigureParams>,
@@ -2038,7 +2057,13 @@ impl A2uiRouter {
         let Some(kind) = params.kind else {
             let catalog: Vec<Value> = FigureKind::ALL
                 .iter()
-                .map(|kind| json!({ "kind": kind.slug() }))
+                .map(|kind| match kind {
+                    FigureKind::Plot => json!({
+                        "kind": kind.slug(),
+                        "usage": "your table and a script of layers; see kind plot",
+                    }),
+                    _ => json!({ "kind": kind.slug() }),
+                })
                 .collect();
             return Ok(CallToolResult::success(vec![rmcp::model::Content::text(
                 serde_json::to_string_pretty(&json!({
@@ -2053,8 +2078,12 @@ impl A2uiRouter {
         if params.source {
             return Ok(text(drawing(kind).to_string()));
         }
+        // The plot's words, as plain text: a JSON string would escape them for 50 more tokens (4.4).
+        if kind == FigureKind::Plot {
+            return Ok(text(include_str!("figure/text/plot-guide.md").trim_end().to_owned()));
+        }
 
-        // Read the REAL declaration rather than a second copy of it. The 33
+        // Read the REAL declaration rather than a second copy of it. The 34
         // tools keep their `#[tool]` attributes precisely so this cannot drift.
         let tool_name = kind.tool_name();
         let described = self

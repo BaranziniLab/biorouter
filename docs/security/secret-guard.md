@@ -446,6 +446,7 @@ so a `.biorouterignore` line that names the template in either case still holds
 | Place | What it checks |
 |---|---|
 | `ExtensionManager::dispatch_tool_call` (`secret_guard_denial`) | Every tool call's arguments, for every extension. The one choke point every call passes. The free text of the shipped Todo tools and the source of `execute_code` are left out, and the script of a custom figure drawn by Biorouter's own figure code is read as text; see "Free text" below. |
+| The plot's dry run (`figure_worker.rs`) | Nothing path-shaped: a plot's `script` was already judged at dispatch, as text. The worker that runs it is a process with an empty environment and no file, network or process access, so a path or a command in the script opens nothing. |
 | Developer server, `validate_shell_command` | `developer__shell`'s command, from the directory it will actually run in. |
 | Developer server, `is_ignored` | `text_editor` and `image_processor` paths, after symlinks are resolved. |
 | `call_tool_withholding_secrets`, inside the dispatched future | Every tool **result** and error, before any model sees it. |
@@ -603,14 +604,16 @@ shipped extensions, and of the Application Drafter's own `appcontrol`, on its ow
   call it makes is dispatched back through `dispatch_tool_call` with its evaluated arguments
   and judged there, which is also the only place a path the script assembles at run time
   (`"configuration/" + ".env"`) can be seen.
-- **Figures**: the `script` of a custom figure (kind `custom`) drawn by Biorouter's own figure
-  code: the built-in A2UI server's `render_figure` and `render_dashboard`, and the Application
-  Drafter's `ui_figure`. It is not left out: it is read as text, as the `html` and `css` beside it
+- **Figures**: the `script` of a custom figure (kind `custom`) or of a plot (kind `plot`) drawn
+  by Biorouter's own figure code: the built-in A2UI server's `render_figure` and
+  `render_dashboard`, and the Application Drafter's `ui_figure`. It is not left out: it is read as text, as the `html` and `css` beside it
   always were. What no longer happens is reading it as a shell command because its key contains
   "script". Each object literal of the JavaScript was a brace expansion, and an ordinary figure
   was refused because "the command nests shells too deeply". The figure code puts the script in a
   sandboxed page that has no file access and no network, and nothing runs it as a command. The
-  server's own limit on its size (256 KiB) is unchanged.
+  server's own limit on its size (256 KiB, 32 KiB for a plot) is unchanged. A plot's script also
+  runs once before the page is made, in a worker the binary starts for it, and the worker has no
+  file, network, process or environment access, so reading the script as text stays right.
 
 Only a string in exactly those places is treated so, and only in the copy the scan reads; the
 tool receives the original arguments. Every other field of those calls, a value of the wrong
@@ -623,7 +626,7 @@ as commands.
 #### Which string is a figure's script
 
 The scan keeps no list of places of its own. It reads the call with the figure code's own readers
-(`RenderFigureParams`, `RenderDashboardParams` and `RenderCustomParams` in the A2UI server, and
+(`RenderFigureParams`, `RenderDashboardParams`, `RenderCustomParams` and `RenderPlotParams` in the A2UI server, and
 `FigureParams` in the Application Drafter), so a script is found where that code will take it
 from and nowhere else (`figure_scripts` in `extension_manager.rs`). To learn which string that is,
 each string under a `script` key in the scan's copy is first swapped for a marker that holds a
@@ -636,19 +639,23 @@ spellings.
 These are the shapes covered:
 
 - **`render_figure`** with kind `custom`, in any spelling the server takes (`custom`, `Custom`,
-  `render_custom`, `render-custom`): the `script` of the payload. The payload is the first of
+  `render_custom`, `render-custom`): the `script` of the payload. The same for kind `plot`, whose
+  payload is read as `render_plot` reads it, `input` for `table`, controls keyed by name and a
+  stringified `data` included. A plot's table is not its script, whatever its columns are called:
+  a column named `script` is read as a command and one named `description` as prose, as before. The payload is the first of
   `data`, `params`, `arguments` and `args`, or else the rest of the call. When the call has no
   `kind`, the whole call may sit one level down in one of those four keys.
 - **`render_dashboard`**: the same, for each panel in `panels` and in `sections[].panels`, when
-  the panel's figure names `render_figure` with kind `custom`, or `render_custom` with the payload
-  in `data`. The figure's tool is read from `tool`, `type`, `name` or `kind`, in any spelling the
+  the panel's figure names `render_figure` with kind `custom` or `plot`, or `render_custom` or
+  `render_plot` with the payload in `data`. The figure's tool is read from `tool`, `type`, `name` or `kind`, in any spelling the
   server takes (`Render Figure`, `figure`, `custom`), and its arguments from `params`,
   `arguments`, `args` or `input`, or else the rest of the figure. When the report has no
   `title`, the whole report may sit one level down in `data`, `dashboard` or `report`.
-- **`ui_figure`**: the `args` of the tool it names (`render_figure`, `render_custom` or
-  `render_dashboard`, in any spelling the server takes), read as above.
+- **`ui_figure`**: the `args` of the tool it names (`render_figure`, `render_custom`,
+  `render_plot` or `render_dashboard`, in any spelling the server takes), read as above.
 - In each, the payload must be one `render_custom` can read: it has a `title` and an `html`, and
-  its `script` is a string. A payload it cannot read draws nothing, so it gives nothing.
+  its `script` is a string. A plot's must be one `render_plot` can read: a `title` and a string
+  `script`. A payload its tool cannot read draws nothing, so it gives nothing.
 
 These are judged as before, so a script in them that reads as a refused command is refused:
 

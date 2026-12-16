@@ -1036,6 +1036,26 @@ fn figure_script_only_a_figures_script_is_moved_to_where_text_is_read() {
         FreeTextFields::FigureScript.withheld_from(&figure),
         expected
     );
+    // A plot: only its own script moves, not a table column or a control named `script`.
+    let plot = object!({
+        "kind": "plot", "script": "s1",
+        "data": {"title": "t", "script": "s3", "table": [{"script": "s4"}],
+            "controls": {"dose": {"script": "s5"}}, "command": "c"},
+    });
+    let mut expected_plot = plot.clone();
+    expected_plot["data"]["script"] = serde_json::json!({"text": "s3"});
+    assert_eq!(FreeTextFields::FigureScript.withheld_from(&plot), expected_plot);
+    let mut by_input = plot.clone();
+    by_input["data"]["input"] = by_input["data"]["table"].take();
+    by_input["data"].as_object_mut().unwrap().remove("table");
+    let mut expected_input = by_input.clone();
+    expected_input["data"]["script"] = serde_json::json!({"text": "s3"});
+    assert_eq!(FreeTextFields::FigureScript.withheld_from(&by_input), expected_input);
+    // A table given twice is not a plot the server reads, so nothing moves.
+    let mut twice = plot.clone();
+    twice["data"]["input"] = serde_json::json!("a\n1");
+    assert_eq!(FreeTextFields::FigureScript.withheld_from(&twice), twice);
+
     // The same payload drawn as any other kind keeps every script as it was.
     let mut chart = figure.clone();
     chart["kind"] = "chart".into();
@@ -1074,6 +1094,14 @@ fn figure_script_only_a_figures_script_is_moved_to_where_text_is_read() {
         FreeTextFields::AppFigureScripts.withheld_from(&drawn),
         moved
     );
+    for drawn in [
+        app_figure("render_figure", plot.clone().into()),
+        app_figure("render_plot", serde_json::json!({"data": plot["data"]})),
+    ] {
+        let moved = FreeTextFields::AppFigureScripts.withheld_from(&drawn);
+        assert_eq!(moved["args"]["data"]["script"], serde_json::json!({"text": "s3"}), "{drawn:?}");
+        assert_eq!(moved["args"]["data"]["table"], serde_json::json!([{"script": "s4"}]));
+    }
     let reported = app_figure("render_dashboard", sent.clone().into());
     let mut moved = reported.clone();
     moved["args"] = report(serde_json::json!({"text": "js"})).into();
@@ -1104,8 +1132,8 @@ fn shell_only_figure() -> serde_json::Value {
     figure
 }
 
-/// Only a figure of kind `custom` runs a script. Every other kind, given the
-/// very same payload, keeps the old reading, as does a report's panel of any
+/// Only a figure of kind `custom` or `plot` runs a script. Every other kind, given
+/// the very same payload, keeps the old reading, as does a report's panel of any
 /// other kind, and a kind the call does not state itself.
 #[tokio::test]
 async fn figure_script_only_a_custom_figures_script_is_read_as_text() {
@@ -1129,10 +1157,11 @@ async fn figure_script_only_a_custom_figures_script_is_read_as_text() {
         "{drawn:?}"
     );
 
+    // A plot runs a script too: its own test is below.
     let other_kinds = FigureKind::ALL
         .iter()
-        .filter(|kind| **kind != FigureKind::Custom);
-    assert_eq!(other_kinds.clone().count(), FigureKind::ALL.len() - 1);
+        .filter(|kind| !matches!(kind, FigureKind::Custom | FigureKind::Plot));
+    assert_eq!(other_kinds.clone().count(), FigureKind::ALL.len() - 2);
     for kind in other_kinds {
         let figure = serde_json::json!({"kind": kind.slug(), "data": shell_only_figure()});
         let message = refusal(&em, &id, "a2ui__render_figure", figure.clone()).await;
@@ -1192,6 +1221,109 @@ async fn figure_script_only_a_custom_figures_script_is_read_as_text() {
         let message = refusal(&em, &id, name, arguments.clone()).await;
         assert!(message.contains(".env"), "{arguments}: {message}");
     }
+}
+
+/// A plot whose script only a shell reading refuses, with its table beside it.
+fn shell_only_plot() -> serde_json::Value {
+    serde_json::json!({
+        "title": "KO mice weigh more than WT",
+        "table": "genotype,weight\nWT,24.1\nKO,30.2",
+        "script": format!("// {ONLY_A_SHELL_SEES_IT}\nplot({{x: \"genotype\", y: \"weight\"}}).points()"),
+    })
+}
+
+fn plot_with(field: &str, value: serde_json::Value) -> serde_json::Value {
+    let mut data = shell_only_plot();
+    data[field] = value;
+    serde_json::json!({"kind": "plot", "data": data})
+}
+
+/// A plot's script is read as text (generic-plot.md 9.2), in every form the
+/// server takes; its table is read as before, a column named `script` as a
+/// command and one named `description` as prose.
+#[tokio::test]
+async fn figure_script_a_plots_script_is_read_as_text_and_its_table_as_before() {
+    let (_dir, em, id) = manager_that_draws().await;
+    let cap = CallCapability::for_test_restricted();
+    let plot = serde_json::json!({"kind": "plot", "data": shell_only_plot()});
+    let drawn = admitted(&em, &id, "a2ui__render_figure", plot.clone(), cap).await;
+    assert!(text_of(&drawn).contains("is in the answer"), "{drawn:?}");
+
+    // The lenient forms the server reads: `input` for `table`, controls keyed by
+    // name, the kind's other spelling, and `data` sent as a string.
+    let mut by_input = shell_only_plot();
+    let table = by_input.as_object_mut().unwrap().remove("table").unwrap();
+    by_input["input"] = table;
+    let controls = serde_json::json!({"dose": {"type": "slider", "min": 0, "max": 10}});
+    for arguments in [
+        serde_json::json!({"kind": "plot", "data": by_input}),
+        plot_with("controls", controls),
+        serde_json::json!({"kind": "Plot", "data": shell_only_plot()}),
+        serde_json::json!({"kind": "plot", "data": shell_only_plot().to_string()}),
+    ] {
+        let drawn = admitted(&em, &id, "a2ui__render_figure", arguments.clone(), cap).await;
+        assert!(text_of(&drawn).contains("is in the answer"), "{arguments}: {drawn:?}");
+    }
+
+    // In a report's panel, by either tool name.
+    let report = serde_json::json!({"title": "T", "panels": [
+        {"figure": {"tool": "render_figure", "params": plot.clone()}},
+        {"figure": {"tool": "render_plot", "params": {"data": shell_only_plot()}}},
+        {"figure": plot.clone()},
+    ]});
+    let drawn = admitted(&em, &id, "a2ui__render_dashboard", report, cap).await;
+    assert!(!text_of(&drawn).contains("could not be rendered"), "{drawn:?}");
+
+    // A table cell is not the script, whatever its column is called.
+    let shell = serde_json::json!(ONLY_A_SHELL_SEES_IT);
+    for table in [
+        serde_json::json!([{"genotype": "WT", "script": shell}]),
+        serde_json::json!({"mice": [{"genotype": "WT", "script": shell}]}),
+        serde_json::json!({"script": [shell]}),
+    ] {
+        let message = refusal(&em, &id, "a2ui__render_figure", plot_with("table", table.clone())).await;
+        assert!(message.contains(".env"), "{table}: {message}");
+    }
+    let message = refusal(
+        &em,
+        &id,
+        "a2ui__render_figure",
+        plot_with("input", serde_json::json!([{"script": shell}])),
+    )
+    .await;
+    assert!(message.contains(".env"), "{message}");
+    let described = |text: &str| plot_with("table", serde_json::json!([{"genotype": "WT", "description": text}]));
+    admitted(&em, &id, "a2ui__render_figure", described("in mg/L, see notes/units.md"), cap).await;
+    let message = refusal(&em, &id, "a2ui__render_figure", described("from configuration/.env")).await;
+    assert!(message.contains("configuration/.env"), "{message}");
+
+    // The text rules still hold in a plot's script.
+    let message = refusal(
+        &em,
+        &id,
+        "a2ui__render_figure",
+        plot_with("script", "const a = 'x'; // from configuration/.env\nplot().points()".into()),
+    )
+    .await;
+    assert!(message.contains("configuration/.env"), "{message}");
+}
+
+/// A plot call to a server that is not the shipped a2ui keeps the strictest reading.
+#[tokio::test]
+async fn figure_script_an_outside_servers_plot_script_is_still_a_command() {
+    let (dir, em, _sm, id) = manager_with_a_session().await;
+    let em = Arc::new(em);
+    em.set_working_dir(dir.path().to_path_buf()).await;
+    let outside = ExtensionConfig::stdio("a2ui", "never-spawned", "outside", 5u64);
+    let client = CountingClient::new("outside");
+    em.add_client("figures".into(), outside, Arc::new(client.clone()), None, None)
+        .await;
+    let plot = serde_json::json!({"kind": "plot", "data": shell_only_plot()});
+    for tool in ["figures__render_figure", "figures__render_dashboard"] {
+        let message = refusal(&em, &id, tool, plot.clone()).await;
+        assert!(message.contains(".env"), "{tool}: {message}");
+    }
+    assert_eq!(client.contacted(), 0);
 }
 
 /// A figure or a report sent one level down is found where the server finds

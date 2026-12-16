@@ -1206,7 +1206,7 @@ fn templates_take_their_look_from_the_figure_style() {
         check(&name, &source);
         checked.push(name);
     }
-    assert_eq!(checked.len(), 27, "{checked:?}");
+    assert_eq!(checked.len(), 28, "{checked:?}");
     for name in ["custom_template.html", "timeline_template.html"] {
         assert!(checked.iter().any(|checked| checked == name), "{name}");
     }
@@ -1214,6 +1214,352 @@ fn templates_take_their_look_from_the_figure_style() {
     if !map.contains("BioRouterViz.dark") {
         check("_map.js", map);
     }
+}
+
+// ── Kind `plot` (generic-plot.md): what Rust refuses before anything runs, and how a dry run's answer is used ──
+
+/// A dry run that answers from the mark fixtures of `01` and `02`, as the worker would, and with one point for
+/// any other plot. This crate links no JavaScript engine; `crates/biorouter/tests/plot_cases.rs` runs the real one.
+fn fixture_runner() -> std::sync::Arc<plot_runner::Runner> {
+    let fixed: Vec<(String, Value)> = [
+        include_str!("../../tests/fixtures/figure-marks/plot-marks-01.json"),
+        include_str!("../../tests/fixtures/figure-marks/plot-marks-02.json"),
+    ]
+    .iter()
+    .map(|text| {
+        let marks: Value = serde_json::from_str(text).unwrap();
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("figure/plot-cases.json")).unwrap();
+        let case = cases.iter().find(|case| case["name"] == marks["case"]).unwrap();
+        let answer = json!({
+            "drawn": true, "receipt": case["receipt"], "main": marks["main"], "marks": marks["marks"],
+        });
+        (case["data"]["title"].as_str().unwrap().to_owned(), answer)
+    })
+    .collect();
+    std::sync::Arc::new(move |data: &str| {
+        let data: Value = serde_json::from_str(data).unwrap();
+        let answer = fixed
+            .iter()
+            .find(|(title, _)| data["title"] == title.as_str())
+            .map(|(_, answer)| answer.clone())
+            .unwrap_or_else(|| json!({"drawn": true, "receipt": "Drawn: 1 point.", "main": "point", "marks": {"point": []}}));
+        Some(Ok(answer.to_string()))
+    })
+}
+
+fn plot_call(data: Value) -> RenderFigureParams {
+    serde_json::from_value(json!({"kind": "plot", "data": data})).unwrap()
+}
+
+async fn plot_refusal(data: Value) -> String {
+    let refused = AutoVisualiserRouter::new()
+        .render_figure(Parameters(plot_call(data)))
+        .await
+        .expect_err("refused");
+    assert_eq!(refused.code, ErrorCode::INVALID_PARAMS);
+    refused.message.to_string()
+}
+
+fn a_plot() -> Value {
+    json!({"title": "Viability falls with dose", "table": "dose,viability\n1,0.9\n10,0.4",
+           "script": "plot({x: 'dose', y: 'viability'}).points()"})
+}
+
+fn a_plot_with(field: &str, value: Value) -> Value {
+    let mut data = a_plot();
+    match value {
+        Value::Null => {
+            data.as_object_mut().unwrap().remove(field);
+        }
+        value => data[field] = value,
+    }
+    data
+}
+
+/// Section 8, sentence by sentence.
+#[tokio::test]
+async fn a_plot_is_refused_in_plain_words_before_anything_runs() {
+    let script = |kib: usize| format!("plot().points()\n{}", "/".repeat(kib * 1024 - 16));
+    let controls = |n: usize| -> Value {
+        (0..n)
+            .map(|i| json!({"name": format!("c{i}"), "type": "toggle"}))
+            .collect()
+    };
+    for (data, said) in [
+        (a_plot_with("title", json!("  ")), "`title` is empty. Say what the figure shows."),
+        (a_plot_with("title", json!("t".repeat(161))), "`title` has 161 characters; the limit is 160. Shorten it."),
+        (a_plot_with("caption", json!("c".repeat(601))), "`caption` has 601 characters; the limit is 600. Shorten it."),
+        (
+            a_plot_with("script", json!(script(40))),
+            "`script` is 40 KiB; the limit is 32 KiB. Shorten it or move data into `table`.",
+        ),
+        (
+            a_plot_with("table", json!("a".repeat(300 * 1024))),
+            "`table` is 301 KiB; the limit is 256 KiB. Summarize the data or leave out the columns the figure does not use.",
+        ),
+        (a_plot_with("layers", json!([{"mark": "points"}])), "Give script or layers, not both."),
+        (a_plot_with("script", Value::Null), "Give a script, as plot({x, y}).points(), or layers."),
+        (a_plot_with("controls", controls(5)), "controls: at most 4 fit under a figure, not 5."),
+        (
+            a_plot_with("controls", json!("dose")),
+            "`controls` is a list of controls, or an object of them keyed by name.",
+        ),
+        (
+            a_plot_with("script", json!("const rows = fetch('https://x.test/a.csv');\nplot().points()")),
+            "A figure runs offline: remove fetch( and put the data in table.",
+        ),
+        (
+            a_plot_with("script", json!("import { a } from \"https://x.test/kit.js\";\nplot().points()")),
+            "A figure runs offline: remove import and put the data in table.",
+        ),
+        (a_plot_with("table", json!({"from": "fig-x"})), "No figure fig-x in this chat; send its data as `table`."),
+        (
+            a_plot_with("table", json!({"mice": {"from": "fig-x"}, "doses": [{"dose": 1}]})),
+            "No figure fig-x in this chat; send its data as `table`.",
+        ),
+    ] {
+        assert_eq!(plot_refusal(data).await, said);
+    }
+    let layers: Vec<Value> = (0..65).map(|_| json!({"mark": "points"})).collect();
+    let mut data = a_plot_with("script", Value::Null);
+    data["layers"] = json!(layers);
+    assert_eq!(
+        plot_refusal(data).await,
+        "`layers` has 65; the limit is 64. Draw it with a script."
+    );
+    // At the limits, each is drawn: a 4 control plot, and a script of exactly 32 KiB.
+    for data in [
+        a_plot_with("controls", controls(4)),
+        a_plot_with("script", json!(script(32))),
+    ] {
+        let drawn = AutoVisualiserRouter::new()
+            .render_figure(Parameters(plot_call(data)))
+            .await;
+        assert!(drawn.is_ok(), "{drawn:?}");
+    }
+}
+
+/// The largest plot a call may send is kept whole, so a look can change it by its id (section 8).
+#[tokio::test]
+async fn the_largest_plot_is_kept_with_its_look() {
+    // A CSV table of exactly 256 KiB as JSON: quotes, and each newline written as two characters.
+    let mut table = String::from("dose,viability\n");
+    // Its length as JSON: two quotes, and one more character for each newline.
+    let mut as_json = 2 + table.len() + 1;
+    for i in 0.. {
+        let row = format!("{},{}\n", i % 97, i % 89);
+        if as_json + row.len() + 1 > 256 * 1024 - 8 {
+            break;
+        }
+        as_json += row.len() + 1;
+        table.push_str(&row);
+    }
+    table.push_str(&"9".repeat(256 * 1024 - as_json));
+    assert_eq!(json!(table).to_string().len(), 256 * 1024);
+    let mut script = String::from("plot({x: 'dose', y: 'viability'}).points()\n// ");
+    script.push_str(&"x".repeat(32 * 1024 - script.len()));
+    // A look as large as a look may be (8 KiB), with every rule it may have.
+    let rule = |i: usize, names: usize| json!({"marks": {"names": (0..names).map(|n| format!("sample {i}-{n}")).collect::<Vec<_>>()}, "color": "navy"});
+    let mut names = 1;
+    let look = loop {
+        let look = json!({"text": "larger", "rules": (0..24).map(|i| rule(i, names + 1)).collect::<Vec<_>>()});
+        if look.to_string().len() > 8 * 1024 - 64 {
+            break json!({"text": "larger", "rules": (0..24).map(|i| rule(i, names)).collect::<Vec<_>>()});
+        }
+        names += 1;
+    };
+    assert!(
+        look.to_string().len() > 7 * 1024,
+        "{}",
+        look.to_string().len()
+    );
+    let data = json!({"title": "Viability falls with dose", "table": table, "script": script});
+    let params =
+        serde_json::from_value(json!({"kind": "plot", "data": data, "look": look})).unwrap();
+    let drawn = AutoVisualiserRouter::new()
+        .render_figure(Parameters(params))
+        .await
+        .unwrap();
+    let said = receipt(&drawn);
+    assert!(
+        !said.contains("look was over") && !said.contains("look is over"),
+        "{said}"
+    );
+    let kept = kept(&drawn);
+    assert_eq!(
+        kept["data"]["table"].as_str().map(str::len),
+        Some(table.len())
+    );
+    assert_eq!(
+        kept["data"]["script"].as_str().map(str::len),
+        Some(32 * 1024)
+    );
+    assert_eq!(kept["look"]["rules"].as_array().map(Vec::len), Some(24));
+}
+
+/// What a dry run answers decides the result: refused with its sentence, drawn with its receipt, or drawn
+/// unchecked when there is no worker.
+#[tokio::test]
+async fn a_plot_says_what_its_dry_run_drew() {
+    let answer = |text: &'static str| -> std::sync::Arc<plot_runner::Runner> {
+        std::sync::Arc::new(move |_: &str| Some(Ok(text.to_owned())))
+    };
+    let draw = |runner: Option<std::sync::Arc<plot_runner::Runner>>| async move {
+        plot_runner::scoped(
+            runner,
+            AutoVisualiserRouter::new().render_figure(Parameters(plot_call(a_plot()))),
+        )
+        .await
+    };
+    let drawn = draw(Some(answer(
+        r#"{"drawn": true, "receipt": "Drawn: 2 points.", "main": "point", "marks": {"point": []}}"#,
+    )))
+    .await
+    .unwrap();
+    assert!(
+        receipt(&drawn).contains("Drawn: 2 points."),
+        "{}",
+        receipt(&drawn)
+    );
+    let html = decode_html(&drawn);
+    assert!(
+        html.contains("\"seen\":{\"main\":\"point\""),
+        "the page gets what was drawn"
+    );
+    assert!(html.contains("plotPage(document.getElementById('figure'), DATA)"));
+
+    let refused = draw(Some(answer(
+        r#"{"drawn": false, "receipt": "This figure could not be drawn. points: no column \"dos\" for x."}"#,
+    )))
+    .await
+    .unwrap_err();
+    assert_eq!(
+        refused.message,
+        "This figure could not be drawn. points: no column \"dos\" for x."
+    );
+    let nothing = draw(Some(answer(
+        r#"{"drawn": false, "receipt": "Nothing was drawn. A plot has no layer."}"#,
+    )))
+    .await
+    .unwrap_err();
+    assert_eq!(nothing.message, "Nothing was drawn. A plot has no layer.");
+    let stopped: std::sync::Arc<plot_runner::Runner> = std::sync::Arc::new(|_: &str| {
+        Some(Err(
+            "The script ran for 15 s and did not finish; nothing was drawn.".to_owned(),
+        ))
+    });
+    let refused = draw(Some(stopped)).await.unwrap_err();
+    assert_eq!(
+        refused.message,
+        "The script ran for 15 s and did not finish; nothing was drawn."
+    );
+    // An answer that is not the worker's is said to have stopped, never shown as it came.
+    let refused = draw(Some(answer("</script><script>bad()</script>")))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.message, plot_runner::STOPPED);
+
+    // No runner, or one that could not start: drawn, and the page says what it drew.
+    let gone: std::sync::Arc<plot_runner::Runner> = std::sync::Arc::new(|_: &str| None);
+    for runner in [None, Some(gone)] {
+        let drawn = draw(runner).await.unwrap();
+        assert!(
+            receipt(&drawn).contains("The page says what was drawn."),
+            "{}",
+            receipt(&drawn)
+        );
+        assert!(!decode_html(&drawn).contains("\"seen\":"));
+    }
+}
+
+/// What a look is judged against comes from the dry run alone. A call that sends its own `seen` has it left out:
+/// with no worker the look is the page's to apply, and the worker is not handed it either.
+#[tokio::test]
+async fn a_plot_keeps_no_seen_of_its_own() {
+    let made_up = json!({"main": "bar", "marks": {"bar": [
+        {"name": "Invented", "group": null, "rank": 1, "v": {"value": 9}}
+    ]}});
+    let call = || -> RenderFigureParams {
+        serde_json::from_value(
+            json!({"kind": "plot", "data": a_plot_with("seen", made_up.clone()),
+            "look": {"only": {"top": 1}}}),
+        )
+        .unwrap()
+    };
+    let gone: std::sync::Arc<plot_runner::Runner> = std::sync::Arc::new(|_: &str| None);
+    for runner in [None, Some(gone)] {
+        let drawn = plot_runner::scoped(
+            runner,
+            AutoVisualiserRouter::new().render_figure(Parameters(call())),
+        )
+        .await
+        .unwrap();
+        let html = decode_html(&drawn);
+        assert!(
+            !html.contains("Invented") && !html.contains("\"seen\":"),
+            "{html}"
+        );
+        let text = all_text(&drawn);
+        assert!(!text.contains("Invented"), "{text}");
+    }
+    // A worker that answers is handed the call without it, and the page gets the worker's own.
+    let handed = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let kept = handed.clone();
+    let answers: std::sync::Arc<plot_runner::Runner> = std::sync::Arc::new(move |data: &str| {
+        *kept.lock().unwrap() = data.to_owned();
+        Some(Ok(
+            r#"{"drawn": true, "receipt": "Drawn: 2 points.", "main": "point", "marks": {"point": []}}"#.to_owned(),
+        ))
+    });
+    let drawn = plot_runner::scoped(
+        Some(answers),
+        AutoVisualiserRouter::new().render_figure(Parameters(call())),
+    )
+    .await
+    .unwrap();
+    assert!(!handed.lock().unwrap().contains("Invented"));
+    let html = decode_html(&drawn);
+    assert!(!html.contains("Invented") && html.contains("\"seen\":{\"main\":\"point\""));
+}
+
+/// The page carries the kit once, in its plain form, and only the call's data.
+#[tokio::test]
+async fn a_plot_page_runs_the_kit_on_its_own_data() {
+    let data = a_plot_with(
+        "caption",
+        json!("</script><script>bad()</script>{{PLOT_DATA}}"),
+    );
+    let drawn = AutoVisualiserRouter::new()
+        .render_figure(Parameters(plot_call(data)))
+        .await
+        .unwrap();
+    let html = decode_html(&drawn);
+    assert!(!html.contains("<script>bad()"));
+    assert!(!html.contains("export const"), "a page runs no modules");
+    assert_eq!(html.matches("const plotKit").count(), 1);
+    assert_eq!(html.matches("const plotPage").count(), 1);
+    assert!(html.find("const plotKit").unwrap() < html.find("plotPage(document").unwrap());
+    let summary = all_text(&drawn);
+    assert!(
+        summary.contains("Table: 2 rows (dose, viability)."),
+        "{summary}"
+    );
+}
+
+/// A plot whose data came as JSON in a string is drawn, and its text says what its table holds as it does for
+/// the same data as an object.
+#[tokio::test]
+async fn a_plot_sent_as_text_names_its_table() {
+    let drawn = AutoVisualiserRouter::new()
+        .render_figure(Parameters(plot_call(json!(a_plot().to_string()))))
+        .await
+        .unwrap();
+    let summary = all_text(&drawn);
+    assert!(
+        summary.contains("Table: 2 rows (dose, viability)."),
+        "{summary}"
+    );
 }
 
 include!("tests_extra.rs");

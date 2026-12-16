@@ -122,6 +122,9 @@ pub enum Asset {
     /// The coastlines and `offlineMap()`, which draws them in a figure's own picture.
     Land,
     Mermaid,
+    /// The plot kit and its page side, `plotKit` and `plotPage` (generic-plot.md 6.3). Both are only functions
+    /// that read no global when they load, so a report holds them once in its head, before `figure.js` runs.
+    Plot,
 }
 
 impl Asset {
@@ -134,6 +137,7 @@ impl Asset {
             Asset::Leaflet => "leaflet",
             Asset::Land => "land",
             Asset::Mermaid => "mermaid",
+            Asset::Plot => "plot",
         }
     }
 
@@ -153,6 +157,7 @@ impl Asset {
             ],
             Asset::Land => vec![("js", OFFLINE_MAP)],
             Asset::Mermaid => vec![("js", MERMAID_MIN)],
+            Asset::Plot => vec![("js", PLOT_ASSET.as_str())],
         }
     }
 }
@@ -172,6 +177,21 @@ pub(super) const LEAFLET_CSS: &str = include_str!("templates/assets/leaflet.min.
 pub(super) const MARKERCLUSTER_JS: &str =
     include_str!("templates/assets/leaflet.markercluster.min.js");
 const MERMAID_MIN: &str = include_str!("templates/assets/mermaid.min.js");
+
+/// An ES module of the figure folder as a page runs it: its one export becomes a plain `const`.
+pub fn plain_script(text: &str, name: &str) -> String {
+    text.trim()
+        .replacen(&format!("export const {name}"), &format!("const {name}"), 1)
+}
+
+/// [`Asset::Plot`]'s source: the kit, then the page side that paints what the kit lays out.
+static PLOT_ASSET: LazyLock<String> = LazyLock::new(|| {
+    [
+        plain_script(include_str!("figure/plot.mjs"), "plotKit"),
+        plain_script(include_str!("figure/plot-page.js"), "plotPage"),
+    ]
+    .join("\n")
+});
 
 /// Path (relative to the repository root) of the file holding the copyright
 /// lines and full licence texts for everything in `templates/assets/`.
@@ -314,7 +334,7 @@ fn script_src(url: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Fragment mode — how `render_dashboard` reuses the 33 single-figure tools.
+// Fragment mode — how `render_dashboard` reuses the 34 single-figure tools.
 //
 // A dashboard is a page of `<iframe srcdoc>` panels, one per figure. Naively it
 // would call each tool and embed the returned document, but each document
@@ -619,6 +639,19 @@ fn look_payload(kind: &'static str, payload: Value) -> (String, Value) {
             (format!("chart.{which}"), payload)
         }
         "donut" => (kind.to_owned(), json!({ "data": payload })),
+        // A plot is judged against the marks its dry run drew (6.1). With no dry run there are none to judge,
+        // so its look is judged as a custom figure's that follows the look (the plot page calls `useLook`):
+        // deferred to the page.
+        "plot" => match payload.get("seen") {
+            Some(seen) => {
+                let main = seen["main"].as_str().unwrap_or("point");
+                (format!("plot.{main}"), seen.clone())
+            }
+            None => (
+                "custom".to_owned(),
+                json!({ "script": "V.useLook('plot')" }),
+            ),
+        },
         _ => (kind.to_owned(), payload),
     }
 }

@@ -215,7 +215,7 @@ fn test_figure_requires_a_tool() {
 // A panel names `render_figure`, because that is the only figure tool the model
 // can see (#142)
 //
-// The 33 per-figure tools are still REGISTERED but no longer ADVERTISED, so
+// The 34 per-figure tools are still REGISTERED but no longer ADVERTISED, so
 // `render_figure` is the one figure name in the model's roster — and therefore
 // the one it writes into a panel. Measured live on Versa: asked for a dashboard
 // with one chart, the model sent
@@ -1501,11 +1501,11 @@ fn exactly_five_a2ui_tools_are_advertised() {
 /// hand-written list — registration and dispatch are different maps, and a name
 /// can be in one and not the other.
 /// `every_kind_reports_bad_arguments_against_render_figure` below covers that
-/// join, by walking all 33 kinds through the dispatcher itself.
+/// join, by walking all 34 kinds through the dispatcher itself.
 #[test]
 fn every_kind_resolves_to_a_real_figure_tool() {
     let router = AutoVisualiserRouter::new();
-    assert_eq!(FigureKind::ALL.len(), 33);
+    assert_eq!(FigureKind::ALL.len(), 34);
     for kind in FigureKind::ALL {
         assert!(
             router.figure_router.has_route(kind.tool_name()),
@@ -1611,7 +1611,7 @@ async fn the_standalone_vocabulary_keeps_naming_the_tool() {
 
 /// The no-regression proof, aimed at the only place behaviour could differ.
 ///
-/// For 32 of the 33 kinds `render_figure` builds `{"data": …}` and calls
+/// For 33 of the 34 kinds `render_figure` builds `{"data": …}` and calls
 /// `call_figure_tool` — byte for byte the call the dashboard already makes, so
 /// equivalence there is structural, and `every_kind_resolves_to_a_real_figure_tool`
 /// covers the part that could actually be wrong (the kind → tool join). What
@@ -1759,6 +1759,15 @@ async fn describe_figure_answers_for_every_kind_and_lists_them_all() {
             .describe_figure(Parameters(DescribeFigureParams { kind: Some(*kind), ..Default::default() }))
             .await
             .unwrap_or_else(|e| panic!("describe_figure({}) failed: {e:?}", kind.slug()));
+        // A plot's words are the guide itself, as plain text: escaped into JSON they cost 50 tokens more.
+        if *kind == FigureKind::Plot {
+            let guide = result_text(&described);
+            assert_eq!(guide.trim(), include_str!("figure/text/plot-guide.md").trim());
+            for word in ["title", "caption", "table", "script"] {
+                assert!(guide.contains(word), "the plot guide does not say it takes a {word}");
+            }
+            continue;
+        }
         let body: serde_json::Value =
             serde_json::from_str(&result_text(&described)).expect("describe returns JSON");
         assert_eq!(body["kind"], kind.slug());

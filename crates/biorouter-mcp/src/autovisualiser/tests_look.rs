@@ -9,10 +9,10 @@ fn example(kind: FigureKind) -> Value {
     serde_json::from_str::<Value>(&text).unwrap()["data"].take()
 }
 
+/// A figure drawn as the daemon draws it: a plot with its dry run's answer (`fixture_runner`).
 async fn figure(call: Value) -> CallToolResult {
     let params = serde_json::from_value(call.clone()).unwrap();
-    A2uiRouter::new()
-        .render_figure(Parameters(params))
+    plot_runner::scoped(Some(fixture_runner()), A2uiRouter::new().render_figure(Parameters(params)))
         .await
         .unwrap_or_else(|e| panic!("{call}: {}", e.message))
 }
@@ -111,6 +111,11 @@ async fn every_kind_is_told_its_marks_and_no_look_it_was_not_given() {
         marks.sort_unstable();
         match kind {
             FigureKind::Chart => assert_eq!(marks, ["chart.bar", "chart.line", "chart.scatter"]),
+            // A plot's marks are its six mark types; its dry run says which one it drew most of.
+            FigureKind::Plot => assert_eq!(
+                marks,
+                ["plot.area", "plot.bar", "plot.box", "plot.cell", "plot.line", "plot.point"]
+            ),
             _ => assert_eq!(marks, [slug]),
         }
     }

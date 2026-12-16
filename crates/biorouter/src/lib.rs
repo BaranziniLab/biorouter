@@ -32,6 +32,7 @@ pub mod elicitation_answer;
 pub mod execution;
 pub mod extension_install;
 pub mod extension_rename;
+pub mod figure_worker;
 pub mod folder_access;
 pub mod fork_safety;
 pub mod guardrails;
