@@ -58,12 +58,11 @@ window.BAAM_DETAILS = {
     ],
     tools: ['get_spoke_schema', 'resolve_entity', 'describe_node', 'find_path', 'query_spoke'],
     skills: ['spoke-knowledge-graph'],
-    needs: 'A passcode from UCSF, from the credentials page below. uv and Python 3.11 or later.',
+    needs: 'No passcode. UCSF network or VPN access: it connects through the SPOKE gateway with its shared public read-only account. uv and Python 3.11 or later.',
     sources: [
       'SPOKE knowledge graph (Neo4j, about 43 million nodes)',
       'Identifiers it resolves: DOID, Entrez, Ensembl, DrugBank, UMLS CUI, UBERON and GO'
-    ],
-    links: [{ label: 'SPOKEAgent credentials page', href: 'https://wiki.library.ucsf.edu/spaces/~Wanjun.Gu@ucsf.edu/pages/755904655/SPOKEAgent+Credentials' }]
+    ]
   },
   'biorouter-codegraph': {
     domain: 'Code',
@@ -143,21 +142,27 @@ window.BAAM_DETAILS = {
   },
   literature: {
     domain: 'Literature',
-    what: 'Built on the BRXT adapter kit: every request goes to a fixed address, and a key is sent only to its own service. It reads scholarly metadata from OpenAlex, Crossref, PubMed (NCBI E-utilities), Semantic Scholar, bioRxiv and medRxiv, and Unpaywall, and returns the JSON with the exact request, so DOIs, PMIDs, titles and authors can be checked against the source. It is read only. It replaces StructuredPaperSearchAgent.',
+    what: 'Built on the BRXT adapter kit: every request goes to a fixed address, and a key is sent only to its own service. Typed tools search and read scholarly records in OpenAlex, Crossref, PubMed (NCBI E-utilities), Semantic Scholar, Europe PMC, bioRxiv and medRxiv, and arXiv; look up authors by identifier in OpenAlex, Semantic Scholar and ORCID, and organizations in ROR; map identifiers with the PMC ID Converter; trace citations with OpenCitations and OpenAlex; and check a DOI\'s open-access evidence in Unpaywall. It is read only and never follows links returned in records. It replaces StructuredPaperSearchAgent.',
     asks: [
       'Check the DOIs in this reference list against Crossref and flag any that do not resolve.',
       'Find OpenAlex works on multiple sclerosis and single cell RNA-seq from the last two years.',
       'Look up this PMID in PubMed and confirm the authors, journal and year.'
     ],
-    tools: ['literature_status', 'literature_get'],
-    needs: 'LITERATURE_CONTACT_EMAIL, which the services use to identify the caller (Unpaywall refuses requests without it). SEMANTIC_SCHOLAR_API_KEY is optional and goes only to api.semanticscholar.org. It needs uv.',
+    tools: ['literature_status', 'literature_openalex_search', 'literature_crossref_search', 'literature_pubmed_search', 'literature_semantic_scholar_search', 'literature_europe_pmc_search', 'literature_openalex_work', 'literature_crossref_work', 'literature_pubmed_summary', 'literature_semantic_scholar_paper', 'literature_arxiv_lookup', 'literature_preprint_recent', 'literature_ror_search', 'literature_ror_lookup', 'literature_openalex_author', 'literature_semantic_scholar_author', 'literature_orcid_works', 'literature_ncbi_id_convert', 'literature_opencitations_citations', 'literature_openalex_citing', 'literature_openalex_referenced', 'literature_unpaywall_lookup'],
+    needs: 'LITERATURE_CONTACT_EMAIL, which OpenAlex, Crossref, PubMed, the PMC ID Converter and Unpaywall use to identify the caller (Unpaywall refuses requests without it). SEMANTIC_SCHOLAR_API_KEY is optional and goes only to api.semanticscholar.org. It needs uv.',
     sources: [
       'PubMed, through NCBI E-utilities',
       'OpenAlex API',
       'Crossref REST API',
       'Semantic Scholar Graph API v1',
       'bioRxiv and medRxiv API (api.biorxiv.org)',
-      'Unpaywall API v2'
+      'Unpaywall API v2',
+      'Research Organization Registry API v2',
+      'ORCID anonymous public API',
+      'Europe PMC Articles REST API',
+      'PMC ID Converter',
+      'OpenCitations Index API v2',
+      'arXiv metadata API'
     ]
   },
   'folklore-clinical-variant-interpretation-mcp': {
@@ -267,26 +272,26 @@ window.BAAM_DETAILS = {
   },
   zotero: {
     domain: 'Literature',
-    what: 'Built on the BRXT adapter kit: every request goes to a fixed address, and a key is sent only to its own service. It reaches the Zotero Web API for a user or group library: items, collections, tags and searches. Public libraries read without a key. zotero_get only reads, so it runs without asking; zotero_write only creates items and collections, and Biorouter asks before each call; editing and deleting are not offered.',
+    what: 'Built on the BRXT adapter kit: every request goes to a fixed address, and a key is sent only to its own service. It reaches the Zotero Web API for a user or group library: items, collections, tags and searches. Public libraries read without a key. zotero_get only reads, so Smart approval runs it without asking; zotero_write only creates items and collections, and whether Biorouter asks first follows your permission mode; editing and deleting are not offered.',
     asks: [
       'List the collections in my Zotero user library (my user ID is 1234567).',
       'Find items tagged multiple sclerosis in our group library and return their titles and DOIs.',
       'Summarize this exported Zotero item JSON and show its identifiers.'
     ],
     tools: ['zotero_status', 'zotero_get', 'zotero_write'],
-    needs: 'ZOTERO_API_KEY (secret) for a private library, sent only to api.zotero.org. ZOTERO_USER_ID or ZOTERO_GROUP_ID names the library. It needs uv.',
+    needs: 'ZOTERO_API_KEY (secret) for a private library, sent only to api.zotero.org in a header. The library\'s numeric ID goes in the tool path. It needs uv.',
     sources: ['Zotero Web API (api.zotero.org)']
   },
   'biorouter-markitdown': {
     domain: 'Productivity',
-    what: 'Wraps Microsoft\'s MarkItDown 0.1.9 (MIT, Copyright (c) Microsoft Corporation) as one tool, convert_to_markdown, that converts a local file or a URL to Markdown. It is meant for the formats the built-in document tools do not read: PowerPoint, EPUB, Outlook .msg, older .xls, notebooks, ZIP archives, image and audio metadata, YouTube transcripts, RSS and Wikipedia pages. MarkItDown is installed with only the extras docx, outlook, pdf, pptx, xls, xlsx and youtube-transcription, so speech is never transcribed (audio gives its metadata only) and the Azure cloud converters and PyMuPDF are not installed. The tool refuses addresses on this machine and link-local addresses and never loads MarkItDown plugins. Its error messages are ported from Microsoft\'s markitdown-mcp (MIT). Adam Fourney is the listed author of markitdown and markitdown-mcp, and MarkItDown\'s PDF converter carries work by the GitHub account lesyk.',
+    what: 'Wraps Microsoft\'s MarkItDown 0.1.9 (MIT, Copyright (c) Microsoft Corporation) as one tool, convert_to_markdown, that converts a public URL, a data URI or a file in a local folder you approve to Markdown. It is meant for the formats the built-in document tools do not read: PowerPoint, EPUB, Outlook .msg, older .xls, notebooks, WAV metadata, RSS and Wikipedia pages; Word, PDF, Excel, HTML, CSV, JSON and XML work too. Standalone ZIP archives and YouTube transcripts are not converted, image metadata is not read, speech is never transcribed, and the Azure cloud converters and PyMuPDF are not installed. The tool connects only to checked public addresses, checks every redirect, caps what it reads and never loads MarkItDown plugins. Its error messages are ported from Microsoft\'s markitdown-mcp (MIT). Adam Fourney is the listed author of markitdown and markitdown-mcp, and MarkItDown\'s PDF converter carries work by the GitHub account lesyk.',
     asks: [
       'Convert ~/Downloads/slides.pptx to Markdown and summarize each slide.',
       'Read the Outlook message ~/Documents/invite.msg and tell me who sent it and what it asks.',
       'Convert the Wikipedia page on multiple sclerosis to Markdown and list its section headings.'
     ],
     tools: ['convert_to_markdown'],
-    needs: 'No credentials. MarkItDown and the converters for these formats install with the extension. It needs uv, and on a Mac macOS 13 or later. Image and audio metadata come from exiftool when it is installed.',
+    needs: 'No credentials. To read local files, name their folders in MARKITDOWN_ALLOWED_ROOTS; with it unset, only public URLs and data URIs are read. MarkItDown and the converters for these formats install with the extension. It needs uv, and on a Mac macOS 13 or later.',
     sources: ['Local documents, and http or https URLs, that you name']
   },
   adaptyvbiofoundry: {

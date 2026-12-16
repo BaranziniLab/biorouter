@@ -177,7 +177,7 @@
       "manifest_name": "cdw",
       "repository": "BaranziniLab/biorouter-ucsf-cdw",
       "group": "ucsf",
-      "version": "0.7.2",
+      "version": "0.7.3",
       "status": "active",
       "aliases": [
         "cdwagent"
@@ -266,9 +266,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.7.2",
+        "tag": "v0.7.3",
         "asset": "cdwagent.brxt",
-        "sha256": "8bb11fc59e57c89c1fc21db4f100f9f33aeb5d8937d3e658f764ee2bd3e8ce7d"
+        "sha256": "6e6a3ba146c69bd0d668daf0fe1e57cfa820ae89e9fa14277798a5a103b9ff65"
       },
       "privacy": "private",
       "affiliation": [
@@ -312,6 +312,13 @@
           "version": "0.7.2",
           "date": "2026-12-02",
           "note": "Unified README opening (UCSF CDW; A Biorouter extension for the UCSF Clinical Data Warehouse.) and links to the renamed repositories. No code, tool, id or engine change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.7.3",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon (icon.svg in the bundle). No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -453,7 +460,7 @@
       "manifest_name": "ucsfomop",
       "repository": "BaranziniLab/biorouter-ucsf-omop",
       "group": "ucsf",
-      "version": "0.4.2",
+      "version": "0.4.3",
       "status": "active",
       "aliases": [
         "ucsfomopagent",
@@ -499,9 +506,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.4.2",
+        "tag": "v0.4.3",
         "asset": "ucsfomopagent.brxt",
-        "sha256": "33e9e4285dcb6bf07e8c4c0292187a8e10f98435077100f1d42cf59bc455bb8f"
+        "sha256": "32e67eb2388bb769df95d5e557a772c39a6a1d1cfd395bb56561f335e589f541"
       },
       "privacy": "private",
       "affiliation": [
@@ -547,6 +554,13 @@
           "version": "0.4.2",
           "date": "2026-12-02",
           "note": "Naming patch: repository is now BaranziniLab/biorouter-ucsf-omop, README opens with the display name UCSF OMOP and the line A Biorouter extension for the UCSF OMOP de-identified clinical database. Code, tools, id and manifest display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.4.3",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon (icon.svg in the bundle). No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -672,7 +686,7 @@
       "manifest_name": "biorouter-playwright",
       "repository": "BaranziniLab/biorouter-playwright",
       "group": "tools",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "status": "active",
       "aliases": [
         "playwrightagent"
@@ -721,9 +735,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.2",
+        "tag": "v0.2.3",
         "asset": "playwrightagent.brxt",
-        "sha256": "76c55a81082370afed99fd35b3323582a708fba500368ad4d8aeeeacdd139017"
+        "sha256": "8874c28c2fce7c2ee39e0ff87e6fbb518e3dd89baa7b9c9da132e6d3c7ca0350"
       },
       "privacy": "public",
       "affiliation": null,
@@ -763,6 +777,13 @@
           "note": "Use the canonical repository URL and display name in the bundled manifest. Preserve the extension ID and existing asset filenames.",
           "origin": "in-house",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.3",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon and ships the work merged on main since the last release: the release workflow needs a confirmed lookup of the previous release. No code, tool or id change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
         }
       ],
       "contributors": [
@@ -779,7 +800,7 @@
       "manifest_name": "spokeagent",
       "repository": "BaranziniLab/biorouter-spoke",
       "group": "tools",
-      "version": "0.5.2",
+      "version": "0.5.3",
       "status": "superseded_by:spoke",
       "aliases": [
         "spoke"
@@ -787,7 +808,7 @@
       "renamed_locally_to": "spoke",
       "job": "knowledge-graph.spoke",
       "role": "tool",
-      "summary": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Access requires a passcode from UCSF (see credentials page).",
+      "summary": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Connects through the SPOKE gateway with its shared public read-only account; no passcode is needed. Requires network access to the UCSF-hosted gateway.",
       "keywords": [
         "UCSF",
         "MCP",
@@ -802,7 +823,7 @@
             "kind": "dataset",
             "name": "SPOKE knowledge graph (Neo4j, about 43 million nodes)",
             "url": "https://spoke.rbvi.ucsf.edu",
-            "terms": "the lab's own graph; reached with a passcode from UCSF (SPOKEAgent's BAAM details and README); the sources it integrates keep their own terms",
+            "terms": "the lab's own graph; reached through the SPOKE gateway public read-only account; the sources it integrates keep their own terms",
             "credit": "Baranzini Lab, UCSF",
             "cite": null,
             "how": "read at run time"
@@ -825,9 +846,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.5.2",
+        "tag": "v0.5.3",
         "asset": "spokeagent.brxt",
-        "sha256": "364328caaffcf507096707894818aa186efc3304f28139782ffd604fca604728"
+        "sha256": "573ee8a40864ed0c93f0b46cc5030c9e7573ff8c1f43cc98899dee57615eb5e4"
       },
       "privacy": "public",
       "affiliation": null,
@@ -871,6 +892,13 @@
           "version": "0.5.2",
           "date": "2026-12-02",
           "note": "Naming patch: repository is now BaranziniLab/biorouter-spoke, README opens with the display name SPOKE Knowledge Graph and the line A Biorouter extension for the SPOKE knowledge graph. Code, tools, id and manifest display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.5.3",
+          "date": "2026-12-15",
+          "note": "Gateway public read-only access with certificate verification; removes embedded database credentials and the legacy passcode route.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -899,7 +927,7 @@
       "manifest_name": "spoke",
       "repository": "BaranziniLab/biorouter-spoke",
       "group": "tools",
-      "version": "0.5.2",
+      "version": "0.5.4",
       "status": "active",
       "aliases": [
         "spokeagent",
@@ -907,7 +935,7 @@
       ],
       "job": "knowledge-graph.spoke",
       "role": "tool",
-      "summary": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Access requires a passcode from UCSF (see credentials page). Replaces SPOKEAgent.",
+      "summary": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Connects through the SPOKE gateway with its shared public read-only account; no passcode is needed. Requires network access to the UCSF-hosted gateway. Replaces SPOKEAgent.",
       "keywords": [
         "UCSF",
         "MCP",
@@ -922,7 +950,7 @@
             "kind": "dataset",
             "name": "SPOKE knowledge graph (Neo4j, about 43 million nodes)",
             "url": "https://spoke.rbvi.ucsf.edu",
-            "terms": "the lab's own graph; reached with a passcode from UCSF (SPOKEAgent's BAAM details and README); the sources it integrates keep their own terms",
+            "terms": "the lab's own graph; reached through the SPOKE gateway public read-only account; the sources it integrates keep their own terms",
             "credit": "Baranzini Lab, UCSF",
             "cite": null,
             "how": "read at run time"
@@ -944,9 +972,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.5.2",
+        "tag": "v0.5.4",
         "asset": "spokeagent.brxt",
-        "sha256": "364328caaffcf507096707894818aa186efc3304f28139782ffd604fca604728"
+        "sha256": "2a87d2a819fedd952003e503ac14a94eb44383ada384a1fe01f5114896531cb3"
       },
       "privacy": "public",
       "affiliation": null,
@@ -990,6 +1018,20 @@
           "version": "0.5.2",
           "date": "2026-12-02",
           "note": "Naming patch: repository is now BaranziniLab/biorouter-spoke, README opens with the display name SPOKE Knowledge Graph and the line A Biorouter extension for the SPOKE knowledge graph. Code, tools, id and manifest display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.5.3",
+          "date": "2026-12-15",
+          "note": "Gateway public read-only access with certificate verification; removes embedded database credentials and the legacy passcode route.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.5.4",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon (icon.svg in the bundle). No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -1117,7 +1159,7 @@
       "manifest_name": "biorouter-codegraph",
       "repository": "Broccolito/biorouter-codegraph",
       "group": "tools",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "status": "active",
       "aliases": [
         "codegraphagent"
@@ -1167,9 +1209,9 @@
       },
       "licence": "Apache-2.0 AND MIT",
       "release": {
-        "tag": "v0.2.2",
+        "tag": "v0.2.3",
         "asset": "codegraphagent.brxt",
-        "sha256": "4dc0ed632f0f9efa0e877245db7a72a347fe8d6068d82794077dc3b3da7eb36c"
+        "sha256": "6508c320bc25318fbb21ec2c8637774c68a83f6c720a85f272fc70ed08725432"
       },
       "privacy": "public",
       "affiliation": null,
@@ -1205,6 +1247,13 @@
           "note": "README and manifest name the canonical repository. Bundled executable modules, engine surface and credited notices are unchanged.",
           "origin": "in-house",
           "licence": "Apache-2.0 AND MIT"
+        },
+        {
+          "version": "0.2.3",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon and ships the work merged on main since the last release: a call needs an existing, resolved project folder and an allowed engine tool, and the engine download and extraction are bounded. No tool or id change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0 AND MIT"
         }
       ],
       "contributors": [
@@ -1221,7 +1270,7 @@
       "manifest_name": "bioroffice",
       "repository": "BaranziniLab/biorouter-office",
       "group": "tools",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "status": "active",
       "aliases": [],
       "job": "office.cli-document-editing",
@@ -1278,9 +1327,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v1.2.1",
+        "tag": "v1.2.2",
         "asset": "bioroffice.brxt",
-        "sha256": "c96d8f43687cf01331a662ed9d55dba91d84fdf5c9f94b5ebe0869ea768fc723"
+        "sha256": "6433b61bb54550249fc31b9ac87a7535a135ba61c17649e156fd0608da2d3562"
       },
       "privacy": "public",
       "affiliation": null,
@@ -1365,6 +1414,13 @@
           "version": "1.2.1",
           "date": "2026-12-03",
           "note": "Standardized the Baranzini Lab credit in the repository and bundled README and NOTICE.",
+          "origin": "third-party",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "1.2.2",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon and ships the work merged on main since the last release: the MCP proxy accepts only supported document and guidance commands, pinned OfficeCLI downloads are verified before use, and the engine starts with a temporary home on macOS and Linux. No tool or id change.",
           "origin": "third-party",
           "licence": "Apache-2.0"
         }
@@ -1635,7 +1691,7 @@
       "manifest_name": "benchling",
       "repository": "BaranziniLab/biorouter-benchling",
       "group": "adapters",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "status": "active",
       "aliases": [
         "benchlingagent",
@@ -1783,9 +1839,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.2",
+        "tag": "v0.2.3",
         "asset": "benchlingagent.brxt",
-        "sha256": "72eda2db1add5576b37000b9fbaab45459a854f93d0a426611a59d1836277354"
+        "sha256": "4e4522cd095d0095c7c3b0c8f98aea3d6848578d614701d53108ab0e7dddf28f"
       },
       "privacy": "public",
       "affiliation": null,
@@ -1868,6 +1924,13 @@
           "version": "0.2.2",
           "date": "2026-12-02",
           "note": "README unified with the Biorouter extension naming convention (title Benchling, opening line A Biorouter extension for Benchling). No code, tool, id or dependency change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.3",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon (icon.svg in the bundle). No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -2119,7 +2182,7 @@
       "manifest_name": "dnanexus",
       "repository": "BaranziniLab/biorouter-dnanexus",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.3",
       "status": "active",
       "aliases": [
         "dnanexusagent",
@@ -2267,9 +2330,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.3",
         "asset": "dnanexusagent.brxt",
-        "sha256": "3ef62988500ce9d0f659cb6fcd78f49f882c4dfd38ef255b49fcdac5b62fcd80"
+        "sha256": "7a3d35e67022d4823e4b186f0e8b9e718f5b40a9591dc058e3020274d6f6d092"
       },
       "privacy": "public",
       "affiliation": null,
@@ -2333,6 +2396,13 @@
           "version": "0.2.1",
           "date": "2026-12-01",
           "note": "Provenance and credits section in the README and NOTICE, provenance record, adapter kit 1.1.0. No tool changes.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.3",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon and ships the work merged on main since the last release: the canonical repository name, documented result handling and narrower automatic checks. No tool or id change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -2902,7 +2972,7 @@
       "manifest_name": "protocolsio",
       "repository": "BaranziniLab/biorouter-protocols-io",
       "group": "adapters",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "status": "active",
       "aliases": [
         "protocolsioagent",
@@ -3050,9 +3120,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.2",
+        "tag": "v0.2.3",
         "asset": "protocolsioagent.brxt",
-        "sha256": "52bc893c51046eb6ee4cf039739ca4eda43bbbf4399a97d90925c2b4c8bf5624"
+        "sha256": "0e5225c507a48c56602f9767f1299bcf0f422d1d63f4454b828c98176447669e"
       },
       "privacy": "public",
       "affiliation": null,
@@ -3126,6 +3196,13 @@
           "version": "0.2.2",
           "date": "2026-12-02",
           "note": "README unified: title Protocols.io, opening line 'A Biorouter extension for protocols.io.', source and releases link to biorouter-protocols-io. No code, tool, id or engine change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.3",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon (icon.svg in the bundle). No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -3500,7 +3577,7 @@
       "manifest_name": "idc",
       "repository": "BaranziniLab/biorouter-imaging-data-commons",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "active",
       "aliases": [
         "idcagent",
@@ -3596,9 +3673,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "idcagent.brxt",
-        "sha256": "62708fb13c0aa20b30ccd2d30d5761f950431fd0763881b124217982cf7a3f00"
+        "sha256": "d36a9ff7a1a0480e939a9bef717dc8917121277ac8ce94a614a97662ac65770c"
       },
       "privacy": "public",
       "affiliation": null,
@@ -3635,6 +3712,13 @@
           "version": "0.2.1",
           "date": "2026-12-02",
           "note": "Naming patch: repository is now BaranziniLab/biorouter-imaging-data-commons, README opens with the display name and the line A Biorouter extension for NCI Imaging Data Commons. Bridge code, tools, skill text, id and bundle name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon and ships the work merged on main since the last release: the canonical repository name, a check of the IDC client's identity and narrower automatic checks. No tool or id change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -3913,7 +3997,7 @@
       "manifest_name": "literature",
       "repository": "BaranziniLab/biorouter-literature",
       "group": "adapters",
-      "version": "0.2.3",
+      "version": "0.3.0",
       "status": "active",
       "aliases": [
         "literatureagent",
@@ -3924,7 +4008,7 @@
       ],
       "job": "literature.scholarly-api",
       "role": "data-access",
-      "summary": "Search and read scholarly metadata from OpenAlex, Crossref, PubMed, Semantic Scholar, bioRxiv and medRxiv, and Unpaywall for citation checks and evidence review. Your Semantic Scholar key goes only to Semantic Scholar. Replaces StructuredPaperSearchAgent. Replaces LiteratureAgent. Tools: literature_status, literature_get.",
+      "summary": "Search and read public scholarly metadata from OpenAlex, Crossref, PubMed, Semantic Scholar, Europe PMC, bioRxiv and medRxiv, and arXiv, look up authors by identifier and organizations in ROR, trace citations with OpenCitations and OpenAlex, and check DOI open-access status in Unpaywall. Your Semantic Scholar key goes only to Semantic Scholar. Replaces StructuredPaperSearchAgent. Replaces LiteratureAgent. 22 tools.",
       "keywords": [
         "MCP",
         "Literature",
@@ -4035,7 +4119,7 @@
             "kind": "service",
             "name": "PubMed, through NCBI E-utilities",
             "url": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
-            "terms": "NLM does not claim the copyright on the abstracts in PubMed, though journal publishers or authors may, and NCBI places no restrictions on the molecular data it holds, though submitters may claim rights in theirs; scripts are to send E-utilities requests to eutils.ncbi.nlm.nih.gov, make no more than 3 requests a second, pass the tool and email parameters, run any series of more than 100 requests at weekends or between 9 pm and 5 am Eastern Time on weekdays, and make NCBI's disclaimer and copyright notice evident to their users (NCBI policies page, https://www.ncbi.nlm.nih.gov/home/about/policies/, read 2026-11-27)",
+            "terms": "NLM does not claim the copyright on the abstracts in PubMed, though journal publishers or authors may, and NCBI places no restrictions on the molecular data it holds, though submitters may claim rights in theirs; scripts are to send E-utilities requests to eutils.ncbi.nlm.nih.gov, make no more than 3 requests a second, pass the tool and email parameters, run any series of more than 100 requests at weekends or between 9 pm and 5 am Eastern Time on weekdays, and make NCBI's disclaimer and copyright notice evident to their users (NCBI policies page, https://www.ncbi.nlm.nih.gov/home/about/policies/, read 2026-11-27) Usage and rights rechecked 2026-12-04 at https://www.ncbi.nlm.nih.gov/books/NBK25497/ and https://www.ncbi.nlm.nih.gov/About/disclaimer.html.",
             "credit": "National Center for Biotechnology Information, US National Library of Medicine",
             "cite": null,
             "how": "read at run time"
@@ -4044,7 +4128,7 @@
             "kind": "service",
             "name": "OpenAlex API",
             "url": "https://openalex.org",
-            "terms": "OpenAlex releases every record under CC0, in the public domain; a free account's API key gets $1 of API usage a day and calls without a key get $0.10 a day, and the API takes up to 10 requests a second without a key and 30 with a free key (OpenAlex's help pages https://help.openalex.org/access/pricing.md, https://help.openalex.org/access/example-costs.md and https://help.openalex.org/api/authentication.md, read 2026-11-28)",
+            "terms": "OpenAlex releases every record under CC0, in the public domain; a free account's API key gets $1 of API usage a day and calls without a key get $0.10 a day, and the API takes up to 10 requests a second without a key and 30 with a free key (OpenAlex's help pages https://help.openalex.org/access/pricing.md, https://help.openalex.org/access/example-costs.md and https://help.openalex.org/api/authentication.md, read 2026-11-28) Authentication and CC0 terms rechecked 2026-12-04 at https://help.openalex.org/api/authentication/ and https://help.openalex.org/data/licenses/. Anonymous cursor paging beyond the first page requires a key.",
             "credit": "OurResearch",
             "cite": null,
             "how": "read at run time"
@@ -4053,7 +4137,7 @@
             "kind": "service",
             "name": "Crossref REST API",
             "url": "https://www.crossref.org",
-            "terms": "No sign-up is needed, almost none of the metadata is subject to copyright and it may be used for any purpose, though some abstracts may be under their publishers' or authors' copyright; the polite pool asks for a mailto address (Crossref REST API page, https://www.crossref.org/documentation/retrieve-metadata/rest-api/, read 2026-11-27)",
+            "terms": "No sign-up is needed, almost none of the metadata is subject to copyright and it may be used for any purpose, though some abstracts may be under their publishers' or authors' copyright; the polite pool asks for a mailto address (Crossref REST API page, https://www.crossref.org/documentation/retrieve-metadata/rest-api/, read 2026-11-27) Public limits rechecked 2026-12-04 at https://www.crossref.org/documentation/retrieve-metadata/rest-api/access-and-authentication. Public searches are limited to one request per second and one concurrent request.",
             "credit": "Crossref",
             "cite": null,
             "how": "read at run time"
@@ -4062,16 +4146,16 @@
             "kind": "service",
             "name": "Semantic Scholar Graph API v1",
             "url": "https://www.semanticscholar.org",
-            "terms": "The Allen Institute for Artificial Intelligence (AI2) grants a limited, non-exclusive, terminable licence to use the API to reach and display the data Semantic Scholar serves, which stay under the licences that come with them (such as CC BY-NC or ODC-BY) and, for third-party content, its owners' terms; users may not redistribute or sublicense the API or exceed or get around its rate limits, are to credit Semantic Scholar in material that draws on it, and are to cite The Semantic Scholar Open Data Platform in scientific publications whose results used it (Semantic Scholar API License Agreement, last updated May 17, 2023, https://www.semanticscholar.org/product/api/license, read 2026-11-28)",
+            "terms": "The Allen Institute for Artificial Intelligence (AI2) grants a limited, non-exclusive, terminable licence to use the API to reach and display the data Semantic Scholar serves, which stay under the licences that come with them (such as CC BY-NC or ODC-BY) and, for third-party content, its owners' terms; users may not redistribute or sublicense the API or exceed or get around its rate limits, are to credit Semantic Scholar in material that draws on it, and are to cite The Semantic Scholar Open Data Platform in scientific publications whose results used it (Semantic Scholar API License Agreement, last updated May 17, 2023, https://www.semanticscholar.org/product/api/license, read 2026-11-28) Scope rechecked 2026-12-04 at https://api.semanticscholar.org/license/. The default grant covers specified internal noncommercial research or education use. Public displays require provider credit, logo and a source link with utm_source=api.",
             "credit": "Allen Institute for AI",
-            "cite": null,
+            "cite": "The Semantic Scholar Open Data Platform, the paper the API License Agreement asks scientific publications to cite (https://www.semanticscholar.org/paper/cb92a7f9d9dbcf9145e32fdfa0e70e2a6b828eb1)",
             "how": "read at run time"
           },
           {
             "kind": "service",
             "name": "bioRxiv and medRxiv API (api.biorxiv.org)",
             "url": "https://api.biorxiv.org",
-            "terms": "The API page states no terms of use; the metadata it returns for each preprint includes its license (https://api.biorxiv.org/, read 2026-11-28)",
+            "terms": "The API page states no terms of use; the metadata it returns for each preprint includes its license (https://api.biorxiv.org/, read 2026-11-28) Distribution terms rechecked 2026-12-04 at https://www.biorxiv.org/about-biorxiv. Authors retain copyright and select item-specific reuse terms. A numerical API quota is unverified.",
             "credit": "Cold Spring Harbor Laboratory",
             "cite": null,
             "how": "read at run time"
@@ -4080,22 +4164,76 @@
             "kind": "service",
             "name": "Unpaywall API v2",
             "url": "https://unpaywall.org",
-            "terms": "Unpaywall runs on the OpenAlex database and gives the same data in its own record format; its REST API looks up one DOI a call, with an email address in the request, and its data feed is for subscribers (OpenAlex's help page https://help.openalex.org/access/unpaywall.md, read 2026-11-28); OpenAlex releases every record of that data under CC0 (https://help.openalex.org/access/pricing.md)",
+            "terms": "Unpaywall runs on the OpenAlex database and gives the same data in its own record format; its REST API looks up one DOI a call, with an email address in the request, and its data feed is for subscribers (OpenAlex's help page https://help.openalex.org/access/unpaywall.md, read 2026-11-28); OpenAlex releases every record of that data under CC0 (https://help.openalex.org/access/pricing.md) API and terms rechecked 2026-12-04 at https://data.unpaywall.org/products/api and https://data.unpaywall.org/legal/terms-of-service. The DOI lookup requires contact email. Search retired on 2026-09-18.",
             "credit": "OurResearch",
+            "cite": null,
+            "how": "read at run time"
+          },
+          {
+            "kind": "service",
+            "name": "Research Organization Registry API v2",
+            "url": "https://ror.org/registry",
+            "terms": "ROR IDs and metadata are CC0. The anonymous API currently permits 2,000 requests per five minutes per IP. Official registry and REST API docs read 2026-12-04 at https://ror.org/registry and https://ror.readme.io/docs/rest-api.",
+            "credit": "Research Organization Registry (Crossref, DataCite and California Digital Library)",
+            "cite": null,
+            "how": "read at run time"
+          },
+          {
+            "kind": "service",
+            "name": "ORCID anonymous public API",
+            "url": "https://info.orcid.org/public-client-terms-of-service/",
+            "terms": "Public API terms restrict use to noncommercial purposes and prohibit continuous polling. Anonymous section access is documented in general. Live availability of the works section is unverified. Terms and quotas read 2026-12-04 at https://info.orcid.org/public-client-terms-of-service/ and https://info.orcid.org/ufaqs/what-are-the-api-limits/.",
+            "credit": "ORCID, Inc.",
+            "cite": null,
+            "how": "read at run time"
+          },
+          {
+            "kind": "service",
+            "name": "Europe PMC Articles REST API",
+            "url": "https://dev.europepmc.org/RestfulWebService",
+            "terms": "The public REST API returns citation records and preprint metadata. Article licenses govern reuse. A numerical REST quota and general metadata license are unverified. API and copyright pages read 2026-12-04 at https://dev.europepmc.org/RestfulWebService and https://dev.europepmc.org/Copyright.",
+            "credit": "Europe PMC, EMBL European Bioinformatics Institute",
+            "cite": null,
+            "how": "read at run time"
+          },
+          {
+            "kind": "service",
+            "name": "PMC ID Converter",
+            "url": "https://pmc.ncbi.nlm.nih.gov/tools/id-converter-api/",
+            "terms": "The service maps identifiers for articles held in PMC and requests application and developer contact details. The mapping carries no open-access determination. A converter-specific quota is unverified. Documentation and copyright policy read 2026-12-04 at https://pmc.ncbi.nlm.nih.gov/tools/id-converter-api/ and https://pmc.ncbi.nlm.nih.gov/about/copyright/.",
+            "credit": "National Center for Biotechnology Information, US National Library of Medicine",
+            "cite": null,
+            "how": "read at run time"
+          },
+          {
+            "kind": "service",
+            "name": "OpenCitations Index API v2",
+            "url": "https://api.opencitations.net/index/v2/",
+            "terms": "OpenCitations publishes its data under CC0. The API documents 180 requests per minute per IP and encourages a token. Dataset and API pages read 2026-12-04 at https://opencitations.net/ and https://api.opencitations.net/index/v2/.",
+            "credit": "OpenCitations",
+            "cite": null,
+            "how": "read at run time"
+          },
+          {
+            "kind": "service",
+            "name": "arXiv metadata API",
+            "url": "https://info.arxiv.org/help/api/user-manual.html",
+            "terms": "API terms allow descriptive metadata reuse. Article redistribution is separately licensed. The legacy API policy asks for one request every three seconds and one connection at a time. API manual and terms read 2026-12-04 at https://info.arxiv.org/help/api/user-manual.html and https://info.arxiv.org/help/api/tou.html.",
+            "credit": "arXiv, Cornell University",
             "cite": null,
             "how": "read at run time"
           }
         ],
         "references": [],
         "refused_sources": [],
-        "changes": null,
-        "built_with": "brxt-adapter-kit 1.0.1"
+        "changes": "Replaces the generic request tool with bounded, typed public scholarly metadata lookups tested using invented fixtures.",
+        "built_with": "brxt-adapter-kit 1.2.1"
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.3",
+        "tag": "v0.3.0",
         "asset": "literatureagent.brxt",
-        "sha256": "d4208088d812d6f76f7d7eddf7e14dedfa3666def8324764e7af45ce6ad06a4d"
+        "sha256": "076c8f9e4317752c08e0c2118ec9452641b745fd84e435afd59f239f39f0a642"
       },
       "privacy": "public",
       "affiliation": null,
@@ -4169,6 +4307,13 @@
           "version": "0.2.3",
           "date": "2026-12-02",
           "note": "Use the canonical repository URL in the bundled manifest and retain the extension identity and dependencies.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.3.0",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon and ships the work merged on main since the last release: literature_status and 21 typed metadata tools replace literature_get, and it adds ROR, ORCID, Europe PMC, the PMC ID Converter, OpenCitations and arXiv. Built with BRXT adapter kit 1.2.1.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -4892,7 +5037,7 @@
       "manifest_name": "chemoinformatics-tools",
       "repository": "BaranziniLab/biorouter-chemoinformatics",
       "group": "adapters",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "status": "active",
       "aliases": [
         "chemoinformaticsagent"
@@ -5055,9 +5200,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.2",
+        "tag": "v0.2.3",
         "asset": "chemoinformaticsagent.brxt",
-        "sha256": "9ebe763889e8bff4a166aeedd4bcb2aca739a883ffabfb80c12397436af86b12"
+        "sha256": "ae83b05f4aa31681b81333e6e054b7fe8c6c8182255a1b79dbff29eb4647a64b"
       },
       "privacy": "public",
       "affiliation": null,
@@ -5108,6 +5253,13 @@
           "version": "0.2.2",
           "date": "2026-12-02",
           "note": "Naming patch: repository is now BaranziniLab/biorouter-chemoinformatics and the README opens with the display name Chemoinformatics and the line A Biorouter extension for RDKit, PubChem and ChEMBL. Code, tools, id and display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.3",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon (icon.svg in the bundle). No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -5373,7 +5525,7 @@
       "manifest_name": "proteinstructure",
       "repository": "BaranziniLab/biorouter-protein-structure",
       "group": "adapters",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "status": "active",
       "aliases": [
         "proteinstructureagent",
@@ -5532,9 +5684,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.2",
+        "tag": "v0.2.3",
         "asset": "proteinstructureagent.brxt",
-        "sha256": "13a9877c25e7da27e25ea0e90f0e3dd5a23ddacd17dd824d0a48b3d3581fb410"
+        "sha256": "fafcccc184229709cd105303e940513f89d730a07e64b2d3301565f6797ff832"
       },
       "privacy": "public",
       "affiliation": null,
@@ -5601,6 +5753,13 @@
           "version": "0.2.2",
           "date": "2026-12-02",
           "note": "README opens with the display name and \"A Biorouter extension for RCSB PDB, AlphaFold DB and UniProt.\" and links the renamed repository's releases. No code, tool, id or engine change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.3",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon (icon.svg in the bundle). No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -5947,7 +6106,7 @@
       "manifest_name": "opentrons",
       "repository": "BaranziniLab/biorouter-opentrons",
       "group": "adapters",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "status": "active",
       "aliases": [
         "opentronsagent",
@@ -6127,9 +6286,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.3.1",
+        "tag": "v0.3.2",
         "asset": "opentronsagent.brxt",
-        "sha256": "2291834fef788811d134876526dad63b0be58e7b7bbf50e22d5d68481045ce41"
+        "sha256": "9c0db6e8b4cf60390682bbd153d9c0650b873e09306bc59fa0054aead7f2ae11"
       },
       "privacy": "public",
       "affiliation": null,
@@ -6175,6 +6334,13 @@
           "version": "0.3.1",
           "date": "2026-12-02",
           "note": "README opens with the display name and names the extension, not the old Agent name; links the renamed repository's releases. No tool, id or behaviour change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.3.2",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon (icon.svg in the bundle). No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -6553,7 +6719,7 @@
       "manifest_name": "lamindb",
       "repository": "BaranziniLab/biorouter-lamindb",
       "group": "adapters",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "status": "active",
       "aliases": [
         "lamindbagent",
@@ -6747,9 +6913,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.3.1",
+        "tag": "v0.3.2",
         "asset": "lamindbagent.brxt",
-        "sha256": "0616db2509e4829ca9115d24a388e68c9c4d184c66635d32091caa05d004730e"
+        "sha256": "f7337a7559fc77d52d7431f9fb67eef910168f444bfabfb87362eadea841ffe1"
       },
       "privacy": "public",
       "affiliation": null,
@@ -6804,6 +6970,13 @@
           "version": "0.3.1",
           "date": "2026-12-02",
           "note": "Bundle uses the canonical repository URL and the README uses the approved LaminDB wording. Tool identity, dependencies and credits are unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.3.2",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon (icon.svg in the bundle). No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -7084,7 +7257,7 @@
       "manifest_name": "cellxgenecensus",
       "repository": "BaranziniLab/biorouter-cellxgene-census",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "active",
       "aliases": [
         "cellxgenecensusagent",
@@ -7281,9 +7454,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "cellxgenecensusagent.brxt",
-        "sha256": "dcf4cf4feeca6c27734bf95eb0321831cedb4fe94c0ab18f90e4ae5f31d78e10"
+        "sha256": "de49c1c2d34c8db317b7bb3f727cb3a920e1585ffb7767b913f82f9479b987c5"
       },
       "privacy": "public",
       "affiliation": null,
@@ -7327,6 +7500,13 @@
           "version": "0.2.1",
           "date": "2026-12-02",
           "note": "Naming patch: README opens with the display name and the line A Biorouter extension for CELLxGENE Census, and names the extension it replaces as Single Cell Omics. Tools, id, bundle name and display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon (icon.svg in the bundle). No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -7668,7 +7848,7 @@
       "manifest_name": "primekg",
       "repository": "BaranziniLab/biorouter-primekg",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "active",
       "aliases": [
         "primekgagent",
@@ -7825,9 +8005,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "primekgagent.brxt",
-        "sha256": "a250830d6068e0a0e07bacaada66eb61de54125623faf404bd5c5417d1c6fa87"
+        "sha256": "da4d2d6465258df9920ad4324d111ef7a4119863f5c4552b266cdec5dc8444bf"
       },
       "privacy": "public",
       "affiliation": null,
@@ -7871,6 +8051,13 @@
           "version": "0.2.1",
           "date": "2026-12-02",
           "note": "README opens with the display name and the line A Biorouter extension for PrimeKG, and links the biorouter-primekg releases page; the release title drops the old Agent name. No code, tool, id or data change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon (icon.svg in the bundle). No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -8106,7 +8293,7 @@
       "manifest_name": "zotero",
       "repository": "BaranziniLab/biorouter-zotero",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "active",
       "aliases": [
         "zoteroagent",
@@ -8114,7 +8301,7 @@
       ],
       "job": "references.zotero-library",
       "role": "data-access",
-      "summary": "Read Zotero libraries, collections, items and tags through the Zotero web API, and add items or collections with approval. Your key goes only to api.zotero.org. Replaces ZoteroAgent. Tools: zotero_status, zotero_get, zotero_write.",
+      "summary": "Read Zotero libraries, collections, items and tags through the Zotero web API, and create items or collections. Your key goes only to api.zotero.org. Replaces ZoteroAgent. Tools: zotero_status, zotero_get, zotero_write.",
       "keywords": [
         "MCP",
         "Zotero",
@@ -8254,9 +8441,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "zoteroagent.brxt",
-        "sha256": "3cdbe03abc48a7e3ade35a35d96f19170c4e80c937d456bb473084a7e0342230"
+        "sha256": "38a85b2d3e243b7b11e047968e06e6254bba1f1b419c98c6e310524b15ee3794"
       },
       "privacy": "public",
       "affiliation": null,
@@ -8276,6 +8463,10 @@
         {
           "id": "tamarindbio",
           "boundary": "Zotero Library reaches a person's or group's Zotero reference library; Tamarind Bio reaches Tamarind Bio's hosted protein design and structure prediction jobs"
+        },
+        {
+          "id": "adaptyvbiofoundry",
+          "boundary": "Zotero Library reaches a person's or group's Zotero reference library; Adaptyv Biofoundry reaches Adaptyv Bio's protein testing foundry (experiments, cost estimates, results)"
         }
       ],
       "history": [
@@ -8311,6 +8502,13 @@
           "version": "0.2.1",
           "date": "2026-12-02",
           "note": "README opens with the Zotero Library display name and links the canonical repository. Tools, extension id and behavior are unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon and ships the work merged on main since the last release: hardened Zotero Web API requests (the key goes only in a header, create requests are checked on the four write routes, Web API v3), and tool text that describes Biorouter's permission modes. No tool or id change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -8479,7 +8677,7 @@
       "manifest_name": "biorouter-markitdown",
       "repository": "BaranziniLab/biorouter-markitdown",
       "group": "adapters",
-      "version": "0.3.3",
+      "version": "0.3.4",
       "status": "active",
       "aliases": [
         "markitdownagent",
@@ -8487,7 +8685,7 @@
       ],
       "job": "documents.markitdown-conversion",
       "role": "data-access",
-      "summary": "Convert files the built-in document tools do not read to Markdown with Microsoft's MarkItDown 0.1.9 (MIT): PowerPoint, EPUB, Outlook .msg, older .xls, notebooks, ZIP archives, image and audio metadata, YouTube transcripts, RSS and Wikipedia pages. One tool. Replaces MarkItDownAgent.",
+      "summary": "Convert files the built-in document tools do not read to Markdown with Microsoft's MarkItDown 0.1.9 (MIT): PowerPoint, EPUB, Outlook .msg, older .xls, notebooks, WAV metadata, RSS and Wikipedia pages, from public URLs or local folders you approve. One tool. Replaces MarkItDownAgent.",
       "keywords": [
         "MCP",
         "MarkItDown",
@@ -8571,9 +8769,9 @@
       },
       "licence": "Apache-2.0 AND MIT",
       "release": {
-        "tag": "v0.3.3",
+        "tag": "v0.3.4",
         "asset": "markitdownagent.brxt",
-        "sha256": "612c18d60db933f38fbe1ef979de6d00747f8fd5bddd4f85cdc1f085f271682f"
+        "sha256": "16596465e2d600e43a5c93822c849b4340085a00b629ce27fcf5663974492145"
       },
       "privacy": "public",
       "affiliation": null,
@@ -8617,6 +8815,13 @@
           "version": "0.3.3",
           "date": "2026-12-02",
           "note": "Update bundled repository and project wording. Preserve the existing extension ID, upstream credit, legacy filenames and earlier v0.3.2 tag.",
+          "origin": "third-party",
+          "licence": "Apache-2.0 AND MIT"
+        },
+        {
+          "version": "0.3.4",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon and ships the work merged on main since the last release: local documents must sit in a folder named in MARKITDOWN_ALLOWED_ROOTS, each web hop is checked and reads are capped, standalone ZIP and YouTube transcript conversion are off, and image metadata and ExifTool are no longer read. No tool or id change.",
           "origin": "third-party",
           "licence": "Apache-2.0 AND MIT"
         }
@@ -8848,7 +9053,7 @@
       "manifest_name": "adaptyvbiofoundry",
       "repository": "BaranziniLab/biorouter-adaptyv-bio-foundry",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "status": "active",
       "aliases": [
         "adaptyvbiofoundryagent",
@@ -8996,9 +9201,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.2",
         "asset": "adaptyvbiofoundryagent.brxt",
-        "sha256": "5886480007a02fbf94a047f823e27a36839b1b61cfd9e6c087dc3f0c87bc1f4f"
+        "sha256": "c3be7121e3d028f1cd906cded667af7296ffdf92deded46c2a37e71ea9ce37cf"
       },
       "privacy": "public",
       "affiliation": null,
@@ -9046,6 +9251,13 @@
           "version": "0.2.1",
           "date": "2026-12-02",
           "note": "Unified README opening (A Biorouter extension for Adaptyv Foundry.) and the provenance and credits README and NOTICE from the earlier docs pull request. No code, tool, id or engine change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.2",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon (icon.svg in the bundle). No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -9394,7 +9606,7 @@
       "manifest_name": "scientificwebresearch",
       "repository": "BaranziniLab/biorouter-scientific-web-research",
       "group": "adapters",
-      "version": "0.2.3",
+      "version": "0.2.4",
       "status": "active",
       "aliases": [
         "scientificwebresearchagent",
@@ -9535,9 +9747,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.3",
+        "tag": "v0.2.4",
         "asset": "scientificwebresearchagent.brxt",
-        "sha256": "afe20de67e77104fae806473e64b2c0ee7ab3471a428c475c34c7dbacb4f92c5"
+        "sha256": "19d81f3cd7cbbcea06fab122ecaaad37843ffbc40ed55e73c7d20df805d59ec7"
       },
       "privacy": "public",
       "affiliation": null,
@@ -9595,6 +9807,13 @@
           "version": "0.2.3",
           "date": "2026-12-02",
           "note": "Use the canonical repository URL and align FastMCP, HTTPX and Pydantic provenance entries in the bundled README and NOTICE.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.4",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon and ships the work merged on main since the last release: the release workflow fails closed when it cannot look up the previous release. No code, tool or id change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -9837,7 +10056,7 @@
       "manifest_name": "tamarindbio",
       "repository": "BaranziniLab/biorouter-tamarind-bio",
       "group": "adapters",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "status": "active",
       "aliases": [
         "tamarindbioagent",
@@ -9985,9 +10204,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.2",
+        "tag": "v0.2.3",
         "asset": "tamarindbioagent.brxt",
-        "sha256": "f41b1bb03d37cc67dad96d09b542326015a2c64d72b7617244b917ee00b1b59b"
+        "sha256": "fb8dcc1b50b76aa4d45958e033e1b8284c75aa3d4ea0e3b6e639294970238d30"
       },
       "privacy": "public",
       "affiliation": null,
@@ -10042,6 +10261,13 @@
           "version": "0.2.2",
           "date": "2026-12-02",
           "note": "README unified as Tamarind Bio (A Biorouter extension for Tamarind Bio.) under the repository name biorouter-tamarind-bio. No code, tool or id change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.3",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon (icon.svg in the bundle). No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -10351,7 +10577,7 @@
       "manifest_name": "rowanmolecularmodeling",
       "repository": "BaranziniLab/biorouter-rowan-molecular-modeling",
       "group": "adapters",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "status": "active",
       "aliases": [
         "rowanmolecularmodelingagent",
@@ -10568,9 +10794,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.3.2",
+        "tag": "v0.3.3",
         "asset": "rowanmolecularmodelingagent.brxt",
-        "sha256": "7220f4330d2099a64b8affa12b0b178e5dcdd21a4c7657d7417909ee952afcb1"
+        "sha256": "c829a7a887aec72dc3aded1c1c16d133a467c20abad1186fb1b0a289784ae23e"
       },
       "privacy": "public",
       "affiliation": null,
@@ -10623,6 +10849,13 @@
           "version": "0.3.2",
           "date": "2026-12-02",
           "note": "Naming patch: repository is now BaranziniLab/biorouter-rowan-molecular-modeling, README opens with the display name Rowan Molecular Modeling and the line A Biorouter extension for Rowan cloud molecular modeling. Code, tools, id and manifest display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.3.3",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon (icon.svg in the bundle). No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -10873,7 +11106,7 @@
       "manifest_name": "publicbiodatabases",
       "repository": "BaranziniLab/biorouter-public-bio-databases",
       "group": "adapters",
-      "version": "0.2.1",
+      "version": "0.2.3",
       "status": "active",
       "aliases": [
         "unifiedpublicdatabaselookupagent",
@@ -11045,9 +11278,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.2.1",
+        "tag": "v0.2.3",
         "asset": "unifiedpublicdatabaselookupagent.brxt",
-        "sha256": "69afc30f6b6367e242ef2ae91ecc42ca79f08c9eea2026986b623a4a28090572"
+        "sha256": "5fa079445148c8742505cc7999bb9facb134f1cea4fabed560ddd266aa80cbdc"
       },
       "privacy": "public",
       "affiliation": null,
@@ -11086,6 +11319,13 @@
           "version": "0.2.1",
           "date": "2026-12-01",
           "note": "Provenance and credits section in the README and NOTICE, provenance record, adapter kit 1.1.0. No tool changes.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.2.3",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon and ships the work merged on main since the last release: the canonical repository name, a contact address kept secret and sent to NCBI only when set, and screening guidance. No tool or id change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -11808,7 +12048,7 @@
       "manifest_name": "biorouter-biomcp",
       "repository": "BaranziniLab/biorouter-biomcp",
       "group": "adapters",
-      "version": "0.1.1",
+      "version": "0.1.3",
       "status": "active",
       "aliases": [
         "biomcpagent",
@@ -11833,7 +12073,24 @@
             "copyright": "Copyright (c) 2025 Ian Maurer",
             "copyright_note": "licence read at v0.9.3",
             "credit": "Ian Maurer",
-            "people": [],
+            "people": [
+              "Justin Yeakley",
+              "Anibee Zingalis"
+            ],
+            "people_basis": [
+              {
+                "name": "Justin Yeakley",
+                "basis": "statement",
+                "statement": "CITATION.cff",
+                "file": "CITATION.cff"
+              },
+              {
+                "name": "Anibee Zingalis",
+                "basis": "statement",
+                "statement": "CITATION.cff",
+                "file": "CITATION.cff"
+              }
+            ],
             "use": [
               "dependency",
               "launched"
@@ -11982,6 +12239,13 @@
           "note": "Provenance and credits: README section with sources, data and services and references, NOTICE with component credits, manifest credits block. No code, tool, id or engine change (BioMCP 0.9.3).",
           "origin": "third-party",
           "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.1.3",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon and ships the work merged on main since the last release: the canonical repository name, credit for BioMCP's co-authors Justin Yeakley and Anibee Zingalis, and clearer launcher behaviour. Still BioMCP 0.9.3; no tool or id change.",
+          "origin": "third-party",
+          "licence": "Apache-2.0"
         }
       ],
       "summary": "Entity-centred biomedical search with BioMCP 0.9.3 (MIT): genes, variants, drugs, diseases and trials across PubMed, Europe PMC, PubTator, ClinVar, MyVariant, MyGene, ClinicalTrials.gov, OncoKB, OpenFDA, Reactome and cBioPortal. Each data source's own terms apply, and some restrict commercial or clinical use. Replaces ClinicalVariantAgent. Replaces BioMCPAgent. 7 tools.",
@@ -11992,9 +12256,9 @@
         "Genes"
       ],
       "release": {
-        "tag": "v0.1.1",
+        "tag": "v0.1.3",
         "asset": "biomcpagent.brxt",
-        "sha256": "beb6ad8a519a5f47522657c39f69bf3629d42c4e70942183585f6648762918c5"
+        "sha256": "ac88797626f7d1c643c718d2128eb6081b86b1b1bb83c8fd9a9c2f632e8030a3"
       },
       "contributors": [
         {
