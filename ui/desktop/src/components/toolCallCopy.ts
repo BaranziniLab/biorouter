@@ -451,6 +451,7 @@ export const FIGURE_NAMES: Readonly<Record<string, string>> = {
   mermaid: 'diagram',
   mindmap: 'mind map',
   network: 'network',
+  plot: 'plot',
   radar: 'radar chart',
   report: 'report',
   sankey: 'Sankey diagram',

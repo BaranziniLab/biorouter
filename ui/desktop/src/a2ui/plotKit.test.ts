@@ -1,0 +1,502 @@
+// @vitest-environment node
+/**
+ * The plot kit on its own, with no DOM.
+ *
+ * `plot.mjs` reads a plot's tables and script, lays the figure out at a width and says what it drew
+ * and what is wrong with it. Before the answer goes back, a dry run draws every plot at 760 and 360
+ * px and gives the model the receipt ("Drawn: 6 bars, 6 error bars ..."). `plot-cases.json` holds
+ * every case with the receipt it must give; the page test and the worker's Rust test read the same
+ * file, so the three cannot drift apart.
+ *
+ * Words are measured as the page draws them: with `font-widths.json`, the advance widths of the
+ * bundled font, at the text size the page uses at each width (18 px at 760, 15 px at 360).
+ */
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import vm from 'node:vm';
+import { describe, expect, it } from 'vitest';
+import { FIGURE_COPY, FIGURE_NAMES } from '../components/toolCallCopy';
+import {
+  figureCore,
+  type FigureStyle,
+  type Look,
+} from '../../../../crates/biorouter-mcp/src/autovisualiser/figure/figure-core.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
+const FIGURE = resolve(ROOT, 'crates/biorouter-mcp/src/autovisualiser/figure');
+const read = <T>(path: string): T => JSON.parse(readFileSync(resolve(ROOT, path), 'utf8')) as T;
+
+type Box = [number, number, number, number];
+interface Word {
+  text: string[];
+  role: string;
+  size: number;
+  turned?: boolean;
+  box: Box;
+}
+interface Scene {
+  width: number;
+  height: number;
+  words: Word[];
+  key: { name: string }[];
+  ends: boolean;
+  /** What the pointer and the keys reach: a point has a radius, a bar or cell a box. */
+  marks: { type: string; r?: number; box?: Box }[];
+  /** What the page paints; an axis line or tick mark carries `axis`. */
+  ops: { op: string; axis?: number; d?: string }[];
+}
+type Marks = Record<
+  string,
+  { name: string; group?: string; rank: number; v: Record<string, unknown> }[]
+>;
+interface Dry {
+  drawn: boolean;
+  receipt: string;
+  problems: string[];
+  main: string;
+  marks: Marks;
+  counts: Record<string, string>;
+  widths: { width: number; size: number; height: number; text: string; said: string[] }[];
+}
+interface Figure {
+  ends?: boolean;
+}
+type Run = (script: string, names: string[], values: unknown[]) => void;
+interface Kit {
+  dry(data: unknown, run: Run, options?: { L?: Look; size?: (width: number) => number }): Dry;
+  settled(data: unknown, run: Run): { fig: Figure };
+  scene(fig: Figure, at: { width: number; size: number; L: Look }): Scene;
+  check(fig: Figure, scene: Scene): { empty?: boolean; said: string[] };
+}
+interface Case {
+  name: string;
+  data: { script?: string };
+  receipt: string;
+}
+
+// The page runs plot.mjs as a plain script; here it is the module it is written as. It has no type
+// declarations of its own, so it is imported by address and typed by what this file uses.
+const { plotKit } = (await import(
+  /* @vite-ignore */ pathToFileURL(resolve(FIGURE, 'plot.mjs')).href
+)) as { plotKit: (C: unknown, S: FigureStyle, LW: unknown) => Kit };
+
+const S = read<FigureStyle>('crates/biorouter-mcp/src/autovisualiser/figure/figure-style.json');
+const LW = read<unknown>('crates/biorouter-mcp/src/autovisualiser/figure/look-words.json');
+const FW = read<{ unitsPerEm: number; missing: number; widths: Record<string, number> }>(
+  'crates/biorouter-mcp/src/autovisualiser/figure/font-widths.json'
+);
+const CASES = read<Case[]>('crates/biorouter-mcp/src/autovisualiser/figure/plot-cases.json');
+
+/** What the worker measures with: the font's advance widths, without kerning. */
+const measure = (text: string, size: number) =>
+  ([...String(text)].reduce((sum, c) => sum + (FW.widths[c] ?? FW.missing), 0) * size) /
+  FW.unitsPerEm;
+const C = figureCore(S, measure);
+const kit = plotKit(C, S, LW);
+const L = C.look('parchment', 'light');
+
+/**
+ * A script runs as the page runs it: strict, as its own script named `figure-script.js`, with the
+ * names a figure has no business reaching shadowed. (The page also forbids the network by policy.)
+ */
+const SHADOW = ['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource', 'importScripts'];
+const run: Run = (script, names, values) => {
+  const code = `(function(${SHADOW.join(',')}){return function(${names.join(',')}){"use strict";\n${script}\n}})()`;
+  const body = new vm.Script(code, { filename: 'figure-script.js' }).runInThisContext() as (
+    ...args: unknown[]
+  ) => void;
+  body(...values);
+};
+
+const dry = (name: string, size?: (width: number) => number) =>
+  kit.dry(caseOf(name).data, run, { L, size });
+const caseOf = (name: string) => {
+  const found = CASES.find((c) => c.name === name);
+  if (!found) throw new Error(`no case named ${name}`);
+  return found;
+};
+/** One case's figure, laid out at a width and the text size the page uses there. */
+const sceneOf = (name: string, width: number) => {
+  const { fig } = kit.settled(caseOf(name).data, run);
+  const sc = kit.scene(fig, { width, size: C.textSize(width), L });
+  return { fig, sc };
+};
+const refusal = (name: string) => {
+  try {
+    kit.settled(caseOf(name).data, run);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  return 'drawn';
+};
+
+describe('plot cases', () => {
+  it('cover the pictures the design was settled on, its two attacks and every new rule', () => {
+    const names = CASES.map(({ name }) => name);
+    expect(new Set(names).size).toBe(names.length);
+    // The ten from the proposal, the layers spelling, the judges' six and the forest follow-up.
+    expect(names.filter((name) => /^(\d\d-|C\d)/.test(name))).toHaveLength(18);
+    expect(names.filter((name) => name.startsWith('mistake-'))).toHaveLength(14);
+    expect(names.filter((name) => /^R\d/.test(name))).toHaveLength(13 + 25);
+  });
+
+  it.each(CASES.map((c) => [c.name, c] as const))('%s gives its receipt', (_name, c) => {
+    expect(kit.dry(c.data, run, { L }).receipt).toBe(c.receipt);
+  });
+
+  it('count the same marks at every width, words aside', () => {
+    // A word with no room at one width is left out there, and the receipt says which.
+    const marks = (said: string) => said.replace(/, \d+ words?|\d+ words?, /, '');
+    for (const c of CASES) {
+      const { drawn, counts } = kit.dry(c.data, run, { L });
+      if (drawn) expect(marks(counts['360']), c.name).toBe(marks(counts['760']));
+    }
+  });
+});
+
+describe('the marks a look picks from', () => {
+  // generic-plot.md 6.1: what look/tests.rs counts, written once from the kit.
+  it.each(['01', '02'])('are the marks of plot-marks-%s.json', (n) => {
+    const fixture = read<{ case: string; main: string; marks: Marks }>(
+      `crates/biorouter-mcp/tests/fixtures/figure-marks/plot-marks-${n}.json`
+    );
+    const { main, marks } = dry(fixture.case);
+    expect({ main, marks }).toEqual({ main: fixture.main, marks: fixture.marks });
+  });
+
+  it('carry the value a mark shows, not the value of its first row', () => {
+    const bars = dry('01-bars-sem').marks.bar;
+    expect(bars.every(({ v }) => v.weight === v.value)).toBe(true);
+    // The tallest bar ranks 1, as a look's "top 3" reads it.
+    const byRank = [...bars].sort((a, b) => a.rank - b.rank).map(({ v }) => v.value as number);
+    expect(byRank).toEqual([...byRank].sort((a, b) => b - a));
+  });
+});
+
+describe('the receipt at the page text sizes', () => {
+  // Counts never depend on the size; placement problems may (generic-plot.md 9.3). This records which do.
+  const sentences = (name: string, size: number) => dry(name, () => size).problems;
+  it.each([
+    ['01-bars-sem', [], []],
+    ['C2a', ['0.88 (0.70 to 1.11)'], ['"No effect"']],
+    ['09-volcano-slider', ['"163 up"'], []],
+  ] as const)('%s', (name, onlyAt20, goneAbove15) => {
+    const at = Object.fromEntries([15, 18, 20].map((size) => [size, sentences(name, size)]));
+    const counts = [15, 18, 20].map((size) => dry(name, () => size).counts);
+    expect(new Set(counts.map((c) => JSON.stringify(c))).size).toBe(1);
+    const added = (size: number) => at[size].filter((said) => !at[15].includes(said)).join(' ');
+    const gone = (size: number) => at[15].filter((said) => !at[size].includes(said)).join(' ');
+    for (const word of onlyAt20) expect(added(20)).toContain(word);
+    for (const word of goneAbove15) expect(gone(20)).toContain(word);
+    if (!onlyAt20.length) expect(added(20)).toBe('');
+    if (!goneAbove15.length) expect(gone(20)).toBe('');
+  });
+});
+
+describe('words other libraries use', () => {
+  it('reads group on a line as one line per value', () => {
+    expect(caseOf('group-is-series-on-line').receipt).toBe('Drawn: 8 lines.');
+    expect(sceneOf('group-is-series-on-line', 760).sc.key.map(({ name }) => name)).toEqual([
+      'Vehicle',
+      'Drug',
+    ]);
+  });
+
+  it('reads group on an area as one area per value, colored by its own color column', () => {
+    expect(caseOf('group-is-series-on-area').receipt).toBe('Drawn: 4 areas.');
+    expect(sceneOf('group-is-series-on-area', 760).sc.key.map(({ name }) => name)).toEqual([
+      'Light',
+      'Dark',
+    ]);
+  });
+
+  it('refuses group where it means nothing, and names the word that does', () => {
+    expect(refusal('group-on-points-refused')).toMatch(
+      /^points has no option "group"\. Did you mean color\? It takes x, y, color/
+    );
+  });
+
+  it('reads radius as the radius in pixels', () => {
+    const points = sceneOf('radius-is-half-the-size', 760).sc.marks.filter(
+      ({ type }) => type === 'point'
+    );
+    expect(points).toHaveLength(8);
+    expect(points.every(({ r }) => r === 4)).toBe(true);
+  });
+});
+
+describe('names at the ends of lines', () => {
+  it('stay at the ends while each fits in 35% of the width, and go to the key past it', () => {
+    const wide = sceneOf('end-names-wide', 760);
+    expect(wide.fig.ends).toBe(true);
+    expect(wide.sc.ends).toBe(true);
+    expect(wide.sc.words.filter(({ role }) => role === 'end')).toHaveLength(2);
+    const narrow = sceneOf('end-names-wide', 360).sc;
+    expect(narrow.ends).toBe(false);
+    expect(narrow.key.map(({ name }) => name)).toEqual([
+      'Weekly dose, then monthly',
+      'Biweekly dose, then monthly',
+    ]);
+    expect(narrow.words.filter(({ role }) => role === 'end')).toEqual([]);
+  });
+
+  it('go to the key when one would sit on points or another line', () => {
+    for (const width of [760, 360]) {
+      const { fig, sc } = sceneOf('end-name-on-points', width);
+      expect(fig.ends).toBe(true);
+      expect(sc.ends, `${width}px`).toBe(false);
+      expect(sc.key.map(({ name }) => name)).toEqual(['Treated', 'Control']);
+    }
+  });
+});
+
+describe('words that sit on marks', () => {
+  it('says when the name of a rule sits on points', () => {
+    for (const width of [760, 360]) {
+      const { fig, sc } = sceneOf('rule-on-points', width);
+      expect(kit.check(fig, sc).said.join(' ')).toContain(
+        `At ${width}px "Score of zero" sits on points. Give the rule no name and say it in the caption, or move it.`
+      );
+    }
+  });
+
+  it('keeps a row-less layer out of the key when it is given a color word', () => {
+    const { sc } = sceneOf('R33-roc', 360);
+    expect(sc.key.length).toBe(3);
+    expect(sc.key.map(({ name }) => name)).not.toContain('model');
+  });
+});
+
+describe('a side plot', () => {
+  it('turns a wide y title that would take a quarter of the figure', () => {
+    for (const width of [760, 360]) {
+      const titles = sceneOf('R44-upset', width).sc.words.filter(({ role }) => role === 'axis');
+      const turned = titles.filter(({ turned }) => turned);
+      expect(turned.length, `${width}px`).toBe(2);
+    }
+  });
+});
+
+describe('a number written on a bar', () => {
+  const counts = (name: string, width: number) =>
+    sceneOf(name, width).sc.words.filter(({ role }) => role === 'name');
+
+  it('is printed at the smallest text size before it is left out', () => {
+    const shown = counts('bar-counts-smaller', 760);
+    expect(shown).toHaveLength(16);
+    expect(shown.every(({ size, turned }) => size === 15 && !turned)).toBe(true);
+  });
+
+  it('is turned when even the smallest size does not fit flat', () => {
+    const shown = counts('bar-counts-smaller', 360);
+    expect(shown).toHaveLength(16);
+    expect(shown.filter(({ turned }) => turned).length).toBeGreaterThan(8);
+  });
+
+  it('is left out only when nothing fits, and the receipt names each one', () => {
+    expect(counts('bar-counts-left-out', 760)).toHaveLength(48);
+    expect(counts('bar-counts-left-out', 360).length).toBeLessThan(48);
+    expect(caseOf('bar-counts-left-out').receipt).toContain(
+      'text: at 360px 38 words had no room beside the others and are not printed: 903, 808, 723, 647, 580 and 33 more.'
+    );
+  });
+
+  it('keeps every count of the upset plot at 360 px', () => {
+    // R44: the counts were left out at 360 px while a smaller size or a turned word fit.
+    expect(counts('R44-upset', 360)).toHaveLength(9);
+    expect(caseOf('R44-upset').receipt).toBe('Drawn: 36 points, 9 bars, 9 words.');
+  });
+
+  it('rests above the x axis line on a bar that is almost nothing, flat at the page size', () => {
+    expect(caseOf('counts-on-tiny-bars').receipt).toBe('Drawn: 5 bars, 5 words.');
+    for (const width of [760, 360]) {
+      // Bars stand on the x axis line, so the line is where their boxes end.
+      const axis = Math.max(
+        ...sceneOf('counts-on-tiny-bars', width).sc.marks.map(({ box }) => box![3])
+      );
+      const shown = counts('counts-on-tiny-bars', width);
+      expect(shown).toHaveLength(5);
+      for (const { box, size, turned } of shown) {
+        expect(box[3]).toBeLessThan(axis - 1);
+        // Without room kept above the line, a count on a bar of 0 touched it and every count was turned.
+        expect([size, !!turned]).toEqual([C.textSize(width), false]);
+      }
+    }
+  });
+
+  it('is never written inside a bar it is wider than', () => {
+    for (const width of [760, 360]) {
+      const { sc } = sceneOf('label-wider-than-its-bar', width);
+      const bars = sc.marks.filter(({ box }) => box).map(({ box }) => box!);
+      const shown = counts('label-wider-than-its-bar', width);
+      expect(shown).toHaveLength(3);
+      for (const { box, text } of shown) {
+        const middle = (box[0] + box[2]) / 2;
+        const bar = bars.reduce((a, b) =>
+          Math.abs((a[0] + a[2]) / 2 - middle) <= Math.abs((b[0] + b[2]) / 2 - middle) ? a : b
+        );
+        if ((box[1] + box[3]) / 2 > bar[1])
+          expect([box[0] >= bar[0], box[2] <= bar[2]], `${width}px ${text}`).toEqual([true, true]);
+      }
+    }
+  });
+});
+
+/** The y of the x axis line: where the tick marks under the names start. */
+const axisLine = (sc: Scene) =>
+  Number(
+    /^M[\d.]+ ([\d.]+)V/.exec(
+      sc.ops.find((o) => o.axis && /^M[\d.]+ [\d.]+V/.test(o.d ?? ''))!.d!
+    )![1]
+  );
+/**
+ * Where a count of a bar below zero stands: 4 px under the bar's end, or inside the bar 4 px short of it, and in either
+ * case 4 px or more above the x axis line. A count over a bar above zero rests on its top (sharing that edge by the
+ * line under the digits) and never runs into the bar.
+ */
+const placeOf = (sc: Scene, word: Word) => {
+  const middle = (word.box[0] + word.box[2]) / 2;
+  const bar = sc.marks.map(({ box }) => box).find((b) => b && b[0] <= middle && b[2] >= middle)!;
+  const [, top, , bottom] = word.box;
+  if (!/^[-−]/.test(String(word.text))) return bottom <= bar[1] + 1 ? 'over' : 'across';
+  if (bottom > axisLine(sc) - 4 + 1e-9) return 'on the axis line';
+  if (top >= bar[3] + 4 - 1e-9) return 'under';
+  return top >= bar[1] && bottom <= bar[3] - 4 + 1e-9 ? 'inside' : 'across';
+};
+
+describe('a number written under a bar that falls below zero', () => {
+  const places = (name: string, width: number) => {
+    const { sc } = sceneOf(name, width);
+    const shown = sc.words.filter(({ role }) => role === 'name');
+    expect(shown, `${width}px`).toHaveLength(sc.marks.length);
+    return shown.map((word) => [String(word.text), placeOf(sc, word), !!word.turned] as const);
+  };
+
+  it.each(['counts-under-negative-bars', 'counts-under-the-lowest-bar'])(
+    '%s stands 4 px under the end of its bar, flat, with room kept under the lowest bar',
+    (name) => {
+      expect(caseOf(name).receipt).not.toMatch(/touches the x axis line/);
+      for (const width of [760, 360])
+        for (const [text, place, turned] of places(name, width))
+          expect([place, turned], `${width}px ${text}`).toEqual([
+            /^[-−]/.test(text) ? 'under' : 'over',
+            false,
+          ]);
+    }
+  );
+
+  it('is turned under its end, or inside a long bar, when sixteen do not fit flat', () => {
+    const narrow = places('counts-under-many-negative-bars', 360);
+    expect(narrow.every(([, , turned]) => turned)).toBe(true);
+    expect(new Set(narrow.map(([, place]) => place))).toEqual(new Set(['under', 'inside']));
+    expect(
+      places('counts-under-many-negative-bars', 760).every(([, place]) => place === 'under')
+    ).toBe(true);
+  });
+});
+
+describe('a number written under a bar on an axis the script fixed', () => {
+  it('stands under the end, or inside it, and never across the end or near the x axis line', () => {
+    // With the low end given, the axis cannot grow, so the room under the lowest bar runs out step by step.
+    const seen = new Set<string>();
+    for (let low = 3; low <= 4.5; low += 0.05)
+      for (const width of [760, 360]) {
+        const data = {
+          table: [
+            { g: 'a', v: -3 },
+            { g: 'b', v: 5 },
+            { g: 'c', v: -1 },
+          ],
+          script: `plot({x: 'g', y: 'v'}).bars().text({text: 'v'}).y({domain: [-${low.toFixed(2)}, 6]})`,
+        };
+        const { fig } = kit.settled(data, run);
+        const sc = kit.scene(fig, { width, size: C.textSize(width), L });
+        const at = `${width}px, low end -${low.toFixed(2)}`;
+        expect(kit.check(fig, sc).said.join(' '), at).not.toMatch(/touches the x axis line/);
+        for (const word of sc.words.filter(({ role }) => role === 'name')) {
+          const place = placeOf(sc, word);
+          expect(['under', 'inside', 'over'], `${at}: ${String(word.text)} is ${place}`).toContain(
+            place
+          );
+          if (/3$/.test(String(word.text))) seen.add(place);
+        }
+      }
+    // The steps reach both: room under the end, and then none.
+    expect(seen).toEqual(new Set(['under', 'inside']));
+  });
+});
+
+describe('a figure with too many marks', () => {
+  it('is refused past 50,000 marks, and the refusal says how to join or bin them', () => {
+    expect(refusal('too-many-marks')).toBe(
+      'The plot would draw 50,001 marks; it draws 50,000 at most. Join rows with of, or bin them with .hist().'
+    );
+  });
+
+  it('draws 50,000 marks, and counts a line, a box or a histogram bar as one', () => {
+    const rows = (n: number) =>
+      `Array.from({length: ${n}}, (_, i) => ({a: i % 997, b: (i * 7919) % 1000, g: 'g' + (i % 3)}))`;
+    const settles = (script: string) => () => kit.settled({ table: [{ n: 1 }], script }, run);
+    expect(settles(`plot(${rows(50000)}, {x: 'a', y: 'b'}).points()`)).not.toThrow();
+    // 60,000 rows drawn as one line, three boxes or binned are a few marks.
+    for (const layer of ['line()', 'hist()'])
+      expect(
+        settles(`plot(${rows(60000)}, {x: 'b'${layer === 'line()' ? ", y: 'a'" : ''}}).${layer}`)
+      ).not.toThrow();
+    expect(settles(`plot(${rows(60000)}, {x: 'g', y: 'b'}).box()`)).not.toThrow();
+    // The cap counts every layer: 30,000 points and 30,000 words are 60,000 marks.
+    expect(settles(`plot(${rows(30000)}, {x: 'a', y: 'b'}).points().text({text: 'g'})`)).toThrow(
+      /^The plot would draw 60,000 marks;/
+    );
+  });
+});
+
+describe('a table with nothing in it', () => {
+  it('is said to have no rows, or no columns, not an empty list', () => {
+    expect(refusal('empty-table')).toBe('points: no column "dose" for x. The table has no rows.');
+    expect(() =>
+      kit.settled({ table: [{}], script: "plot({x: 'a', y: 'b'}).points()" }, run)
+    ).toThrow('points: no column "a" for x. The table has no columns.');
+  });
+});
+
+describe('words written on a heatmap', () => {
+  it('are said when they run over the edge of a cell', () => {
+    for (const width of [760, 360])
+      expect(dry('R41e-numeric').receipt).toContain(
+        `At ${width}px 10 words of text run over the edge of a cell: "GENE1", "GENE2", "GENE3" and 7 more. Keep each word inside one cell, or put them in a plot beside it, as .right(plot(table, {y}).text({...}), {size: 0.3}).`
+      );
+  });
+
+  it('are not said when each sits inside its own cell', () => {
+    expect(caseOf('numbers-in-cells').receipt).toBe('Drawn: 9 cells, 9 words.');
+    expect(dry('numbers-in-cells').problems).toEqual([]);
+  });
+
+  it('are not said when they stand in a plot beside it, as the sentence says to do', () => {
+    // R41e's names, moved to .right(...) with the same tables.
+    expect(caseOf('names-beside-a-heatmap').data.script).toContain('.right(names, {size: 0.15})');
+    expect(dry('names-beside-a-heatmap').receipt).toBe('Drawn: 80 cells, 27 links, 10 words.');
+  });
+});
+
+describe('a tool row', () => {
+  // The catalog that names every kind gains `plot` with the Rust side; the row's words come first.
+  it('reads "Rendering plot" for a plot', () => {
+    expect(FIGURE_COPY.render(FIGURE_NAMES.plot)).toBe('Rendering plot');
+  });
+});
+
+describe('font-widths.json', () => {
+  it('is what the bundled font gives', () => {
+    const made = spawnSync(
+      process.execPath,
+      [resolve(ROOT, 'scripts/figures/make-font-widths.mjs'), '--check'],
+      { encoding: 'utf8' }
+    );
+    expect(made.stderr).toBe('');
+    expect(made.status).toBe(0);
+  });
+});

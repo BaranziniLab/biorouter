@@ -64,6 +64,7 @@
     if (shape === 'square') { const h = r * 0.886; return `M${f(x - h)} ${f(y - h)}h${f(2 * h)}v${f(2 * h)}h${f(-2 * h)}Z`; }
     if (shape === 'diamond') { const h = r * 1.253; return `M${f(x)} ${f(y - h)}L${f(x + h)} ${f(y)}L${f(x)} ${f(y + h)}L${f(x - h)} ${f(y)}Z`; }
     if (shape === 'triangle' || shape === 'triangle-down') { const a = r * 2.694, t = a * 0.866, d = shape === 'triangle' ? 1 : -1; return `M${f(x)} ${f(y - (d * 2 * t) / 3)}L${f(x + a / 2)} ${f(y + (d * t) / 3)}L${f(x - a / 2)} ${f(y + (d * t) / 3)}Z`; }
+    if (shape === 'triangle-right') { const a = r * 2.694, t = a * 0.866; return `M${f(x + (2 * t) / 3)} ${f(y)}L${f(x - t / 3)} ${f(y - a / 2)}L${f(x - t / 3)} ${f(y + a / 2)}Z`; }
     if (shape === 'cross') { const k = r * 1.2; return `M${f(x - k)} ${f(y - k)}L${f(x + k)} ${f(y + k)}M${f(x - k)} ${f(y + k)}L${f(x + k)} ${f(y - k)}`; }
     if (shape === 'plus') { const k = r * 1.4; return `M${f(x - k)} ${f(y)}H${f(x + k)}M${f(x)} ${f(y - k)}V${f(y + k)}`; }
     if (shape === 'star') { let d = ''; for (let i = 0; i < 10; i++) { const R = i % 2 ? r * 0.62 : r * 1.4, t = (Math.PI * i) / 5 - Math.PI / 2; d += (i ? 'L' : 'M') + f(x + R * Math.cos(t)) + ' ' + f(y + R * Math.sin(t)); } return d + 'Z'; }
@@ -71,7 +72,7 @@
   };
   // How one styled mark is painted: the default dot, a shape, hollow, a stroke-only cross, an edge, a ring.
   const dotAttrs = (m, edge) => {
-    const st = m.look || {}, stroke = ['cross', 'plus'].includes(st.shape);
+    const st = { ...(m.shape && { shape: m.shape }), ...m.look }, stroke = ['cross', 'plus'].includes(st.shape);
     if (m.dot && !st.hollow && !stroke) return { 'stroke-width': edge, ...m.dot, ...(st.edge && { stroke: st.edge }), ...(st.opacity != null && { opacity: st.opacity }) };
     const a = st.hollow || stroke ? { fill: 'none', stroke: L.lineOf(m.color), 'stroke-width': stroke ? Math.max(2.25, m.r / 2) : Math.max(1.5, m.r / 3.6), ...(stroke && { 'stroke-linecap': 'round' }) } : { ...L.dot(m.color), 'stroke-width': edge };
     if (st.edge) a.stroke = st.edge;
@@ -204,14 +205,14 @@
     if (LK.on && marks.length <= S.marks.observationsUpTo) {
       const g = el(svg, 'g');
       for (const m of marks) {
-        const p = shapePath(m.look.shape, m.x, m.y, m.r), a = { 'data-s': m.s, ...dotAttrs(m, edge) };
+        const p = shapePath(m.look.shape ?? m.shape, m.x, m.y, m.r), a = { 'data-s': m.s, ...dotAttrs(m, edge) };
         if (m.look.lift && !m.look.hollow) el(g, 'circle', { 'data-s': m.s, cx: m.x, cy: m.y, r: m.r + 1.5, fill: L.ground }); // a mark singled out stands clear of its crowd
         m.el = p ? el(g, 'path', { d: p, ...a }) : el(g, 'circle', { cx: m.x, cy: m.y, r: m.r, ...a });
         if (m.look.ring) el(g, 'circle', { 'data-s': m.s, cx: m.x, cy: m.y, r: m.r + 3.5, fill: 'none', stroke: m.look.ring, 'stroke-width': S.marks.ring });
       }
       return marks;
     }
-    if (marks.length <= S.marks.observationsUpTo) { const g = el(svg, 'g'); for (const m of marks) m.el = el(g, 'circle', { cx: m.x, cy: m.y, r: m.r, 'data-s': m.s, 'stroke-width': edge, ...(m.dot ?? L.dot(m.color)) }); return marks; }
+    if (marks.length <= S.marks.observationsUpTo) { const g = el(svg, 'g'); for (const m of marks) { const p = shapePath(m.shape, m.x, m.y, m.r); m.el = p ? el(g, 'path', { d: p, 'data-s': m.s, ...dotAttrs(m, edge) }) : el(g, 'circle', { cx: m.x, cy: m.y, r: m.r, 'data-s': m.s, 'stroke-width': edge, ...(m.dot ?? L.dot(m.color)) }); } return marks; }
     const w = svg.width.baseVal.value, h = svg.height.baseVal.value, dpr = Math.min(3, devicePixelRatio || 1), c = html(null, 'canvas', 'fig-points'), k = c.getContext('2d');
     c.width = w * dpr; c.height = h * dpr; c.style.cssText = `width:${w}px;height:${h}px`; svg.after(c);
     // Faded marks are drawn in full and then thinned as one layer, so a crowd fades as much as a single point.
@@ -276,21 +277,21 @@
   // Names beside a few marks, never on another mark, a threshold, a link or each other. `rules` and `links` are
   // segments [{x, y}, {x, y}]; what finds no free place is left to the reading. `of` is where a mark keeps the place of
   // its name in the payload: its own ('i'), its line's ('s') or its group's ('g').
-  const nameMarks = (svg, picks, marks, { plot, size, italic, rules = [], links = [], width, of = 'i' }) => {
+  const nameMarks = (svg, picks, marks, { plot, size, italic, rules = [], links = [], width, of = 'i', boxes = [], most: asked }) => {
     const lines = [...rules, ...links], put = (n, st, halo) => {
       const m = n.mark.mark0 ?? n.mark;
       m.word = write(svg, n.lines, { 'data-s': m.s, x: n.x, y: n.y, 'text-anchor': n.anchor, 'font-size': st?.size ?? size, 'font-style': italic ? 'italic' : null, ...(st && st.color !== L.ink && { fill: st.color }), ...(halo && { stroke: L.ground, 'stroke-width': 3, 'stroke-linejoin': 'round', 'paint-order': 'stroke' }) });
     };
-    if (!LK.on) { const placed = C.placeNames(picks, marks, size, plot, { lines, width }); for (const n of placed) put(n); return placed; }
+    if (!LK.on) { const placed = C.placeNames(picks, marks, size, plot, { lines, width, boxes, ...(asked && { most: asked }) }); for (const n of placed) put(n); return placed; }
     // With a look each name has its own size and color, so each is placed at its own size.
     const n = LK.labels, base = S.marks.namesUpTo ?? 8, styled = new Map();
-    const most = n === 'none' ? 0 : n === 'fewer' ? Math.ceil(base / 2) : n === 'more' ? base * 2 : n === 'all' ? 200 : typeof n === 'number' ? n : base;
+    const most = n === 'none' ? 0 : n === 'fewer' ? Math.ceil(base / 2) : n === 'more' ? base * 2 : n === 'all' ? 200 : typeof n === 'number' ? n : asked ?? base;
     const styleOf = (m) => { if (!styled.has(m)) styled.set(m, LK.style('name', m[of], { size, color: L.ink })); return styled.get(m); };
     const says = (m) => m.look?.label === true || typeof m.look?.label === 'string', free = (m) => m.name && m.look?.label !== false && !says(m) && !styleOf(m).hidden;
     const own = marks.filter(says).map((m) => (typeof m.look.label === 'string' ? Object.assign(Object.create(m), { name: m.look.label, mark0: m }) : m));
     // The few names a rule singled out come first, so that the change is seen.
     const few = LK.singled('name'), rank = (m) => (few.has(m[of]) ? 0 : 1);
-    const taken = [], placed = [], place = (m, st, halo) => {
+    const taken = [...boxes], placed = [], place = (m, st, halo) => {
       const at = C.placeNames([m], halo ? [] : marks, st.size, plot, { ...(!halo && { lines }), width, boxes: taken, most: 1 })[0];
       if (at) { taken.push(at.box); placed.push(at); put(at, st, halo); }
       return !!at;
@@ -364,6 +365,7 @@
   const figure = (host, { title = given.title, key, direct, caption = given.caption, label, data, source, height, order, select, cursor, zoom, soften = true, draw }) => {
     host.classList.add('fig');
     // `direct`: the drawing names its series on the plot (line ends) and gives `key` only for a look that asks for one.
+    // A function of (width, size) decides it at each width instead: a plot asks its own scene whether the names fit there.
     const head = LK.on ? LK.style('title', null, { color: L.ink }) : null, tail = LK.on ? LK.style('caption', null, {}) : null, spot = LK.on ? LK.legend : 'auto';
     const given0 = key;
     if (LK.on && key) key = LK.key(key);
@@ -454,8 +456,9 @@
       for (const t of words) if (t.x < x + w && t.x + t.width > x && t.y < y + h && t.y + t.height > y) n += 2;
       return n;
     };
-    const plotBox = () => svg.axes?.plot ?? { left: 0, right: width, top: 0, bottom: svg.height.baseVal.value };
-    const put = (node, b, opts) => { const spot = C.placeLabel(node.offsetWidth, node.offsetHeight, b, { plot: plotBox(), width, size, ...opts }); node.style.left = spot[0] + 'px'; node.style.top = spot[1] + 'px'; return spot; };
+    const axesOf = (m) => m?.axes ?? svg.axes;
+    const plotBox = (m) => axesOf(m)?.plot ?? { left: 0, right: width, top: 0, bottom: svg.height.baseVal.value };
+    const put = (node, b, opts) => { const spot = C.placeLabel(node.offsetWidth, node.offsetHeight, b, { plot: plotBox(marks[at]), width, size, ...opts }); node.style.left = spot[0] + 'px'; node.style.top = spot[1] + 'px'; return spot; };
     const act = (parent, text, go) => { const b = html(parent, 'button', 'fig-act', text); b.type = 'button'; b.addEventListener('click', go); return b; };
     const clearMarks = () => { box.querySelectorAll('.fig-at:not(.fig-foot),.fig-dot').forEach((n) => n.remove()); svg?.querySelectorAll('[data-under]').forEach((n) => n.removeAttribute('data-under')); ring.hidden = read.hidden = line.hidden = foot.hidden = true; delete read.dataset.held; svg?.removeAttribute('data-reading'); };
     // One mark, read out. `hold` is a click or Enter: the label stays and offers the question.
@@ -465,7 +468,7 @@
       if (!still) clearTimeout(rest); if (!m) { if (!range && !still) dim(); return; }
       svg.setAttribute('data-reading', '');
       if (speak) live.textContent = C.told(m).replace(/[_^]\{([^}]*)\}/g, '$1');
-      if (cursor) return along(m, hold);
+      if (axesOf(m)?.cursor ?? cursor) return along(m, hold);
       const p = seen(m);
       if (m.box || m.inside) m.el?.setAttribute('data-read', ''); else { ring.hidden = false; ring.style.cssText = `left:${p.x}px;top:${p.y}px;width:${p.r * 2 + 7}px;height:${p.r * 2 + 7}px`; }
       read.replaceChildren(); read.hidden = false; delete read.dataset.inbar; read.style.color = ''; const vk = width / svg.viewBox.baseVal.width; read.style.maxWidth = m.label?.[2] ? Math.round(1.6 * m.label[2] * vk) + 'px' : ''; read.toggleAttribute('data-hole', !!m.label);
@@ -476,7 +479,7 @@
       // A slice is read in the ring's hole (`m.label`: centre and hole radius, wrapped to fit); a bar above or beside its
       // end; a cell just above or below it.
       if (m.label) { read.style.left = Math.round((m.label[0] - svg.viewBox.baseVal.x) * vk - read.offsetWidth / 2) + 'px'; read.style.top = Math.round((m.label[1] - svg.viewBox.baseVal.y) * vk - read.offsetHeight / 2) + 'px'; read.dataset.bar = ''; return; }
-      const kind = m.box && (!svg.axes ? 'cell' : svg.axes.yTicks.text.some(Array.isArray) || svg.axes.y?.names ? 'along' : 'up'), spot = put(read, p.reach ?? p.box ?? [p.x - e, p.y - e, p.x + e, p.y + e], { hides: hides(m), kind });
+      const own = axesOf(m), kind = m.box && (!own || m.cell ? 'cell' : own.yNames || own.yTicks.text.some(Array.isArray) || own.y?.names ? 'along' : 'up'), spot = put(read, p.reach ?? p.box ?? [p.x - e, p.y - e, p.x + e, p.y + e], { hides: hides(m), kind });
       // A bar with no free place beside it shows its value inside its own end, in the ink that reads on its fill. Where an
       // error bar or raw points stand at that end (`reach` is the bar and them), it is the part they leave free (`inner`).
       if ((kind === 'up' || kind === 'along') && (spot.far || spot.hidden > 0.5) && !read.dataset.held) {
@@ -491,7 +494,7 @@
     };
     // Lines and survival: a thin line at that time, and every series' value written beside its own line.
     const along = (m, hold) => {
-      const p = svg.axes.plot, here = marks.filter((o) => Math.abs(o.x - m.x) < 0.5 && free(o)), left = m.x > p.left + (p.right - p.left) * 0.8;
+      const p = axesOf(m).plot, here = marks.filter((o) => axesOf(o) === axesOf(m) && Math.abs(o.x - m.x) < 0.5 && free(o)), left = m.x > p.left + (p.right - p.left) * 0.8;
       line.hidden = foot.hidden = false; line.style.cssText = `left:${m.x}px;top:${p.top}px;height:${p.bottom - p.top}px`;
       foot.replaceChildren(); rich(foot, m.at); const fl = Math.min(width - foot.offsetWidth, Math.max(0, m.x - foot.offsetWidth / 2)); foot.style.left = fl + 'px'; foot.style.top = p.bottom + S.axis.tick + 1 + 'px';
       for (const t of svg.querySelectorAll('text[data-tick="x"]')) { const b = t.getBBox(); t.toggleAttribute('data-under', b.x < fl + foot.offsetWidth + 4 && b.x + b.width > fl - 4); } // a tick the foot would half hide is hidden whole
@@ -530,7 +533,8 @@
     const listen = () => {
       const spot = (e) => { const r = svg.getBoundingClientRect(), v = svg.viewBox.baseVal, k = v.width / width; return [v.x + (e.clientX - r.left) * k, v.y + (e.clientY - r.top) * k]; };
       const near = ([x, y]) => {
-        const p = svg.axes?.plot;
+        const within = (a, x, y) => a && x >= a.plot.left - 6 && x <= a.plot.right + 6 && y >= a.plot.top - 6 && y <= a.plot.bottom + 6, many = !svg.axes && marks.find((m) => m.axes?.cursor && within(m.axes, x, y)), p = svg.axes?.plot;
+        if (many) { const own = marks.filter((m) => m.axes === many.axes && free(m)); let best = null, d = Infinity; for (const m of own) { const q = Math.abs(m.x - x) * 1000 + Math.abs(m.y - y); if (q < d) { d = q; best = m; } } return marks.indexOf(best); }
         if (cursor) { if (x < p.left - 6 || x > p.right + 6 || y < p.top - 6 || y > p.bottom + 6) return -1; let best = -1, d = Infinity; marks.forEach((m, i) => { if (!free(m)) return; const q = Math.abs(m.x - x) * 1000 + Math.abs(m.y - y); if (q < d) { d = q; best = i; } }); return best; }
         const k = svg.viewBox.baseVal.width / width; return C.nearest(marks, x, y, (S.marks.hit / 2 + 2) * k, free);
       };
@@ -585,7 +589,7 @@
       if (LK.on) { const more = LK.text(size) / size; size = Math.round(size * more * 100) / 100; titleSize = LK.style('title', null, { size: titleSize * more }).size; captionSize = LK.style('caption', null, { size: captionSize * more }).size; list?.style.setProperty('font-size', LK.style('key', null, { size }).size + 'px'); }
       root.style.setProperty('--fig-text', size + 'px'); root.style.setProperty('--fig-title', titleSize + 'px'); root.style.setProperty('--fig-caption', captionSize + 'px'); root.style.setProperty('--fig-scale', scale);
       // Where the names at the line ends would now be shortened, the key says them instead.
-      if (spare) { body.querySelector('.fig-key')?.remove(); endsOff = width < (first ??= width) && Math.max(...spare.map((k) => C.widthOf(k.name, size))) > width * 0.4; key = endsOff ? spare : undefined; }
+      if (spare) { body.querySelector('.fig-key')?.remove(); endsOff = typeof direct === 'function' ? !direct(width, size) : width < (first ??= width) && Math.max(...spare.map((k) => C.widthOf(k.name, size))) > width * 0.4; key = endsOff ? spare : undefined; }
       if (!key || spare) { names.length = 0; ends.replaceChildren(); }
       if (spare && key) { const own = keyed(); box.before(own); if (LK.on) own.style.fontSize = LK.style('key', null, { size }).size + 'px'; }
       // The height a drawing asks for is for the words as they will be drawn, so it is asked once their size is settled.
@@ -642,6 +646,7 @@
     });
     // Leaving the frame lets go of what was pointed at or held by the pointer. A held series and a closer look stay.
     addEventListener('blur', () => { if (svg) { if (range) drop(); show(-1); } });
+    host.redraw = () => { last = 0; guard(paint); }; // a control moved: the same figure, drawn again at the same width
     document.fonts.load(`600 16px ${font}`).catch(() => {}).then(() => guard(() => { paint(); tell(); new ResizeObserver(() => guard(paint)).observe(box); }));
   };
   window.BioRouterViz = {
