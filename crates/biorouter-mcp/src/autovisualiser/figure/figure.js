@@ -126,6 +126,8 @@
     }
     return { spec: out, post };
   };
+  // A sentence on what a drawing could not show at this width, said under the caption and in the plot's description.
+  const note = (svg, text) => { if (text && !svg.note?.includes(text)) svg.note = [svg.note, text].filter(Boolean).join(' '); };
   const axes = (svg, spec) => {
     let post = {}, tick = null, head = null;
     // An axis a look cuts short cuts the marks with it.
@@ -151,7 +153,9 @@
       if (!spec.x.names) for (const q of xTicks.values) el(g, 'line', { x1: at.x(q), x2: at.x(q), y1: plot.top, y2: plot.bottom, ...pale });
     }
     const ink = { stroke: L.ink, 'stroke-width': A.line }, pale = { stroke: L.ink, 'stroke-opacity': 0.28, 'stroke-width': A.zero };
-    needs = Math.max(needs, a.needs);
+    // Turned names take more room than a row of names; the page grows by it, so the plot keeps its height.
+    needs = Math.max(needs, a.needs, a.grow ? Math.ceil(svg.height.baseVal.value + a.grow) : 0);
+    if (xTicks.note) note(svg, xTicks.note);
     if (spec.zero && A.zero) {
       if (!spec.y.names && spec.y.domain[0] < 0 && spec.y.domain[1] > 0) el(g, 'line', { x1: plot.left, x2: plot.right, y1: a.y(0), y2: a.y(0), ...pale });
       if (!spec.x.names && spec.x.domain[0] < 0 && spec.x.domain[1] > 0) el(g, 'line', { x1: a.x(0), x2: a.x(0), y1: plot.top, y2: plot.bottom, ...pale });
@@ -162,9 +166,13 @@
       el(g, 'line', { x1: plot.left - A.tick, x2: plot.left, y1: y, y2: y, ...ink });
       if (!tick?.hidden) lines.forEach((t, k) => write(g, t, tickText({ x: plot.left - A.tick - A.tickGap, y: y + size * 0.35 + (k - (lines.length - 1) / 2) * line, 'text-anchor': 'end', 'font-size': size })));
     });
+    // A turned name ends under its tick: its middle line, not its baseline, meets the tick's line.
+    const r = ((xTicks.turn ?? 0) * Math.PI) / 180, turned = (x) => { const tx = x + size * 0.35 * Math.sin(r), ty = plot.bottom + A.tick + A.tickGap + size * (0.2 + 0.35 * Math.cos(r)); return { x: tx, y: ty, 'text-anchor': 'end', transform: `rotate(${-xTicks.turn} ${tx} ${ty})` }; };
     xTicks.values.forEach((v, i) => {
       el(g, 'line', { x1: at.x(v), x2: at.x(v), y1: plot.bottom, y2: plot.bottom + A.tick, ...ink });
-      if (!tick?.hidden) [xTicks.text[i]].flat().forEach((t, k) => write(g, t, tickText({ 'data-tick': 'x', x: (warped ? null : xTicks.at?.[i]) ?? at.x(v), y: plot.bottom + A.tick + A.tickGap + size * 0.78 + (k + (xTicks.dodge?.[i] ?? 0)) * line, 'text-anchor': 'middle', 'font-size': size })));
+      if (tick?.hidden) return;
+      if (xTicks.turn) write(g, [xTicks.text[i]].flat().join(' '), tickText({ 'data-tick': 'x', ...turned(at.x(v)), 'font-size': size }));
+      else [xTicks.text[i]].flat().forEach((t, k) => write(g, t, tickText({ 'data-tick': 'x', x: (warped ? null : xTicks.at?.[i]) ?? at.x(v), y: plot.bottom + A.tick + A.tickGap + size * 0.78 + (k + (xTicks.dodge?.[i] ?? 0)) * line, 'text-anchor': 'middle', 'font-size': size })));
     });
     // A title sits in the middle of its axis, or as near to it as its length allows.
     const middle = (text, from, to, room) => { const half = C.widthOf(text, size) / 2; return Math.max(half, Math.min(room - half, (from + to) / 2)); };
@@ -258,8 +266,9 @@
     if (endsOff) return;
     if (LK.on) items = items.map((it) => ({ ...it, st: LK.style('name', it.i ?? it.s, { size, color: L.ink }) })).filter((it) => it.name && !it.st.hidden);
     for (const it of C.spread(items, Math.max(size, ...items.map((it) => it.st?.size ?? size)) * 1.3, plot.bottom)) {
-      const moved = Math.abs(it.at - it.y) > 3, x = plot.right;
-      if (moved) el(svg, 'path', { 'data-s': it.s, d: `M${x + 3} ${it.y}L${x + 13} ${it.at}`, stroke: L.lineOf(it.color), 'stroke-width': 1.25, fill: 'none' });
+      // A name moved off its line's end is led to from that end, wherever the line stops short of the plot's edge.
+      const moved = Math.abs(it.at - it.y) > 3, x = plot.right, from = Math.min(it.x ?? x, x);
+      if (moved) el(svg, 'path', { 'data-s': it.s, 'data-leader': '', d: `M${from + 3} ${it.y}L${x + 13} ${it.at}`, stroke: L.lineOf(it.color), 'stroke-width': 1.25, fill: 'none' });
       const tx = x + (moved ? 16 : 8), t = write(svg, it.name, { x: tx, y: it.at + size * 0.35, 'font-size': it.st?.size ?? size, 'data-s': it.s, ...(it.st && it.st.color !== L.ink && { fill: it.st.color }) });
       if (it.s != null) (svg.names ??= []).push({ s: it.s, name: it.name, el: t, x: tx, y: it.at, w: C.widthOf(it.name, it.st?.size ?? size), h: size * 1.3 });
     }
@@ -359,7 +368,9 @@
     const given0 = key;
     if (LK.on && key) key = LK.key(key);
     let spare, first; // the key of a figure that names its series on the plot, for a page that narrows after the first drawing
-    if (direct) { const show = ['top', 'bottom', 'right'].includes(spot); endsOff = show || spot === 'none'; if (!show) { if (spot === 'auto' && key?.length) spare = key; key = undefined; } }
+    // A reversed x axis starts the lines at the right, where their names would be, so the key names them.
+    const backwards = LK.on && !!LK.axis('x')?.reverse;
+    if (direct) { const show = ['top', 'bottom', 'right'].includes(spot) || (backwards && spot !== 'none'); endsOff = show || spot === 'none'; if (!show) { if (spot === 'auto' && key?.length) spare = key; key = undefined; } }
     if (spot === 'none') key = undefined;
     if (LK.on && !key?.length && given0?.length) label = `${label || title}. ${given0.map((k) => `${k.name}, ${LL.colorName(k.color)}`).join('; ')}.`;
     if (head?.hidden) title = undefined;
@@ -404,6 +415,9 @@
     const ring = over1('fig-ring'), line = over1('fig-cursor'), foot = over1('fig-at fig-foot'), wash = over1('fig-range'), read = over1('fig-read'), live = html(null, 'span', 'fig-live'), ends = over1('fig-names');
     live.setAttribute('aria-live', 'polite'); ends.setAttribute('role', 'group'); ends.setAttribute('aria-label', 'Series. Press one to bring it forward');
     if (caption) rich(html(host, 'p', 'fig-caption'), caption);
+    // What a drawing could not show at this width, in its own words (`svg.note`), under the caption and in the plot's description.
+    // Made only when there is something to say, so a figure with nothing left out has no empty paragraph.
+    const toldAt = host.appendChild(document.createComment('left out')); let told = null;
     if (LK.on && LK.notes.length) html(host, 'p', 'fig-caption fig-look-note', LK.notes.join(' '));
     if (!hosted && (data || source)) {
       const more = html(host, 'details', 'fig-data'); html(more, 'summary', '', source ? 'Source' : 'Data');
@@ -590,6 +604,8 @@
       words = [...svg.querySelectorAll('text[data-s]')].map((t) => t.getBBox()); at = -1; held = false; range = null; wash.hidden = true; clearMarks(); dim(); listen();
       svg.toggleAttribute('data-bare', !marks.length);
       if (!marks.length) { if (zoom) svg.setAttribute('aria-description', 'Plus and minus zoom, zero goes back.'); else { svg.removeAttribute('tabindex'); svg.removeAttribute('aria-description'); } }
+      if (svg.note) { told ??= html(null, 'p', 'fig-caption fig-left-out'); if (!told.isConnected) toldAt.after(told); told.textContent = svg.note; } else { told?.remove(); }
+      if (svg.note) svg.setAttribute('aria-description', [svg.note, svg.getAttribute('aria-description')].filter(Boolean).join(' '));
       if (zoom) zoomable(svg, (k) => { svg.style.overflow = k > 1 ? 'hidden' : ''; const was = !!view; view = k > 1 ? {} : null; if (at >= 0) show(at, { hold: held }); if (was !== !!view) tell(); });
       if (focused) svg.focus({ preventScroll: true });
     };
@@ -629,8 +645,8 @@
     document.fonts.load(`600 16px ${font}`).catch(() => {}).then(() => guard(() => { paint(); tell(); new ResizeObserver(() => guard(paint)).observe(box); }));
   };
   window.BioRouterViz = {
-    ends: () => !endsOff, style: { ...L, mode, family, scale, place, look: chosen }, marks: S.marks, text: given, guard, fail, flaw, ask, zoomable, el, write, axes, points, region, bar, endNames, endLabels, calledNow, nameMarks, rule, table, figure, useLook, shapePath,
+    ends: () => !endsOff, style: { ...L, mode, family, scale, place, look: chosen }, marks: S.marks, text: given, guard, fail, flaw, ask, zoomable, el, write, note, axes, points, region, bar, endNames, endLabels, calledNow, nameMarks, rule, table, figure, useLook, shapePath,
     colors: (names, roles) => LK.colors(names, roles), ramp: (t) => LK.ramp(L.ramp)(t), diverge: (t) => LK.diverge(L.diverge)(t), inkOn: L.inkOn, onFill, body: L.body, edgeOf: L.edgeOf, lineOf: L.lineOf, wordOf: L.wordOf,
-    format: C.format, domain: C.domain, wrap: C.wrap, namesFit: C.namesFit, measure: C.widthOf, box: C.box, swarm: C.swarm, spread: C.spread, crosses: C.crosses, placeNames: C.placeNames,
+    format: C.format, domain: C.domain, wrap: C.wrap, namesFit: C.namesFit, namesStand: C.namesStand, turnOf: C.turnOf, printedEvery: C.printedEvery, runOf: C.runOf, measure: C.widthOf, box: C.box, swarm: C.swarm, spread: C.spread, crosses: C.crosses, placeNames: C.placeNames,
   };
 })();

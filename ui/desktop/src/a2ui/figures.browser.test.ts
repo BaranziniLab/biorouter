@@ -1046,6 +1046,96 @@ describe.skipIf(!browser)('the spread of a value and the number at risk', () => 
     expect((await given('chart_error_bars', 'svg')).match(/data-error/g)).toHaveLength(6);
   });
 
+  it('names every one of a dozen bars, turned where they do not fit, and keeps the bars upright', async () => {
+    const example = exampleOf('chart_error_bars');
+    const labels = Array.from({ length: 12 }, (_, i) => 'Group ' + (i + 1));
+    const dozen = {
+      ...example,
+      page: {
+        type: 'bar',
+        title: 'Twelve groups',
+        yAxisLabel: 'Score',
+        labels,
+        datasets: [{ label: 'Score', data: labels.map((_, i) => 8 + ((i * 7) % 11)) }],
+      },
+    };
+    for (const width of [360, 760, 1180]) {
+      await page.setViewportSize({ width, height: 900 });
+      await show(documentOf(dozen, { place: 'chat' }));
+      await settle(page);
+      const drawn = await page.evaluate(() => {
+        const ticks = [...document.querySelectorAll('.fig-plot > svg text[data-tick="x"]')];
+        const bars = [...document.querySelectorAll('.fig-plot > svg rect')].map((r) =>
+          r.getBoundingClientRect()
+        );
+        const plot = document.querySelector('.fig-plot > svg')!.getBoundingClientRect();
+        return {
+          names: ticks.map((t) => t.textContent).join(' '),
+          turned: ticks.some((t) => /rotate/.test(t.getAttribute('transform') ?? '')),
+          inside: ticks.every((t) => {
+            const box = t.getBoundingClientRect();
+            return (
+              box.left >= plot.left - 0.5 &&
+              box.right <= plot.right + 0.5 &&
+              box.bottom <= plot.bottom + 0.5
+            );
+          }),
+          upright: bars.length > 0 && bars.every((b) => b.height >= b.width || b.width < 40),
+        };
+      });
+      // Wrapped over two lines or turned, every name is there, whole and in order.
+      expect(drawn.names, `${width}px`).toBe(labels.join(' '));
+      expect(drawn.inside, `${width}px`).toBe(true);
+      expect(drawn.upright, `${width}px`).toBe(true);
+      if (width === 360) expect(drawn.turned).toBe(true);
+    }
+    expect(await faults(page)).toEqual([]);
+    await page.setViewportSize({ width: 760, height: 560 });
+  });
+
+  it('turns the column names of a wide heat map, and says when some are left out', async () => {
+    const example = exampleOf('heatmap');
+    const columns = Array.from({ length: 30 }, (_, j) => 'Sample ' + (j + 1));
+    const rows = ['EPAS1', 'EGLN1', 'VEGFA', 'EPO', 'CA9', 'HIF1A'];
+    const wide = {
+      ...example,
+      data: { title: 'Thirty samples' },
+      page: {
+        title: 'Thirty samples',
+        xLabels: columns,
+        yLabels: rows,
+        values: rows.map((_, i) =>
+          columns.map((_, j) => Number(Math.sin(i * 3 + j * 0.7).toFixed(2)))
+        ),
+      },
+    };
+    for (const width of [360, 760]) {
+      await page.setViewportSize({ width, height: 900 });
+      await show(documentOf(wide, { place: 'chat' }));
+      await settle(page);
+      const drawn = await page.evaluate(() => {
+        const heads = [...document.querySelectorAll('.fig-plot > svg text')].filter((t) =>
+          /^Sample \d+$/.test(t.textContent ?? '')
+        );
+        return {
+          names: heads.map((t) => t.textContent),
+          turned: heads.every((t) => /rotate/.test(t.getAttribute('transform') ?? '')),
+          note: document.querySelector('.fig-left-out')?.textContent ?? '',
+        };
+      });
+      expect(drawn.turned, `${width}px`).toBe(true);
+      if (width === 760) {
+        expect(drawn.names).toEqual(columns);
+        expect(drawn.note).toBe('');
+      } else {
+        expect(drawn.names).toEqual(columns.filter((_, j) => j % 2 === 0));
+        expect(drawn.note).toMatch(/^Every second column name is printed, for room/);
+      }
+      expect(await faults(page), `${width}px`).toEqual([]);
+    }
+    await page.setViewportSize({ width: 760, height: 560 });
+  });
+
   it('follows a look, and its caption says nothing of what the look took out', async () => {
     const caption = 'Two weeks of treatment. Error bars show SEM.';
     const said = () => page.locator('.fig-caption').first().textContent();
@@ -1061,6 +1151,17 @@ describe.skipIf(!browser)('the spread of a value and the number at risk', () => 
     await open('chart_error_bars', { rules: [{ marks: 'error bars', hidden: true }] }, caption);
     expect(await page.locator('[data-error]').count()).toBe(0);
     expect(await said()).toBe('Two weeks of treatment.');
+    // Raw points a look hid keep no room on the value axis: it ends nearer the bars and their errors, so
+    // the same tick stands higher.
+    const fifteen = () =>
+      page.evaluate(() => {
+        const ticks = [...document.querySelectorAll('.fig-plot > svg text[text-anchor="end"]')];
+        return Number(ticks.find((node) => node.textContent === '15')!.getAttribute('y'));
+      });
+    await open('chart_error_bars');
+    const room = await fifteen();
+    await open('chart_error_bars', { rules: [{ marks: 'raw points', hidden: true }] });
+    expect(await fifteen()).toBeLessThan(room - 10);
     // A color goes to the outline of an open point, and "filled" closes it.
     await open('chart_error_bars', { rules: [{ marks: 'raw points', color: 'red' }] });
     const red = await strokes();
@@ -1070,6 +1171,54 @@ describe.skipIf(!browser)('the spread of a value and the number at risk', () => 
       rules: [{ marks: 'raw points', color: 'red', hollow: false }],
     });
     expect((await strokes())[0].split(',')[0]).not.toBe(plain[0].split(',')[0]);
+  });
+
+  // Four arms, two of whose ends are close, so their names move apart; each curve stops short of the axis's end.
+  const fourArms = () => {
+    const example = exampleOf('kaplan_meier_at_risk');
+    const arm = (label: string, rate: number) => {
+      const points = [{ time: 0, survival: 1 }];
+      for (let t = 2, s = 1; t <= 48; t += t < 10 ? 2 : 6) {
+        s *= 1 - rate * (t < 10 ? 0.8 : 1);
+        points.push({ time: t, survival: Number(s.toFixed(3)) });
+      }
+      return { label, points };
+    };
+    const arms = [
+      ['Placebo (n=212)', 0.09],
+      ['Anti-PD-1 (n=208)', 0.06],
+      ['Combo (n=150)', 0.045],
+      ['Chemo (n=190)', 0.08],
+    ] as const;
+    const groups = arms.map(([label, rate]) => arm(label, rate));
+    const times = [0, 12, 24, 36, 48];
+    const rows = groups.map(({ label }) => ({ label, values: times.map((_, i) => 200 - i * 30) }));
+    const page = { ...(example.page as object), groups, at_risk: { times, rows } };
+    return { ...example, page };
+  };
+
+  it('leads a name moved off its curve from where the curve ends', async () => {
+    await show(documentOf(fourArms(), { place: 'chat' }));
+    await settle(page);
+    const leaders = await page.evaluate(() =>
+      [...document.querySelectorAll<SVGPathElement>('.fig-plot > svg path[data-leader]')].map(
+        (leader) => {
+          const [x, y] = leader.getAttribute('d')!.slice(1).split('L')[0].split(' ').map(Number);
+          const own = [
+            ...document.querySelectorAll<SVGPathElement>(
+              `.fig-plot > svg path[data-s="${leader.dataset.s}"]:not([data-leader])`
+            ),
+          ].sort((p, q) => q.getTotalLength() - p.getTotalLength())[0];
+          const end = own.getPointAtLength(own.getTotalLength());
+          return { x, y, end: [end.x, end.y] };
+        }
+      )
+    );
+    expect(leaders.length).toBeGreaterThan(0);
+    for (const { x, y, end } of leaders) {
+      expect(Math.abs(x - (end[0] + 3)), 'from the end across').toBeLessThan(1.5);
+      expect(Math.abs(y - end[1]), 'from the end up').toBeLessThan(1.5);
+    }
   });
 
   it('puts each number at risk under its tick, and keeps it in the copy and the picture', async () => {
@@ -1102,6 +1251,125 @@ describe.skipIf(!browser)('the spread of a value and the number at risk', () => 
     await page.setViewportSize({ width: 760, height: 560 });
     await open('kaplan_meier_at_risk', { rules: [{ marks: 'number at risk', hidden: true }] });
     expect(await page.locator('text=Number at risk').count()).toBe(0);
+  });
+
+  it('gives every uneven time at risk its own tick, or names the ones it has no room for', async () => {
+    const example = exampleOf('kaplan_meier_at_risk');
+    const times = [0, 3, 10, 30, 48];
+    const rows = [
+      { label: 'Placebo (n=212)', values: [212, 190, 141, 52, 12] },
+      { label: 'Anti-PD-1 (n=208)', values: [208, 199, 170, 96, 20] },
+    ];
+    const uneven = { ...example, page: { ...(example.page as object), at_risk: { times, rows } } };
+    const seen = () =>
+      page.evaluate(() => ({
+        ticks: [...document.querySelectorAll('.fig-plot > svg text[data-tick="x"]')].map(
+          (node) => node.textContent
+        ),
+        note: document.querySelector<HTMLElement>('.fig-left-out:not([hidden])')?.textContent ?? '',
+        told: document.querySelector('.fig-plot > svg')!.getAttribute('aria-description') ?? '',
+      }));
+    for (const width of [360, 760, 1180]) {
+      await page.setViewportSize({ width, height: 900 });
+      await show(documentOf(uneven, { place: 'chat' }));
+      await settle(page);
+      const { ticks, note, told } = await seen();
+      for (const t of times) {
+        const named = new RegExp(`\\b${t}\\b`).test(note);
+        expect(ticks.includes(String(t)) !== named, `${width}px, ${t}: ${ticks} / ${note}`).toBe(
+          true
+        );
+      }
+      if (note) expect(told).toContain(note);
+      if (width === 1180) expect(note, `${width}px`).toBe('');
+      if (width === 360) expect(note).toMatch(/^Numbers at risk at 3 months are left out for room/);
+    }
+    await page.setViewportSize({ width: 760, height: 560 });
+  });
+
+  it('keeps the time axis going where the curves run past the last count', async () => {
+    const example = exampleOf('kaplan_meier_at_risk');
+    const rows = [
+      { label: 'Placebo (n=212)', values: [212, 130, 81, 44] },
+      { label: 'Anti-PD-1 (n=208)', values: [208, 161, 118, 74] },
+    ];
+    const short = {
+      ...example,
+      page: { ...(example.page as object), at_risk: { times: [0, 12, 24, 36], rows } },
+    };
+    await show(documentOf(short, { place: 'chat' }));
+    await settle(page);
+    const ticks = await page.evaluate(() =>
+      [...document.querySelectorAll('.fig-plot > svg text[data-tick="x"]')].map(
+        (node) => node.textContent
+      )
+    );
+    expect(ticks).toEqual(['0', '12', '24', '36', '48']);
+  });
+
+  /** The words of the plot, the names in the key, and the words that start right of the plot. */
+  const words = () =>
+    page.evaluate(() => {
+      const svg = document.querySelector('.fig-plot > svg')!;
+      const frame = svg.querySelector('g[aria-hidden] > path')!.getAttribute('d')!;
+      const right = Number(frame.split('H').pop());
+      const texts = [...svg.querySelectorAll('text')];
+      return {
+        plot: texts.map((node) => node.textContent),
+        key: [...document.querySelectorAll('.fig-key button')].map((node) => node.textContent),
+        beside: texts
+          .filter(
+            (node) =>
+              !node.getAttribute('text-anchor') && Number(node.getAttribute('x')) > right + 4
+          )
+          .map((node) => node.textContent),
+      };
+    });
+
+  it('keeps a survival curve on its own scale when a log axis is asked', async () => {
+    await open('kaplan_meier');
+    const plain = await page.locator('.fig-plot > svg').innerHTML();
+    for (const look of [{ y: { log: true } }, { x: { log: true } }]) {
+      await open('kaplan_meier', look);
+      expect(await page.locator('.fig-plot > svg').innerHTML(), JSON.stringify(look)).toBe(plain);
+    }
+  });
+
+  it('names its lines in the key when the x axis runs backwards', async () => {
+    const growth = {
+      ...exampleOf('chart'),
+      page: {
+        type: 'line',
+        labels: ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8'],
+        xAxisLabel: 'Week',
+        yAxisLabel: 'Cells',
+        datasets: [
+          { label: 'WT', data: [1, 2, 4, 8, 16, 30, 55, 90] },
+          { label: 'KO', data: [1, 2, 3, 5, 8, 12, 18, 26] },
+        ],
+      },
+    };
+    const arms = exampleOf('kaplan_meier_at_risk');
+    for (const example of [growth, arms, exampleOf('area')]) {
+      await show(documentOf(example, { place: 'chat' }));
+      await settle(page);
+      const plain = await words();
+      expect(plain.beside.length, example.name).toBeGreaterThan(1);
+      await show(documentOf(example, { place: 'chat' }, { x: { reverse: true } }));
+      await settle(page);
+      expect(errors).toEqual([]);
+      expect(await faults(page), example.name).toEqual([]);
+      const backwards = await words();
+      // The names at the line ends are in the key now, and every other word of the plot is still there.
+      expect(backwards.beside, example.name).toEqual([]);
+      expect([...backwards.key].sort(), example.name).toEqual([...plain.beside].sort());
+      for (const word of plain.plot.filter((w) => !plain.beside.includes(w)))
+        expect(backwards.plot, example.name).toContain(word);
+    }
+    // Asked for no key, the lines keep no names at all.
+    await show(documentOf(arms, { place: 'chat' }, { x: { reverse: true }, legend: 'none' }));
+    await settle(page);
+    expect((await words()).key).toEqual([]);
   });
 });
 
@@ -1143,7 +1411,8 @@ describe.skipIf(!browser)('the script every figure shares', () => {
     for (const [kind, looks] of [
       ['volcano', ['larger', 'fewer', 'other']],
       ['chart', ['larger', 'other']],
-      ['heatmap', ['larger', 'fewer']],
+      ['heatmap', ['larger']],
+      ['forest', ['larger', 'other']],
       ['flowchart', ['larger']],
     ] as const) {
       const { messages } = await open(documentOf(exampleOf(kind), { place: 'chat' }));

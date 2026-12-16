@@ -41,17 +41,8 @@
             const pairs = sets.some((s) => s.data.some((p) => p && typeof p === 'object'));
             const most = Math.max(...sets.map((s) => s.data.length)), given = DATA.labels ?? [];
             const labels = pairs ? [] : Array.from({ length: Math.max(most, given.length) }, (_, j) => given[j] ?? String(j + 1));
-            // Labels that are one rising run ("12", "Week 12", "50 mg", "2024", "2024-03-01") are places on a scale, not names.
-            const runOf = (labels) => {
-                const found = labels.map((t) => /^([^\d+-]*)([-+]?\d+(?:\.\d+)?)(\D*)$/.exec(t.trim())), days = labels.every((t) => /^\d{4}-\d\d(-\d\d)?$/.test(t));
-                if (!labels.length || (!days && !found.every((m) => m && m[1] === found[0][1] && m[3] === found[0][3]))) return null;
-                const at = days ? labels.map((t) => Date.parse(t) / 864e5) : found.map((m) => Number(m[2])), order = at.map((_, j) => j);
-                if (!at.every((v, j) => Number.isFinite(v) && (!j || v > at[j - 1]))) return null;
-                const plain = !days && !found[0][1] && !found[0][3], years = plain && at.every((v) => Number.isInteger(v) && v >= 1500 && v <= 2200);
-                // Steps that multiply (1, 10, 100) would crowd at one end of a scale, so those stay evenly spaced.
-                const some = at.filter((v, j) => j || v), grows = !days && some.length > 2 && some.every((v, j) => v > 0 && (!j || v >= 2.9 * some[j - 1]));
-                return { labels, at: grows ? order : at, every: days || grows ? order : at, numbers: plain && !years && !grows };
-            };
+            // Labels that are one rising run are places on a scale, not names (figure-core's `runOf`).
+            const runOf = V.runOf;
             // The labels of a run on one line, every nth where they would touch, drawn as `axes` draws its own ticks.
             const printRun = (svg, a, run, places, width, size) => {
                 const A = __BR_VIZ_STYLE__.axis, st = look.style('tick', null, { size, color: S.ink }), g = svg.querySelector('g[aria-hidden]');
@@ -61,7 +52,7 @@
                 for (const step of [1, 2, 3, 4, 5, 10, 20, 25, 50, 100, 200, 500, 1000]) {
                     const first = Math.max(0, all.slice(0, step).findIndex((t) => t.n % step === 0));
                     kept = all.filter((_, j) => j % step === first);
-                    if (kept.every((t, j) => !j || t.at - kept[j - 1].at >= (t.w + kept[j - 1].w) / 2 + size * 0.6)) break;
+                    if (kept.every((t, j) => !j || Math.abs(t.at - kept[j - 1].at) >= (t.w + kept[j - 1].w) / 2 + size * 0.6)) break; // a reversed axis runs right to left
                 }
                 for (const t of kept) {
                     V.el(g, 'line', { x1: t.x, x2: t.x, y1: a.plot.bottom, y2: a.plot.bottom + A.tick, stroke: S.ink, 'stroke-width': A.line });
@@ -82,7 +73,9 @@
                 p.raw = raw.length > most ? Array.from({ length: most }, (_, q) => raw[Math.round((q * (raw.length - 1)) / (most - 1))]) : raw;
             }));
             const all = rows.flat(), spread = all.some((p) => p.lo != null || p.hi != null), rawest = all.some((p) => p.n);
-            const reach = (points) => points.flatMap((p) => [p.y, p.lo, p.hi, p.raw[0]?.v, p.raw.at(-1)?.v]).filter(Number.isFinite);
+            // The values an axis keeps room for: an error bar or a raw point a look hid takes none.
+            const seen = (type, i) => i == null || !look.style(type, i, {}).hidden, shownRaw = (p) => p.raw.filter((r) => seen('raw', r.i));
+            const reach = (points) => points.flatMap((p) => [p.y, ...(seen('error', p.e) ? [p.lo, p.hi] : []), shownRaw(p)[0]?.v, shownRaw(p).at(-1)?.v]).filter(Number.isFinite);
             // "6.8 ± 0.9 pg/mL", or "6.8 pg/mL (5.1 to 9.3)" where the two sides differ.
             // One side is said to as many places as its value: 13.3 ± 0.6.
             const side = (p) => { const of = (v) => say(v).match(/^−?[\d,]+(?:\.(\d+))?$/), places = of(p.y)?.[1]?.length, own = of(p.by)?.[1]?.length; return own > places && +p.by.toFixed(places) ? p.by.toFixed(places) : say(p.by); };
@@ -100,13 +93,14 @@
                 const capped = [p.lo, p.hi].filter((v) => v != null).map(at).filter((v) => v >= from - 0.5 && v <= to + 0.5).map((v) => seg(v, c - half, v, c + half)).join('');
                 V.el(g, 'path', { 'data-s': s, 'data-error': '', d: seg(a, c, b, c) + capped, fill: 'none', stroke: st.color, 'stroke-width': st.width, opacity: st.opacity });
             };
-            // What a look has taken out of the drawing leaves the caption as well.
-            const gone = (type, has, at) => !all.some((p) => has(p) && !look.style(type, at(p), {}).hidden), words = window.__BR_VIZ_TEXT__;
-            if (words?.caption && spread && gone('error', (p) => p.e != null, (p) => p.e)) words.caption = words.caption.replace(/\s*Error bars show [^.]+\.(?!\d)/, '').trim() || undefined;
-            if (words?.caption && rawest && gone('raw', (p) => p.raw.length, (p) => p.raw[0].i)) words.caption = words.caption.replace(/\s*At most \d+ of each group's points are drawn\./, '').trim() || undefined;
+            // What a look has taken out of the drawing leaves the caption, and the room kept for it, as well. Rust asks the
+            // same of a report's panel (`look::Checked::hides`), so the two say the same.
+            const errorGone = spread && all.every((p) => p.e == null || !seen('error', p.e)), rawGone = rawest && all.every((p) => !shownRaw(p).length), words = window.__BR_VIZ_TEXT__;
+            if (words?.caption && errorGone) words.caption = words.caption.replace(/\s*Error bars show [^.]+\.(?!\d)/, '').trim() || undefined;
+            if (words?.caption && rawGone) words.caption = words.caption.replace(/\s*At most \d+ of each group's points are drawn\./, '').trim() || undefined;
             // What a value, its error bar and its raw points take up around `c`, which a reading stands clear of.
             const takes = (p, c, half, at, up, [from, to]) => {
-                const v = [p.lo, p.hi, p.raw[0]?.v, p.raw.at(-1)?.v].filter((v) => v != null), past = p.raw.length ? 8 : 5;
+                const raw = shownRaw(p), v = [...(seen('error', p.e) ? [p.lo, p.hi] : []), raw[0]?.v, raw.at(-1)?.v].filter((v) => v != null), past = raw.length ? 8 : 5;
                 if (!v.length) return;
                 const px = [...v, p.y].map((v) => Math.max(from, Math.min(to, at(v)))), [low, high] = [Math.min(...px) - past, Math.max(...px) + past];
                 return up ? [c - half, low, c + half, high] : [low, c - half, high, c + half];
@@ -143,7 +137,7 @@
                     key: many && keyOf(),
                     data: data(labels, (x) => x, xTitle),
                     draw(svg, { width, height, size }) {
-                        const value = { domain: V.domain(reach(all)), title: yTitle }, up = V.namesFit(labels, (width - size * 3.6) / labels.length, size), n = sets.length, big = spread || rawest;
+                        const value = { domain: V.domain(reach(all)), title: yTitle }, up = V.namesStand(labels, (width - size * 3.6) / labels.length, size), n = sets.length, big = spread || rawest;
                         const tall = up ? height : Math.max(height, labels.length * Math.max(size * 2.2, n * 16 + size) + size * 5);
                         grow(svg, width, tall);
                         const a = V.axes(svg, { width, height: tall, size, x: up ? { names: labels } : value, y: up ? value : { names: labels } });
@@ -195,8 +189,9 @@
                     data: data(xs, (x, j) => text[j], xTitle),
                     draw(svg, { width, height, size }) {
                         const value = { domain: V.domain(reach(all), true), title: yTitle };
-                        // Names that do not fit lay the bars on their side; a run stays upright and prints every nth label.
-                        const fits = V.namesFit(text, (width - size * 3.6) / text.length, size), up = fits || !!steps, thin = up && !fits;
+                        // Names that fit stand under the bars, wrapped or turned; longer ones lay the bars on their side. A run of a scale
+                        // stays upright and prints every nth label.
+                        const pitch = (width - size * 3.6) / text.length, fits = V.namesFit(text, pitch, size), up = fits || !!steps || V.namesStand(text, pitch, size), thin = !fits && !!steps;
                         const tall = up ? height : Math.max(height, text.length * (sets.length * size * 1.3 + size) + size * 5);
                         grow(svg, width, tall);
                         const a = V.axes(svg, { width, height: tall, size, zero: true, x: thin ? { domain: [0.5, text.length + 0.5], values: [] } : up ? { names: text } : value, y: up ? value : { names: text } });
@@ -274,7 +269,7 @@
                 data: data(pairs ? xs : labels, (x) => x, xTitle),
                 draw(svg, { width, height, size }) {
                     const ends = direct && V.ends(), { printed, right } = V.endNames(names, ends, width, size);
-                    const px = (width - right - size * 4) / (xs.at(-1) - xs[0]), aside = spread || rawest ? (rawest ? 24 : 12) / px : 0; // no error bar on the axis line
+                    const px = (width - right - size * 4) / (xs.at(-1) - xs[0]), raws = rawest && !rawGone, aside = (spread && !errorGone) || raws ? (raws ? 24 : 12) / px : 0; // no error bar on the axis line
                     const a = V.axes(svg, {
                         width, height, size, right,
                         x: scaled ? { domain: xs.length > 1 ? [xs[0] - aside, xs.at(-1) + aside] : V.domain(xs), values: spelled ? [] : ownTicks(xs, px, size), title: xTitle } : { names: labels },

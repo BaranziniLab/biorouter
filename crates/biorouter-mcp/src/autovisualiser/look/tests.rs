@@ -95,6 +95,44 @@ fn every_shared_case_reads_as_the_page_reads_it() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The owner's own color words are colors: terracotta and clay land on the style's own terracotta in
+/// both modes, and the muted names are read rather than refused.
+#[test]
+fn terracotta_clay_and_the_muted_names_are_colors() {
+    let look = json!({"palette": ["terracotta", "clay"]});
+    let look = normalize(&look, &mut Issues::default()).unwrap();
+    for (env, mode) in Env::both().iter().zip(["light", "dark"]) {
+        let mut b = Bind::new(&look, "chart.bar", &CASES["payloads"]["bar"], env);
+        let groups = b.groups();
+        let own = STYLE["modes"][mode]["series"][1]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(b.colors(groups), vec![own.clone(), own], "{mode}");
+    }
+    let words = [
+        "terracotta",
+        "terra cotta",
+        "clay",
+        "rust",
+        "brick",
+        "copper",
+        "mustard",
+        "sage",
+        "moss",
+        "slate",
+        "denim",
+        "mauve",
+        "burgundy",
+        "sand",
+    ];
+    for word in words {
+        let mut issues = Issues::default();
+        let look = normalize(&json!({"palette": [word]}), &mut issues);
+        assert!(look.is_some() && issues.lines().is_empty(), "{word}");
+    }
+}
+
 /// A stored look with a later one laid over it, both as JSON, and what was said of it.
 fn merge_looks(stored: Option<&Value>, later: Option<&Value>) -> (Value, Vec<String>) {
     let read = |v: Option<&Value>| v.and_then(|v| normalize(v, &mut Issues::default()));

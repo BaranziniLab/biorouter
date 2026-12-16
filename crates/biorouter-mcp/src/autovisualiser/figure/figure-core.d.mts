@@ -10,9 +10,9 @@ export interface Plot { left: number; right: number; top: number; bottom: number
 export type Box = [number, number, number, number];
 export type Segment = [{ x: number; y: number }, { x: number; y: number }];
 /** `dodge`, `at` and `every` only for names along the bottom that do not fit their band: the row of each name, where it is printed, and which are printed (every nth). */
-export interface Ticks { values: number[]; step: number; text: (string | string[])[]; dodge?: number[]; at?: number[]; every?: number }
+export interface Ticks { values: number[]; step: number; text: (string | string[])[]; dodge?: number[]; at?: number[]; every?: number; turn?: number; note?: string }
 /** `needs` is the height at which names down the side keep apart; 0 when there are none. `grid` is false unless the style asks. */
-export interface AxisLayout { plot: Plot; line: number; needs: number; xTitle: string[]; yTitle: string[]; xTicks: Ticks; yTicks: Ticks; grid: boolean; band: number; x(v: number): number; y(v: number): number }
+export interface AxisLayout { plot: Plot; line: number; needs: number; grow: number; xTitle: string[]; yTitle: string[]; xTicks: Ticks; yTicks: Ticks; grid: boolean; band: number; x(v: number): number; y(v: number): number }
 /** SVG attributes for a filled mark: the fill a step nearer the ground, and a thin edge of its own hue. */
 export interface Body { fill: string; stroke: string; 'stroke-width': number }
 export interface Look {
@@ -34,6 +34,8 @@ export type Spot = [number, number] & { far: boolean; hidden: number };
 export interface FigureCore {
   parts(text: string): Part[]; widthOf(text: string, size: number): number;
   wrap(text: string, width: number, size: number, most?: number): { lines: string[]; fits: boolean }; namesFit(names: string[], band: number, size: number): boolean;
+  turnOf(pitch: number, size: number): number | null; namesStand(names: string[], band: number, size: number): boolean; printedEvery(every: number, what: string): string;
+  runOf(labels: string[]): { labels: string[]; at: number[]; every: number[]; numbers: boolean } | null;
   format(n: number, step?: number): string; ticks(min: number, max: number, length: number, every: number, room?: (text: string) => number): Ticks; domain(values: Iterable<number>, zero?: boolean): [number, number]; places(values: (number | null)[]): number;
   /** Text and title sizes step with the width (`type.text`, `type.title`; one number in the answer, from `places.chat`); one size for everything in a plot. */
   textSize(width: number): number; titleSize(width: number): number; height(width: number): number; diameter(count: number, width?: number): number;

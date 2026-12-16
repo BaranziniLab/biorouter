@@ -145,6 +145,8 @@ struct Words {
     hues: HashMap<String, f64>,
     hue_light: HashMap<String, f64>,
     hue_shade: HashMap<String, f64>,
+    /// The chroma of a muted word (sage, slate), where the palette has no color of its own for it.
+    hue_chroma: HashMap<String, f64>,
     shade_words: HashMap<String, f64>,
     roles: HashMap<String, String>,
     brands: HashMap<String, String>,
@@ -431,6 +433,7 @@ enum Ink {
     Hue {
         hue: f64,
         light: Option<f64>,
+        chroma: Option<f64>,
         shade: f64,
         /// Given to some of the marks, so it must not land on the color the others have.
         apart: bool,
@@ -571,6 +574,7 @@ fn color(v: &Value) -> Option<Color> {
         return made(Ink::Hue {
             hue: *hue,
             light: W.hue_light.get(&word).copied(),
+            chroma: W.hue_chroma.get(&word).copied(),
             shade: shade + W.hue_shade.get(&word).copied().unwrap_or(0.0),
             apart: false,
         });
@@ -1666,13 +1670,27 @@ fn palette(v: &Value, issues: &mut Issues) -> Option<Palette> {
             ));
             None
         }
+        // A list is taken whole or not at all: one word that is no color would otherwise shift every color
+        // after it.
         Value::Array(items) => {
-            let colors: Vec<Option<Color>> = items.iter().take(24).map(color).collect();
-            if let Some(bad) = colors.iter().position(Option::is_none) {
+            let given = items.iter().take(24);
+            let colors: Vec<Option<Color>> = given.clone().map(color).collect();
+            let bad: Vec<String> = given
+                .zip(&colors)
+                .filter(|(_, c)| c.is_none())
+                .map(|(item, _)| quote(&js::text(item)))
+                .collect();
+            if !bad.is_empty() {
+                let is = if bad.len() > 1 {
+                    "are not colors"
+                } else {
+                    "is not a color"
+                };
                 issues.say(format!(
-                    "{} is not a color, so it was left out of the palette",
-                    quote(&js::text(&items[bad]))
+                    "{} {is}, so the palette was not changed",
+                    bad[..bad.len().min(4)].join(" and ")
                 ));
+                return None;
             }
             let colors: Vec<Color> = colors.into_iter().flatten().collect();
             (!colors.is_empty()).then_some(Palette::List(colors))
@@ -2232,7 +2250,10 @@ fn change(set: &mut Set, key: &'static str, given: &str, v: &Value, issues: &mut
             "back" | "bottom" | "below" | "behind" | "last" | "lower" => {
                 put(set, key, Change::Text("back".into()));
             }
-            _ => expected("front or back".into()),
+            _ => expected(
+                "front or back (to put the groups in another order, send the data in that order)"
+                    .into(),
+            ),
         },
         "key" if val == &Value::Bool(false) => put(set, key, Change::Flag(false)),
         "key" => put(set, key, Change::Text(plain(&js::text(val), 60))),
@@ -2430,6 +2451,9 @@ pub struct Checked {
     done: Vec<String>,
     /// What its own look now is, in words. Empty where no look was sent and none was there.
     now: String,
+    /// The marks beside the main ones (`error`, `raw`) that the look hides every one of. A caption
+    /// written for the figure no longer speaks of them, in a report as in the figure alone.
+    pub hides: Vec<String>,
     /// What the report's look alone says about this figure.
     shared: Findings,
 }
@@ -2591,7 +2615,14 @@ fn unfit(look: &mut Look, kind: &str, payload: &Value) -> Vec<String> {
     let idle = |key: &'static str| adapter.idle(key).then_some(key);
     let left = [
         ("height", look.height.as_ref().and_then(|_| idle("height"))),
-        ("labels", look.labels.as_ref().and_then(|_| idle("labels"))),
+        (
+            "labels",
+            look.labels.as_ref().and_then(|v| {
+                // A figure that shows every name or none takes "none" alone.
+                let some = v.is_number() || matches!(v.as_str(), Some("fewer" | "more"));
+                idle("labels").or_else(|| idle("some").filter(|_| some))
+            }),
+        ),
         (
             "shapes",
             look.shapes.filter(|on| *on).and_then(|_| idle("shapes")),
@@ -2636,8 +2667,12 @@ fn refuse_axes(look: &Look, b: &mut Bind, kept: &mut Look, lines: &mut Vec<Strin
             continue;
         };
         let log = axis.get("log") == Some(&Value::Bool(true));
-        if log && get(axes, key).is_none() {
-            let why = W.idle.get("log").map_or("", String::as_str);
+        let why = match get(axes, key) {
+            None => Some("log"),
+            Some(field) => field.linear.as_deref(),
+        };
+        if let Some(why) = why.filter(|_| log) {
+            let why = W.idle.get(why).map_or("", String::as_str);
             lines.push(format!("{key} log scale: {why}"));
             kept.not_log(key);
             continue;
@@ -2725,6 +2760,13 @@ fn findings(look: &Look, drawn: Drawn) -> Findings {
         }
         out.lines.append(&mut untaken);
         refuse_axes(look, &mut b, &mut kept, &mut out.lines);
+        // A color for a name that is no group here is said, and is not in force.
+        if let Some(Palette::Map(map)) = &mut kept.palette {
+            map.retain(|(g, _)| !b.strays.contains(g));
+            if map.is_empty() {
+                kept.clear("palette");
+            }
+        }
     }
     if look.legend.as_deref() == Some("marks") && adapter.direct_key != Some(true) {
         let stays = if adapter.direct_key == Some(false) {
@@ -2825,7 +2867,8 @@ fn state(look: &Look, drawn: Option<Drawn>) -> String {
         let words: Vec<String> = axis
             .iter()
             .filter_map(|(part, v)| match (part.as_str(), v) {
-                ("title", Value::String(title)) => Some(quote(title)),
+                // An empty title takes the title away, as the page does.
+                ("title", Value::String(title)) if !title.trim().is_empty() => Some(quote(title)),
                 ("title", _) => Some("no title".into()),
                 ("min", v) => Some(format!("from {}", js::text(v))),
                 ("max", v) => Some(format!("to {}", js::text(v))),
@@ -2958,15 +3001,33 @@ fn reader_notes(look: &Look, kind: &str, payload: &Value, env: &Env) -> Vec<Stri
         Vec::new()
     };
     let shaped = ["point", "node", "line"].contains(&adapter.main.as_str());
-    if colors.len() > 1 && colors.iter().all(|c| *c == colors[0]) && !b.shapes {
-        let would = if shaped {
-            "; a shape per group (shapes: true) would"
-        } else {
-            ""
-        };
+    let would = if shaped {
+        "; a shape per group (shapes: true) would"
+    } else {
+        ""
+    };
+    if let Some((first, second)) = b.one_color.clone().filter(|_| !b.shapes) {
+        out.push(format!(
+            "{} and {} are one color here, so color no longer tells every group apart{would}",
+            quote(&first),
+            quote(&second)
+        ));
+    } else if colors.len() > 1 && colors.iter().all(|c| *c == colors[0]) && !b.shapes {
         out.push(format!(
             "every group now has one color, so color no longer tells them apart{would}"
         ));
+    } else if look.palette.is_some() && adapter.color_by.as_deref() != Some("value") && !b.shapes {
+        // A palette with fewer colors than groups starts again from its first: say which share.
+        let mut apart = colors.clone();
+        apart.sort();
+        apart.dedup();
+        if apart.len() < colors.len() {
+            out.push(format!(
+                "{} groups now share {} colors, so color no longer tells every group apart{would}",
+                colors.len(),
+                apart.len()
+            ));
+        }
     }
     if b.red_with_green(&colors) && !b.shapes {
         let instead = if shaped {
@@ -3005,6 +3066,14 @@ fn reader_notes(look: &Look, kind: &str, payload: &Value, env: &Env) -> Vec<Stri
     if adapter.main == "bar" && narrow {
         out.push("at this width the bars may run sideways so their names fit".into());
     }
+    if leaves_an_axis_untitled(look) {
+        out.push("an axis has no title now, which is hard to read".into());
+    }
+    out
+}
+
+/// Whether a look takes an axis's title away: `title: false` on an axis, or a rule hiding an axis.
+fn leaves_an_axis_untitled(look: &Look) -> bool {
     let untitled = |axis: &Option<Map<String, Value>>| {
         axis.as_ref()
             .is_some_and(|a| a.get("title") == Some(&Value::Bool(false)))
@@ -3017,10 +3086,7 @@ fn reader_notes(look: &Look, kind: &str, payload: &Value, env: &Env) -> Vec<Stri
                 .iter()
                 .any(|(k, v)| *k == "hidden" && *v != Change::Flag(false))
     });
-    if untitled(&look.x) || untitled(&look.y) || hides_axis {
-        out.push("an axis has no title now, which is hard to read".into());
-    }
-    out
+    untitled(&look.x) || untitled(&look.y) || hides_axis
 }
 
 /// How a setting that leaves the figure as it was ends.
@@ -3165,10 +3231,23 @@ pub fn check_panel(asked: &Asked, kind: &str, payload: &Value) -> Checked {
         look: matched(&look),
         own: own.look.as_ref().and_then(matched),
         now,
+        hides: hidden_asides(&look, kind, payload),
         lines,
         done: fresh.done,
         shared,
     }
+}
+
+/// The marks beside the main ones that a look hides every one of. Hidden or not does not hang on the
+/// mode, so one is asked.
+fn hidden_asides(look: &Look, kind: &str, payload: &Value) -> Vec<String> {
+    let adapter = marks::adapter(kind);
+    let mut b = Bind::new(look, kind, payload, &Env::both()[0]);
+    let asides = adapter.marks.iter().filter(|(_, spec)| spec.aside);
+    asides
+        .map(|(mark, _)| mark.clone())
+        .filter(|mark| b.hides_all(mark))
+        .collect()
 }
 
 /// The look just sent over the one already there, and each alone.

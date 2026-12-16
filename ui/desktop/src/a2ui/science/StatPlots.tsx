@@ -506,7 +506,7 @@ export function KaplanMeierPlot({ component: given, ask, readOnly }: ScientificP
   }, [component, look]);
   const names = useMemo(() => (typeof made === 'string' ? [] : made.names), [made]);
   const [outer, ref] = useWidth();
-  const direct = useEndNames(figure, names, outer);
+  const direct = useEndNames(figure, names, outer, look);
   const many = names.length > 1;
   const dash = direct ? undefined : figure.style.dash;
   const xTitle = title(component.xTitle) || 'Time';

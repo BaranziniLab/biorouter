@@ -329,6 +329,21 @@ describe('figure core', () => {
     expect(apart && inside).toBe(true);
     expect(printed.length).toBeGreaterThanOrEqual(1);
     expect(Math.max(0, ...(t.dodge ?? [0]))).toBeLessThanOrEqual(2);
+    // Turned names are apart across their slope, and the first stays inside the figure.
+    if (t.turn) {
+      const r = (t.turn * Math.PI) / 180;
+      const kept = printed.map((p) => p.x);
+      kept.forEach(
+        (x, k) =>
+          k &&
+          expect((x - kept[k - 1]) * Math.sin(r)).toBeGreaterThanOrEqual(
+            S.axis.turnClear * size - 0.01
+          )
+      );
+      expect(printed[0].x - printed[0].w * Math.cos(r)).toBeGreaterThanOrEqual(0);
+    }
+    // A name is left out only where even upright names would touch, and then the figure says so.
+    if (printed.length < names.length) expect(t.note).toMatch(/is printed, for room/);
   });
 
   it('keeps names that fit in one row and thins 25 names on a phone', () => {
@@ -347,7 +362,78 @@ describe('figure core', () => {
       x: { names: patients, title: 'Group' },
       y: { domain: [0, 1], title: 'Value' },
     });
-    expect(phone.xTicks.every).toBeGreaterThan(1);
+    // Even upright, 25 names do not clear each other on a phone: every second is printed, and the figure says so.
+    expect(phone.xTicks.turn).toBe(90);
+    expect(phone.xTicks.every).toBe(2);
+    expect(phone.xTicks.note).toMatch(/^Every second name along the bottom is printed, for room/);
+  });
+
+  it('turns a dozen names it cannot wrap, prints every one, and keeps the plot its height', () => {
+    const dozen = Array.from({ length: 12 }, (_, i) => 'Group ' + (i + 1));
+    for (const [width, size, groups] of [
+      [360, 14, dozen],
+      [760, 16, patients],
+    ] as const) {
+      const spec = {
+        width,
+        height: 360,
+        size,
+        y: { domain: [0, 10] as [number, number], title: 'Value' },
+      };
+      const flat = C.layout({ ...spec, x: { names: ['A', 'B', 'C'] } });
+      const L = C.layout({ ...spec, x: { names: [...groups] } });
+      const t = L.xTicks;
+      expect(t.dodge, `${width}px`).toBeUndefined();
+      // 45° is enough where neighbours stand far enough apart at that angle.
+      expect(t.turn, `${width}px`).toBe(S.axis.turn);
+      expect(t.every ?? 1).toBe(1);
+      expect(t.note).toBeUndefined();
+      // Every name is printed, and neighbours, turned, stand clear of each other.
+      expect(groups.every((_, i) => [t.text[i]].flat().join('') === groups[i])).toBe(true);
+      const pitch = L.x(1) - L.x(0),
+        r = (t.turn! * Math.PI) / 180;
+      expect(pitch * Math.sin(r)).toBeGreaterThanOrEqual(S.axis.turnClear * size - 0.01);
+      // The first name runs down to the left of its tick and stays inside the figure.
+      expect(L.x(0) - C.widthOf(groups[0], size) * Math.cos(r)).toBeGreaterThanOrEqual(0);
+      // Drawn as tall as it asks, the plot is as tall as with one row of names.
+      expect(L.grow).toBeGreaterThan(0);
+      const grown = C.layout({ ...spec, height: spec.height + L.grow, x: { names: [...groups] } });
+      expect(grown.plot.bottom - grown.plot.top).toBe(flat.plot.bottom - flat.plot.top);
+    }
+    // Closer together, the same names turn steeper, so that they still stand clear, and every one is still printed.
+    const steep = C.layout({
+      width: 280,
+      height: 360,
+      size: 14,
+      y: { domain: [0, 10], title: 'Value' },
+      x: { names: [...dozen] },
+    });
+    const pitch = steep.x(1) - steep.x(0);
+    expect(steep.xTicks.turn).toBeGreaterThan(S.axis.turn);
+    expect(steep.xTicks.turn).toBeLessThan(90);
+    expect(steep.xTicks.turn).toBe(C.turnOf(pitch, 14));
+    expect(pitch * Math.sin((steep.xTicks.turn! * Math.PI) / 180)).toBeGreaterThanOrEqual(
+      S.axis.turnClear * 14 - 0.01
+    );
+    expect(steep.xTicks.every ?? 1).toBe(1);
+    expect(steep.xTicks.note).toBeUndefined();
+  });
+
+  it('reads a run of times or doses as a scale, and numbered groups as names', () => {
+    const run = (labels: string[]) => C.runOf(labels);
+    expect(run(Array.from({ length: 12 }, (_, i) => 'Group ' + (i + 1)))).toBeNull();
+    expect(run(['Sample 1', 'Sample 2', 'Sample 3'])).toBeNull();
+    expect(run(['Patient 1', 'Patient 2', 'Patient 3'])).toBeNull();
+    for (const labels of [
+      ['Week 0', 'Week 4', 'Week 12'],
+      ['Day 1', 'Day 3', 'Day 7'],
+      ['T1', 'T2', 'T3'],
+      ['50 mg', '100 mg', '200 mg'],
+      ['2022', '2023', '2024'],
+      ['2024-01-01', '2024-02-01'],
+      ['1', '2', '3'],
+    ])
+      expect(run(labels)?.labels, labels.join()).toEqual(labels);
   });
 
   it('draws a quick look through the same core', () => {
@@ -546,6 +632,19 @@ describe('look layer', () => {
     ).toBe(blue);
   });
 
+  // The owner's own color words are colors: terracotta and clay are the style's own terracotta.
+  it('reads terracotta, clay and the muted names as colors', () => {
+    for (const mode of MODES) {
+      const look = LL.normalize({ palette: ['terracotta', 'clay'] }).look;
+      const b = LL.bind(look, 'chart.bar', T.payloads.bar, env(mode));
+      const own = S.modes[mode].series[1];
+      expect(b.colors(b.groups), mode).toEqual([own, own]);
+    }
+    const muted = ['terra cotta', 'rust', 'brick', 'copper', 'mustard', 'sage', 'moss', 'slate'];
+    for (const word of [...muted, 'denim', 'mauve', 'burgundy', 'sand'])
+      expect(LL.normalize({ palette: [word] }).issues, word).toEqual([]);
+  });
+
   it('calls the marks a rule turned gray, or left out, Others in the key', () => {
     const named = (color: string) => {
       const rules = [{ marks: { not: { top: 1 } }, color }];
@@ -566,7 +665,12 @@ describe('look layer', () => {
       expect(LL.offers(kind, {}), kind).toEqual(all);
     expect(LL.offers('chart.bar', {})).toEqual(['larger', 'other']);
     expect(LL.offers('map', {})).toEqual(['larger', 'fewer']);
-    expect(LL.offers('heatmap', {})).toEqual(['larger', 'fewer']);
+    // A heatmap, a forest plot and a gantt chart show every name or none, so Fewer would change nothing.
+    expect(LL.offers('heatmap', {})).toEqual(['larger']);
+    expect(LL.offers('Heatmap', {})).toEqual(['larger']);
+    expect(LL.offers('forest', {})).toEqual(['larger', 'other']);
+    expect(LL.offers('gantt', {})).toEqual(['larger', 'other']);
+    expect(LL.offers('Histogram', {})).toEqual(['larger', 'other']);
     expect(LL.offers('flowchart', {})).toEqual(['larger']);
     expect(LL.offers('mermaid', { code: 'flowchart LR' })).toEqual(['larger']);
     expect(LL.offers('mermaid', { code: 'pie' })).toEqual(['larger', 'other']);

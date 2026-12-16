@@ -533,8 +533,14 @@ pub fn named_figure(tool: &str, args: &serde_json::Map<String, Value>) -> Option
 
 /// The title and caption given with a figure's `data`, whatever the kind. A
 /// subtitle is printed as the start of the caption, and what a chart's error bars
-/// show as its end, unless those words or the ones `around` it say it already.
-fn figure_text(tool: &str, params: &Value, around: &[Option<&str>]) -> common::FigureText {
+/// show as its end, unless those words or the ones `around` it say it already, or
+/// its look hides every error bar (`hidden`, from [`look::Checked::hides`]).
+fn figure_text(
+    tool: &str,
+    params: &Value,
+    around: &[Option<&str>],
+    hidden: &[String],
+) -> common::FigureText {
     let parsed;
     let data = match params.get("data") {
         Some(Value::String(text)) => {
@@ -553,7 +559,7 @@ fn figure_text(tool: &str, params: &Value, around: &[Option<&str>]) -> common::F
     };
     let caption = joined(words("subtitle"), words("caption"));
     let note = (tool == FigureKind::Chart.tool_name())
-        .then(|| spread::note(data, &[around, &[words("caption")]].concat()))
+        .then(|| spread::note(data, &[around, &[words("caption")]].concat(), hidden))
         .flatten();
     common::FigureText {
         title: words("title").map(str::to_owned),
@@ -720,9 +726,11 @@ impl A2uiRouter {
         figure: common::Figure,
         around: &[Option<&str>],
     ) -> BuiltPanel {
-        let text = figure_text(tool, &args, around);
+        let params = args.clone();
         let draw = self.draw_figure(tool, args, figure, FigureVocabulary::RenderFigure);
         let ((result, look), assets) = common::render_fragment(draw).await;
+        // Written after the drawing, so that what its look hides it does not speak of.
+        let text = figure_text(tool, &params, around, &look.hides);
         match result.and_then(|result| common::html_from_result(&result)) {
             Ok(html) => BuiltPanel {
                 html: Some(html),
@@ -777,7 +785,7 @@ impl A2uiRouter {
             .iter()
             .find(|kind| kind.tool_name() == name)
             .map_or("", |kind| kind.slug());
-        figure.text = figure_text(name, &params, &[]);
+        figure.text = figure_text(name, &params, &[], &[]);
         // Deserialize into the tool's own parameter struct, then call it.
         macro_rules! dispatch {
             ($($tool:literal => ($method:ident, $params_ty:ty)),+ $(,)?) => {
@@ -1970,8 +1978,6 @@ impl A2uiRouter {
         // and the `render_figure` unwrap inside it is never reached from this
         // door. It is reached from the two doors whose `tool` is model-written.
         let arguments = figure_arguments(data);
-        let text = figure_text(kind.tool_name(), &arguments, &[]);
-        let summary = figure_summary(kind, &arguments["data"], text.caption.as_deref());
         let figure = common::Figure {
             look,
             stored_look,
@@ -1985,6 +1991,9 @@ impl A2uiRouter {
         // Data the chat kept that no longer draws, after an update or damage, is as good as none.
         let mut result = result.map_err(|e| if redrawn { missing() } else { e })?;
         let said = look.say();
+        // The words the figure stands for in text say nothing of what its look hides.
+        let text = figure_text(kind.tool_name(), &arguments, &[], &look.hides);
+        let summary = figure_summary(kind, &arguments["data"], text.caption.as_deref());
         let source = figure_source(kind.slug(), arguments["data"].clone(), look.own);
         // `finish` puts the receipt after the page. A report writes its own.
         if let Some(receipt) = result.content.get_mut(1) {

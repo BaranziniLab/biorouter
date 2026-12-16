@@ -348,9 +348,34 @@
   "navy": 262,
   "maroon": 25,
   "wine": 344,
-  "ochre": 85
+  "ochre": 85,
+  "terracotta": 51,
+  "terra cotta": 51,
+  "clay": 45,
+  "rust": 40,
+  "brick": 30,
+  "copper": 60,
+  "mustard": 85,
+  "sage": 129,
+  "moss": 120,
+  "slate": 250,
+  "denim": 256,
+  "mauve": 338,
+  "burgundy": 18,
+  "sand": 90
  },
  "hueShade": {},
+ "hueChroma": {
+  "rust": 0.15,
+  "copper": 0.117,
+  "sage": 0.06,
+  "moss": 0.09,
+  "slate": 0.04,
+  "denim": 0.075,
+  "mauve": 0.078,
+  "burgundy": 0.15,
+  "sand": 0.07
+ },
  "shadeWords": {
   "light": 0.12,
   "pale": 0.18,
@@ -493,7 +518,14 @@
   "tol": "tol-muted",
   "paul tol": "tol-muted",
   "muted": "tol-muted",
-  "bright": "tol-bright"
+  "bright": "tol-bright",
+  "greyscale": "grey",
+  "grayscale": "grey",
+  "grey scale": "grey",
+  "gray scale": "grey",
+  "black-and-white": "grey",
+  "bw": "grey",
+  "b&w": "grey"
  },
  "css": {
   "aliceblue": "#F0F8FF",
@@ -896,7 +928,21 @@
   "navy": 0.3,
   "maroon": 0.36,
   "wine": 0.42,
-  "ochre": 0.62
+  "ochre": 0.62,
+  "terracotta": 0.646,
+  "terra cotta": 0.646,
+  "clay": 0.6,
+  "rust": 0.535,
+  "brick": 0.5,
+  "copper": 0.62,
+  "mustard": 0.72,
+  "sage": 0.7,
+  "moss": 0.6,
+  "slate": 0.55,
+  "denim": 0.56,
+  "mauve": 0.66,
+  "burgundy": 0.38,
+  "sand": 0.78
  },
  "quickCovers": {
   "larger": [
@@ -925,8 +971,11 @@
   "plain": "this diagram draws its parts in one quiet color",
   "values": "this figure colors values, which take viridis, cividis, grey or two colors such as [\"light blue\", \"navy\"]",
   "log": "this axis holds names or places, not numbers",
+  "start": "every curve starts at time 0, which a log scale cannot show",
+  "percent": "survival is drawn from 0 to 100%, which a log scale cannot show",
   "error": "this figure has no error bars (send error, or low and high)",
   "raw": "this figure has no raw points (send points, the values behind each mean)",
-  "risk": "this figure has no number at risk table (send at_risk)"
+  "risk": "this figure has no number at risk table (send at_risk)",
+  "some": "this figure shows every name or none, so only \"none\" changes its names"
  }
 }

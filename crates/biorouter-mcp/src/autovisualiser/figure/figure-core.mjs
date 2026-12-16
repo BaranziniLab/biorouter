@@ -24,6 +24,33 @@ export const figureCore = (S, measure) => {
     return { lines, fits: lines.length <= most && lines.every((l) => widthOf(l, size) <= width) };
   };
   const namesFit = (names, band, size) => names.every((n) => wrap(n, band - A.nameGap, size).fits);
+  // The angle names across the bottom are turned to so that neighbours `pitch` px apart clear each other: `axis.turn` (45°)
+  // where that is enough, steeper up to 90° where they need it, null where even upright text would touch.
+  const turnOf = (pitch, size) => {
+    const s = (A.turnClear * size) / pitch;
+    return s <= Math.sin((A.turn * Math.PI) / 180) ? A.turn : s <= 1 ? Math.ceil((Math.asin(s) * 180) / Math.PI) : null;
+  };
+  // Names stand under upright marks when they fit their band, or turned where they are short enough that turning costs the
+  // plot little. A kind with a choice lays its marks on their side for the rest; no name is ever left out.
+  const namesStand = (names, band, size) => namesFit(names, band, size) || (turnOf(band, size) != null && Math.max(...names.map((n) => widthOf(n, size))) <= A.turnedUpTo * size);
+  // What a figure says where it prints only every nth of its names: never a name dropped without a word.
+  const printedEvery = (every, what) => `Every ${['', '', 'second', 'third'][every] ?? every + 'th'} ${what} is printed, for room; reading a mark and the data give them all.`;
+  // Labels that are one rising run ("12", "Week 12", "50 mg", "2024", "2024-03-01") are places on a scale, not names, and a
+  // scale may print every nth. A word before the number counts only where it names a time or a dose: "Group 1" to
+  // "Group 12" are names, each printed.
+  const TIMES = /^(?:t|d|w|m|q|y|h|s|day|days|week|weeks|wk|wks|month|months|mo|year|years|yr|yrs|hour|hours|hr|hrs|minute|minutes|min|mins|second|seconds|sec|secs|visit|cycle|time|timepoint|passage|generation|round|session|age|dose|lap|stage)$/i;
+  const runOf = (labels) => {
+    const found = labels.map((t) => /^([^\d+-]*)([-+]?\d+(?:\.\d+)?)(\D*)$/.exec(String(t).trim())), days = labels.every((t) => /^\d{4}-\d\d(-\d\d)?$/.test(t));
+    if (!labels.length || (!days && !found.every((m) => m && m[1] === found[0][1] && m[3] === found[0][3]))) return null;
+    const word = days ? '' : found[0][1].trim().replace(/[\s:#.-]+$/, '');
+    if (word && !TIMES.test(word)) return null;
+    const at = days ? labels.map((t) => Date.parse(t) / 864e5) : found.map((m) => Number(m[2])), order = at.map((_, j) => j);
+    if (!at.every((v, j) => Number.isFinite(v) && (!j || v > at[j - 1]))) return null;
+    const plain = !days && !found[0][1] && !found[0][3], years = plain && at.every((v) => Number.isInteger(v) && v >= 1500 && v <= 2200);
+    // Steps that multiply (1, 10, 100) would crowd at one end of a scale, so those stay evenly spaced.
+    const some = at.filter((v, j) => j || v), grows = !days && some.length > 2 && some.every((v, j) => v > 0 && (!j || v >= 2.9 * some[j - 1]));
+    return { labels, at: grows ? order : at, every: days || grows ? order : at, numbers: plain && !years && !grows };
+  };
 
   // Numbers. Steps are 1, 2 or 5 times a power of ten, so a tick is never -3.68.
   // Making a formatter costs far more than using one, and a figure of 10,000 points uses it that often.
@@ -190,25 +217,40 @@ export const figureCore = (S, measure) => {
     const scale = (axis, length, every, room) => (axis.values && axis.values.length <= A.valuesUpTo ? ticksAt(axis.values) : ticks(...axis.domain, length, every, room));
     const yt = y.names ? { values: y.names.map((_, i) => i), text: y.names.map((n) => wrap(n, width * 0.36, size).lines) } : scale(y, tall - 4 * line, A.yEvery, () => line);
     const xTitle = x.title ? wrap(x.title, width, size).lines : [], yTitle = y.title ? wrap(y.title, tall, size).lines : [];
-    const own = Math.ceil((y.title ? yTitle.length * line + A.titleGap : 0) + Math.max(0, ...yt.text.flat().map((t) => widthOf(t, size))) + A.tickGap + A.tick + 1), left = Math.max(own, Math.ceil(least));
-    let end = width - Math.max(right, 2);
+    const own = Math.ceil((y.title ? yTitle.length * line + A.titleGap : 0) + Math.max(0, ...yt.text.flat().map((t) => widthOf(t, size))) + A.tickGap + A.tick + 1);
+    let left = Math.max(own, Math.ceil(least)), end = width - Math.max(right, 2);
     // Names across the bottom wrap into their band; when one still does not fit, they stay on one line and stagger over
-    // two or three rows (never turned). Past three rows only every nth name is printed (the readout and Show data hold
-    // the rest). `at` is where each is printed, kept inside the figure, and the check is made there, so a kind that forgot
-    // to check `namesFit` cannot print two names over each other.
+    // two or three rows; when those touch too, every name is turned (`xTicks.turn`, in degrees) and ends under its tick. A
+    // name on a names axis is never left out. `deep` is the room turned names take below the axis, and `grow` how much more
+    // that is than one row of names: a page grows by it, so the plot keeps its height. `at` is where each upright name is
+    // printed, kept inside the figure, and the check is made there, so a kind that forgot to check `namesFit` cannot print
+    // two names over each other.
     const band = (end - left) / (x.names?.length || 1) - A.nameGap, crowded = !!x.names && !x.names.every((n) => wrap(n, band, size).fits);
-    let levels = 1, xt;
+    let levels = 1, xt, deep = 0;
     if (crowded) {
       const n = x.names.length, w = x.names.map((t) => widthOf(t, size)), at = w.map((wi, i) => Math.max(wi / 2, Math.min(width - wi / 2, left + ((i + 0.5) * (end - left)) / n)));
-      const clear = (rows, every) => { const kept = w.map((_, i) => i).filter((i) => i % every === 0); return kept.every((b, j) => j < rows || at[b] - at[kept[j - rows]] >= (w[b] + w[kept[j - rows]]) / 2 + 10); };
-      let every = 1;
-      find: for (; every < n; every++) for (levels = every === 1 ? 2 : 1; levels <= 3; levels++) if (clear(levels, every)) break find;
-      if (every >= n) levels = 1;
-      xt = { values: x.names.map((_, i) => i), text: x.names.map((t, i) => (i % every ? [] : [t])), dodge: x.names.map((_, i) => Math.floor(i / every) % levels), at, every };
+      const clear = (rows) => w.every((wi, b) => b < rows || at[b] - at[b - rows] >= (wi + w[b - rows]) / 2 + 10);
+      levels = [2, 3].find(clear) ?? 0;
+      const values = x.names.map((_, i) => i), text = x.names.map((t) => [t]);
+      if (levels) xt = { values, text, dodge: values.map((i) => i % levels), at };
+      else {
+        // The first names run down to the left of their ticks, so the plot may start further in; twice, since that narrows the pitch.
+        // Only where even upright names would touch is every nth printed, and the figure says so (`note`).
+        let turn = 90, every = 1;
+        for (let k = 0; k < 2; k++) {
+          const pitch = (end - left) / n, cos = Math.cos(((turn = turnOf(pitch, size) ?? 90) * Math.PI) / 180);
+          every = turnOf(pitch, size) == null ? Math.ceil((A.turnClear * size) / pitch) : 1;
+          left = Math.max(left, Math.ceil(Math.max(...w.map((wi, i) => (i % every ? 0 : wi * cos + size * 0.4 - (i + 0.5) * pitch)))));
+        }
+        const r = (turn * Math.PI) / 180, kept = w.filter((_, i) => i % every === 0);
+        deep = Math.ceil(Math.max(...kept) * Math.sin(r) + size * (0.8 * Math.cos(r) + 0.3));
+        levels = 1; xt = { values, text: text.map((t, i) => (i % every ? [] : t)), turn };
+        if (every > 1) Object.assign(xt, { every, note: printedEvery(every, 'name along the bottom') });
+      }
     } else xt = x.names ? { values: x.names.map((_, i) => i), text: x.names.map((t) => wrap(t, band, size).lines) } : scale(x, end - left, A.xEvery, (t) => widthOf(t, size) + size * 0.75);
     if (!x.names && !right) end = Math.min(end, width - widthOf(xt.text.at(-1) ?? '', size) / 2);
-    const rows = x.names ? (crowded ? levels : Math.max(...xt.text.map((t) => t.length))) : 1;
-    const plot = { left, right: end, top: Math.ceil(size * 0.5), bottom: Math.floor(tall - (A.tick + A.tickGap + rows * line + (x.title ? A.titleGap + xTitle.length * line : 0))) };
+    const rows = x.names ? (crowded ? levels : Math.max(...xt.text.map((t) => t.length))) : 1, under = deep || rows * line;
+    const plot = { left, right: end, top: Math.ceil(size * 0.5), bottom: Math.floor(tall - (A.tick + A.tickGap + under + (x.title ? A.titleGap + xTitle.length * line : 0))) };
     const w = plot.right - plot.left, h = plot.bottom - plot.top;
     // Names down the side wrap too. `needs` is the height at which none of them reaches the next; a page grows to it.
     // A place on a names axis is a name or its number in the list, so a drawing may say either.
@@ -220,7 +262,7 @@ export const figureCore = (S, measure) => {
     const halves = y.names ? yt.text.map((t) => (t.length * line) / 2) : [], apart = Math.max(0, ...halves.map((half, i) => half + Math.max(halves[i - 1] ?? half, halves[i + 1] ?? half)));
     const needs = y.names ? Math.ceil(tall - h + (apart + size * 0.25) * y.names.length) : 0;
     return {
-      plot, line, needs, inset: left - own, xTitle, yTitle, xTicks: xt, yTicks: yt, grid: !!A.grid && !x.names && !y.names,
+      plot, line, needs, grow: deep ? Math.max(0, deep - line) : 0, inset: left - own, xTitle, yTitle, xTicks: xt, yTicks: yt, grid: !!A.grid && !x.names && !y.names,
       band: x.names ? w / x.names.length : y.names ? h / y.names.length : 0,
       x: x.names ? (v) => plot.left + ((nth(x.names, v) + 0.5) * w) / x.names.length : (v) => plot.left + ((v - x.domain[0]) / (x.domain[1] - x.domain[0])) * w,
       y: y.names ? (v) => plot.top + ((nth(y.names, v) + 0.5) * h) / y.names.length : (v) => plot.bottom - ((v - y.domain[0]) / (y.domain[1] - y.domain[0])) * h,
@@ -271,5 +313,5 @@ export const figureCore = (S, measure) => {
     return `Tell me about ${what}:\n${some.map(told).join('\n')}${inside.length > 20 ? `\nand ${format(inside.length - 20, 1)} more` : ''}`.slice(0, 1900);
   };
 
-  return { parts, widthOf, wrap, namesFit, format, ticks, domain, places, textSize, titleSize, height, diameter, mix, contrast, isQuiet, look, box, swarm, spread, crosses, placeNames, layout, nearest, told, placeLabel, within, rangeWords, question };
+  return { parts, widthOf, wrap, namesFit, turnOf, namesStand, printedEvery, runOf, format, ticks, domain, places, textSize, titleSize, height, diameter, mix, contrast, isQuiet, look, box, swarm, spread, crosses, placeNames, layout, nearest, told, placeLabel, within, rangeWords, question };
 };

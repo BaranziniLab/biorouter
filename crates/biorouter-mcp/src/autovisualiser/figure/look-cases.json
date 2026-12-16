@@ -2465,6 +2465,148 @@
    "styles": []
   },
   {
+   "name": "terracotta is the style's own terracotta",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "palette": [
+     "blue",
+     "terracotta"
+    ]
+   },
+   "canonical": {
+    "palette": [
+     "blue",
+     "terracotta"
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "styles": []
+  },
+  {
+   "name": "muted words keep their own low chroma",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "palette": [
+     "sage",
+     "slate"
+    ]
+   },
+   "canonical": {
+    "palette": [
+     "sage",
+     "slate"
+    ]
+   },
+   "say": "",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#879A73",
+    "#607489"
+   ],
+   "styles": []
+  },
+  {
+   "name": "a palette with a word that is no color is refused whole, and the rest of the look is kept",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "palette": [
+     "blue",
+     "grape",
+     "plum2"
+    ],
+    "text": "larger"
+   },
+   "canonical": {
+    "text": "x1.2"
+   },
+   "say": "Look: Not applied as asked: \"grape\" and \"plum2\" are not colors, so the palette was not changed.",
+   "labels": "auto",
+   "frame": {
+    "text": 16.8,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849"
+   ],
+   "styles": []
+  },
+  {
+   "name": "a palette with fewer colors than groups says which share",
+   "kind": "chart.bar",
+   "payload": "bar4",
+   "look": {
+    "palette": [
+     "blue",
+     "terracotta"
+    ]
+   },
+   "canonical": {
+    "palette": [
+     "blue",
+     "terracotta"
+    ]
+   },
+   "say": "Look: Done as asked, but 4 groups now share 2 colors, so color no longer tells every group apart.",
+   "labels": "auto",
+   "frame": {
+    "text": 14,
+    "width": 808,
+    "height": 420,
+    "gap": 0.8
+   },
+   "colors": [
+    "#5083B2",
+    "#C57849",
+    "#5083B2",
+    "#C57849"
+   ],
+   "styles": []
+  },
+  {
+   "name": "two palette words that are one color here are named",
+   "kind": "chart.bar",
+   "payload": "bar4",
+   "look": {
+    "palette": [
+     "terracotta",
+     "clay",
+     "navy"
+    ]
+   },
+   "canonical": {
+    "palette": [
+     "terracotta",
+     "clay",
+     "navy"
+    ]
+   },
+   "say": "Look: Done as asked, but \"terracotta\" and \"clay\" are one color here, so color no longer tells every group apart.",
+   "styles": []
+  },
+  {
    "name": "figure-wide: text, width, height, legend, grid, labels, font",
    "kind": "chart.bar",
    "payload": "bar",
@@ -5497,7 +5639,7 @@
      }
     ]
    },
-   "say": "Look: Not applied as asked: order \"middle\" is not front or back; rule 2 sets nothing, so it was skipped.",
+   "say": "Look: Not applied as asked: order \"middle\" is not front or back (to put the groups in another order, send the data in that order); rule 2 sets nothing, so it was skipped.",
    "styles": [
     {
      "type": "point",
@@ -5515,6 +5657,20 @@
      }
     }
    ]
+  },
+  {
+   "name": "an order list at the top is said to be the data's order",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "order": [
+     "Two years",
+     "Baseline"
+    ]
+   },
+   "canonical": null,
+   "say": "Look: Not applied as asked: order \"[\"Two years\",\"Baseline\"]\" is not front or back (to put the groups in another order, send the data in that order).",
+   "styles": []
   },
   {
    "name": "custom: the page itself follows text, title, palette and width",
@@ -6440,6 +6596,32 @@
     "text": "x1.15"
    },
    "say": "Look: Not applied as asked: palette: this figure colors values, which take viridis, cividis, grey or two colors such as [\"light blue\", \"navy\"].",
+   "styles": []
+  },
+  {
+   "name": "a heatmap shows every name or none, so a count is refused",
+   "kind": "heatmap",
+   "payload": "heatmap",
+   "look": {
+    "labels": 2
+   },
+   "canonical": {
+    "labels": 2
+   },
+   "say": "Look: Not applied as asked: labels: this figure shows every name or none, so only \"none\" changes its names.",
+   "styles": []
+  },
+  {
+   "name": "a heatmap takes labels none",
+   "kind": "heatmap",
+   "payload": "heatmap",
+   "look": {
+    "labels": "none"
+   },
+   "canonical": {
+    "labels": "none"
+   },
+   "say": "",
    "styles": []
   },
   {
@@ -7638,6 +7820,76 @@
    "say": ""
   },
   {
+   "name": "only by value on a line chart grays no point and is said",
+   "kind": "chart.line",
+   "payload": "line",
+   "look": {
+    "only": {
+     "top": 2
+    }
+   },
+   "canonical": {
+    "only": {
+     "top": 2
+    }
+   },
+   "say": "Look: Not applied as asked: only: this picks point marks, not whole lines; name the lines to keep in color, such as {\"only\": [\"Placebo\", \"1.0 mg\"]}.",
+   "styles": [
+    {
+     "type": "line",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "width": 2.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "width": 2.5
+     }
+    },
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 6
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 6
+     }
+    },
+    {
+     "type": "point",
+     "i": 1,
+     "base": {
+      "color": "#5083B2",
+      "size": 6
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 6
+     }
+    },
+    {
+     "type": "point",
+     "i": 4,
+     "base": {
+      "color": "#C57849",
+      "size": 6
+     },
+     "mode": "dark",
+     "out": {
+      "color": "#C57849",
+      "size": 6
+     }
+    }
+   ]
+  },
+  {
    "name": "error bars where there are none",
    "kind": "chart.bar",
    "payload": "bar",
@@ -7797,6 +8049,42 @@
     ]
    },
    "say": "Look: Not applied as asked: rule 1: this figure has no number at risk table (send at_risk)."
+  },
+  {
+   "name": "a survival curve takes no log axis",
+   "kind": "kaplan_meier",
+   "payload": "arms",
+   "look": {
+    "y": {
+     "log": true
+    }
+   },
+   "canonical": {
+    "y": {
+     "log": true
+    }
+   },
+   "say": "Look: Not applied as asked: y log scale: survival is drawn from 0 to 100%, which a log scale cannot show.",
+   "styles": []
+  },
+  {
+   "name": "a survival curve's time takes no log axis",
+   "kind": "kaplan_meier",
+   "payload": "arms",
+   "look": {
+    "x": {
+     "log": true,
+     "title": "Months"
+    }
+   },
+   "canonical": {
+    "x": {
+     "log": true,
+     "title": "Months"
+    }
+   },
+   "say": "Look: Not applied as asked: x log scale: every curve starts at time 0, which a log scale cannot show.",
+   "styles": []
   },
   {
    "name": "a look in a sentence, and settings nobody has, are answered with one that works",

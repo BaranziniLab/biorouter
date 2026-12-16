@@ -33,17 +33,8 @@
                 return pen.fillStyle[0] === '#' ? pen.fillStyle : +alpha ? '#' + [r, g, b].map((v) => (+v).toString(16).padStart(2, '0')).join('') : null;
             };
             const toFront = (svg) => svg.append(svg.querySelector('g[aria-hidden]')); // the axes over filled marks, never under them
-            // Labels that are one rising run ("12", "Week 12", "50 mg", "2024", "2024-03-01") are places on a scale, not names.
-            const runOf = (labels) => {
-                const found = labels.map((t) => /^([^\d+-]*)([-+]?\d+(?:\.\d+)?)(\D*)$/.exec(t.trim())), days = labels.every((t) => /^\d{4}-\d\d(-\d\d)?$/.test(t));
-                if (!labels.length || (!days && !found.every((m) => m && m[1] === found[0][1] && m[3] === found[0][3]))) return null;
-                const at = days ? labels.map((t) => Date.parse(t) / 864e5) : found.map((m) => Number(m[2])), order = at.map((_, j) => j);
-                if (!at.every((v, j) => Number.isFinite(v) && (!j || v > at[j - 1]))) return null;
-                const plain = !days && !found[0][1] && !found[0][3], years = plain && at.every((v) => Number.isInteger(v) && v >= 1500 && v <= 2200);
-                // Steps that multiply (1, 10, 100) would crowd at one end of a scale, so those stay evenly spaced.
-                const some = at.filter((v, j) => j || v), grows = !days && some.length > 2 && some.every((v, j) => v > 0 && (!j || v >= 2.9 * some[j - 1]));
-                return { labels, at: grows ? order : at, every: days || grows ? order : at, numbers: plain && !years && !grows };
-            };
+            // Labels that are one rising run are places on a scale, not names (figure-core's `runOf`).
+            const runOf = V.runOf;
             // The labels of a run on one line, every nth where they would touch, drawn as `axes` draws its own ticks.
             const printRun = (svg, a, run, places, width, size) => {
                 const A = __BR_VIZ_STYLE__.axis, st = look.style('tick', null, { size, color: S.ink }), g = svg.querySelector('g[aria-hidden]');
@@ -53,7 +44,7 @@
                 for (const step of [1, 2, 3, 4, 5, 10, 20, 25, 50, 100, 200, 500, 1000]) {
                     const first = Math.max(0, all.slice(0, step).findIndex((t) => t.n % step === 0));
                     kept = all.filter((_, j) => j % step === first);
-                    if (kept.every((t, j) => !j || t.at - kept[j - 1].at >= (t.w + kept[j - 1].w) / 2 + size * 0.6)) break;
+                    if (kept.every((t, j) => !j || Math.abs(t.at - kept[j - 1].at) >= (t.w + kept[j - 1].w) / 2 + size * 0.6)) break; // a reversed axis runs right to left
                 }
                 for (const t of kept) {
                     V.el(g, 'line', { x1: t.x, x2: t.x, y1: a.plot.bottom, y2: a.plot.bottom + A.tick, stroke: S.ink, 'stroke-width': A.line });

@@ -454,7 +454,8 @@
   "idle": [
    "place",
    "shapes",
-   "key"
+   "key",
+   "some"
   ]
  },
  "ScatterPlot": {
@@ -875,11 +876,13 @@
   "axes": {
    "x": {
     "mark": "censor",
-    "field": "time"
+    "field": "time",
+    "linear": "start"
    },
    "y": {
     "mark": "censor",
-    "field": "survival"
+    "field": "survival",
+    "linear": "percent"
    }
   },
   "marks": {
@@ -1076,7 +1079,8 @@
    "legend",
    "key",
    "shapes",
-   "grid"
+   "grid",
+   "some"
   ]
  },
  "donut": {
@@ -1124,7 +1128,8 @@
   "idle": [
    "legend",
    "key",
-   "shapes"
+   "shapes",
+   "some"
   ]
  },
  "gauge": {
@@ -1375,7 +1380,8 @@
   "idle": [
    "legend",
    "key",
-   "palette"
+   "palette",
+   "some"
   ]
  },
  "wordcloud": {
@@ -1526,7 +1532,8 @@
    }
   },
   "idle": [
-   "shapes"
+   "shapes",
+   "some"
   ]
  },
  "chord": {
@@ -1584,7 +1591,8 @@
   "idle": [
    "legend",
    "key",
-   "shapes"
+   "shapes",
+   "some"
   ]
  },
  "map": {
@@ -1658,7 +1666,8 @@
   "idle": [
    "legend",
    "key",
-   "shapes"
+   "shapes",
+   "some"
   ]
  },
  "flowchart": {
@@ -1949,7 +1958,8 @@
   },
   "idle": [
    "height",
-   "shapes"
+   "shapes",
+   "some"
   ]
  },
  "timeline": {
@@ -2048,6 +2058,9 @@
  },
  "BarChart": {
   "main": "bar",
+  "idle": [
+   "some"
+  ],
   "zero": "y",
   "axes": {
    "y": {
@@ -2092,6 +2105,9 @@
  },
  "Histogram": {
   "main": "bar",
+  "idle": [
+   "some"
+  ],
   "zero": "y",
   "computed": [
    "bar"
@@ -2226,6 +2242,9 @@
  },
  "KaplanMeierPlot": {
   "main": "line",
+  "idle": [
+   "some"
+  ],
   "directKey": false,
   "marks": {
    "line": {
@@ -2266,16 +2285,21 @@
   "axes": {
    "x": {
     "mark": "censor",
-    "field": "time"
+    "field": "time",
+    "linear": "start"
    },
    "y": {
     "mark": "censor",
-    "field": "survival"
+    "field": "survival",
+    "linear": "percent"
    }
   }
  },
  "Heatmap": {
   "main": "cell",
+  "idle": [
+   "some"
+  ],
   "colorBy": "value",
   "marks": {
    "cell": {

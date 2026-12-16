@@ -51,9 +51,9 @@
                 // Among many measures the names over and under the circle step out of their neighbors' way, up to a line.
                 const flat = around(texts, fit(over), 0, size).map((m) => m.box), pole = (k, sign) => [k - 1, k + 1].map((j) => flat[(j + n) % n]).filter((b) => b !== flat[k] && meets(b, flat[k], 4)).map((b) => (sign > 0 ? flat[k][3] - b[1] : b[3] - flat[k][1]) + 4);
                 const lift = Math.min(size * 1.6, Math.max(0, ...(n > 2 ? pole(0, 1) : []), ...(n > 2 && n % 2 === 0 ? pole(n / 2, -1) : []))), top = over + lift, R = fit(top), all = around(texts, R, lift, size);
-                // Where they still touch, every nth is printed; the reading and the data table hold the rest.
+                // Where they still touch, every nth is printed, and the figure says so; the reading and the data table hold the rest.
                 const every = DATA.labels.findIndex((_, k) => { const kept = all.filter((_, j) => j % (k + 1) === 0); return kept.length < 3 || kept.every((m, j) => !meets(m.box, kept[(j + 1) % kept.length].box, 2)); }) + 1 || 1;
-                return { R, names: all.filter((_, k) => k % every === 0), top, tall: Math.ceil(2 * (R + top)) };
+                return { R, names: all.filter((_, k) => k % every === 0), every, top, tall: Math.ceil(2 * (R + top)) };
             };
             V.figure(host, {
                 label: `${names.slice(0, 6).join(', ')} over ${n} measures`,
@@ -61,9 +61,10 @@
                 key: many && names.map((name, k) => ({ name, group: name, color: color[k], mark: 'line' })),
                 data: { columns: ['', ...names], rows: DATA.labels.map((t, j) => [t, ...sets.map((s) => s.data[j])]) },
                 draw(svg, { width, height, size }) {
-                    const { R, names: round, top, tall } = shape(width, size, held(height)), cx = width / 2, cy = top + R, pale = { fill: 'none', stroke: S.hairline, 'stroke-width': 1 };
+                    const { R, names: round, every, top, tall } = shape(width, size, held(height)), cx = width / 2, cy = top + R, pale = { fill: 'none', stroke: S.hairline, 'stroke-width': 1 };
                     const at = (k, v) => { const r = (R * (v - low)) / (high - low); return [cx + r * Math.sin(turn(k)), cy - r * Math.cos(turn(k))]; };
                     grow(svg, width, tall);
+                    if (every > 1) V.note(svg, V.printedEvery(every, "measure's name"));
                     for (const v of rings) V.el(svg, 'circle', { cx, cy, r: (R * (v - low)) / (high - low), ...pale });
                     DATA.labels.forEach((_, k) => V.el(svg, 'path', { d: path([[cx, cy], at(k, high)]), ...pale }));
                     for (const { lines, x, y, anchor } of round) lines.forEach((t, j) => V.write(svg, t, { x: cx + x, y: cy + y + j * size * 1.25, 'text-anchor': anchor, 'font-size': size }));

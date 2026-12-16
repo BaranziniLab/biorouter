@@ -1115,7 +1115,9 @@ export function FigurePlot(props: PlotProps) {
     ? `${label}. ${props.keys!.map((k) => `${k.name}, ${colorName(k.color, figure)}`).join('; ')}.`
     : label;
   const asks = !readOnly;
+  const note = drawing?.pen.note ?? '';
   const help =
+    (note ? note + ' ' : '') +
     'Arrow keys read the marks. Enter keeps one.' +
     (can ? ' Shift and an arrow selects a range. Plus and minus zoom, zero goes back.' : '');
   const told1 = mark
@@ -1415,6 +1417,11 @@ export function FigurePlot(props: PlotProps) {
           {(spot === 'bottom' || spot === 'right') && list}
         </div>
       )}
+      {note && (
+        <p className="br-figure__note" data-left-out="">
+          {note}
+        </p>
+      )}
       {look.notes.length > 0 && <p className="br-figure__note">{look.notes.join(' ')}</p>}
       {!host && (
         <div className="br-figure__row" data-open={table || view ? '' : undefined}>
@@ -1586,18 +1593,23 @@ const plotProps = (
 
 const NO_DASH: string[] = [];
 
-/** Up to five lines are named at their ends, while the names leave the plot its room. */
-export function useEndNames(figure: Figure, names: string[], outer: number) {
+/**
+ * Up to five lines are named at their ends, while the names leave the plot its room. A reversed x axis
+ * starts the lines at the right, where their names would be, so the key names them.
+ */
+export function useEndNames(figure: Figure, names: string[], outer: number, look?: BoundLook) {
+  const backwards = !!look?.on && !!look.axis('x')?.reverse;
   return useMemo(() => {
     const { core, scale, style } = figure;
     const width = outer || 640;
     const size = core.textSize(width) * scale;
     return (
+      !backwards &&
       names.length > 1 &&
       names.length <= style.marks.endLabelsUpTo &&
       Math.max(...names.map((n) => core.widthOf(n, size))) <= width * 0.34
     );
-  }, [figure, names, outer]);
+  }, [figure, names, outer, backwards]);
 }
 
 /** The width a figure has, for choices made before it is drawn. */
@@ -1620,7 +1632,7 @@ export function LineChart(props: ScientificProps) {
   const { figure, look, points, series, names, colors, highlight } = chart;
   const { xTitle, yTitle, xText, yText, problem } = chart;
   const [outer, ref] = useWidth();
-  const direct = useEndNames(figure, names, outer);
+  const direct = useEndNames(figure, names, outer, look);
   const many = names.length > 1;
   const dash = direct ? NO_DASH : figure.style.dash;
   const draw = useCallback(
@@ -1934,9 +1946,11 @@ export function BarChart(props: ScientificProps) {
       };
       const n = list.length;
       const fits = core.namesFit(text, (width - size * 3.6) / n, size);
-      // Names that do not fit lay the bars on their side; numbers stay upright and print every nth one.
+      // Names stand under the bars, wrapped or turned; longer ones lay the bars on their side. Numbers stay upright
+      // and print every nth one.
       const sideways = Math.ceil(n * (slots * size * 1.3 + size) + size * 5);
-      const up = fits || !named || sideways > 1600;
+      const up =
+        fits || !named || core.namesStand(text, (width - size * 3.6) / n, size) || sideways > 1600;
       const thin = up && !fits && !named;
       if (!up) pen.height = Math.max(pen.height, sideways);
       const a = pen.axes(

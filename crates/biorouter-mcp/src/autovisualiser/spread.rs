@@ -245,13 +245,11 @@ pub fn settle(chart: &mut Map<String, Value>) -> Result<Option<String>, String> 
     for set in sets.iter_mut().filter_map(Value::as_object_mut) {
         any |= settle_one(set, &labels, &mut shows, &mut worked)?;
     }
+    let raw = sets.iter().any(|set| set.get("points").is_some());
     chart.insert("datasets".to_owned(), Value::Array(sets));
     if let Some(shows) = &shows {
         if !any {
-            return Err(format!(
-                "error_is says the error bars show {shows}, but no dataset has `error` (one number \
-                 for each value) or `low` and `high`"
-            ));
+            return Err(no_spread_given(shows, raw));
         }
         chart.insert("error_is".to_owned(), json!(shows));
     }
@@ -269,6 +267,24 @@ pub fn settle(chart: &mut Map<String, Value>) -> Result<Option<String>, String> 
             worked.join("; ")
         )
     }))
+}
+
+/// The refusal of an `error_is` that no dataset gives a spread for. Raw points give a spread only for
+/// the two that are worked out from them, so the refusal of any other says so.
+fn no_spread_given(shows: &str, raw: bool) -> String {
+    let worked = ["SD", "SEM", "SE"].contains(&shows);
+    let why = if raw && !worked {
+        format!(
+            ". Only SD and SEM are worked out from raw points; {shows} needs `error`, or `low` and \
+             `high`"
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        "error_is says the error bars show {shows}, but no dataset has `error` (one number for each \
+         value) or `low` and `high`{why}"
+    )
 }
 
 /// The chart a payload draws, when it may have a spread.
@@ -305,8 +321,9 @@ pub fn details(data: &Value) -> Vec<String> {
 }
 
 /// What a chart's own words must still say: what its error bars show, and that not every raw value is
-/// drawn. `said` is every title and caption printed around it.
-pub fn note(data: &Value, said: &[Option<&str>]) -> Option<String> {
+/// drawn. `said` is every title and caption printed around it, and `hidden` the marks its look hides
+/// every one of (`error`, `raw`), which it then says nothing of.
+pub fn note(data: &Value, said: &[Option<&str>], hidden: &[String]) -> Option<String> {
     let chart = chart_of(data)?;
     let said = [
         &chart.title,
@@ -330,7 +347,8 @@ pub fn note(data: &Value, said: &[Option<&str>]) -> Option<String> {
             edge(before.chars().next_back()) && edge(after)
         })
     };
-    let shows = chart.error_is.filter(|is| {
+    let gone = |mark: &str| hidden.iter().any(|h| h == mark);
+    let shows = chart.error_is.filter(|_| !gone("error")).filter(|is| {
         let words: &[&str] = match is.as_str() {
             "SD" => &["sd", "s.d", "standard deviation", "standard deviations"],
             "SEM" | "SE" => &["sem", "se", "s.e.m", "standard error", "standard errors"],
@@ -343,7 +361,7 @@ pub fn note(data: &Value, said: &[Option<&str>]) -> Option<String> {
         let lists = set.points.iter().flatten();
         lists.map(Vec::len).max().unwrap_or(0)
     };
-    let cut = chart.datasets.iter().map(most).max() > Some(*DRAWN);
+    let cut = !gone("raw") && chart.datasets.iter().map(most).max() > Some(*DRAWN);
     let mut notes = Vec::new();
     if let Some(shows) = shows {
         let stop = if shows.ends_with('.') { "" } else { "." };
@@ -792,6 +810,16 @@ mod tests {
         assert!(chart(json!({"low": [1, 1], "high": [2, 2]}))
             .contains("where the bar ends on the axis"));
         assert!(chart(json!({"error_is": "SD"})).contains("no dataset has `error`"));
+        // Raw points give SD and SEM, and the refusal of any other says so.
+        for shows in ["95% CI", "IQR", "range"] {
+            let said = chart(json!({"error_is": shows, "points": [[3, 4, 5], [6, 7, 8]]}));
+            let why = format!(
+                "Only SD and SEM are worked out from raw points; {shows} needs `error`, or `low` and `high`"
+            );
+            assert!(said.contains(&why), "{said}");
+        }
+        let plain = chart(json!({"error_is": "95% CI"}));
+        assert!(!plain.contains("raw points"), "{plain}");
         assert!(chart(json!({"points": [["x"], ["y"]]})).contains("one list of raw values"));
     }
 }

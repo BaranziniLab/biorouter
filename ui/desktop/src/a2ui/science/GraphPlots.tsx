@@ -120,8 +120,8 @@ export function Heatmap({ component: given, ask, readOnly }: ScientificProps) {
   const yTitle = title(component.yTitle);
 
   // Row names take about a third of the width at most and wrap inside it, and the rows grow to hold
-  // them. Column names stand in a row when they fit, else over two or three rows, never turned; past
-  // that every nth is printed and the reading has the rest.
+  // them. Column names stand in a row when they fit, else over two or three rows, else turned; only
+  // where even upright names would touch is every nth printed, and the figure says so.
   const shape = useCallback(
     (width: number, size: number) => {
       if (!data) return null;
@@ -144,32 +144,45 @@ export function Heatmap({ component: given, ask, readOnly }: ScientificProps) {
       const rh = crowd
         ? Math.max(2, 860 / some.length)
         : Math.max(Math.min(46, Math.max(many ? line : 34, cell * 0.62)), deep + (many ? 0 : 6));
-      // Each column name takes the first of three rows where it is clear of the one before it, every
-      // nth when all do not fit; the first and last end at the edge.
+      // Each column name takes the first of three rows where it is clear of the one before it; the
+      // first and last end at the edge. When three rows are not enough the names are turned, each
+      // ending under its column.
       let heads: { text: string; x: number; level: number }[] = [];
+      let turn = 0;
+      let nth = 1;
       if (!fits) {
         const most = Math.min(width, Math.max(180, 3 * cell - 14));
         const said = columns.map((c) => {
           const text = cut(core, c, most, size);
           return { text, half: core.widthOf(text, size) / 2 };
         });
-        for (let nth = 1; nth <= columns.length; nth++) {
-          const ends = [0, 0, 0];
-          heads = [];
-          for (let j = 0; j < columns.length; j += nth) {
-            const { text, half } = said[j];
-            const x = Math.max(half, Math.min(width - half - 1, left + (j + 0.5) * cell));
-            const level = ends.findIndex((end) => x - half >= end);
-            if (level < 0) break;
-            ends[level] = x + half + 12;
-            heads.push({ text, x, level });
-          }
-          if (heads.length === Math.ceil(columns.length / nth)) break;
+        const ends = [0, 0, 0];
+        for (let j = 0; j < columns.length; j++) {
+          const { text, half } = said[j];
+          const x = Math.max(half, Math.min(width - half - 1, left + (j + 0.5) * cell));
+          const level = ends.findIndex((end) => x - half >= end);
+          if (level < 0) break;
+          ends[level] = x + half + 12;
+          heads.push({ text, x, level });
+        }
+        if (heads.length < columns.length) {
+          const angle = core.turnOf(cell, size);
+          turn = angle ?? 90;
+          nth = angle == null ? Math.ceil((figure.style.axis.turnClear * size) / cell) : 1;
+          heads = said
+            .map(({ text }, j) => ({ text, x: left + (j + 0.5) * cell, level: 0 }))
+            .filter((_, j) => j % nth === 0);
         }
       }
+      const r = (turn * Math.PI) / 180;
       const under = fits
         ? Math.max(...columns.map((c) => core.wrap(c, cell - 2, size).lines.length)) * line
-        : (1 + Math.max(...heads.map((h) => h.level))) * line + 6;
+        : turn
+          ? Math.ceil(
+              Math.max(...heads.map((h) => core.widthOf(h.text, size))) * Math.sin(r) +
+                size * (0.8 * Math.cos(r) + 0.3)
+            ) + 6
+          : (1 + Math.max(...heads.map((h) => h.level))) * line + 6;
       const keyed = scale.any && look.legend !== 'none';
       const top = keyed ? size * 2.45 : 4;
       const foot = top + some.length * rh;
@@ -183,13 +196,15 @@ export function Heatmap({ component: given, ask, readOnly }: ScientificProps) {
         rh,
         every: Math.ceil(line / rh),
         heads,
+        turn,
+        nth,
         top,
         foot,
         tall,
         keyed,
       };
     },
-    [data, core, look, xTitle, yTitle]
+    [data, core, figure, look, xTitle, yTitle]
   );
   const height = useCallback(
     (width: number, size: number) => shape(width, size)?.tall ?? 0,
@@ -202,7 +217,9 @@ export function Heatmap({ component: given, ask, readOnly }: ScientificProps) {
       if (!data || !at) return [];
       pen.height = at.tall;
       const { some, columns, values, scale } = data;
-      const { line, names, left, cell, fits, rh, every, heads, top, foot, keyed } = at;
+      const { line, names, left, cell, fits, rh, every, heads, turn, nth, top, foot, keyed } = at;
+      if (every > 1) pen.say(core.printedEvery(every, 'row name'));
+      if (nth > 1) pen.say(core.printedEvery(nth, 'column name'));
       const { say, paint, low, high } = scale;
       if (keyed) {
         // The low end, the ramp and the high end, from the left like any key.
@@ -328,13 +345,26 @@ export function Heatmap({ component: given, ask, readOnly }: ScientificProps) {
             })
           )
         );
+      // A turned name ends under its column: its middle line, not its baseline, meets the column's middle.
+      const r = (turn * Math.PI) / 180;
       for (const { text, x, level } of heads)
-        pen.write(text, {
-          x: f(x),
-          y: f(foot + size * 1.05 + level * line),
-          textAnchor: 'middle',
-          'data-head': '',
-        });
+        if (turn) {
+          const tx = f(x + size * 0.35 * Math.sin(r));
+          const ty = f(foot + size * (0.5 + 0.35 * Math.cos(r)));
+          pen.write(text, {
+            x: tx,
+            y: ty,
+            textAnchor: 'end',
+            transform: `rotate(${-turn} ${tx} ${ty})`,
+            'data-head': '',
+          });
+        } else
+          pen.write(text, {
+            x: f(x),
+            y: f(foot + size * 1.05 + level * line),
+            textAnchor: 'middle',
+            'data-head': '',
+          });
       if (xTitle)
         pen.write(xTitle, {
           x: f((left + width) / 2),

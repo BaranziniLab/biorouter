@@ -151,8 +151,14 @@ const PAIRS: Record<string, Pair> = {
 const steps = ['Placental samples', 'RNA extraction', 'Quality control', 'Alignment', 'Report'];
 
 /** Every native kind, with data that fills it. */
+const DOZEN = Array.from({ length: 12 }, (_, i) => 'Group ' + (i + 1));
 const KINDS: Record<string, Native> = {
   ...Object.fromEntries(Object.entries(PAIRS).map(([name, pair]) => [name, pair.native])),
+  dozen: {
+    component: 'BarChart',
+    yTitle: 'Score',
+    points: DOZEN.map((label, x) => ({ x, y: 8 + ((x * 7) % 11), label })),
+  },
   manhattan: {
     component: 'ManhattanPlot',
     points: fixture('manhattan').points.map(
@@ -501,6 +507,93 @@ describe.skipIf(!browser)('native charts', () => {
     180_000
   );
 
+  it('name every one of a dozen bars, turned where they do not fit', async () => {
+    const { page, show, errors } = await stage({});
+    try {
+      await show(KINDS.dozen);
+      for (const width of [360, 760, 1100]) {
+        await page.setViewportSize({ width, height: 800 });
+        await settle(page);
+        const drawn = await page.evaluate((plot) => {
+          const ticks = [...document.querySelectorAll(`${plot} text[data-tick="x"]`)];
+          return {
+            names: ticks.map((t) => t.textContent).join(' '),
+            turned: ticks.some((t) => /rotate/.test(t.getAttribute('transform') ?? '')),
+          };
+        }, PLOT);
+        expect(drawn.names, `${width}px`).toBe(DOZEN.join(' '));
+        if (width === 360) expect(drawn.turned).toBe(true);
+        expect(await faults(page), `${width}px`).toEqual([]);
+      }
+      expect(errors).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
+  it('lead a name moved off its curve from where the curve ends', async () => {
+    const { page, show, errors } = await stage({});
+    const arm = (label: string, rate: number) => {
+      const points = [{ time: 0, survival: 1 }];
+      for (let t = 2, s = 1; t <= 48; t += t < 10 ? 2 : 6) {
+        s *= 1 - rate * (t < 10 ? 0.8 : 1);
+        points.push({ time: t, survival: Number(s.toFixed(3)) });
+      }
+      return { label, points };
+    };
+    const series = [
+      arm('Placebo (n=212)', 0.09),
+      arm('Anti-PD-1 (n=208)', 0.06),
+      arm('Combo (n=150)', 0.045),
+      arm('Chemo (n=190)', 0.08),
+    ];
+    // Lines whose ends are close, so their names move apart, and that stop a little short of the longest.
+    const close = [10, 10.4, 10.8, 11.2].map((top, s) => ({ label: `Line ${s + 1}`, top, s }));
+    const lines = close.flatMap(({ label, top, s }) =>
+      Array.from({ length: 10 }, (_, i) => ({
+        x: i * 5 - (i === 9 ? s * 0.5 : 0),
+        y: (top * i) / 9,
+        series: label,
+      }))
+    );
+    const leaders = () =>
+      page.evaluate((plot) => {
+        const svg = document.querySelector(plot)!;
+        return [...svg.querySelectorAll<SVGPathElement>('path[data-leader]')].map((leader) => {
+          const [x, y] = leader.getAttribute('d')!.slice(1).split('L')[0].split(' ').map(Number);
+          const own = [
+            ...svg.querySelectorAll<SVGPathElement>(
+              `path[data-s="${leader.dataset.s}"]:not([data-leader])`
+            ),
+          ].sort((p, q) => q.getTotalLength() - p.getTotalLength())[0];
+          const end = own.getPointAtLength(own.getTotalLength());
+          return { x, y, end: [end.x, end.y] };
+        });
+      }, PLOT);
+    try {
+      await page.setViewportSize({ width: 760, height: 800 });
+      for (const component of [
+        { component: 'KaplanMeierPlot', xTitle: 'Time (Months)', series },
+        { component: 'LineChart', xTitle: 'Day', yTitle: 'Score', points: lines },
+      ]) {
+        await show(component);
+        await settle(page);
+        const drawn = await leaders();
+        expect(drawn.length, component.component).toBeGreaterThan(0);
+        for (const { x, y, end } of drawn) {
+          expect(
+            Math.abs(x - (end[0] + 3)),
+            `${component.component} from the end across`
+          ).toBeLessThan(1.5);
+          expect(Math.abs(y - end[1]), `${component.component} from the end up`).toBeLessThan(1.5);
+        }
+      }
+      expect(errors).toEqual([]);
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
   it('keep their words apart when the reader asks for larger text', async () => {
     const { page, show, errors } = await stage({ scale: 1.15, width: 360 });
     try {
@@ -706,6 +799,43 @@ describe.skipIf(!browser)('native charts', () => {
       expect(changed.length).toBeGreaterThanOrEqual(2);
       const counts = changed.map((c) => Math.abs((after[c] ?? 0) - (before[c] ?? 0)));
       expect(Math.max(...counts)).toBeLessThanOrEqual(2);
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
+  it('keep a survival curve on its own scale, and name lines in the key when time runs backwards', async () => {
+    const { page, show, errors } = await stage();
+    const picture = async (name: string, look?: unknown) => {
+      await show({ ...KINDS[name], ...(look === undefined ? {} : { look }) });
+      return (await page.locator(PLOT).screenshot()).toString('base64');
+    };
+    const words = () =>
+      page.evaluate((plot) => {
+        const said = (nodes: Iterable<Element>) => [...nodes].map((node) => node.textContent);
+        return {
+          plot: said(document.querySelectorAll(`${plot} text`)),
+          key: said(document.querySelectorAll('.br-figure__key button')),
+        };
+      }, PLOT);
+    try {
+      const plain = await picture('survival curve');
+      for (const look of [{ y: { log: true } }, { x: { log: true } }])
+        expect((await picture('survival curve', look)) === plain, JSON.stringify(look)).toBe(true);
+      for (const name of ['survival curve', 'line']) {
+        await show(KINDS[name]);
+        const ends = await words();
+        expect(ends.key, name).toEqual([]);
+        await show({ ...KINDS[name], look: { x: { reverse: true } } });
+        const backwards = await words();
+        expect(backwards.key.length, name).toBeGreaterThan(1);
+        for (const series of backwards.key) {
+          expect(ends.plot, name).toContain(series);
+          expect(backwards.plot, name).not.toContain(series);
+        }
+        expect(await faults(page), name).toEqual([]);
+      }
+      expect(errors).toEqual([]);
     } finally {
       await page.close();
     }

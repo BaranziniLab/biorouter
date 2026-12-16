@@ -46,34 +46,42 @@
                 V.write(g, say(high), { x: x + ramp + 8, y, 'font-size': size });
             };
             // Row names take about a third of the width at most and wrap inside it, and the rows grow to hold them. Column names stand
-            // in a row when they fit, else over two or three rows, never turned; past that every nth is printed and the reading has the rest.
+            // in a row when they fit, else over two or three rows, else turned; only where even upright names would touch is every
+            // nth printed, and the figure says so. The reading and the data have every name.
             const shape = (width, size, given) => {
                 const line = size * 1.25, crowd = rows.length > 40, widths = rows.map((r) => V.measure(r, size)), word = Math.max(...rows.flatMap((r) => r.split(' ').map((t) => V.measure(t, size))));
                 const room = Math.min(Math.max(...widths), Math.max(width * 0.36, Math.min(word, width * 0.5))), names = rows.map((r) => (crowd ? [r] : V.wrap(r, room, size, 9).lines)), left = room + 12;
                 const cell = Math.max(2, (width - left) / cols.length), fits = V.namesFit(cols, cell + 2, size), deep = Math.max(...names.map((l) => l.length)) * line;
                 const least = crowd ? 3 : deep > line ? deep : 8, usual = crowd ? Math.max(3, 860 / rows.length) : Math.max(Math.min(46, Math.max(rows.length > 14 ? line : 34, cell * 0.62)), deep + (rows.length > 14 ? 0 : 6));
-                // Each column name takes the first of three rows where it is clear of the one before it, every nth when all do not fit;
-                // the first and last end at the edge.
-                let heads = [];
-                for (let nth = 1; !fits && nth <= cols.length; nth++) {
-                    const ends = [0, 0, 0], some = cols.map((text, j) => ({ text, j })).filter((_, j) => j % nth === 0);
-                    heads = some.map(({ text, j }) => {
+                // Each column name takes the first of three rows where it is clear of the one before it; the first and last end at the
+                // edge. When three rows are not enough the names are turned, each ending under its column.
+                let heads = [], turn = 0, nth = 1;
+                if (!fits) {
+                    const ends = [0, 0, 0];
+                    heads = cols.map((text, j) => {
                         const half = V.measure(text, size) / 2, x = Math.max(half, Math.min(width - half - 1, left + (j + 0.5) * cell)), level = ends.findIndex((end) => x - half >= end);
                         if (level >= 0) ends[level] = x + half + 12;
                         return { text, x, level };
                     });
-                    if (heads.every((h) => h.level >= 0)) break;
+                    if (!heads.every((h) => h.level >= 0)) {
+                        turn = V.turnOf(cell, size) ?? 90;
+                        nth = V.turnOf(cell, size) == null ? Math.ceil((__BR_VIZ_STYLE__.axis.turnClear * size) / cell) : 1;
+                        heads = cols.map((text, j) => ({ text, x: left + (j + 0.5) * cell, level: 0 })).filter((_, j) => j % nth === 0);
+                    }
                 }
-                const foot = fits ? Math.max(...cols.map((c) => V.wrap(c, cell - 2, size).lines.length)) * line : (1 + Math.max(...heads.map((h) => h.level))) * line + 6, top = keySize(width, size, unit).tall + size * 1.2;
+                const r = (turn * Math.PI) / 180, drop = turn ? Math.max(...heads.map((h) => V.measure(h.text, size))) * Math.sin(r) + size * (0.8 * Math.cos(r) + 0.3) : 0;
+                const foot = fits ? Math.max(...cols.map((c) => V.wrap(c, cell - 2, size).lines.length)) * line : turn ? Math.ceil(drop) + 6 : (1 + Math.max(...heads.map((h) => h.level))) * line + 6, top = keySize(width, size, unit).tall + size * 1.2;
                 const rh = given ? Math.max(least, (given - top - foot - size * 0.6) / rows.length) : usual;
-                return { line, names, left, cell, fits, rh, every: Math.ceil(line / rh), heads, top, tall: Math.ceil(top + rows.length * rh + foot + size * 0.6) };
+                return { line, names, left, cell, fits, rh, every: Math.ceil(line / rh), heads, turn, nth, top, tall: Math.ceil(top + rows.length * rh + foot + size * 0.6) };
             };
             V.figure(host, {
                 height: (width, size) => shape(width, size).tall,
                 data: { columns: [DATA.yAxisLabel || '', ...cols], rows: rows.map((r, i) => [r, ...values[i]]) },
                 draw(svg, { width, height, size }) {
-                    const { line, names, left, cell, fits, rh, every, heads, top, tall } = shape(width, size, held(height)), marks = [], rings = V.el(null, 'g');
+                    const { line, names, left, cell, fits, rh, every, heads, turn, nth, top, tall } = shape(width, size, held(height)), marks = [], rings = V.el(null, 'g');
                     grow(svg, width, tall);
+                    if (every > 1) V.note(svg, V.printedEvery(every, 'row name'));
+                    if (nth > 1) V.note(svg, V.printedEvery(nth, 'column name'));
                     drawKey(svg, width, size, unit);
                     const gap = Math.min(cell, rh) < 8 ? 0 : 1, holds = (s) => rh >= s * 1.3 && values.flat().every((v) => V.measure(say(v ?? 0), s) < cell - 10);
                     // Larger text keeps the values the cells have room for at the usual size: they are as large as the cells hold.
@@ -95,7 +103,13 @@
                     svg.append(rings);
                     const foot = top + rows.length * rh;
                     if (fits) cols.forEach((col, j) => V.wrap(col, cell - 2, size).lines.forEach((text, k) => V.write(svg, text, { x: left + (j + 0.5) * cell, y: foot + size * 1.05 + k * line, 'text-anchor': 'middle', 'font-size': size })));
-                    for (const h of heads) V.write(svg, h.text, { x: h.x, y: foot + size * 1.05 + h.level * line, 'text-anchor': 'middle', 'font-size': size });
+                    // A turned name ends under its column: its middle line, not its baseline, meets the column's middle.
+                    const r = (turn * Math.PI) / 180;
+                    for (const h of heads) {
+                        if (!turn) { V.write(svg, h.text, { x: h.x, y: foot + size * 1.05 + h.level * line, 'text-anchor': 'middle', 'font-size': size }); continue; }
+                        const x = h.x + size * 0.35 * Math.sin(r), y = foot + size * (0.5 + 0.35 * Math.cos(r));
+                        V.write(svg, h.text, { x, y, 'text-anchor': 'end', transform: `rotate(${-turn} ${x} ${y})`, 'font-size': size });
+                    }
                     return marks;
                 },
             });

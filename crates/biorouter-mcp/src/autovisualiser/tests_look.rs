@@ -434,6 +434,24 @@ async fn a_note_already_given_is_not_given_again() {
     assert_eq!(look_line(&again), None);
 }
 
+/// A palette that names a group the figure does not have says so, and what is in force leaves that name out.
+#[tokio::test]
+async fn a_palette_name_that_is_no_group_is_not_said_to_be_in_force() {
+    let data = json!({"type": "bar", "labels": ["5 mg", "10 mg"],
+        "datasets": [{"label": "IL-6", "data": [9, 21]}, {"label": "TNF", "data": [4, 6]}]});
+    let look = json!({"palette": {"IL-6": "navy", "Tumour": "#C0603B"}});
+    let drawn = figure(json!({"kind": "chart", "data": data, "look": look})).await;
+    let said = whole_look_line(&drawn).unwrap();
+    assert!(said.contains("palette names \"Tumour\", which is not a group here"), "{said}");
+    let (_, now) = said.split_once(" Now ").unwrap();
+    assert!(now.contains("IL-6") && now.contains("navy"), "{said}");
+    assert!(!now.contains("Tumour") && !now.contains("C0603B"), "{said}");
+    // With no group named at all, nothing of the palette is in force.
+    let none = figure(json!({"kind": "chart", "data": data, "look": {"palette": {"Tumour": "red"}}})).await;
+    let said = whole_look_line(&none).unwrap();
+    assert!(said.ends_with(" Now the default."), "{said}");
+}
+
 /// Whatever the look came to, the model reads what the figure now looks like, and nothing where no look was asked for.
 #[tokio::test]
 async fn the_receipt_always_says_what_is_in_force() {
@@ -648,6 +666,60 @@ async fn a_chart_says_what_its_error_bars_show() {
         .await,
     );
     assert_eq!(page.matches("Error bars show SD.").count(), 1);
+
+    // A look that hides every error bar takes the sentence out: in a report's panel as in the figure
+    // alone, and in the words that stand for it in text.
+    let hidden = json!({"rules": [{"marks": "error bars", "hidden": true}]});
+    let hid = json!({"title": "IL-6", "figure": {"kind": "chart", "data": with_spread(json!({})), "look": hidden}});
+    let page = decode_html(
+        &report(json!({"title": "Two", "panels": [hid, panel(Value::Null)]})).await,
+    );
+    assert_eq!(page.matches("Error bars show SD.").count(), 1);
+    assert!(all_text(&plain).contains("Error bars show SD."));
+    let alone = draw_with(hidden).await;
+    assert!(
+        !all_text(&alone).contains("Error bars show"),
+        "{}",
+        all_text(&alone)
+    );
+}
+
+/// A chart with more raw values than it draws says so, and a look that hides every raw point takes the
+/// sentence out, alone and in a report's panel.
+#[tokio::test]
+async fn a_look_that_hides_raw_points_drops_the_note_that_some_are_not_drawn() {
+    const NOTE: &str = "At most 100 of each group's points are drawn.";
+    let many: Vec<f64> = (0..120).map(|i| 5.0 + f64::from(i) / 20.0).collect();
+    let data = json!({"type": "bar", "labels": ["Control", "10 mg"],
+        "datasets": [{"label": "IL-6", "data": [8, 6], "points": [many, [5, 6, 7]]}]});
+    let hidden = json!({"rules": [{"marks": "raw points", "hidden": true}]});
+    let caption = |result: &CallToolResult| {
+        given(&decode_html(result), "__BR_VIZ_TEXT__").unwrap()["caption"]
+            .as_str()
+            .map(str::to_owned)
+    };
+    let plain = figure(json!({"kind": "chart", "data": data})).await;
+    assert_eq!(caption(&plain).as_deref(), Some(NOTE));
+    assert!(all_text(&plain).contains(NOTE), "{}", all_text(&plain));
+    // Alone, the page takes the sentence out of its caption as it draws; the words that stand for the
+    // figure in text are Rust's.
+    let alone = figure(json!({"kind": "chart", "data": data, "look": hidden})).await;
+    assert!(!all_text(&alone).contains(NOTE), "{}", all_text(&alone));
+
+    let panel = |look: Option<&Value>| {
+        let mut figure = json!({"kind": "chart", "data": data});
+        if let Some(look) = look {
+            figure["look"] = look.clone();
+        }
+        json!({"title": "IL-6", "figure": figure})
+    };
+    let both = json!({"title": "Two", "panels": [panel(None), panel(Some(&hidden))]});
+    let page = decode_html(&report(both).await);
+    assert_eq!(page.matches(NOTE).count(), 1);
+}
+
+async fn draw_with(look: Value) -> CallToolResult {
+    figure(json!({"kind": "chart", "data": with_spread(json!({})), "look": look})).await
 }
 
 /// Numbers at risk and curves worked out here are said to the model, which has not seen them.
@@ -684,4 +756,27 @@ async fn a_survival_figure_says_what_it_worked_out() {
         receipt(&again)
     );
     assert_eq!(kept(&again)["data"], kept(&drawn)["data"]);
+}
+
+/// What is in force reads as the figure is: an empty axis title is no title, a mark named "Control,
+/// IL-6" is one mark, and a palette in plain words ("greyscale") is the palette of that name.
+#[tokio::test]
+async fn the_receipt_names_what_is_in_force_as_it_is_drawn() {
+    let two = json!({"type": "bar", "labels": ["Control", "10 mg"],
+        "datasets": [{"label": "IL-6", "data": [12, 7]}, {"label": "TNF", "data": [5, 3]}]});
+    let said = |look: Value| {
+        let data = two.clone();
+        async move {
+            let drawn = figure(json!({"kind": "chart", "data": data, "look": look})).await;
+            whole_look_line(&drawn).unwrap()
+        }
+    };
+    assert_eq!(said(json!({"y": {"title": ""}})).await, "Look: now y axis no title.");
+    assert_eq!(
+        said(json!({"only": {"top": 2}})).await,
+        "Look: now only top 2 (Control, IL-6; 10 mg, IL-6) in color, the rest gray."
+    );
+    for word in ["greyscale", "grayscale"] {
+        assert_eq!(said(json!({"palette": word})).await, "Look: now palette grey.", "{word}");
+    }
 }

@@ -190,6 +190,10 @@ fn alternatives<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Vec<St
 pub struct AxisField {
     pub mark: String,
     pub field: String,
+    /// An axis a log scale cannot draw, whatever the values: the word in look-words.json's `idle` that
+    /// says why (a survival curve starts at time 0 and is drawn from 0 to 100%).
+    #[serde(default)]
+    pub linear: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -970,7 +974,15 @@ pub fn called(sel: &Marks, bind: Option<&mut Bind>) -> String {
         _ => super::some_of(sel.any.as_deref().unwrap_or_default(), 3),
     };
     let found = bind.filter(|_| picked).and_then(|bind| bind.picked(sel));
-    let found = found.map_or_else(String::new, |names| format!(" ({})", names.join(", ")));
+    // Names that hold a comma themselves ("Control, IL-6") are told apart by semicolons.
+    let found = found.map_or_else(String::new, |names| {
+        let apart = if names.iter().any(|n| n.contains(", ")) {
+            "; "
+        } else {
+            ", "
+        };
+        format!(" ({})", names.join(apart))
+    });
     match mark {
         Some(mark) => format!("{mark} of {words}{found}"),
         None => format!("{words}{found}"),
@@ -1129,6 +1141,8 @@ pub struct Bind<'a> {
     props: HashMap<String, Props>,
     group_props: HashMap<String, (Set, String)>,
     hits: Vec<usize>,
+    /// An `only` rule that found some marks of a type but none of the main marks, by rule: that type.
+    parts_only: HashMap<usize, String>,
     pub said: Vec<String>,
     lifted: Vec<String>,
     /// The groups no word recolored, each with its color and the words that gave it, if a rule did.
@@ -1136,6 +1150,10 @@ pub struct Bind<'a> {
     /// The color each word was drawn in, once it had to differ from those.
     stood: Vec<(String, String)>,
     dressed: bool,
+    /// The first two words of a palette list that are drawn in one color here ("terracotta", "clay").
+    pub one_color: Option<(String, String)>,
+    /// The names a palette gives colors to that are no group here, which are then not in force.
+    pub strays: Vec<String>,
 }
 
 /// A rule's settings over the ones a mark already has.
@@ -1279,11 +1297,14 @@ impl<'a> Bind<'a> {
             props: HashMap::new(),
             group_props: HashMap::new(),
             hits: vec![0; look.rules.len()],
+            parts_only: HashMap::new(),
             said: Vec::new(),
             lifted: Vec::new(),
             drawn: HashMap::new(),
             stood: Vec::new(),
             dressed: false,
+            one_color: None,
+            strays: Vec::new(),
         }
     }
 
@@ -1566,6 +1587,39 @@ impl<'a> Bind<'a> {
         Some(Some((hit, items)))
     }
 
+    /// "only" keeps whole marks in color. One that finds some points of a line but no line would gray the
+    /// other points and leave every line as it was, so it is said instead: rule `n` is recorded in
+    /// `parts_only` and nothing is laid.
+    fn only_finds_parts(
+        &mut self,
+        mark: &str,
+        n: usize,
+        r: &Rule,
+        typed: bool,
+        hit: &Option<(Hit, Rc<Vec<Item>>)>,
+    ) -> bool {
+        let main = self.adapter.main.as_str();
+        let found =
+            |hit: &Option<(Hit, Rc<Vec<Item>>)>| hit.as_ref().is_some_and(|(h, _)| h.count() > 0);
+        if r.only
+            && found(hit)
+            && mark != main
+            && self.spec(main).is_some_and(|s| !s.each.is_empty())
+            && !self.deferred(main)
+            && !typed
+        {
+            let main_typed = self.adapter.names_type(&r.marks, main);
+            if !self
+                .hit_of(main, r, main_typed)
+                .is_some_and(|hit| found(&hit))
+            {
+                self.parts_only.entry(n).or_insert_with(|| mark.to_string());
+                return true;
+            }
+        }
+        false
+    }
+
     fn ensure_rule(&mut self, mark: &str, n: usize, r: &Rule) {
         let spec = self.spec(mark);
         if (spec.is_none() && !PARTS.contains(&mark)) || self.adapter.idle(mark) {
@@ -1578,6 +1632,9 @@ impl<'a> Bind<'a> {
         let Some(hit) = self.hit_of(mark, r, typed) else {
             return;
         };
+        if self.only_finds_parts(mark, n, r, typed, &hit) {
+            return;
+        }
         // "only" is a rule for everything it does not name, and one that finds nothing grays nothing.
         let mut kept = None;
         let hit = match hit {
@@ -1825,6 +1882,16 @@ impl<'a> Bind<'a> {
         let mut out = Vec::new();
         for (n, r) in look.rules.iter().enumerate() {
             if self.hits[n] == 0 {
+                if let Some(part) = self.parts_only.get(&n) {
+                    let what = r.called().unwrap_or_else(|| "the look".into());
+                    let main = &self.adapter.main;
+                    let some = quoted(&self.groups[..self.groups.len().min(2)]).join(", ");
+                    let say = format!(
+                        "{what}: this picks {part} marks, not whole {main}s; name the {main}s to keep in color, such as {{\"only\": [{some}]}}"
+                    );
+                    out.push((r.from, say));
+                    continue;
+                }
                 if let Some(say) = self.not_applied(r) {
                     out.push((r.from, say));
                 }
@@ -1855,7 +1922,7 @@ impl<'a> Bind<'a> {
 
     /// A color word becomes the palette's own color of that hue and lightness when it has one, else that
     /// hue made at the word's own lightness, moved to where it reads on this ground.
-    fn tuned(&self, hue: f64, shade: f64, light: Option<f64>) -> String {
+    fn tuned(&self, hue: f64, shade: f64, light: Option<f64>, own: Option<f64>) -> String {
         let series = &self.env.series;
         let mean = || {
             let sum: f64 = series.iter().map(|c| color::lch(c)[0]).sum();
@@ -1873,14 +1940,15 @@ impl<'a> Bind<'a> {
         for c in series.iter().map(String::as_str).chain(sides) {
             let [l, chroma, h] = color::lch(c);
             let d = color::hue_gap(h, hue);
-            if chroma > 0.06 && d < gap && (l - target).abs() <= 0.12 {
+            let alike = own.is_none_or(|own| (chroma - own).abs() <= 0.03);
+            if chroma > 0.06 && d < gap && (l - target).abs() <= 0.12 && alike {
                 gap = d;
                 base = Some(c.to_string());
             }
         }
         let mut made = match base {
             Some(base) if gap <= 16.0 => base,
-            _ => color::from_lch(target, 0.13, hue),
+            _ => color::from_lch(target, own.unwrap_or(0.13), hue),
         };
         if shade != 0.0 {
             let [l, chroma, h] = color::lch(&made);
@@ -1907,7 +1975,7 @@ impl<'a> Bind<'a> {
             _ => return self.env.named(role).to_string(),
         };
         let hue = W.hues.get(word).copied().unwrap_or(0.0);
-        self.tuned(hue, 0.0, W.hue_light.get(word).copied())
+        self.tuned(hue, 0.0, W.hue_light.get(word).copied(), None)
     }
 
     /// A color as it is drawn in this mode. An exact color is kept except where it would vanish: under 3:1, or
@@ -1994,9 +2062,13 @@ impl<'a> Bind<'a> {
                 Some(moved)
             }
             Ink::Hue {
-                hue, light, shade, ..
+                hue,
+                light,
+                chroma,
+                shade,
+                ..
             } => {
-                let own = self.tuned(*hue, *shade, *light);
+                let own = self.tuned(*hue, *shade, *light, *chroma);
                 let apart = matches!(c.ink, Ink::Hue { apart: true, .. });
                 Some(if apart {
                     self.stand_out(own, *light, &c.said, current)
@@ -2181,6 +2253,9 @@ impl<'a> Bind<'a> {
                         quote(g)
                     ),
                 );
+                if !self.strays.contains(g) {
+                    self.strays.push(g.clone());
+                }
             }
         }
         out
@@ -2196,16 +2271,26 @@ impl<'a> Bind<'a> {
             Palette::Map(map) => self.painted_by_name(map, names, base, filled),
             Palette::List(list) => {
                 let mut next = 0;
-                base.into_iter()
-                    .map(|base| {
-                        if base == other {
-                            return base;
-                        }
-                        next += 1;
-                        let c = &list[(next - 1) % list.len()];
-                        self.paint(c, Some(&base), filled).unwrap_or(base)
-                    })
-                    .collect()
+                let mut seen: Vec<(String, String)> = Vec::new();
+                let mut out = Vec::with_capacity(base.len());
+                for base in base {
+                    if base == other {
+                        out.push(base);
+                        continue;
+                    }
+                    next += 1;
+                    let c = &list[(next - 1) % list.len()];
+                    let drawn = self.paint(c, Some(&base), filled).unwrap_or(base);
+                    // Two words that land on one color ("terracotta" and "clay") are named, so the receipt can say so.
+                    let word = lower(&c.said);
+                    let same = seen.iter().find(|(color, w)| *color == drawn && *w != word);
+                    if let Some((_, first)) = same.filter(|_| self.one_color.is_none()) {
+                        self.one_color = Some((first.clone(), word.clone()));
+                    }
+                    seen.push((drawn.clone(), word));
+                    out.push(drawn);
+                }
+                out
             }
             Palette::Name(name) => {
                 let Some(def) =
@@ -2459,6 +2544,12 @@ impl<'a> Bind<'a> {
             ("width".to_string(), Value::from(1)),
         ]);
         self.style(part, None, &base);
+    }
+
+    /// Whether every mark of a type the figure has is hidden, so none of it is drawn.
+    pub fn hides_all(&mut self, mark: &str) -> bool {
+        let count = self.items(mark).len();
+        count > 0 && self.hidden(mark) == count
     }
 
     /// How many marks of a type are hidden.

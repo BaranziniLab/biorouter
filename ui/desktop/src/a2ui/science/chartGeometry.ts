@@ -347,6 +347,8 @@ export class Pen {
   crowd: PlotMark[] | null = null;
   axis: Placement | null = null;
   needs = 0;
+  /** What the drawing could not show at this width, in a sentence the plot says under itself and in its description. */
+  note = '';
   readonly core: FigureCore;
   readonly style: Figure['style'];
   readonly colors: Figure['look'];
@@ -387,6 +389,11 @@ export class Pen {
   }
 
   /** Words on the plot, with `_{2}` lowered and `^{2}` raised. */
+  /** Adds a sentence to what the plot says it could not show. */
+  say(text: string) {
+    if (text && !this.note.includes(text)) this.note = [this.note, text].filter(Boolean).join(' ');
+  }
+
   write(text: string, attrs: Attrs, into: ReactNode[] = this.nodes) {
     const size = Number(attrs.fontSize ?? this.size);
     let drop = 0;
@@ -492,7 +499,9 @@ export class Pen {
       size: look.on ? Math.max(tick!.size!, head!.size!) : size,
     });
     const { plot, line, xTicks, yTicks } = a;
-    this.needs = Math.max(this.needs, a.needs);
+    // Turned names take more room than a row of names; the page grows by it, so the plot keeps its height.
+    this.needs = Math.max(this.needs, a.needs, a.grow ? Math.ceil(this.height + a.grow) : 0);
+    if (xTicks.note) this.say(xTicks.note);
     const flip = (k: 'x' | 'y', p: number) =>
       back[k] ? (k === 'x' ? plot.left + plot.right : plot.top + plot.bottom) - p : p;
     // `at` places a tick, which is in the axis's own numbers; `x` and `y` place the data's.
@@ -568,6 +577,8 @@ export class Pen {
           )
         );
     });
+    // A turned name ends under its tick: its middle line, not its baseline, meets the tick's line.
+    const r = ((xTicks.turn ?? 0) * Math.PI) / 180;
     xTicks.values.forEach((v, i) => {
       const to = at.x(v);
       this.add(
@@ -575,7 +586,25 @@ export class Pen {
         { x1: to, x2: to, y1: plot.bottom, y2: plot.bottom + A.tick, ...ink },
         nodes
       );
-      if (!tick?.hidden)
+      if (!tick?.hidden && xTicks.turn) {
+        const tx = f(to + size * 0.35 * Math.sin(r));
+        const ty = f(plot.bottom + A.tick + A.tickGap + size * (0.2 + 0.35 * Math.cos(r)));
+        const text = [xTicks.text[i]].flat().join(' ');
+        if (text)
+          this.write(
+            text,
+            {
+              'data-tick': 'x',
+              x: tx,
+              y: ty,
+              textAnchor: 'end',
+              transform: `rotate(${-xTicks.turn} ${tx} ${ty})`,
+              fontSize: tickSize,
+              fill: tickInk,
+            },
+            nodes
+          );
+      } else if (!tick?.hidden)
         [xTicks.text[i]].flat().forEach((t, k) =>
           this.write(
             t,
@@ -856,7 +885,7 @@ export class Pen {
   }
 
   /** The names of lines at their right ends, kept apart. Each is also a button the plot lays over it. */
-  endLabels(items: { name: string; s: number; y: number; color: string }[]) {
+  endLabels(items: { name: string; s: number; x?: number; y: number; color: string }[]) {
     const { core, look, size, colors, axis } = this;
     if (!this.namesAtEnds || !axis) return;
     const named = items
@@ -864,12 +893,15 @@ export class Pen {
       .filter((item) => item.name && !item.st.hidden);
     const tall = Math.max(size, ...named.map((it) => it.st.size)) * 1.3;
     for (const it of core.spread(named, tall, axis.plot.bottom)) {
+      // A name moved off its line's end is led to from that end, wherever the line stops short.
       const moved = Math.abs(it.at - it.y) > 3;
       const from = axis.plot.right;
+      const end = Math.min(it.x ?? from, from);
       if (moved)
         this.add('path', {
           'data-s': it.s,
-          d: `M${from + 3} ${f(it.y)}L${from + 13} ${f(it.at)}`,
+          'data-leader': '',
+          d: `M${f(end + 3)} ${f(it.y)}L${from + 13} ${f(it.at)}`,
           stroke: colors.lineOf(it.color),
           strokeWidth: 1.25,
           fill: 'none',

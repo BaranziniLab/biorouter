@@ -70,14 +70,19 @@
                 const near = new Set(V.nameMarks(svg, early, dots, { size, plot: a.plot, links, of: 's' }).map((n) => n.mark.s));
                 V.endLabels(svg, last.filter((m) => !near.has(m.s)), { plot: a.plot, size });
             };
-            // As many of its times as stand clear of each other: each, every second, every third.
+            // As many of its times as stand clear of each other, the first and the last always: a time too near the one kept before it,
+            // or the last, is left out, and the figure says which. Past eight columns, only every second, third, ... time is a candidate.
             const columns = (risk, span) => {
-                const px = (t) => ((t - least) / (last - least)) * span;
+                const T = RISK.times, end = T.length - 1, px = (t) => ((t - least) / (last - least)) * span;
+                const clear = (i, j) => Math.abs(px(T[i]) - px(T[j])) >= (risk.wide[i] + risk.wide[j]) / 2 + risk.big * 0.8;
                 for (let every = 1; ; every++) {
-                    const kept = RISK.times.map((_, j) => j).filter((j) => j % every === 0);
-                    if (kept.length < 2 || (kept.length <= __BR_VIZ_STYLE__.axis.valuesUpTo && kept.every((j, n) => !n || px(RISK.times[j]) - px(RISK.times[kept[n - 1]]) >= (risk.wide[j] + risk.wide[kept[n - 1]]) / 2 + risk.big * 0.8))) return kept;
+                    const kept = [0];
+                    for (let j = every; j < end; j += every) if (clear(j, kept.at(-1)) && clear(j, end)) kept.push(j);
+                    if (end > 0 && clear(end, kept.at(-1))) kept.push(end);
+                    if (kept.length <= __BR_VIZ_STYLE__.axis.valuesUpTo) return kept;
                 }
             };
+            const and = (words) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0]);
             const last = Math.max(end, ...(RISK?.times ?? []));
             // What "Show data" lists for an arm: where its curve changes, and where it is counted.
             const listed = (arm, k) => {
@@ -94,15 +99,21 @@
                 draw(svg, { width, height, size }) {
                     const ends = direct && V.ends(), { printed, right: named } = V.endNames(names, ends, width, size), risk = RISK && riskOf(width, size, named), right = Math.max(named, risk ? risk.wide.at(-1) / 2 + 2 : 0), tall = height - (risk?.tall ?? 0);
                     const under = risk && columns(risk, width - Math.max(risk.left, size * 4) - right), range = svg.view?.x, counted = under?.map((j) => RISK.times[j]).filter((t) => !range || (t >= range[0] && t <= range[1]));
+                    // Curves that run past the last count keep their axis: evenly spaced counts go on at the same step.
+                    const T = RISK?.times ?? [], gap = T.length > 1 ? T[1] - T[0] : 0, even = gap > 0 && T.every((t, j) => !j || Math.abs(t - T[j - 1] - gap) < gap * 1e-6);
+                    const past = even && counted?.length > 1 && counted.at(-1) === T.at(-1) ? Array.from({ length: Math.floor((end - T.at(-1)) / gap + 1e-6) }, (_, k) => T.at(-1) + (k + 1) * gap).filter((t) => !range || t <= range[1]) : [];
                     // Months are counted in years and half years.
                     const step = !risk && /month/i.test(xUnit || head) && least === 0 && end >= 12 && [6, 12, 24, 36, 60, 120].find((s) => end / s <= Math.min(7, (width - right - size * 4) / (size * 3.4)));
                     const a = V.axes(svg, {
                         width, height: tall, size, right, left: risk?.left,
-                        x: { domain: [least, last], keep: !!risk, values: counted?.length > 1 ? counted : step ? Array.from({ length: Math.floor(end / step) + 1 }, (_, k) => k * step) : undefined, title: xTitle },
+                        x: { domain: [least, last], keep: !!risk, values: counted?.length > 1 ? [...counted, ...past] : step ? Array.from({ length: Math.floor(end / step) + 1 }, (_, k) => k * step) : undefined, title: xTitle },
                         y: { domain: [0, 102], values: [0, 20, 40, 60, 80, 100], title: yTitle },
                     });
                     if (risk) {
                         const top = tall + size * 1.1, x = (j) => a.x(RISK.times[j]), seen = under.filter((j) => x(j) >= a.plot.left - 1 && x(j) <= a.plot.right + 1);
+                        // A count given is never dropped without a word: the times with no room are named, and the data lists them.
+                        const out = RISK.times.filter((t, j) => !under.includes(j) && (!range || (t >= range[0] && t <= range[1]))).map((t) => V.format(t));
+                        if (out.length) V.note(svg, `Numbers at risk at ${xUnit ? and(out) + xUnit : `${head.toLowerCase()} ${and(out)}`} are left out for room; the data lists them.`);
                         V.write(svg, 'Number at risk', { x: 0, y: top + risk.big * 0.8, 'font-size': risk.big });
                         risk.rows.forEach(({ k, st, name, text }, n) => {
                             const y = top + risk.line * (1 + n * (risk.stacked ? 2 : 1)) + risk.big * 0.8, own = { 'data-s': k, 'font-size': st.size }, asked = st.color !== color[k];

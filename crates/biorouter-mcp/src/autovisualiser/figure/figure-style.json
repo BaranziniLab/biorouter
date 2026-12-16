@@ -29,7 +29,10 @@
     "yEvery": 72,
     "labelLines": 3,
     "valuesUpTo": 8,
-    "nameGap": 6
+    "nameGap": 6,
+    "turn": 45,
+    "turnClear": 1.15,
+    "turnedUpTo": 9
   },
   "marks": {
     "points": [{ "upTo": 300, "diameter": 9.5 }, { "upTo": 1500, "diameter": 7.5 }, { "diameter": 4.5 }],

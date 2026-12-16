@@ -37,8 +37,8 @@
             V.figure(host, {
                 data: { columns: ['Group', title || 'Value'], rows: groups.flatMap((g) => g.values.map((v) => [g.label, v])) },
                 draw(svg, { width, height, size }) {
-                    // Boxes stand upright while their names fit, wrapped or over two rows; past that the plot lies on its side.
-                    const band = (width - size * 3.6) / labels.length, up = V.namesFit(labels, band, size) || Math.max(...labels.map((l) => V.measure(l, size))) <= 2 * band - 10;
+                    // Boxes stand upright while their names fit, wrapped, over two rows or turned; past that the plot lies on its side.
+                    const band = (width - size * 3.6) / labels.length, up = V.namesStand(labels, band, size) || Math.max(...labels.map((l) => V.measure(l, size))) <= 2 * band - 10;
                     const tall = up ? height : Math.max(height, labels.length * Math.max(size * 2.6, 40) + size * 5);
                     grow(svg, width, tall);
                     const value = { domain: V.domain(extent(sets.flat().map((p) => p.v))), title }, name = { names: labels };
