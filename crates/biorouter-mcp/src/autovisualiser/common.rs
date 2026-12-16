@@ -967,14 +967,82 @@ where
 {
     use serde::Deserialize;
     let value = Value::deserialize(deserializer)?;
-    match value {
-        Value::String(s) => serde_json::from_str(&s).map_err(|e| {
-            serde::de::Error::custom(format!(
-                "the 'data' argument was a JSON string that could not be parsed \
-                 into the expected structure: {e}. Pass it as a JSON object, not a string."
-            ))
-        }),
-        other => serde_json::from_value(other).map_err(serde::de::Error::custom),
+    let value = match value {
+        Value::String(text) => open_json_text("data", &text).map_err(serde::de::Error::custom)?,
+        other => other,
+    };
+    serde_json::from_value(value).map_err(serde::de::Error::custom)
+}
+
+/// A field a model sent as JSON in a string, opened, or the one sentence it is told when that text holds no object or
+/// list: "`data` is a JSON string that does not parse (it ends before its last }); send the object itself, not a
+/// string." Models stringify nested arguments, and some drop the last brace when they do.
+pub fn open_json_text(field: &str, text: &str) -> Result<Value, String> {
+    let error = match serde_json::from_str::<Value>(text) {
+        Ok(opened @ (Value::Object(_) | Value::Array(_))) => return Ok(opened),
+        Ok(_) => None,
+        Err(error) => Some(error),
+    };
+    let what = if text.trim_start().starts_with('[') {
+        "list"
+    } else {
+        "object"
+    };
+    let Some(error) = error else {
+        return Err(format!(
+            "`{field}` is a JSON string that holds no {what}; send the {what} itself, not a string."
+        ));
+    };
+    let place = if text.trim().is_empty() {
+        "it is empty".to_owned()
+    } else if error.is_eof() {
+        match unclosed(text) {
+            Unclosed::String => "it ends inside a quoted string".to_owned(),
+            Unclosed::Brackets(closers) if !closers.is_empty() => {
+                format!("it ends before its last {closers}")
+            }
+            Unclosed::Brackets(_) => "it ends early".to_owned(),
+        }
+    } else {
+        format!("line {}, column {}", error.line(), error.column())
+    };
+    Err(format!(
+        "`{field}` is a JSON string that does not parse ({place}); send the {what} itself, not a string."
+    ))
+}
+
+/// What JSON text that stops early leaves open: a quoted string, or the brackets that would close it, innermost first.
+enum Unclosed {
+    String,
+    Brackets(String),
+}
+
+fn unclosed(text: &str) -> Unclosed {
+    let (mut open, mut quoted, mut escaped) = (Vec::new(), false, false);
+    for c in text.chars() {
+        if quoted {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => quoted = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => quoted = true,
+            '{' => open.push('}'),
+            '[' => open.push(']'),
+            '}' | ']' => {
+                open.pop();
+            }
+            _ => {}
+        }
+    }
+    if quoted {
+        Unclosed::String
+    } else {
+        Unclosed::Brackets(open.into_iter().rev().collect())
     }
 }
 

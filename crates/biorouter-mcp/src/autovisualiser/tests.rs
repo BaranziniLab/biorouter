@@ -1563,6 +1563,194 @@ async fn a_plot_sent_as_text_names_its_table() {
     );
 }
 
+/// What a model is told when it sends `data` as JSON in a string that does not parse: one sentence, saying where.
+/// Models stringify nested arguments, and some drop the last brace when they do.
+#[tokio::test]
+async fn data_sent_as_broken_text_is_told_where_it_breaks() {
+    // The text with its last `n` characters dropped.
+    let cut = |text: String, n: usize| -> String {
+        let mut text = text;
+        for _ in 0..n {
+            text.pop();
+        }
+        text
+    };
+    let text = cut(a_plot().to_string(), 1);
+    let chart = json!({"type": "bar", "labels": ["a"], "datasets": [{"label": "v", "data": [1]}]})
+        .to_string();
+    for (kind, data, said) in [
+        ("plot", json!(text), "it ends before its last }"),
+        (
+            "chart",
+            json!(cut(chart.clone(), 1)),
+            "it ends before its last }",
+        ),
+        (
+            "chart",
+            json!(cut(chart.clone(), 4)),
+            "it ends before its last ]}]}",
+        ),
+        (
+            "chart",
+            json!(r#"{"type": "bar", "labels": ["a"#),
+            "it ends inside a quoted string",
+        ),
+        (
+            "chart",
+            json!(r#"{"type": "bar" "labels": ["a"]}"#),
+            "line 1, column 16",
+        ),
+        (
+            "chart",
+            json!("{\"type\": \"bar\",\n\"labels\": [a]}"),
+            "line 2, column 12",
+        ),
+    ] {
+        let params: RenderFigureParams =
+            serde_json::from_value(json!({"kind": kind, "data": data})).unwrap();
+        let refused = AutoVisualiserRouter::new()
+            .render_figure(Parameters(params))
+            .await
+            .expect_err("refused");
+        assert_eq!(refused.code, ErrorCode::INVALID_PARAMS);
+        assert_eq!(
+            refused.message,
+            format!("`data` is a JSON string that does not parse ({said}); send the object itself, not a string."),
+            "{kind}: {data}"
+        );
+    }
+    // In a report the panel says the same, and the other panels are drawn.
+    let report = json!({"title": "R", "panels": [
+        {"title": "Broken", "figure": {"tool": "render_figure", "params": {"kind": "plot", "data": text}}},
+        {"title": "Whole", "figure": {"tool": "render_figure", "params": {"kind": "chart", "data": chart}}},
+    ]});
+    let drawn = AutoVisualiserRouter::new()
+        .render_dashboard(Parameters(serde_json::from_value(report).unwrap()))
+        .await
+        .unwrap();
+    let said = all_text(&drawn);
+    assert!(
+        said.contains(
+            "Figure 1 (Broken): `data` is a JSON string that does not parse (it ends before its last }); send the \
+             object itself, not a string."
+        ),
+        "{said}"
+    );
+    // A report's own parts sent as broken text are named too.
+    for (report, said) in [
+        (json!({"title": "R", "panels": "[{\"figure\": {}}"}), "`panels` is a JSON string that does not parse (it ends before its last ]); send the list itself, not a string."),
+        (json!({"data": "{\"title\": \"R\""}), "`data` is a JSON string that does not parse (it ends before its last }); send the object itself, not a string."),
+    ] {
+        let refused = serde_json::from_value::<RenderDashboardParams>(report.clone()).err();
+        assert!(
+            refused.as_ref().is_some_and(|e| e.to_string() == said),
+            "{report}: {refused:?}"
+        );
+    }
+}
+
+/// Data sent as JSON in a string that does parse is the object at every step: its text names its table, as it does
+/// for the object, and the chat keeps the object, so a later look can draw it again.
+#[tokio::test]
+async fn data_sent_as_text_is_read_as_the_object() {
+    let data = json!({
+        "title": "Weight by genotype",
+        "table": [{"genotype": "WT", "weight": 1}, {"genotype": "KO", "weight": 2},
+                  {"genotype": "WT", "weight": 3}, {"genotype": "KO", "weight": 4}],
+        "script": "plot({x: 'genotype', y: 'weight'}).points()",
+    });
+    let four: std::sync::Arc<plot_runner::Runner> = std::sync::Arc::new(|_| {
+        Some(Ok(json!({"drawn": true, "receipt": "Drawn: 4 points.", "main": "point", "marks": {"point": []}}).to_string()))
+    });
+    // What the figure is said to hold, after the line naming its id.
+    let holds = |result: &CallToolResult| {
+        let text = all_text(result);
+        text.split_once("confirm it.")
+            .map_or(text.clone(), |(_, rest)| rest.to_owned())
+    };
+    let mut said = Vec::new();
+    for sent in [data.clone(), json!(data.to_string())] {
+        let drawn = plot_runner::scoped(
+            Some(four.clone()),
+            AutoVisualiserRouter::new().render_figure(Parameters(plot_call(sent))),
+        )
+        .await
+        .unwrap();
+        assert_eq!(kept(&drawn)["data"], data);
+        said.push(holds(&drawn));
+    }
+    assert!(
+        said[1].contains("Plot: 4 points. Table: 4 rows (genotype, weight)."),
+        "{}",
+        said[1]
+    );
+    assert_eq!(said[0], said[1]);
+    // Every kind: a chart sent as text says what the same chart as an object says.
+    let chart = json!({"type": "bar", "title": "Counts", "labels": ["a", "b"], "datasets": [{"label": "n", "data": [1, 2]}]});
+    let mut said = Vec::new();
+    for sent in [chart.clone(), json!(chart.to_string())] {
+        let params: RenderFigureParams =
+            serde_json::from_value(json!({"kind": "chart", "data": sent})).unwrap();
+        let drawn = AutoVisualiserRouter::new()
+            .render_figure(Parameters(params))
+            .await
+            .unwrap();
+        assert_eq!(kept(&drawn)["data"], chart);
+        said.push(holds(&drawn));
+    }
+    assert_eq!(said[0], said[1]);
+}
+
+/// The parts beside the table and the script have size limits too, so a layer, a control or a field beside them
+/// cannot carry what belongs in the table (section 8).
+#[tokio::test]
+async fn a_plot_is_refused_when_its_other_parts_are_too_large() {
+    let layers = |kib: usize| {
+        let mut data = a_plot_with("script", Value::Null);
+        data["layers"] = json!([{"mark": "points", "note": "n".repeat(kib * 1024)}]);
+        data
+    };
+    let controls = |kib: usize| {
+        a_plot_with(
+            "controls",
+            json!([{"name": "dose", "type": "select", "options": ["o".repeat(kib * 1024)]}]),
+        )
+    };
+    let other = |fields: &[(&str, usize)]| {
+        let mut data = a_plot();
+        for (name, kib) in fields {
+            data[*name] = json!("v".repeat(kib * 1024));
+        }
+        data
+    };
+    for (data, said) in [
+        (layers(40), "`layers` is 41 KiB as JSON; the limit is 32 KiB. Move data into `table`."),
+        (controls(20), "`controls` is 21 KiB as JSON; the limit is 16 KiB. Give fewer options or values."),
+        (other(&[("x", 20)]), "`x` is 21 KiB as JSON; the limit is 16 KiB. Move data into `table`."),
+        (
+            other(&[("x", 6), ("colors", 12)]),
+            "`colors` and `x` are 19 KiB as JSON together; the limit is 16 KiB. Move data into `table`.",
+        ),
+        (
+            other(&[("a", 4), ("b", 4), ("c", 4), ("d", 4), ("e", 4)]),
+            "`a` and 4 other fields are 21 KiB as JSON together; the limit is 16 KiB. Move data into `table`.",
+        ),
+        (
+            other(&[("<b>bold</b>", 20)]),
+            "A field beside the table is 21 KiB as JSON; the limit is 16 KiB. Move data into `table`.",
+        ),
+    ] {
+        assert_eq!(plot_refusal(data).await, said);
+    }
+    // Just under each limit, each is drawn.
+    for data in [layers(31), controls(15), other(&[("x", 15)])] {
+        let drawn = AutoVisualiserRouter::new()
+            .render_figure(Parameters(plot_call(data)))
+            .await;
+        assert!(drawn.is_ok(), "{drawn:?}");
+    }
+}
+
 include!("tests_extra.rs");
 include!("tests_dashboard.rs");
 include!("tests_distributions.rs");

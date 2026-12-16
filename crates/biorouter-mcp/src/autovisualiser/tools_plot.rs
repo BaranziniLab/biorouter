@@ -12,6 +12,13 @@ const MAX_PLOT_TABLE: usize = 256 * 1024;
 const MAX_PLOT_SCRIPT: usize = 32 * 1024;
 const MAX_PLOT_LAYERS: usize = 64;
 const MAX_PLOT_CONTROLS: usize = 4;
+/// The layers spelling holds what a script would, so it has the script's limit. These three, as JSON, keep a layer, a
+/// control or a field beside them from carrying what belongs in the table: the stored source stays under
+/// `MAX_FIGURE_SOURCE`, and the dry run's input under the worker's.
+const MAX_PLOT_LAYERS_JSON: usize = MAX_PLOT_SCRIPT;
+const MAX_PLOT_CONTROLS_JSON: usize = 16 * 1024;
+/// `plot`, `x`, `y`, `colors`, `height` and any other field, together.
+const MAX_PLOT_OTHER_JSON: usize = 16 * 1024;
 
 /// What a plot is told with no worker to dry-run it: the page says what was drawn (9.3).
 const PLOT_UNCHECKED: &str = "Plot created. The page says what was drawn.";
@@ -143,6 +150,7 @@ fn check_plot(data: &PlotData) -> Result<(), ErrorData> {
             "controls: at most {MAX_PLOT_CONTROLS} fit under a figure, not {controls}."
         )));
     }
+    check_plot_sizes(data)?;
     match (data.script.is_some(), data.layers.is_some()) {
         (true, true) => return Err(invalid("Give script or layers, not both.")),
         (false, false) => {
@@ -165,6 +173,69 @@ fn check_plot(data: &PlotData) -> Result<(), ErrorData> {
         )));
     }
     Ok(())
+}
+
+/// How long a part of the call is as JSON.
+fn json_len<T: Serialize + ?Sized>(value: &T) -> usize {
+    serde_json::to_string(value).map_or(0, |text| text.len())
+}
+
+/// The size limits of the parts beside the table and the script, as JSON.
+fn check_plot_sizes(data: &PlotData) -> Result<(), ErrorData> {
+    let kib = |size: usize| size.div_ceil(1024);
+    for (field, size, max, then) in [
+        (
+            "layers",
+            data.layers.as_ref().map_or(0, json_len),
+            MAX_PLOT_LAYERS_JSON,
+            "Move data into `table`.",
+        ),
+        (
+            "controls",
+            data.controls.as_ref().map_or(0, json_len),
+            MAX_PLOT_CONTROLS_JSON,
+            "Give fewer options or values.",
+        ),
+    ] {
+        if size > max {
+            return Err(invalid(format!(
+                "`{field}` is {} KiB as JSON; the limit is {} KiB. {then}",
+                kib(size),
+                max / 1024
+            )));
+        }
+    }
+    let other = json_len(&data.rest);
+    if other <= MAX_PLOT_OTHER_JSON {
+        return Ok(());
+    }
+    // The fields named largest first, so the one to shorten leads.
+    let mut fields: Vec<(&String, usize)> = data
+        .rest
+        .iter()
+        .map(|(name, value)| (name, json_len(value)))
+        .collect();
+    fields.sort_by_key(|(_, size)| std::cmp::Reverse(*size));
+    let named = |name: &String| is_plain_text(name) && name.chars().count() <= 40;
+    let said = match fields.as_slice() {
+        [(name, _)] if named(name) => format!("`{name}` is"),
+        [_] => "A field beside the table is".to_owned(),
+        few if few.len() <= 4 && few.iter().all(|(name, _)| named(name)) => {
+            let names: Vec<String> = few.iter().map(|(name, _)| format!("`{name}`")).collect();
+            let (last, first) = names.split_last().expect("two or more fields");
+            format!("{} and {last} are", first.join(", "))
+        }
+        [(name, _), rest @ ..] if named(name) => {
+            format!("`{name}` and {} other fields are", rest.len())
+        }
+        _ => format!("The {} fields beside the table are", fields.len()),
+    };
+    let together = if fields.len() > 1 { " together" } else { "" };
+    Err(invalid(format!(
+        "{said} {} KiB as JSON{together}; the limit is {} KiB. Move data into `table`.",
+        kib(other),
+        MAX_PLOT_OTHER_JSON / 1024
+    )))
 }
 
 /// The tables a plot reads, for text-only readers: "Table: 36 rows (genotype, treatment, weight)."
@@ -238,13 +309,9 @@ fn plot_tables(data: &Value) -> Option<String> {
     (!several.is_empty()).then(|| format!("Tables: {}.", several.join("; ")))
 }
 
-/// What a plot stands for in text (6.8): the counts of its receipt and its tables. `data` is as the call sent it,
-/// which may be its JSON in a string (`common::de_flexible` reads that form too).
+/// What a plot stands for in text (6.8): the counts of its receipt and its tables. `data` is the object, opened by
+/// `opened_arguments` when the call sent it as JSON in a string.
 fn plot_summary(data: &Value, receipt: &str, caption: Option<&str>) -> String {
-    let opened = data
-        .as_str()
-        .and_then(|text| serde_json::from_str::<Value>(text).ok());
-    let data = opened.as_ref().unwrap_or(data);
     let counts = receipt
         .split_once("Drawn: ")
         .map(|(_, after)| after.split_once('.').map_or(after, |(counts, _)| counts))

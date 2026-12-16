@@ -507,6 +507,46 @@ fn a_busy_loop_is_stopped() {
     );
 }
 
+/// A script can close the page's wrapper and run as it is read, before the kit calls it. A limit it reaches there
+/// is said as any other, and the worker does not fail: Boa cannot turn a limit's error into a value, so placing it
+/// as a syntax error used to stop the worker with "The figure check stopped before it finished".
+#[test]
+fn a_script_that_closes_the_wrapper_is_ended_as_any_other() {
+    let outside = |body: &str| {
+        json!({"title": "outside", "table": "a,b\n1,2",
+               "script": format!("}}}})();\n{body}\n;(function(){{return function(){{")})
+    };
+    for (body, said) in [
+        ("while (true) {}", figure_worker::LOOP),
+        ("const f = () => f(); f();", figure_worker::DEPTH),
+    ] {
+        let data = outside(body);
+        assert_eq!(
+            this_binary_as_worker(&data).expect("the worker starts"),
+            Err(said.to_owned()),
+            "{body}"
+        );
+        assert_eq!(
+            figure_worker::dry(&data.to_string()),
+            Err(said.to_owned()),
+            "{body}"
+        );
+    }
+    // Loops each under the limit, from one that never ends: the clock ends it, and says so.
+    let data = outside("const f = () => { for (let j = 0; j < 100000; j++); };\nfor (;;) f();");
+    let exe = std::env::current_exe().unwrap();
+    let refused = figure_worker::spawn_worker_within(
+        &exe,
+        &data.to_string(),
+        std::time::Duration::from_secs(2),
+    )
+    .expect("the worker starts");
+    assert_eq!(
+        refused,
+        Err("The script ran for 2 s and did not finish; nothing was drawn.".to_owned())
+    );
+}
+
 /// No more than `WORKERS_AT_ONCE` workers run at once, however many plots are drawn together: each may hold
 /// 768 MiB. A stand-in for the worker counts the others running beside it.
 #[cfg(unix)]

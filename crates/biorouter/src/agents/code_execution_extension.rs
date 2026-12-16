@@ -257,6 +257,52 @@ struct PreDispatchRefusal {
     error: String,
 }
 
+/// Boa's `toFixed` (ryu-js 1.0.2) reads the byte before its buffer when rounding adds a digit, as in
+/// `(99.96).toFixed(1)`: a debug build stops on it, and a release build reads memory it does not own. Every
+/// context that runs a model's script, Code Execution's and the plot dry run's (`crate::figure_worker`), puts the
+/// specification's own in its place first, on the exact binary value (`tests/plot_cases.rs` holds it equal to
+/// V8's). Strict, so its function stays inside the block and the script finds no `toFixed` of its own.
+pub(crate) const TO_FIXED: &str = r#"'use strict';
+{
+  const view = new DataView(new ArrayBuffer(8));
+  const valueOf = Number.prototype.valueOf;
+  function toFixed(fractionDigits) {
+    let x = valueOf.call(this);
+    let f = Number(fractionDigits);
+    f = Number.isNaN(f) ? 0 : Math.trunc(f);
+    if (!Number.isFinite(f) || f < 0 || f > 100) throw new RangeError('toFixed() digits argument must be between 0 and 100');
+    if (!Number.isFinite(x)) return String(x);
+    let sign = '';
+    if (x < 0) {
+      sign = '-';
+      x = -x;
+    }
+    if (x >= 1e21) return sign + String(x);
+    // x is m times two to the e, exactly.
+    view.setFloat64(0, x);
+    const high = view.getUint32(0), biased = (high >>> 20) & 0x7ff;
+    let m = (BigInt(high & 0xfffff) << 32n) | BigInt(view.getUint32(4)), e = -1074;
+    if (biased) {
+      m |= 1n << 52n;
+      e = biased - 1075;
+    }
+    // n is x times ten to the f, to the nearest integer, the larger one on a tie.
+    const scaled = m * 10n ** BigInt(f);
+    let n;
+    if (e >= 0) n = scaled << BigInt(e);
+    else {
+      const below = BigInt(-e), whole = scaled >> below, rest = scaled - (whole << below);
+      n = rest * 2n >= 1n << below ? whole + 1n : whole;
+    }
+    let digits = n.toString();
+    if (f === 0) return sign + digits;
+    if (digits.length <= f) digits = '0'.repeat(f + 1 - digits.length) + digits;
+    return sign + digits.slice(0, digits.length - f) + '.' + digits.slice(digits.length - f);
+  }
+  Object.defineProperty(Number.prototype, 'toFixed', { value: toFixed, writable: true, configurable: true, enumerable: false });
+}
+"#;
+
 /// No `eval`, no `Function` from a string, and a cap on array buffers. Shared with the plot dry
 /// run (`crate::figure_worker`), which runs the model's figure scripts under the same hooks.
 pub(crate) struct SandboxHooks;
@@ -2434,6 +2480,8 @@ fn run_js_module_inner(code: &str, tools: &[ToolInfo]) -> Result<ScriptOutput, S
     limits.set_loop_iteration_limit(MAX_JS_LOOP_ITERATIONS);
     limits.set_recursion_limit(MAX_JS_RECURSION);
     limits.set_stack_size_limit(MAX_JS_STACK);
+    ctx.eval(Source::from_bytes(TO_FIXED))
+        .map_err(|e| format!("Failed to prepare the JS context: {e}"))?;
 
     let record_result = NativeFunction::from_copy_closure(|_this, args, ctx| {
         let value = args.first().cloned().unwrap_or(JsValue::undefined());
@@ -6010,6 +6058,34 @@ mod tests {
             run_js_module("record_result(new ArrayBuffer(33 * 1024 * 1024))", &[], tx,)
                 .unwrap_err()
                 .contains("Module error")
+        );
+    }
+
+    /// Boa's own `toFixed` reads the byte before its buffer when rounding adds a digit, as in `(99.96).toFixed(1)`:
+    /// a debug build stops the whole process on it, and the daemon's release build reads memory it does not own.
+    /// A script runs the specification's in its place, and finds no `toFixed` of its own.
+    #[test]
+    fn to_fixed_adds_a_digit_without_reading_past_its_buffer() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let text = run_js_module(
+            "record_result([(99.96).toFixed(1), (-99.96).toFixed(1), (999.96).toFixed(1), \
+             (1.005).toFixed(2), (2.5).toFixed(0), (1e21).toFixed(2), typeof toFixed])",
+            &[],
+            tx,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).unwrap(),
+            serde_json::json!([
+                "100.0",
+                "-100.0",
+                "1000.0",
+                "1.00",
+                "3",
+                "1e+21",
+                "undefined"
+            ]),
+            "{text}"
         );
     }
 

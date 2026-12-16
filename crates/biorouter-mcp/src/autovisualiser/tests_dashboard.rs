@@ -498,10 +498,9 @@ fn test_render_figure_call_unwraps_the_shapes_a_model_sends() {
     // complaint about a missing `kind`.
     let err =
         render_figure_call(json!("kind=chart"), FigureVocabulary::RenderFigure).unwrap_err();
-    assert!(
-        err.message.contains("did not parse"),
-        "{}",
-        err.message
+    assert_eq!(
+        err.message,
+        "`params` is a JSON string that does not parse (line 1, column 1); send the object itself, not a string."
     );
 
     // `kind` has no aliases on purpose. Two independent reasons: when a panel

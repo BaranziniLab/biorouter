@@ -61,9 +61,7 @@ impl<'de> Deserialize<'de> for DashboardFigure {
 
         // Some models stringify nested tool-call arguments; accept that too.
         let value = match Value::deserialize(d)? {
-            Value::String(s) => serde_json::from_str::<Value>(&s).map_err(|e| {
-                D::Error::custom(format!("`figure` was a JSON string that did not parse: {e}"))
-            })?,
+            Value::String(s) => common::open_json_text("figure", &s).map_err(D::Error::custom)?,
             other => other,
         };
 
@@ -374,6 +372,27 @@ fn normalize_dashboard_args(value: Value) -> Value {
     value
 }
 
+/// The sentence for the first part of a report a model sent as JSON in a string that [`normalize_dashboard_args`]
+/// could not open: the arguments, their envelope, or `sections` or `panels`.
+fn unopened_text(value: &Value) -> Result<(), String> {
+    let fields = match value {
+        Value::String(text) => return common::open_json_text("arguments", text).map(drop),
+        Value::Object(fields) => fields,
+        _ => return Ok(()),
+    };
+    let envelope: &[&str] = if fields.contains_key("title") {
+        &[]
+    } else {
+        &["data", "dashboard", "report"]
+    };
+    for key in envelope.iter().chain(&["sections", "panels"]) {
+        if let Some(Value::String(text)) = fields.get(*key) {
+            common::open_json_text(key, text)?;
+        }
+    }
+    Ok(())
+}
+
 /// Take the earlier report out of a call's arguments. A call with no figures of its own is a change to that
 /// report: its figures and the words the call does not give are then the earlier ones.
 fn take_earlier(value: &mut Value) -> Result<EarlierReport, String> {
@@ -427,6 +446,7 @@ impl<'de> Deserialize<'de> for RenderDashboardParams {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         use serde::de::Error as DeError;
         let mut value = normalize_dashboard_args(Value::deserialize(d)?);
+        unopened_text(&value).map_err(DeError::custom)?;
         let earlier = take_earlier(&mut value).map_err(DeError::custom)?;
         let raw: RenderDashboardParamsRaw = serde_json::from_value(value).map_err(|e| {
             DeError::custom(format!(
@@ -781,6 +801,10 @@ impl A2uiRouter {
         mut figure: common::Figure,
         vocab: FigureVocabulary,
     ) -> (Result<CallToolResult, ErrorData>, look::Checked) {
+        let params = match opened_arguments(name, params) {
+            Ok(params) => params,
+            Err(refused) => return (Err(refused), look::Checked::default()),
+        };
         figure.kind = FigureKind::ALL
             .iter()
             .find(|kind| kind.tool_name() == name)
@@ -1453,6 +1477,26 @@ fn figure_arguments(data: Value) -> Value {
     json!({ "data": data })
 }
 
+/// A figure tool's arguments with what a model sent as JSON in a string opened, at every door: the arguments
+/// themselves, then their `data`. So the text, the stored source and a later look read the object, and text that
+/// does not open is one sentence saying where. A Mermaid diagram is its source text, so its strings are left as
+/// they are.
+fn opened_arguments(tool: &str, params: Value) -> Result<Value, ErrorData> {
+    if tool == FigureKind::Mermaid.tool_name() {
+        return Ok(params);
+    }
+    let mut params = match params {
+        Value::String(text) => common::open_json_text("params", &text).map_err(invalid)?,
+        other => other,
+    };
+    if let Some(data) = params.get_mut("data").filter(|data| data.is_string()) {
+        let text = data.take();
+        *data =
+            common::open_json_text("data", text.as_str().unwrap_or_default()).map_err(invalid)?;
+    }
+    Ok(params)
+}
+
 // Keep the fallback independent of the HTML template. A typed diagram and raw
 // Mermaid share that template, but they must retain distinct catalog identities.
 fn figure_summary(kind: FigureKind, data: &Value, caption: Option<&str>) -> String {
@@ -1541,11 +1585,7 @@ fn render_figure_call(
     // failed one level in with a message about `kind` rather than about the
     // string. (`normalize_dashboard_args` does the same for `sections`/`panels`.)
     let params = match params {
-        Value::String(s) => serde_json::from_str::<Value>(&s).map_err(|e| {
-            invalid(format!(
-                "`render_figure` arguments were a JSON string that did not parse: {e}."
-            ))
-        })?,
+        Value::String(s) => common::open_json_text("params", &s).map_err(invalid)?,
         other => other,
     };
     let mut map = match params {
@@ -1702,7 +1742,8 @@ fn figure_argument_error(vocab: FigureVocabulary, tool: &str, detail: &str) -> S
         Some(kind) => format!(
             "`render_figure` arguments are invalid for kind \"{slug}\": {detail}. \
              Call describe_figure with kind \"{slug}\" for the exact schema and a worked example.",
-            slug = kind.slug()
+            slug = kind.slug(),
+            detail = detail.trim_end_matches('.'),
         ),
         // A dispatch-table name that no kind claims. Not dead code, and not
         // pinned as such: `every_kind_resolves_to_a_real_figure_tool` joins
@@ -2021,7 +2062,8 @@ impl A2uiRouter {
         // Resolved here, so the dispatcher is entered as e.g. `render_volcano`
         // and the `render_figure` unwrap inside it is never reached from this
         // door. It is reached from the two doors whose `tool` is model-written.
-        let arguments = figure_arguments(data);
+        let arguments = opened_arguments(kind.tool_name(), figure_arguments(data))
+            .map_err(|e| if redrawn { missing() } else { e })?;
         let figure = common::Figure {
             look,
             stored_look,

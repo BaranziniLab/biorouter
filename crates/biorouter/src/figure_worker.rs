@@ -38,7 +38,9 @@ use boa_engine::{
 };
 use serde_json::{json, Value};
 
-use crate::agents::code_execution_extension::{SandboxHooks, MAX_JS_RECURSION, MAX_JS_STACK};
+use crate::agents::code_execution_extension::{
+    SandboxHooks, MAX_JS_RECURSION, MAX_JS_STACK, TO_FIXED,
+};
 
 /// The first argument that makes this binary the worker. Not a subcommand, and never in `--help`.
 pub const WORKER_MARKER: &str = "__br-figure-worker";
@@ -239,50 +241,6 @@ const INTL: &str = r#"if (typeof Intl === 'undefined') {
     configurable: true,
     enumerable: false,
   });
-}
-"#;
-
-/// Boa's `toFixed` (ryu-js 1.0.2) reads the byte before its buffer when rounding adds a digit, as in
-/// `(99.96).toFixed(1)`: a debug build stops on it, and a release build reads memory it does not own. The kit
-/// calls `toFixed`, so the worker puts the specification's own in its place, on the exact binary value
-/// (`tests/plot_cases.rs` holds it equal to V8's).
-const TO_FIXED: &str = r#"{
-  const view = new DataView(new ArrayBuffer(8));
-  const valueOf = Number.prototype.valueOf;
-  function toFixed(fractionDigits) {
-    let x = valueOf.call(this);
-    let f = Number(fractionDigits);
-    f = Number.isNaN(f) ? 0 : Math.trunc(f);
-    if (!Number.isFinite(f) || f < 0 || f > 100) throw new RangeError('toFixed() digits argument must be between 0 and 100');
-    if (!Number.isFinite(x)) return String(x);
-    let sign = '';
-    if (x < 0) {
-      sign = '-';
-      x = -x;
-    }
-    if (x >= 1e21) return sign + String(x);
-    // x is m times two to the e, exactly.
-    view.setFloat64(0, x);
-    const high = view.getUint32(0), biased = (high >>> 20) & 0x7ff;
-    let m = (BigInt(high & 0xfffff) << 32n) | BigInt(view.getUint32(4)), e = -1074;
-    if (biased) {
-      m |= 1n << 52n;
-      e = biased - 1075;
-    }
-    // n is x times ten to the f, to the nearest integer, the larger one on a tie.
-    const scaled = m * 10n ** BigInt(f);
-    let n;
-    if (e >= 0) n = scaled << BigInt(e);
-    else {
-      const below = BigInt(-e), whole = scaled >> below, rest = scaled - (whole << below);
-      n = rest * 2n >= 1n << below ? whole + 1n : whole;
-    }
-    let digits = n.toString();
-    if (f === 0) return sign + digits;
-    if (digits.length <= f) digits = '0'.repeat(f + 1 - digits.length) + digits;
-    return sign + digits.slice(0, digits.length - f) + '.' + digits.slice(digits.length - f);
-  }
-  Object.defineProperty(Number.prototype, 'toFixed', { value: toFixed, writable: true, configurable: true, enumerable: false });
 }
 "#;
 
@@ -587,8 +545,14 @@ fn dry_here(data_text: &str) -> Result<String, String> {
         "(function({SHADOW}){{return function({}){{\"use strict\";\n{text}\n}}}})()",
         names.join(",")
     );
-    let function = ctx
-        .eval(Source::from_bytes(wrapped.as_bytes()).with_path(Path::new("figure-script.js")))
+    let function =
+        ctx.eval(Source::from_bytes(wrapped.as_bytes()).with_path(Path::new("figure-script.js")));
+    // A script that closes the wrapper runs as it is read. A limit it reaches there ends the run, as one reached
+    // later does; Boa cannot turn such an error into a value, so it is never placed as a syntax error.
+    if let Some(sentence) = function.as_ref().err().and_then(limit_sentence) {
+        return Err(sentence.to_owned());
+    }
+    let function = function
         .and_then(|value| {
             value
                 .as_object()
@@ -609,21 +573,25 @@ fn dry_here(data_text: &str) -> Result<String, String> {
         Ok(out) => out.to_json(&mut ctx).ok().flatten(),
         Err(error) => {
             SCRIPT.with(|script| script.borrow_mut().take());
-            return Err(match error
-                .as_native()
-                .map(|native| (&native.kind, native.message()))
-            {
-                Some((JsNativeErrorKind::RuntimeLimit, message)) if message.contains("loop") => {
-                    LOOP
-                }
-                Some((JsNativeErrorKind::RuntimeLimit, _)) => DEPTH,
-                _ => plot_runner::STOPPED,
-            }
-            .to_owned());
+            return Err(limit_sentence(&error)
+                .unwrap_or(plot_runner::STOPPED)
+                .to_owned());
         }
     };
     SCRIPT.with(|script| script.borrow_mut().take());
     answer(out.ok_or_else(|| plot_runner::STOPPED.to_owned())?)
+}
+
+/// What a run that reached one of the engine's limits is told: [`LOOP`] or [`DEPTH`]. `None` for any other error.
+fn limit_sentence(error: &JsError) -> Option<&'static str> {
+    match error
+        .as_native()
+        .map(|native| (&native.kind, native.message()))
+    {
+        Some((JsNativeErrorKind::RuntimeLimit, message)) if message.contains("loop") => Some(LOOP),
+        Some((JsNativeErrorKind::RuntimeLimit, _)) => Some(DEPTH),
+        _ => None,
+    }
 }
 
 /// The answer as text the parent will read: at most [`MAX_ANSWER`] bytes. The mark list gives way first, then
