@@ -127,6 +127,20 @@ pub struct Workflow {
     /// workflow parameters.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub orchestration_plan: Option<WorkflowPlan>,
+
+    /// The workflow's own icon: the text of an `icon.svg`, written under `icon: |`, as the
+    /// maker's guide (`docs/extensions/package-icons.md`) says. Read as written, and written back
+    /// as a block the icon finder reads ([`icon_block_text`]: only its whitespace may change); the
+    /// icon reader checks it wherever it is drawn, and a refused or missing icon shows the plain
+    /// mark. Any value that is not a string reads as no icon, so a stray `icon:` never costs the
+    /// workflow. The last key, so `to_yaml` writes it last.
+    #[serde(
+        skip_serializing_if = "icon_is_absent",
+        serialize_with = "serialize_icon",
+        default,
+        deserialize_with = "deserialize_icon"
+    )]
+    pub icon: Option<String>,
 }
 
 impl Serialize for Workflow {
@@ -144,6 +158,209 @@ impl<'de> Deserialize<'de> for Workflow {
         // would parse with the monitors dropped and start unsupervised.
         Workflow::deserialize(misplaced_keys::RefuseMisplacedKeys(deserializer))
     }
+}
+
+/// `icon` as a string, and every other type as no icon.
+///
+/// A number, a boolean, a list, a map or a YAML tag under `icon:` is skipped with
+/// [`IgnoredAny`](serde::de::IgnoredAny), as an unknown key is, rather than failing the whole
+/// workflow: an icon is never worth a workflow. A blank string is no icon too. ⚠ It is never read
+/// into a `serde_yaml::Value` first: serde_yaml skips an `IgnoredAny` without following its
+/// aliases, so an alias bomb under `icon:` is passed over in a few milliseconds and reads as no
+/// icon, as it would under an unknown key, where a `Value` would expand it until serde_yaml's
+/// repetition limit failed the whole file.
+fn deserialize_icon<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    use serde::de::{EnumAccess, IgnoredAny, MapAccess, SeqAccess, Visitor};
+
+    struct IconText;
+
+    impl IconText {
+        fn keep(text: String) -> Option<String> {
+            (!text.trim().is_empty()).then_some(text)
+        }
+    }
+
+    impl<'de> Visitor<'de> for IconText {
+        type Value = Option<String>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+            formatter.write_str("the text of an icon.svg")
+        }
+
+        fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Self::Value, E> {
+            Ok(Self::keep(text.to_owned()))
+        }
+
+        fn visit_string<E: serde::de::Error>(self, text: String) -> Result<Self::Value, E> {
+            Ok(Self::keep(text))
+        }
+
+        fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_some<D2: Deserializer<'de>>(self, inner: D2) -> Result<Self::Value, D2::Error> {
+            inner.deserialize_any(self)
+        }
+
+        fn visit_newtype_struct<D2: Deserializer<'de>>(
+            self,
+            inner: D2,
+        ) -> Result<Self::Value, D2::Error> {
+            inner.deserialize_any(self)
+        }
+
+        fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_i128<E: serde::de::Error>(self, _: i128) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_u128<E: serde::de::Error>(self, _: u128) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_bytes<E: serde::de::Error>(self, _: &[u8]) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+            IgnoredAny.visit_seq(seq).map(|_| None)
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+            IgnoredAny.visit_map(map).map(|_| None)
+        }
+
+        fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<Self::Value, A::Error> {
+            IgnoredAny.visit_enum(data).map(|_| None)
+        }
+    }
+
+    deserializer.deserialize_option(IconText)
+}
+
+/// No icon to write: none, or blank text, which reads back as none. Blank by either trim: Rust's
+/// (what [`deserialize_icon`] keeps) or the finder's (what [`icon_block_text`] writes), so a lone
+/// byte order mark writes no empty block that the next read drops.
+fn icon_is_absent(icon: &Option<String>) -> bool {
+    icon.as_deref()
+        .is_none_or(|text| text.trim().is_empty() || crate::icons::read::js_trim(text).is_empty())
+}
+
+/// `icon` as [`icon_block_text`] gives it, so every save writes an `icon: |` block.
+fn serialize_icon<S: serde::Serializer>(
+    icon: &Option<String>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match icon {
+        Some(text) => serializer.serialize_some(&icon_block_text(text)),
+        None => serializer.serialize_none(),
+    }
+}
+
+/// The icon text in the one form serde_yaml writes as a plain `icon: |` block.
+///
+/// That block is the only form the icon finder reads in a workflow file
+/// ([`crate::icons::find_icons`], behind both `biorouter icon check` and the Workflows page's
+/// icon). serde_yaml writes a string holding a tab, a carriage return, a byte order mark or a
+/// space before a line break as a quoted string, and a block that starts with a space or a blank
+/// line as `|2`; the finder reads neither, so an icon written by hand with one of those vanished
+/// from the page the first time the workflow was saved in the editor. Only whitespace changes,
+/// of the kinds the icon reader reads alike: each line break becomes `\n`, a tab a space, every
+/// line loses its trailing spaces, and the whole is trimmed as the finder trims a block and ends
+/// with one line break, so a one-line icon becomes a block too. Writing it twice gives the same
+/// text, and an icon already in block form is unchanged.
+///
+/// One exception to "only whitespace": a character no YAML block can hold ([`a_block_holds`]:
+/// a control character, a byte order mark inside the text, a line break other than `\n`) is
+/// written as U+FFFD. Left in, it made serde_yaml quote the whole icon, and the finder then said
+/// to write a block rather than naming the real problem. The icon reader refuses every one of
+/// those characters, and U+FFFD, with the same sentence ("Save the file as plain text"), so an
+/// icon that could be drawn never changes this way, and one that could not still cannot.
+fn icon_block_text(text: &str) -> String {
+    let text = text
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+        .replace('\t', " ");
+    let lines: Vec<&str> = text
+        .split('\n')
+        .map(|line| line.trim_end_matches(' '))
+        .collect();
+    let held: String = crate::icons::read::js_trim(&lines.join("\n"))
+        .chars()
+        .map(|c| if a_block_holds(c) { c } else { '\u{fffd}' })
+        .collect();
+    format!("{held}\n")
+}
+
+/// Whether serde_yaml writes `c` inside an `icon: |` block and reads it back as it is: `\n` and
+/// every character libyaml prints (`IS_PRINTABLE` in unsafe-libyaml), less its other line breaks.
+/// NEL is not printable to libyaml and U+2028 and U+2029 are breaks it indents after, so none of
+/// them survives a block as written.
+fn a_block_holds(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | ' '..='~'
+            | '\u{a0}'..='\u{2027}'
+            | '\u{202a}'..='\u{d7ff}'
+            | '\u{e000}'..='\u{fefe}'
+            | '\u{ff00}'..='\u{fffd}'
+            | '\u{10000}'..='\u{10ffff}'
+    )
+}
+
+/// What a generated workflow keeps of the icon the model drew.
+///
+/// `Ok(Some(text))` when it is SVG text the icon reader accepts, with Biorouter's own icons as
+/// references, given in the reader's clean form: one `<path>` a shape, double quotes, one line
+/// a shape, which [`icon_block_text`] leaves as it is, and reading it again gives the same icon
+/// (the reader's own tests hold that). `Ok(None)` when there is none (absent, `null` or blank).
+/// `Err(note)` when it was dropped, with one line for the log; the note names the reader's first
+/// problem, and that sentence never quotes the file. A refused icon costs the workflow nothing:
+/// it shows the plain mark.
+pub fn parse_generated_icon(value: Option<&Value>) -> Result<Option<String>, String> {
+    use crate::icons::{read_icon, ReadOptions};
+
+    let text = match value {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(text)) if text.trim().is_empty() => return Ok(None),
+        Some(Value::String(text)) => text,
+        Some(_) => return Err("dropped `icon`: it is not a string".to_string()),
+    };
+    read_icon(text.as_bytes(), &ReadOptions::with_own_icons())
+        .map(|read| Some(read.clean))
+        .map_err(|refused| {
+            format!(
+                "dropped `icon`: {}",
+                refused
+                    .problems
+                    .first()
+                    .map(String::as_str)
+                    .unwrap_or("the icon reader refused it")
+            )
+        })
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, ToSchema)]
@@ -455,6 +672,7 @@ pub struct WorkflowBuilder {
     retry: Option<RetryConfig>,
     decision_settings: Option<DecisionSettings>,
     orchestration_plan: Option<WorkflowPlan>,
+    icon: Option<String>,
 }
 
 impl Workflow {
@@ -509,6 +727,9 @@ impl Workflow {
         // A monitor's question and a gate's questions are text a decision
         // model reads, and the plan's titles and goals reach the agent.
         fields.extend(supervision::readable_text(self));
+        // The icon is drawn only through the icon reader, which takes plain ASCII, but its text
+        // stays in the file a model reads with `platform__manage_workflow`.
+        fields.extend(self.icon.as_deref());
 
         fields.into_iter().any(contains_unicode_tags)
     }
@@ -542,6 +763,7 @@ impl Workflow {
             retry: None,
             decision_settings: None,
             orchestration_plan: None,
+            icon: None,
         }
     }
 
@@ -674,6 +896,25 @@ impl WorkflowBuilder {
         self
     }
 
+    /// The icon as written, unchecked: the icon reader checks it wherever it is drawn.
+    pub fn icon(mut self, icon: impl Into<String>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    /// The `icon` a model's answer carries, kept only when the icon reader accepts it
+    /// ([`parse_generated_icon`]). A refused one is logged and dropped, never the workflow.
+    pub fn generated_icon(mut self, value: Option<&Value>) -> Self {
+        match parse_generated_icon(value) {
+            Ok(icon) => self.icon = icon,
+            Err(note) => {
+                tracing::warn!("Generated workflow icon: {note}");
+                self.icon = None;
+            }
+        }
+        self
+    }
+
     pub fn build(self) -> Result<Workflow, &'static str> {
         let title = self.title.ok_or("Title is required")?;
         let description = self.description.ok_or("Description is required")?;
@@ -701,6 +942,7 @@ impl WorkflowBuilder {
             retry: self.retry,
             decision_settings: self.decision_settings,
             orchestration_plan: self.orchestration_plan,
+            icon: self.icon,
         })
     }
 }
@@ -1073,6 +1315,7 @@ isGlobal: true"#;
             retry: None,
             decision_settings: None,
             orchestration_plan: None,
+            icon: None,
         };
 
         assert!(!workflow.check_for_security_warnings());
@@ -1395,10 +1638,17 @@ mod security_sweep_tests {
 
         let mut by_author = base();
         by_author.author = Some(Author {
-            contact: Some(payload),
+            contact: Some(payload.clone()),
             metadata: None,
         });
         assert!(by_author.check_for_security_warnings(), "author contact");
+
+        let mut by_icon = base();
+        by_icon.icon = Some(format!("<svg viewBox=\"0 0 16 16\">{payload}</svg>"));
+        assert!(
+            by_icon.check_for_security_warnings(),
+            "the icon's text stays in the file a model reads"
+        );
     }
 
     /// The old body `return`ed the activities verdict rather than combining it,
@@ -1416,5 +1666,476 @@ mod security_sweep_tests {
             workflow.check_for_security_warnings(),
             "a clean activities list must not stop the sweep"
         );
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::*;
+    use crate::icons::{find_icons, read_icon, ReadOptions};
+
+    /// The maker's guide's own example: a tube with its cap, hinge and sample.
+    const TUBE: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" color=\"#4b7d36\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\">
+  <rect x=\"4.25\" y=\"2\" width=\"7.5\" height=\"3\" rx=\"1\"/>
+  <path d=\"M5.5 5v4.75L8 14.25l2.5-4.5V5\"/>
+  <path d=\"M11.75 3.5h1c.5 0 .75.25.75.75v3\"/>
+  <path d=\"M6.6 11h2.8L8 13.4Z\" fill=\"#3a62a3\" stroke=\"none\"/>
+</svg>
+";
+
+    /// What `workflow.md` asks a model for: one line, single quotes, a page with a folded corner.
+    const ONE_LINE: &str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' color='#9a6a1c' fill='none' stroke='currentColor' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'><path d='M3 2.5h7l3 3v8H3Z'/><path d='M10 2.5v3h3'/><circle cx='8' cy='10' r='1.5' fill='#3a62a3' stroke='none'/></svg>";
+
+    fn drawn(text: &str) -> crate::icons::Icon {
+        read_icon(text.as_bytes(), &ReadOptions::with_own_icons())
+            .unwrap_or_else(|refused| panic!("the icon reads: {:?}", refused.problems))
+            .icon
+    }
+
+    fn yaml_with_icon(icon: &str) -> String {
+        format!("title: Tube log\ndescription: Keep the freezer's tubes\nprompt: Log the tubes\nicon: {icon}\n")
+    }
+
+    /// Only a string is an icon. A wrong type under `icon:` reads as no icon and costs the
+    /// workflow nothing, in YAML and in JSON; a plain `Option<String>` refused the whole file for
+    /// a list or a map, and read `icon: 5` as the text "5".
+    #[test]
+    fn the_icon_reads_as_a_string_and_any_other_type_as_no_icon() {
+        let block: String = TUBE.lines().map(|l| format!("  {l}\n")).collect();
+        let from_yaml = Workflow::from_content(&yaml_with_icon(&format!("|\n{block}"))).unwrap();
+        assert_eq!(from_yaml.icon.as_deref(), Some(TUBE));
+        assert_eq!(from_yaml.title, "Tube log");
+
+        for other in [
+            "5",
+            "1.5",
+            "true",
+            "[a, b]",
+            "{color: red}",
+            "!svg {d: M1 1}",
+            "!svg text",
+            "~",
+            "null",
+            "''",
+            "'   '",
+        ] {
+            let workflow = Workflow::from_content(&yaml_with_icon(other))
+                .unwrap_or_else(|e| panic!("icon: {other} lost the workflow: {e}"));
+            assert_eq!(workflow.icon, None, "icon: {other}");
+            assert_eq!(workflow.prompt.as_deref(), Some("Log the tubes"), "{other}");
+            // The tool's YAML is read with serde_yaml directly, past `from_content`.
+            let direct: Workflow = serde_yaml::from_str(&yaml_with_icon(other)).unwrap();
+            assert_eq!(direct.icon, None, "serde_yaml, icon: {other}");
+        }
+        let absent = Workflow::from_content("title: t\ndescription: d\nprompt: p\n").unwrap();
+        assert_eq!(absent.icon, None);
+
+        for other in [
+            serde_json::json!(5),
+            serde_json::json!(true),
+            serde_json::json!(["<svg/>"]),
+            serde_json::json!({"svg": "<svg/>"}),
+            serde_json::json!(null),
+            serde_json::json!(" \n"),
+        ] {
+            let body = serde_json::json!({
+                "title": "t", "description": "d", "prompt": "p", "icon": other,
+            });
+            let workflow = serde_json::from_str::<Workflow>(&body.to_string())
+                .unwrap_or_else(|e| panic!("icon: {other} lost the workflow: {e}"));
+            assert_eq!(workflow.icon, None, "{other}");
+            let workflow = serde_json::from_value::<Workflow>(body).unwrap();
+            assert_eq!(workflow.icon, None, "from a value, {other}");
+        }
+        let body =
+            serde_json::json!({"title": "t", "description": "d", "prompt": "p", "icon": TUBE});
+        assert_eq!(
+            serde_json::from_value::<Workflow>(body)
+                .unwrap()
+                .icon
+                .as_deref(),
+            Some(TUBE)
+        );
+    }
+
+    /// The bomb from the icon contract's hostile files: ten levels of ten aliases under `icon:`.
+    fn alias_bomb(levels: usize) -> String {
+        let mut yaml = String::from(
+            "title: t\ndescription: d\nprompt: p\nz:\n  - &l0 [a,a,a,a,a,a,a,a,a,a]\n",
+        );
+        for i in 1..=levels {
+            let p = i - 1;
+            yaml.push_str(&format!(
+                "  - &l{i} [*l{p},*l{p},*l{p},*l{p},*l{p},*l{p},*l{p},*l{p},*l{p},*l{p}]\n"
+            ));
+        }
+        yaml.push_str(&format!("icon: *l{levels}\n"));
+        yaml
+    }
+
+    /// An alias bomb under `icon:` is skipped as an unknown key is: `IgnoredAny` passes over an
+    /// alias without following it, so the bomb is never expanded and reads as no icon, quickly.
+    /// Read through a `serde_yaml::Value`, the same bomb was expanded until serde_yaml's
+    /// repetition limit failed the whole file; a plain `Option<String>` failed it as a list. Under
+    /// a key whose value is read whole, serde_yaml's own limit still fails the file.
+    #[test]
+    fn an_alias_bomb_under_the_icon_is_skipped_without_being_expanded() {
+        let small = Workflow::from_content(&alias_bomb(2)).unwrap();
+        assert_eq!(small.icon, None);
+
+        let started = std::time::Instant::now();
+        for parsed in [
+            Workflow::from_content(&alias_bomb(8)),
+            serde_yaml::from_str::<Workflow>(&alias_bomb(8)).map_err(anyhow::Error::from),
+        ] {
+            let workflow = parsed.expect("the bomb costs the icon, not the workflow");
+            assert_eq!(workflow.icon, None);
+            assert_eq!(workflow.prompt.as_deref(), Some("p"));
+        }
+        let spent = started.elapsed();
+        assert!(spent < std::time::Duration::from_secs(2), "{spent:?}");
+
+        let read_whole = alias_bomb(8).replace("icon: *l8", "response:\n  json_schema: *l8");
+        let error = Workflow::from_content(&read_whole).unwrap_err().to_string();
+        assert!(error.contains("repetition limit exceeded"), "{error}");
+    }
+
+    /// Saved, the icon is the last key, written as an `icon: |` block, and the icon reader finds
+    /// it in the file (`biorouter icon check flow.yaml`) as the same drawing. Read back, the
+    /// workflow has the same icon.
+    #[test]
+    fn a_saved_icon_is_the_last_key_as_a_block_the_icon_reader_finds() {
+        let workflow = Workflow::builder()
+            .title("Tube log")
+            .description("Keep the freezer's tubes")
+            .instructions("Log each tube")
+            .activities(vec!["Log a tube".into()])
+            .icon(TUBE)
+            .build()
+            .unwrap();
+        let yaml = workflow.to_yaml().unwrap();
+        let (_, written) = yaml.split_once("\nicon: |\n").expect("a block");
+        assert!(
+            written.lines().all(|line| line.starts_with("  ")),
+            "icon is the last top-level key: {yaml}"
+        );
+        assert_eq!(
+            Workflow::from_content(&yaml).unwrap().icon.as_deref(),
+            Some(TUBE)
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tube-log.yaml");
+        std::fs::write(&file, &yaml).unwrap();
+        let found = find_icons(&file);
+        assert_eq!(found.found.len(), 1, "{:?}", found.notes);
+        let bytes = found.found[0].source.as_ref().expect("the block reads");
+        assert_eq!(drawn(std::str::from_utf8(bytes).unwrap()), drawn(TUBE));
+
+        // No icon, no key.
+        let plain = Workflow::builder()
+            .title("t")
+            .description("d")
+            .prompt("p")
+            .build()
+            .unwrap();
+        assert!(!plain.to_yaml().unwrap().contains("icon"));
+    }
+
+    /// The icon the finder reads in a saved file, as text.
+    fn found_in(yaml: &str) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tube-log.yaml");
+        std::fs::write(&file, yaml).unwrap();
+        let found = find_icons(&file);
+        assert_eq!(found.found.len(), 1, "{:?}", found.notes);
+        let bytes = found.found[0]
+            .source
+            .clone()
+            .unwrap_or_else(|why| panic!("the finder reads the saved icon: {why}\n{yaml}"));
+        String::from_utf8(bytes).unwrap()
+    }
+
+    /// An icon written by hand is saved as a block the finder reads, whatever whitespace it was
+    /// written with, so editing the workflow in the app never takes its icon off the Workflows
+    /// page. serde_yaml quoted a string with a tab, a carriage return, a byte order mark or a
+    /// space before a line break, and wrote `|2` for one starting with a space or a blank line;
+    /// the finder answered "Write the icon as a block" to both. Only whitespace changes: the
+    /// drawing is the same, a second save writes the same file, and the app is served the text
+    /// the file holds.
+    #[test]
+    fn an_icon_written_by_hand_is_saved_as_a_block_whatever_its_whitespace() {
+        let variants: Vec<(&str, String)> = vec![
+            (
+                "a tab",
+                TUBE.replace("<path d", "<path\td")
+                    .replace("  <rect", "\t<rect"),
+            ),
+            ("trailing spaces", TUBE.replace("/>\n", "/>   \n")),
+            ("CRLF line ends", TUBE.replace('\n', "\r\n")),
+            ("CR line ends", TUBE.replace('\n', "\r")),
+            ("a byte order mark", format!("\u{feff}{TUBE}")),
+            ("a leading space", format!("  {TUBE}")),
+            ("leading blank lines", format!("\n\n{TUBE}")),
+            ("no last line break", TUBE.trim_end().to_string()),
+            ("blank lines after", format!("{TUBE}\n\n  ")),
+            ("one line", TUBE.replace('\n', "")),
+            (
+                "all of them",
+                format!("\u{feff} \n{}\t\n\n", TUBE.replace("/>\n", "/> \r\n")),
+            ),
+        ];
+        for (what, icon) in variants {
+            let workflow = Workflow::builder()
+                .title("Tube log")
+                .description("Keep the freezer's tubes")
+                .prompt("Log the tubes")
+                .icon(icon)
+                .build()
+                .unwrap();
+            let yaml = workflow.to_yaml().unwrap();
+            assert!(yaml.contains("\nicon: |\n  <svg "), "{what}: {yaml}");
+            assert_eq!(drawn(&found_in(&yaml)), drawn(TUBE), "{what}");
+
+            let read_back = Workflow::from_content(&yaml).unwrap();
+            assert_eq!(read_back.to_yaml().unwrap(), yaml, "{what}: a second save");
+            assert_eq!(
+                serde_json::to_value(&workflow).unwrap()["icon"].as_str(),
+                read_back.icon.as_deref(),
+                "{what}: the app is served what the file holds"
+            );
+        }
+
+        // As a person writes it in the file: a block with a tab after the indent and trailing
+        // spaces, which serde_yaml reads into the string as they are.
+        let by_hand = format!(
+            "title: Tube log\ndescription: d\nprompt: p\nicon: |\n{}",
+            TUBE.lines()
+                .map(|line| format!("  {}  \n", line.replace("  <rect", "\t<rect")))
+                .collect::<String>()
+        );
+        assert_eq!(
+            drawn(&found_in(&by_hand)),
+            drawn(TUBE),
+            "the file as written"
+        );
+        let saved = Workflow::from_content(&by_hand).unwrap().to_yaml().unwrap();
+        assert!(saved.contains("\nicon: |\n  <svg "), "{saved}");
+        assert_eq!(drawn(&found_in(&saved)), drawn(TUBE), "the file once saved");
+
+        // Blank text is no icon, written or read. A lone byte order mark is blank to the finder
+        // but not to Rust's trim: it wrote an empty block, which the next read dropped.
+        for blank in ["", "  ", "\n\t\r\n", "\u{feff}", "\u{feff} \n\u{3000}\n"] {
+            let workflow = Workflow::builder()
+                .title("t")
+                .description("d")
+                .prompt("p")
+                .icon(blank)
+                .build()
+                .unwrap();
+            assert!(!workflow.to_yaml().unwrap().contains("icon"), "{blank:?}");
+        }
+    }
+
+    /// Whatever the icon text holds, serde_yaml writes an `icon: |` block and reads back the
+    /// same text. A character no block can hold (a vertical tab, a form feed, a byte order mark
+    /// inside the text, any other control character, a line break other than `\n`) is written as
+    /// U+FFFD; left in, it made serde_yaml quote the whole icon. Every character a block can hold
+    /// is kept, and every one replaced is one serde_yaml really cannot keep in a block.
+    #[test]
+    fn every_character_is_saved_inside_the_block() {
+        #[derive(Serialize, Deserialize)]
+        struct Holder {
+            #[serde(
+                serialize_with = "serialize_icon",
+                deserialize_with = "deserialize_icon",
+                default
+            )]
+            icon: Option<String>,
+        }
+
+        let specials = [
+            0x2028, 0x2029, 0xd7ff, 0xe000, 0xfefe, 0xfeff, 0xff00, 0xfffd, 0xfffe, 0xffff,
+            0x10000, 0x1f600, 0xe0041, 0x10ffff,
+        ];
+        let chars = (0..0x3000u32)
+            .chain((0x3000..=0x10ffff).step_by(251))
+            .chain(specials)
+            .filter_map(char::from_u32);
+        let mut replaced = 0;
+        for c in chars {
+            let at = format!("U+{:04X}", c as u32);
+            let text = format!("<svg>\n  <path{c}d=\"M1 1\"/>\n</svg>\n");
+            let stored = icon_block_text(&text);
+            let yaml = serde_yaml::to_string(&Holder {
+                icon: Some(text.clone()),
+            })
+            .unwrap();
+            assert!(yaml.starts_with("icon: |\n  <svg>\n"), "{at}: {yaml}");
+            let back: Holder = serde_yaml::from_str(&yaml).unwrap();
+            assert_eq!(back.icon.as_deref(), Some(stored.as_str()), "{at}");
+            assert_eq!(
+                serde_yaml::to_string(&back).unwrap(),
+                yaml,
+                "{at}: a second save"
+            );
+
+            if matches!(c, '\t' | '\r') {
+                continue; // whitespace the reader reads alike, written as a space or `\n`
+            }
+            if a_block_holds(c) {
+                assert!(stored.contains(c), "{at} is kept");
+                continue;
+            }
+            replaced += 1;
+            assert!(stored.contains('\u{fffd}'), "{at} is written as U+FFFD");
+            // serde_yaml cannot keep it: it quotes the text, or the block reads back otherwise.
+            let kept_in_a_block = [format!("a{c}b\n"), format!("a {c}b\n")].iter().all(|raw| {
+                let yaml = serde_yaml::to_string(raw).unwrap();
+                yaml.starts_with('|')
+                    && serde_yaml::from_str::<String>(&yaml).ok().as_ref() == Some(raw)
+            });
+            assert!(!kept_in_a_block, "{at} needs no replacing");
+        }
+        assert!(replaced > 60, "{replaced}");
+    }
+
+    /// A saved icon holding a character no block can hold is refused in the file, as the icon
+    /// itself is, with the same sentence: save the file as plain text. The finder used to read
+    /// the quoted string serde_yaml wrote and say to write a block instead. Characters a block
+    /// holds are kept, so their verdict is the icon's own too.
+    #[test]
+    fn a_character_no_block_holds_is_refused_in_the_saved_file_as_in_the_icon() {
+        let verdict = |text: &str| {
+            read_icon(text.as_bytes(), &ReadOptions::with_own_icons())
+                .map(|read| read.icon)
+                .map_err(|refused| refused.problems)
+        };
+        let saved = |icon: String| {
+            Workflow::builder()
+                .title("Tube log")
+                .description("Keep the freezer's tubes")
+                .prompt("Log the tubes")
+                .icon(icon)
+                .build()
+                .unwrap()
+                .to_yaml()
+                .unwrap()
+        };
+
+        for c in [
+            '\u{0}', '\u{1b}', '\u{b}', '\u{c}', '\u{7f}', '\u{85}', '\u{9f}', '\u{feff}',
+            '\u{2028}', '\u{2029}', '\u{fffe}', '\u{ffff}',
+        ] {
+            let at = format!("U+{:04X}", c as u32);
+            let icon = TUBE.replace("<path d", &format!("<path{c} d"));
+            let refused = verdict(&icon).expect_err(&at);
+            assert!(
+                refused[0].starts_with("Save the file as plain text"),
+                "{at}: {refused:?}"
+            );
+            let yaml = saved(icon);
+            assert!(yaml.contains("\nicon: |\n  <svg "), "{at}: {yaml}");
+            assert_eq!(verdict(&found_in(&yaml)), Err(refused), "{at}");
+            let read_back = Workflow::from_content(&yaml).unwrap();
+            assert_eq!(read_back.to_yaml().unwrap(), yaml, "{at}: a second save");
+        }
+
+        for c in ['x', ' ', '\u{a0}', 'é', '\u{fffd}', '\u{1f600}'] {
+            let at = format!("U+{:04X}", c as u32);
+            let icon = TUBE.replace("<path d", &format!("<path{c} d"));
+            let yaml = saved(icon.clone());
+            assert!(
+                yaml.contains(&format!("<path{c} d")),
+                "{at} is kept: {yaml}"
+            );
+            assert_eq!(verdict(&found_in(&yaml)), verdict(&icon), "{at}");
+        }
+    }
+
+    /// The icon a model drew is kept when the reader accepts it, in the reader's clean form,
+    /// which reads as the same drawing and is always written as a block. A refused icon (another
+    /// grid, text, a copy of one of Biorouter's own) is dropped with a note, never the workflow.
+    #[test]
+    fn a_generated_icon_is_kept_when_the_reader_accepts_it_and_dropped_otherwise() {
+        for good in [TUBE, ONE_LINE] {
+            let kept = parse_generated_icon(Some(&Value::String(good.into())))
+                .unwrap()
+                .expect("kept");
+            assert_eq!(drawn(&kept), drawn(good));
+            let workflow = Workflow::builder()
+                .title("t")
+                .description("d")
+                .prompt("p")
+                .generated_icon(Some(&Value::String(good.into())))
+                .build()
+                .unwrap();
+            assert_eq!(workflow.icon.as_deref(), Some(kept.as_str()));
+            assert!(
+                workflow.to_yaml().unwrap().contains("\nicon: |\n  <svg "),
+                "a block: {kept}"
+            );
+        }
+
+        let knowledge = include_str!("../icons/builtin/extensions/knowledge.svg");
+        for (bad, why) in [
+            (TUBE.replace("0 0 16 16", "0 0 24 24"), "16 by 16"),
+            (
+                TUBE.replace("</svg>", "<text x=\"2\" y=\"8\">Tubes</text></svg>"),
+                "",
+            ),
+            (knowledge.to_string(), "Biorouter's own"),
+        ] {
+            let note =
+                parse_generated_icon(Some(&Value::String(bad.clone()))).expect_err("refused");
+            assert!(note.starts_with("dropped `icon`: "), "{note}");
+            assert!(note.contains(why), "{note}");
+            let workflow = Workflow::builder()
+                .title("t")
+                .description("d")
+                .prompt("p")
+                .generated_icon(Some(&Value::String(bad)))
+                .build()
+                .expect("the workflow is kept");
+            assert_eq!(workflow.icon, None);
+        }
+
+        assert_eq!(
+            parse_generated_icon(Some(&serde_json::json!(["<svg/>"]))),
+            Err("dropped `icon`: it is not a string".to_string())
+        );
+        assert_eq!(parse_generated_icon(None), Ok(None));
+        assert_eq!(parse_generated_icon(Some(&Value::Null)), Ok(None));
+        assert_eq!(
+            parse_generated_icon(Some(&serde_json::json!("  "))),
+            Ok(None)
+        );
+    }
+
+    /// `workflow.md` asks for the icon as the last key, and the root line it gives the model is
+    /// one the reader accepts, so a model that follows it is refused only for its drawing.
+    #[test]
+    fn the_generator_is_asked_for_the_icon_last_with_a_root_line_the_reader_accepts() {
+        let prompt = crate::prompt_template::render_global_file(
+            "workflow.md",
+            &HashMap::<&str, Value>::new(),
+        )
+        .unwrap();
+        let keys: Vec<&str> = prompt
+            .lines()
+            .filter(|line| line.starts_with("- `"))
+            .collect();
+        assert!(
+            keys.last().is_some_and(|key| key.starts_with("- `icon` — OPTIONAL, and always the last key.")),
+            "{keys:?}"
+        );
+        let (_, after) = prompt
+            .split_once("Start with exactly `")
+            .expect("a root line");
+        let (root, _) = after.split_once('`').unwrap();
+        assert!(root.starts_with("<svg ") && root.ends_with('>'), "{root}");
+        let icon = format!("{root}<path d='M3 2.5h7l3 3v8H3Z'/><path d='M10 2.5v3h3'/></svg>");
+        drawn(&icon);
+        assert!(!prompt.contains("``"), "{prompt}");
     }
 }

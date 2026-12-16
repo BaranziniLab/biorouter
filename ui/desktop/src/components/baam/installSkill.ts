@@ -32,6 +32,8 @@ export interface InstalledUnit {
    * — must not announce the overwrite as a new install.
    */
   replaced: boolean;
+  /** The daemon's one sentence when this unit shows the plain icon (`iconNote`). */
+  iconNote?: string;
 }
 
 export interface InstallResult {
@@ -92,6 +94,7 @@ export async function installRegistrySkill(skill: RegistrySkill): Promise<Instal
         kind: unit.kind,
         skills: unit.skills ?? [],
         replaced: unit.replaced === true,
+        ...(unit.iconNote ? { iconNote: unit.iconNote } : {}),
       })),
     };
   } catch (err) {

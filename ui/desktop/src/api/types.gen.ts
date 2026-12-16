@@ -5027,6 +5027,12 @@ export type InstalledPackage = {
     directory: string;
     displayName: string;
     entryPoint?: string | null;
+    /**
+     * One fixed sentence when an item this install added shows the plain
+     * mark ([`ImportPlan::icon_note`]), absent when every icon is fine. The
+     * install toast shows it, and nothing else repeats it.
+     */
+    iconNote?: string | null;
     id: string;
     kind: ImportKind;
     /**

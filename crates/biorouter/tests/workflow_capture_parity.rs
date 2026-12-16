@@ -1110,3 +1110,72 @@ async fn a_workflow_made_from_an_unsupervised_chat_declares_no_supervision() {
         "{yaml}"
     );
 }
+
+/// A generation that drew an icon the way `workflow.md` asks: one line, single quotes.
+const GENERATED_JSON_WITH_ICON: &str = r#"{
+  "title": "Freezer tube log",
+  "description": "Keeps the freezer's sample list.",
+  "instructions": "Log each tube with its box and position.",
+  "activities": ["Log a tube"],
+  "skills": [],
+  "icon": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' color='#9a6a1c' fill='none' stroke='currentColor' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'><path d='M3 2.5h7l3 3v8H3Z'/><path d='M10 2.5v3h3'/><circle cx='8' cy='10' r='1.5' fill='#3a62a3' stroke='none'/></svg>"
+}"#;
+
+/// The same generation, with an icon drawn on another grid.
+const GENERATED_JSON_WITH_A_REFUSED_ICON: &str = r#"{
+  "title": "Freezer tube log",
+  "description": "Keeps the freezer's sample list.",
+  "instructions": "Log each tube with its box and position.",
+  "activities": ["Log a tube"],
+  "skills": [],
+  "icon": "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' color='#9a6a1c'><path d='M3 2.5h7l3 3v8H3Z'/></svg>"
+}"#;
+
+/// The icon a model drew is kept, checked and in the reader's clean form, so the saved file
+/// carries it as an `icon: |` block; one the reader refuses is dropped and the workflow is
+/// still captured and savable.
+#[tokio::test]
+async fn a_generated_icon_is_kept_when_it_passes_and_dropped_when_it_does_not() {
+    use biorouter::icons::{read_icon, ReadOptions};
+
+    let h = harness_generating(GENERATED_JSON_WITH_ICON).await;
+    let session = h
+        .agent
+        .config
+        .session_manager
+        .get_session(&h.session_id, true)
+        .await
+        .unwrap();
+    let workflow = h
+        .agent
+        .create_workflow(session.conversation.clone().unwrap())
+        .await
+        .expect("the capture");
+    let icon = workflow.icon.as_deref().expect("the icon is kept");
+    let drawn =
+        read_icon(icon.as_bytes(), &ReadOptions::with_own_icons()).expect("the kept icon reads");
+    assert!(!drawn.icon.marks.is_empty());
+    assert!(
+        workflow.to_yaml().unwrap().contains("\nicon: |\n  <svg "),
+        "{}",
+        workflow.to_yaml().unwrap()
+    );
+    service::validate(&workflow).expect("a workflow with an icon saves");
+
+    let h = harness_generating(GENERATED_JSON_WITH_A_REFUSED_ICON).await;
+    let session = h
+        .agent
+        .config
+        .session_manager
+        .get_session(&h.session_id, true)
+        .await
+        .unwrap();
+    let workflow = h
+        .agent
+        .create_workflow(session.conversation.clone().unwrap())
+        .await
+        .expect("a refused icon never costs the workflow");
+    assert_eq!(workflow.icon, None);
+    assert_eq!(workflow.title, "Freezer tube log");
+    service::validate(&workflow).expect("it saves");
+}

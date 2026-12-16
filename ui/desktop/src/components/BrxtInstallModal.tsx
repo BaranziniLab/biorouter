@@ -17,6 +17,7 @@ import { installedExtensionName, sameExtension } from '../utils/extensionRenames
 import { toastService } from '../toasts';
 import { DependencyErrorBanner } from './DependencyErrorBanner';
 import { CreditLine } from './baam/CreditTip';
+import { iconNoteOf, withIconNote } from './baam/installReport';
 import {
   marketplacePhase,
   primaryInstallAction,
@@ -263,10 +264,17 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
       // OP-P0-11: a bundle without a uv.lock had its packages resolved during
       // install rather than pinned by its author, so the notice says so.
       const installed = result.enabled ? COPY.installedToast : COPY.updatedDisabledToast;
-      toastService.success({
-        title: manifest.display_name,
-        msg: result.dependenciesUnpinned ? `${installed}. ${COPY.unpinnedNote}` : installed,
-      });
+      // The daemon's one sentence about the extension's icon, when it shows the plain mark.
+      const iconNote = iconNoteOf(['iconNote' in result ? result : null]);
+      toastService.success(
+        withIconNote(
+          {
+            title: manifest.display_name,
+            msg: result.dependenciesUnpinned ? `${installed}. ${COPY.unpinnedNote}` : installed,
+          },
+          iconNote
+        )
+      );
       onInstalled();
       onClose();
     } catch (error) {

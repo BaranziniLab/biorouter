@@ -25503,6 +25503,11 @@
             "type": "string",
             "nullable": true
           },
+          "iconNote": {
+            "type": "string",
+            "description": "One fixed sentence when an item this install added shows the plain\nmark ([`ImportPlan::icon_note`]), absent when every icon is fine. The\ninstall toast shows it, and nothing else repeats it.",
+            "nullable": true
+          },
           "id": {
             "type": "string"
           },

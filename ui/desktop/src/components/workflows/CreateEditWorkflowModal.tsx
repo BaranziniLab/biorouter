@@ -155,6 +155,8 @@ export default function CreateEditWorkflowModal({
           }
         : undefined;
 
+    // The spread keeps what the editor has no field for, as written: the icon (`icon:`, which
+    // the editor never reads or draws), the monitors and the phase gates.
     return {
       ...workflow,
       title,

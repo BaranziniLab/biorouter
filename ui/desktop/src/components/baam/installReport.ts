@@ -74,3 +74,34 @@ export function reportInstallRun(run: {
 export function resetInstallReport(): void {
   report = null;
 }
+
+/**
+ * The one sentence about icons an install report carries, from each installed
+ * unit's `iconNote` (absent when its icon is fine). The daemon writes one of two
+ * fixed sentences and never the reader's own words; a run that installed several
+ * packages says each distinct sentence once. `undefined` when every icon is fine.
+ */
+export function iconNoteOf(
+  installed: readonly ({ iconNote?: unknown } | null | undefined)[]
+): string | undefined {
+  const notes: string[] = [];
+  for (const unit of installed) {
+    const note = unit?.iconNote;
+    if (typeof note === 'string' && note.trim() && !notes.includes(note.trim())) {
+      notes.push(note.trim());
+    }
+  }
+  return notes.length > 0 ? notes.join(' ') : undefined;
+}
+
+/**
+ * A success toast with the install's icon sentence after its message, so the
+ * person who installed is told once, in the notice that says it installed, and
+ * nothing else repeats it.
+ */
+export function withIconNote<T extends { msg: string }>(toast: T, note: string | undefined): T {
+  if (!note) return toast;
+  const msg = toast.msg.trim();
+  if (!msg) return { ...toast, msg: note };
+  return { ...toast, msg: /[.!?]$/.test(msg) ? `${msg} ${note}` : `${msg}. ${note}` };
+}

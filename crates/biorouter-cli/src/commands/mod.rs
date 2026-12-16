@@ -12,6 +12,7 @@ pub mod dictionary;
 pub mod doctor;
 pub mod exe_path;
 pub mod extension;
+pub mod icon;
 pub mod info;
 pub mod knowledge;
 pub mod model_checks;

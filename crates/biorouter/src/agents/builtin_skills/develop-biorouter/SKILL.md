@@ -15,6 +15,9 @@ This is the orientation for changing **Biorouter itself**: the Rust workspace in
 writing a skill (see `develop-biorouter-skill`) or packaging a `.brxt` extension
 (see `develop-biorouter-extension`), both of which live outside the app's source
 tree.
+Packages carry their own `icon.svg`, which the app draws and never replaces
+with one of its own; how to draw one is `references/icon.md` in
+`develop-biorouter-skill`.
 
 > Read the repository's own steering files first when they exist:
 > `CLAUDE.md`, `AGENTS.md` and `.biorouterhints` at the repo root, plus

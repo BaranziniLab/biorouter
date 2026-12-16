@@ -19,7 +19,7 @@ import {
   registrySkillCount,
   type LandedInstall,
 } from './installCopy';
-import { reportInstallRun, type FailedRow } from './installReport';
+import { iconNoteOf, reportInstallRun, withIconNote, type FailedRow } from './installReport';
 import { registryCredit, useMarketplaceCredits } from './credits';
 import { MarketplaceDialog, MarketplaceRow, MarketplaceSection } from './MarketplaceDialog';
 import { BROWSE_SKILLS_COPY, MARKETPLACE_COPY } from './copy';
@@ -167,6 +167,7 @@ export default function BrowseSkillsModal({
     setInstalling(true);
 
     const landed: LandedInstall[] = [];
+    const iconNotes: { iconNote?: string }[] = [];
     const failures: FailedRow[] = [];
     for (const [index, skill] of targets.entries()) {
       setProgress({ name: skill.name, position: index + 1, total: targets.length });
@@ -180,6 +181,7 @@ export default function BrowseSkillsModal({
           });
         } else if (res.installed && res.installed.length > 0) {
           // The daemon's account of what landed, not the row's claim.
+          iconNotes.push(...res.installed);
           landed.push(
             ...res.installed.map((unit) => ({
               name: unit.name,
@@ -205,7 +207,7 @@ export default function BrowseSkillsModal({
     setProgress(null);
 
     if (landed.length > 0) {
-      toastSuccess(installedToast(landed));
+      toastSuccess(withIconNote(installedToast(landed), iconNoteOf(iconNotes)));
       onInstalled();
     }
     // Every run, not only a failing one: a retry that lands must take back the

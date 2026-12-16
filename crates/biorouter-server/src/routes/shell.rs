@@ -2160,6 +2160,12 @@ where
             super::config_management::check_bundle_secret_write(key, value, headers).await?;
         }
     }
+    // Read before the source is taken: an extension installed from BAAM with no icon of its own
+    // shows the marketplace's icon for this id.
+    let registry_id = options
+        .registry_source
+        .as_ref()
+        .map(|identity| identity.registry_id.clone());
     let (source, expected) = match options.registry_source {
         Some(identity) => {
             let url = identity
@@ -2188,11 +2194,19 @@ where
         .run_reviewed_file(file.to_owned(), build)
         .await;
     match report.state {
-        InstallState::Installed | InstallState::Attached => Ok(serde_json::json!({
-            "success": true, "enrolled": true, "enabled": report.enabled, "installDir": path_string(&install_dir_for(name)?), "manifest": manifest,
-            "dependenciesUnpinned": report.dependencies_unpinned,
-            "registryNotice": report.registry_notice
-        })),
+        InstallState::Installed | InstallState::Attached => {
+            let install_dir = install_dir_for(name)?;
+            Ok(serde_json::json!({
+                "success": true, "enrolled": true, "enabled": report.enabled, "installDir": path_string(&install_dir), "manifest": manifest,
+                "dependenciesUnpinned": report.dependencies_unpinned,
+                "registryNotice": report.registry_notice,
+                "iconNote": biorouter::extension_install::icon::icon_note(
+                    &install_dir,
+                    name,
+                    registry_id.as_deref(),
+                )
+            }))
+        }
         InstallState::Failed { reason } => anyhow::bail!("{reason}"),
         other => anyhow::bail!("Package enrollment stopped: {other:?}"),
     }
@@ -4133,6 +4147,69 @@ mod tests {
             validate_brxt_bundle(&path).is_ok(),
             "an ordinary bundle validates"
         );
+    }
+
+    /// The install answer says once when the extension shows the plain icon, and carries no
+    /// sentence when the package's `icon.svg` is drawn. Serial for the reason the test below is.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn the_install_answer_says_when_the_extension_shows_a_plain_icon() {
+        use biorouter::extension_install::icon::ICON_MISSING_NOTE;
+        use sha2::Digest as _;
+        const GOOD_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" color="#4b7d36" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="4.25" y="2" width="7.5" height="3" rx="1"/>
+  <path d="M5.5 5v4.75L8 14.25l2.5-4.5V5"/>
+  <path d="M11.75 3.5h1c.5 0 .75.25.75.75v3"/>
+  <path d="M6.6 11h2.8L8 13.4Z" fill="#3a62a3" stroke="none"/>
+</svg>
+"##;
+        let tmp = TempDir::new().unwrap();
+        let headers = axum::http::HeaderMap::new();
+        for (name, icon, expected) in [
+            ("icon-note-plain-fixture", None, Some(ICON_MISSING_NOTE)),
+            ("icon-note-drawn-fixture", Some(GOOD_ICON), None),
+        ] {
+            let manifest = serde_json::json!({
+                "name": name, "display_name": "Notes", "description": "A test note", "version": "1.0.0",
+                "entry_point": name, "repository": "https://example.test/notes", "env_vars": []
+            })
+            .to_string();
+            let mut entries: Vec<(&str, &[u8])> = vec![
+                ("manifest.json", manifest.as_bytes()),
+                ("README.md", b"a note"),
+                ("pyproject.toml", b"[project]\n"),
+                ("src/notes.py", b"# notes\n"),
+            ];
+            if let Some(icon) = icon {
+                entries.push(("icon.svg", icon.as_bytes()));
+            }
+            let reviewed = office_zip(&entries);
+            let bundle = tmp.path().join(format!("{name}.brxt"));
+            fs::write(&bundle, &reviewed).unwrap();
+            let options = || BrxtInstallOptions {
+                extension_name: name.into(),
+                registry_source: None,
+                values: Default::default(),
+                reviewed_manifest: Some(serde_json::from_str(&manifest).unwrap()),
+                reviewed_sha256: Some(hex::encode(Sha256::digest(&reviewed))),
+            };
+            let answer = once_the_lease_is_free(|| {
+                install_reviewed_with(&bundle, options(), &headers, |_, _| async { Ok(()) })
+            })
+            .await
+            .unwrap();
+            assert_eq!(answer["success"], true, "{answer}");
+            assert_eq!(answer["iconNote"].as_str(), expected, "{name}: {answer}");
+
+            let sessions = biorouter::session::SessionManager::new(tmp.path().join(name));
+            assert!(once_the_lease_is_free(|| {
+                biorouter::extension_install::removal::remove_configured_extension(
+                    name, &sessions, true,
+                )
+            })
+            .await
+            .unwrap());
+        }
     }
 
     // Serial: an install writes the extension configuration, which refuses a

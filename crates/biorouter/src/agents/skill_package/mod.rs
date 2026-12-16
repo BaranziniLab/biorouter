@@ -312,6 +312,118 @@ impl ImportPlan {
     }
 }
 
+/// What an import report says when an installed skill shows the plain mark
+/// because it carries no `icon.svg`.
+pub const ICON_MISSING_NOTE: &str = "This skill has no icon yet, so it shows a plain one.";
+
+/// What an import or install report says when a package's `icon.svg` was
+/// there but not used: refused by the reader, or named almost but not exactly
+/// `icon.svg`. Never the reader's own sentence: the check says why.
+pub const ICON_NOT_USED_NOTE: &str = "Its icon was not used. Run biorouter icon check to see why.";
+
+/// How one item's icon will be drawn once installed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IconState {
+    /// Its own `icon.svg`, or for a member its bundle's, was accepted.
+    Shown,
+    /// No file at all: the plain mark.
+    Missing,
+    /// A file that is not used: refused, or a near name.
+    NotUsed,
+}
+
+/// The state of the icon in `folder` (package-relative, `""` for the top)
+/// among `files`, read as the app reads it for the item `self_id`.
+fn icon_state_in(files: &[(String, Vec<u8>)], folder: &str, self_id: &str) -> IconState {
+    let own = if folder.is_empty() {
+        crate::icons::ICON_FILE.to_string()
+    } else {
+        format!("{folder}/{}", crate::icons::ICON_FILE)
+    };
+    if let Some((_, bytes)) = files.iter().find(|(path, _)| *path == own) {
+        let options = crate::icons::ReadOptions::with_own_icons().for_item(self_id);
+        return match crate::icons::read_icon(bytes, &options) {
+            Ok(_) => IconState::Shown,
+            Err(_) => IconState::NotUsed,
+        };
+    }
+    let near = files.iter().any(|(path, _)| {
+        let (parent, leaf) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
+        parent == folder && crate::icons::almost_icon_name(leaf)
+    });
+    if near {
+        IconState::NotUsed
+    } else {
+        IconState::Missing
+    }
+}
+
+/// The marketplace's icon map as it stands, or the copy compiled into this
+/// binary while the first read of this process is still running, so a report
+/// made before anything asked for the map still sees it.
+pub(crate) fn market_icons_now() -> Option<std::sync::Arc<crate::icons::market::MarketIcons>> {
+    crate::icons::market::current().or_else(|| {
+        crate::icons::market::MarketIcons::embedded()
+            .ok()
+            .map(std::sync::Arc::new)
+    })
+}
+
+impl ImportPlan {
+    /// The one sentence an import report carries about this package's icons,
+    /// or `None` when every item it installs shows an icon. That is the order
+    /// the app draws in (`icons::sources`): a skill its own `icon.svg`, a
+    /// bundle the one at its top, each member its own or else its bundle's,
+    /// and where the package has none, the marketplace's icon for the BAAM
+    /// release the plan is. A file that is there but not used outranks a
+    /// missing one, even when the marketplace's icon is drawn in its place.
+    pub fn icon_note(&self) -> Option<&'static str> {
+        self.icon_note_with(market_icons_now)
+    }
+
+    /// [`Self::icon_note`] with the marketplace's map given. It is asked for
+    /// only when an item would otherwise show the plain mark.
+    pub(crate) fn icon_note_with(
+        &self,
+        market: impl FnOnce() -> Option<std::sync::Arc<crate::icons::market::MarketIcons>>,
+    ) -> Option<&'static str> {
+        let id = |name: &str| format!("skill:{name}");
+        let mut states = Vec::new();
+        match self.kind {
+            ImportKind::Single => {
+                let name = self
+                    .components
+                    .first()
+                    .map(|c| c.name.as_str())
+                    .unwrap_or(&self.id);
+                states.push(icon_state_in(&self.files, "", &id(name)));
+            }
+            ImportKind::Bundle => {
+                let top = icon_state_in(&self.files, "", &id(&self.id));
+                states.push(top);
+                for component in &self.components {
+                    let own =
+                        icon_state_in(&self.files, &component.directory, &id(&component.name));
+                    states.push(if own == IconState::Missing { top } else { own });
+                }
+            }
+        }
+        if states.contains(&IconState::NotUsed) {
+            Some(ICON_NOT_USED_NOTE)
+        } else if states.contains(&IconState::Missing) {
+            // One registry id per plan: a BAAM single skill, a bundle (whose
+            // members fall back to it), or a component installed on its own,
+            // whose receipt names its bundle's release.
+            let listed = self.baam.as_ref().is_some_and(|origin| {
+                market().is_some_and(|map| map.listed("skill", &origin.registry_id).is_some())
+            });
+            (!listed).then_some(ICON_MISSING_NOTE)
+        } else {
+            None
+        }
+    }
+}
+
 /// How a package's install directory is named.
 ///
 /// ⚠ **Never `skills`.** Zipping only a repository's `skills/` directory

@@ -45,6 +45,11 @@ pub struct InstalledPackage {
     /// The catalog generation after the refresh, so a caller can tell whether
     /// it is looking at an inventory that already includes this.
     pub catalog_generation: u64,
+    /// One fixed sentence when an item this install added shows the plain
+    /// mark ([`ImportPlan::icon_note`]), absent when every icon is fine. The
+    /// install toast shows it, and nothing else repeats it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_note: Option<String>,
 }
 
 /// The record written at a package's root, and read back by
@@ -324,6 +329,7 @@ pub(crate) fn install_in(
                 directory: destination,
                 replaced: false,
                 catalog_generation: catalog.generation,
+                icon_note: None,
             })
         }
     }
@@ -415,6 +421,7 @@ fn install_plan(
         directory: destination,
         replaced,
         catalog_generation: catalog.generation,
+        icon_note: plan.icon_note().map(str::to_owned),
     })
 }
 
@@ -510,6 +517,7 @@ fn restore_backup(
         directory: destination,
         replaced,
         catalog_generation: catalog.generation,
+        icon_note: None,
     })
 }
 

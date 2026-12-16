@@ -1,5 +1,6 @@
 import { load } from 'js-yaml';
 import isEqual from 'lodash/isEqual';
+import omit from 'lodash/omit';
 import type { Workflow } from '../../api';
 import credits from '../baam/credits.fallback.json';
 import type { LibraryItem } from '../library/types';
@@ -47,6 +48,8 @@ export const workflowListing: LibraryItem = {
 
 // Manifests store no origin. Only the unchanged definition identifies a copy.
 // The manifest's path, slash command and schedule belong to its owner.
+// The icon is left out on both sides: a copy saved before the listing had one, or by a
+// client that drops the `icon:` key, is still the same definition.
 export function matchesWorkflowListing(workflow: Workflow): boolean {
-  return isEqual(workflow, template);
+  return isEqual(omit(workflow, 'icon'), omit(template, 'icon'));
 }

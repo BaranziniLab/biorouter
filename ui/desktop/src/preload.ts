@@ -941,6 +941,8 @@ type ElectronAPI = {
          * resolved during install instead of pinned by its author.
          */
         dependenciesUnpinned?: boolean;
+        /** One fixed sentence when the extension shows the plain icon. */
+        iconNote?: string;
       }
     | { error: string }
   >;

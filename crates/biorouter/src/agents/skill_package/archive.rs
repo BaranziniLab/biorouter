@@ -41,13 +41,15 @@ const MANIFEST_INPUTS: &[&str] = &[
 const SHARED_ROOTS: &[&str] = &["assets", "references", "scripts"];
 
 /// The documents a bundle keeps at its root beside its components, by these
-/// exact names: its provenance and credits record, its README and its licence,
-/// so the credits its components share and its licence text travel with the
-/// install (`plan::keep_bundle_files`).
+/// exact names: its provenance and credits record, its README, its licence and
+/// its icon, so the credits its components share, its licence text and the
+/// icon its members fall back to travel with the install
+/// (`plan::keep_bundle_files`).
 pub(super) const ROOT_DOCUMENTS: &[&str] = &[
     crate::agents::skill_catalog::CREDITS_RECORD_FILE,
     "README.md",
     "LICENSE",
+    crate::icons::ICON_FILE,
 ];
 
 /// The one sentence a person reads when a source is over `limit`, whichever

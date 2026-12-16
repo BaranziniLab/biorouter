@@ -151,8 +151,9 @@ impl MarketIcons {
         Self::from_bytes(EMBEDDED_ICONS)
     }
 
-    /// The icon listed for one item.
-    pub fn get(&self, kind: &str, id: &str) -> Option<&Icon> {
+    /// The icon listed for one item. Not `get`: the settings census reads a `get` call with two
+    /// arguments as `Config::get`, and would take each item kind passed here for a configuration key.
+    pub fn listed(&self, kind: &str, id: &str) -> Option<&Icon> {
         self.icons.get(&market_key(kind, id))
     }
 }
@@ -369,14 +370,14 @@ mod tests {
         .unwrap();
         for skill in registry.browse_skills() {
             assert!(
-                icons.get("skill", &skill.registry_id).is_some(),
+                icons.listed("skill", &skill.registry_id).is_some(),
                 "no icon for skill {}",
                 skill.registry_id
             );
         }
         for extension in registry.browse_extensions(crate::privacy::ProviderTier::Private) {
             assert!(
-                icons.get("extension", &extension.registry_id).is_some(),
+                icons.listed("extension", &extension.registry_id).is_some(),
                 "no icon for extension {}",
                 extension.registry_id
             );
@@ -425,8 +426,8 @@ mod tests {
             "skill:good": flask(),
         }));
         let icons = MarketIcons::from_bytes(&bytes).unwrap();
-        assert!(icons.get("extension", "look-alike").is_none());
-        assert!(icons.get("skill", "good").is_some());
+        assert!(icons.listed("extension", "look-alike").is_none());
+        assert!(icons.listed("skill", "good").is_some());
     }
 
     #[test]
@@ -499,12 +500,12 @@ mod tests {
         let slot = fresh();
         let loaded = refresh_with(&FakeFetcher::bytes(live.clone()), &cache, embedded, &slot).await;
         assert_eq!(loaded.source, MarketplaceCatalogSource::Live);
-        assert!(loaded.icons.get("skill", "good").is_some());
+        assert!(loaded.icons.listed("skill", "good").is_some());
         assert_eq!(std::fs::read(&cache).unwrap(), live);
 
         let offline = refresh_with(&FakeFetcher::offline(), &cache, embedded, &fresh()).await;
         assert_eq!(offline.source, MarketplaceCatalogSource::LastGood);
-        assert!(offline.icons.get("skill", "good").is_some());
+        assert!(offline.icons.listed("skill", "good").is_some());
 
         for bad in [
             b"{\"version\": 2, \"icons\": {}}".to_vec(),
@@ -524,7 +525,7 @@ mod tests {
         for failed in [FakeFetcher::offline(), FakeFetcher::bytes(b"{}".to_vec())] {
             let stands = refresh_with(&failed, &cache, embedded, &slot).await;
             assert_eq!(stands.source, MarketplaceCatalogSource::Live);
-            assert!(stands.icons.get("skill", "good").is_some());
+            assert!(stands.icons.listed("skill", "good").is_some());
         }
 
         std::fs::write(&cache, b"corrupt").unwrap();
@@ -555,7 +556,7 @@ mod tests {
                 },
             );
             assert_eq!(stands.source, MarketplaceCatalogSource::Live);
-            assert!(stands.icons.get("skill", "good").is_some());
+            assert!(stands.icons.listed("skill", "good").is_some());
         }
         let newer = install(
             &slot,

@@ -1881,7 +1881,8 @@ impl SkillsClient {
             for entry in entries.flatten() {
                 let path = entry.path();
                 if path.is_file() && path != skill_file {
-                    if !is_receipt(&path) {
+                    // Nor is the skill's icon, which the app draws.
+                    if !is_receipt(&path) && entry.file_name() != crate::icons::ICON_FILE {
                         files.push(path);
                     }
                 } else if path.is_dir() {
@@ -4368,6 +4369,7 @@ impl SkillsClient {
                     directory: env.root.clone(),
                     replaced: true,
                     catalog_generation: 0,
+                    icon_note: None,
                 };
                 let (usable, blocked) = Self::installed_usability(
                     std::slice::from_ref(&package),
@@ -10218,6 +10220,7 @@ mod installed_usability_tests {
             directory: PathBuf::from(id),
             replaced: false,
             catalog_generation: 1,
+            icon_note: None,
         }
     }
 
@@ -10585,6 +10588,37 @@ mod receipt_is_not_a_supporting_file_tests {
         assert_eq!(
             listed,
             vec!["helper.py".to_owned(), "references/notes.md".to_owned()]
+        );
+    }
+
+    /// The skill's icon is drawn by the app, never read by the model: the
+    /// `icon.svg` beside `SKILL.md` is not listed as a supporting file, while a
+    /// drawing elsewhere in the skill still is.
+    #[test]
+    fn the_icon_is_not_offered_to_the_model_as_a_supporting_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let skill = temp.path().join("demo");
+        std::fs::create_dir_all(skill.join("assets")).unwrap();
+        let skill_file = skill.join("SKILL.md");
+        std::fs::write(&skill_file, "---\nname: demo\ndescription: d\n---\n").unwrap();
+        std::fs::write(skill.join("icon.svg"), "<svg/>").unwrap();
+        std::fs::write(skill.join("assets/icon.svg"), "<svg/>").unwrap();
+        std::fs::write(skill.join("helper.md"), "notes").unwrap();
+
+        let mut listed: Vec<String> = SkillsClient::find_supporting_files(&skill, &skill_file)
+            .unwrap()
+            .into_iter()
+            .map(|p| {
+                p.strip_prefix(&skill)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        listed.sort();
+        assert_eq!(
+            listed,
+            vec!["assets/icon.svg".to_owned(), "helper.md".to_owned()]
         );
     }
 }

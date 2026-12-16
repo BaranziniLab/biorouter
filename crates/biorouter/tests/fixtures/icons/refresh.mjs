@@ -18,6 +18,7 @@
 //   math.json.gz     Node's own Math.sin, Math.cos, Math.atan2 and Math.cbrt on inputs both languages
 //                    compute from one seed, as the bits of each answer. The Rust reader carries ports
 //                    of V8's functions, and an arc's step count turns on the last bit of atan2.
+//   reader.sha256    the SHA-256 of landing/scripts/lib/icon-check.mjs these answers came from.
 import { gunzipSync, gzipSync, inflateSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -174,6 +175,14 @@ for (let i = 0; i < N; i++) {
 }
 for (let i = 0; i < N; i++) math.cbrt.push(bits(Math.cbrt((rand() * 2 - 1) * 1.2)));
 save('math.json.gz', math);
+
+// The reader these answers came from, as the hash of its bytes. A Rust test
+// (`the_fixtures_were_written_by_the_websites_reader_as_it_is`, crates/biorouter/src/icons/tests.rs)
+// compares it with the reader in the tree, so a change to icon-check.mjs fails there until this
+// script has run again. A change to it alone would pass every Rust test while the two readers
+// drifted apart, because the Rust side reads only these frozen answers.
+const READER = join(here, '..', '..', '..', '..', '..', 'landing', 'scripts', 'lib', 'icon-check.mjs');
+writeFileSync(join(here, 'reader.sha256'), `${createHash('sha256').update(readFileSync(READER)).digest('hex')}  landing/scripts/lib/icon-check.mjs\n`);
 
 const count = (rows, test) => rows.filter(test).length;
 console.log(`attack: ${attack.length} files, ${count(attack, (r) => r.answer.ok)} accepted`);

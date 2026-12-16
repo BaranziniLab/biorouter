@@ -7,6 +7,7 @@ import { useConfig } from '../ConfigContext';
 import { installRegistrySkill, type InstallResult } from '../baam/installSkill';
 import { marketplaceDetails } from './MarketplaceSkillDetails';
 import { installedToast } from '../baam/installCopy';
+import { iconNoteOf, withIconNote } from '../baam/installReport';
 import type { RegistrySkill } from '../baam/registry';
 import { Button } from '../ui/button';
 import { ConfirmationModal } from '../ui/ConfirmationModal';
@@ -336,13 +337,16 @@ export default function SkillsView() {
             return;
           }
           toastSuccess(
-            installedToast(
-              data.installed.map((unit) => ({
-                name: unit.displayName,
-                skills: unit.skills.length,
-                isPackage: unit.kind === 'bundle',
-                replaced: unit.replaced,
-              }))
+            withIconNote(
+              installedToast(
+                data.installed.map((unit) => ({
+                  name: unit.displayName,
+                  skills: unit.skills.length,
+                  isPackage: unit.kind === 'bundle',
+                  replaced: unit.replaced,
+                }))
+              ),
+              iconNoteOf(data.installed)
             )
           );
         }),
@@ -442,6 +446,7 @@ export default function SkillsView() {
                   kind: unit.kind,
                   skills: unit.skills,
                   replaced: unit.replaced === true,
+                  ...(unit.iconNote ? { iconNote: unit.iconNote } : {}),
                 })),
               };
       } else {
@@ -456,13 +461,16 @@ export default function SkillsView() {
         throw new Error(result.error || ADD_SKILL_COPY.installFailed);
       setChoice(undefined);
       toastSuccess(
-        installedToast(
-          result.installed.map((unit) => ({
-            name: unit.name,
-            skills: unit.skills.length,
-            isPackage: unit.kind === 'bundle',
-            replaced: unit.replaced,
-          }))
+        withIconNote(
+          installedToast(
+            result.installed.map((unit) => ({
+              name: unit.name,
+              skills: unit.skills.length,
+              isPackage: unit.kind === 'bundle',
+              replaced: unit.replaced,
+            }))
+          ),
+          iconNoteOf(result.installed)
         )
       );
       await refreshCatalog();

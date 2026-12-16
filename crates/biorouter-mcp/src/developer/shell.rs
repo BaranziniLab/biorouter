@@ -639,10 +639,32 @@ fn augment_path_with(base: Option<&std::ffi::OsStr>, extra: &[std::path::PathBuf
         .unwrap_or_else(|_| base.map(OsString::from).unwrap_or_default())
 }
 
+/// The folder of the program at `exe` when that folder also holds the
+/// `biorouter` command line tool, so an agent's shell can run `biorouter icon
+/// check` from the app that started it. In the packaged app the daemon and the
+/// command line tool sit side by side; a dev build's `target/debug` holds both
+/// too. `None` when the folder holds no `biorouter`.
+fn own_cli_dir_of(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let folder = exe.parent()?;
+    let name = if cfg!(windows) {
+        "biorouter.exe"
+    } else {
+        "biorouter"
+    };
+    folder.join(name).is_file().then(|| folder.to_path_buf())
+}
+
 /// The `PATH` handed to shell-tool children: the daemon's own `PATH` plus the
-/// standard user-tool dirs ([`standard_user_tool_dirs`]) appended when absent.
+/// standard user-tool dirs ([`standard_user_tool_dirs`]) appended when absent,
+/// then the running program's own folder when it holds `biorouter`
+/// ([`own_cli_dir_of`]). Appended, never prepended: a `biorouter` the person
+/// put on their own `PATH` still wins.
 pub(crate) fn augmented_path() -> OsString {
-    augment_path_with(env::var_os("PATH").as_deref(), &standard_user_tool_dirs())
+    let mut extra = standard_user_tool_dirs();
+    if let Some(own) = env::current_exe().ok().and_then(|exe| own_cli_dir_of(&exe)) {
+        extra.push(own);
+    }
+    augment_path_with(env::var_os("PATH").as_deref(), &extra)
 }
 
 /// Configure a shell command with process group support for proper child process tracking.
@@ -1354,6 +1376,49 @@ mod tests {
         ];
         let got = augment_path_with(None, &extra);
         assert_eq!(got.to_string_lossy(), "/usr/local/bin:/opt/local/bin");
+    }
+
+    /// The running program's folder joins the shell's `PATH` only when it
+    /// holds the `biorouter` command line tool, and only at the end.
+    #[test]
+    fn the_programs_own_folder_is_appended_only_when_it_holds_biorouter() {
+        let folder = tempfile::tempdir().unwrap();
+        let exe = folder.path().join(if cfg!(windows) {
+            "biorouterd.exe"
+        } else {
+            "biorouterd"
+        });
+        std::fs::write(&exe, b"").unwrap();
+        assert_eq!(own_cli_dir_of(&exe), None, "no biorouter beside it yet");
+
+        let cli = folder.path().join(if cfg!(windows) {
+            "biorouter.exe"
+        } else {
+            "biorouter"
+        });
+        std::fs::create_dir(&cli).unwrap();
+        assert_eq!(
+            own_cli_dir_of(&exe),
+            None,
+            "a folder named biorouter is not the tool"
+        );
+        std::fs::remove_dir(&cli).unwrap();
+        std::fs::write(&cli, b"").unwrap();
+        let own = own_cli_dir_of(&exe).expect("biorouter sits beside it");
+        assert_eq!(own, folder.path());
+
+        let base = env::join_paths([
+            std::path::Path::new("/first"),
+            std::path::Path::new("/second"),
+        ])
+        .unwrap();
+        let got = augment_path_with(Some(&base), std::slice::from_ref(&own));
+        let entries: Vec<std::path::PathBuf> = env::split_paths(&got).collect();
+        assert_eq!(entries.last(), Some(&own), "appended, never prepended");
+        assert_eq!(
+            entries.first().map(|p| p.as_path()),
+            Some(std::path::Path::new("/first"))
+        );
     }
 
     #[cfg(unix)]

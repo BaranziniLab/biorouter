@@ -218,12 +218,28 @@ Skills install to `~/.config/biorouter/extensions/<name>/skills/<slug>/SKILL.md`
 and are auto-discovered by the agent on startup (Biorouter scans the `skills/`
 subdirectory of every installed extension).
 
+## The icon
+
+Every extension carries an `icon.svg` at the top of the package, beside
+`manifest.json`. People find the extension by it in a long list. Draw it as part
+of making the extension, without being asked: the rules, the colors and an
+example are in `references/icon.md`, included below. Check it and look at the
+picture:
+
+```bash
+biorouter icon check myextension.brxt -o icon-preview.png
+```
+
+The manifest's `icon` key is never read. Keep `icon-preview.png` out of the
+package. An extension without an icon, or with one the check refuses, still
+installs and works and shows a plain mark.
+
 ## Building the .brxt File
 
 ```bash
 # Create the ZIP and rename to .brxt
 cd my-extension-dir
-zip -r ../myextension.brxt manifest.json README.md pyproject.toml src/ skills/
+zip -r ../myextension.brxt manifest.json README.md pyproject.toml icon.svg src/ skills/
 ```
 
 Or using Python:
@@ -292,4 +308,7 @@ Before distributing a `.brxt`, verify:
     constraint caps it to a version that does (verify with `uv pip compile
     --python-platform ...`, including x86_64-apple-darwin for Intel Macs)
 [ ] `uv lock --check` passes
+[ ] icon.svg drawn: choose a subject, write icon.svg beside manifest.json, run
+    `biorouter icon check <the .brxt> -o <picture>.png`, look at the picture,
+    and fix it until it says good
 ```

@@ -164,6 +164,9 @@ pub async fn handle_install(source: String, force: bool, choice: Option<String>)
                 );
             }
         }
+        if let Some(note) = &installed.icon_note {
+            println!("    {} {}", style("·").dim(), note);
+        }
     }
     Ok(())
 }

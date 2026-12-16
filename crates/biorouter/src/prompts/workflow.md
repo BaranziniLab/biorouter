@@ -18,6 +18,12 @@ Reply with _VALID_ JSON and nothing else. Keys:
   - `default` — only for `optional`. Never for `file`.
   - `options` — the allowed values; REQUIRED when `input_type` is `select`, and a `select` parameter's `default` must be one of them.
 - `skills` — OPTIONAL. Exact names of skills this conversation clearly used or needed. Use `[]` when none are required; do not guess.
+- `icon` — OPTIONAL, and always the last key. A small drawing of the work for the workflow's row in lists, as one string of SVG text. Draw one when the work has a thing you could point at. It is checked, and an icon that breaks a rule is dropped while the workflow is kept with a plain mark:
+  - Start with exactly `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' color='#3a62a3' fill='none' stroke='currentColor' stroke-width='1.25' stroke-linecap='round' stroke-linejoin='round'>`, change only the hex `color` (the tile), and end with `</svg>`. Single quotes keep the JSON plain.
+  - Draw one object from the work: the tube, the slide, the map, the journal it searches. Never a letter, a robot, a sparkle, a brain, a code sign, a lock, a tick, a cross or a warning sign.
+  - Use 2 to 5 outlined shapes, each a `path`, `circle`, `ellipse`, `rect`, `line`, `polyline` or `polygon`, with no text, groups, styles or transforms.
+  - Keep the middle of every line between 1.5 and 14.5, make the drawing 11 to 13 units across its longer side, and leave 2 units between lines.
+  - Lines are never coloured. At most two small parts may be filled with a colour of their own, as `fill='#ad7208' stroke='none'`.
 
 Leave a key out rather than inventing a value for it. An empty `parameters` list is better than parameters nobody will fill in.
 

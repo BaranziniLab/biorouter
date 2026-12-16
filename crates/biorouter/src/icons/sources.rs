@@ -308,7 +308,27 @@ fn from_market(market: Option<&MarketIcons>, kind: &str, ids: &[String]) -> Answ
     let Some(market) = market else {
         return Answer::NotYet;
     };
-    Answer::Known(ids.iter().find_map(|id| market.get(kind, id).cloned()))
+    Answer::Known(ids.iter().find_map(|id| market.listed(kind, id).cloned()))
+}
+
+/// An installed extension's icon: its package's own, else the marketplace's for its registry id.
+fn extension_answer(
+    extension: &ExtensionItem,
+    market: Option<&MarketIcons>,
+    cache: &IconCache,
+) -> Answer {
+    let own = match &extension.install_dir {
+        Some(dir) => own_file(cache, dir),
+        None => Answer::Known(None),
+    };
+    own.or_else(|| {
+        let ids = extension
+            .registry_id
+            .as_deref()
+            .map(extension_market_ids)
+            .unwrap_or_default();
+        from_market(market, "extension", &ids)
+    })
 }
 
 /// The ids an extension's registry id may be listed under: as recorded, reduced as config keys are,
@@ -440,18 +460,7 @@ pub fn collect_with(inputs: &Inputs, deadline: Instant, cache: &IconCache) -> Pa
         let answer = if due() {
             Answer::NotYet
         } else {
-            let own = match &extension.install_dir {
-                Some(dir) => own_file(cache, dir),
-                None => Answer::Known(None),
-            };
-            own.or_else(|| {
-                let ids = extension
-                    .registry_id
-                    .as_deref()
-                    .map(extension_market_ids)
-                    .unwrap_or_default();
-                from_market(market, "extension", &ids)
-            })
+            extension_answer(extension, market, cache)
         };
         place(&mut extensions, &extension.key, answer);
     }

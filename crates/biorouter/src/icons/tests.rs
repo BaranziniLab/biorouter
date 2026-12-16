@@ -13,6 +13,7 @@
 //!
 //! `node crates/biorouter/tests/fixtures/icons/refresh.mjs` writes the three answers again from the
 //! website's reader. A change to a rule goes into both readers, then the fixtures are refreshed.
+//! It also writes `reader.sha256`, which holds the fixtures to the website's reader as it is now.
 
 use super::read::{tidy, write_path};
 use super::*;
@@ -1275,6 +1276,29 @@ fn the_picture_is_the_websites_to_the_pixel() {
         digest,
         table["sha256"].as_str().expect("a hash"),
         "the picture differs from the website's"
+    );
+}
+
+/// The website's reader is the one the fixtures above were answered by. Every other test here reads
+/// only those frozen answers, so a change to `icon-check.mjs` alone passed them all while the two
+/// readers drifted apart. `refresh.mjs` writes the reader's hash beside its answers, and this test
+/// compares it with the reader in the tree. `landing/scripts/lib/icon-check.mjs` is in RUST_READS
+/// (`scripts/ci/website-only.sh`), so a pull request that changes only it still runs this.
+#[test]
+fn the_fixtures_were_written_by_the_websites_reader_as_it_is() {
+    use sha2::{Digest, Sha256};
+    const READER: &[u8] = include_bytes!("../../../../landing/scripts/lib/icon-check.mjs");
+    const WRITTEN_FROM: &str = include_str!("../../tests/fixtures/icons/reader.sha256");
+    let now: String = Sha256::digest(READER)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(
+        WRITTEN_FROM.split_whitespace().next(),
+        Some(now.as_str()),
+        "landing/scripts/lib/icon-check.mjs changed since the fixtures in tests/fixtures/icons were \
+         written. Make the same change in this reader, then run \
+         node crates/biorouter/tests/fixtures/icons/refresh.mjs and keep what it writes."
     );
 }
 

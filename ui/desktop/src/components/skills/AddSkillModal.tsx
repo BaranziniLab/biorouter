@@ -9,6 +9,7 @@ import { InfoTip, useInfoTipId } from '../ui/info-tip';
 import { Upload } from '../icons/app-icons';
 import { ModalShell } from '../ModalShell';
 import { installedToast } from '../baam/installCopy';
+import { iconNoteOf, withIconNote } from '../baam/installReport';
 import { focusFieldOnOpen } from '../baam/focusFieldOnOpen';
 import { toastSuccess, toastError } from '../../toasts';
 import { ADD_SKILL_COPY } from './copy';
@@ -131,23 +132,26 @@ export default function AddSkillModal({ onClose, onSaved, initialChoice }: Props
       }
       const count = result.installed.reduce((total, one) => total + one.skills.length, 0);
       toastSuccess(
-        result.installed.some((unit) => unit.replaced)
-          ? installedToast(
-              result.installed.map((unit) => ({
-                name: unit.displayName,
-                skills: unit.skills.length,
-                isPackage: unit.kind === 'bundle',
-                replaced: unit.replaced,
-              }))
-            )
-          : {
-              title: result.installed[0]?.displayName ?? preview.displayName,
-              msg: ADD_SKILL_COPY.installed(
-                result.installed.length === 1 && result.installed[0].kind === 'bundle'
-                  ? count
-                  : result.installed.length
-              ),
-            }
+        withIconNote(
+          result.installed.some((unit) => unit.replaced)
+            ? installedToast(
+                result.installed.map((unit) => ({
+                  name: unit.displayName,
+                  skills: unit.skills.length,
+                  isPackage: unit.kind === 'bundle',
+                  replaced: unit.replaced,
+                }))
+              )
+            : {
+                title: result.installed[0]?.displayName ?? preview.displayName,
+                msg: ADD_SKILL_COPY.installed(
+                  result.installed.length === 1 && result.installed[0].kind === 'bundle'
+                    ? count
+                    : result.installed.length
+                ),
+              },
+          iconNoteOf(result.installed)
+        )
       );
       onSaved();
       onClose();

@@ -20420,7 +20420,10 @@ impl Agent {
             .activities(activities)
             .extensions(extension_configs)
             .settings(settings)
-            .author(author);
+            .author(author)
+            // Kept only when the icon reader accepts it; a refused icon is logged and dropped,
+            // never the workflow (`workflow::parse_generated_icon`).
+            .generated_icon(json_content.as_ref().and_then(|json| json.get("icon")));
 
         if !skills.is_empty() {
             workflow_builder = workflow_builder.skills(skills);

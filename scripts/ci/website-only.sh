@@ -82,6 +82,7 @@ landing/marketplace-search.js                  its thresholds are read by tests/
 landing/declarations.json                      compiled in: crates/biorouter-mcp/src/secret_guard/declared.rs
 landing/scripts/lib/declarations-cases.json    compiled in by tests: secret_guard/declared/tests.rs, marketplace_declarations/tests.rs
 landing/icons.json                             compiled in: crates/biorouter/src/icons/market.rs
+landing/scripts/lib/icon-check.mjs             hashed by a test in crates/biorouter/src/icons/tests.rs: the fixtures follow it
 docs/website/**/*.md                           read by the two walks of docs/ in RUST_WALKS
 '
 

@@ -2209,6 +2209,36 @@ enum SkillCommand {
 }
 
 #[derive(Subcommand)]
+enum IconCommand {
+    /// Check a package's icon.svg the way Biorouter reads it
+    #[command(
+        about = "Check an icon.svg, a skill or bundle folder, a .zip, a .brxt or a workflow",
+        long_about = "Check every icon.svg a path holds, the way Biorouter reads it: an icon.svg, \
+                      a skill or bundle folder, a .zip, a .brxt or a workflow YAML. Prints good. or \
+                      not yet. for each icon and one sentence per problem, and exits 1 when an \
+                      icon is refused or a path holds none. With -o it also writes a picture of \
+                      each icon at 16, 36 and 56 pixels, light and dark."
+    )]
+    Check {
+        #[arg(
+            required = true,
+            value_name = "PATH",
+            help = "An icon.svg, a skill or bundle folder, a .zip, a .brxt or a workflow YAML"
+        )]
+        paths: Vec<PathBuf>,
+        #[arg(
+            short = 'o',
+            long = "output",
+            value_name = "PICTURE.png",
+            help = "Write a picture of each icon that passes, at 16, 36 and 56 pixels, light and dark"
+        )]
+        output: Option<PathBuf>,
+        #[arg(long = "json", help = "Print the result as JSON")]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum KnowledgeCommand {
     /// List knowledge bases (hidden ones are dimmed; the primary is marked)
     #[command(about = "List knowledge bases")]
@@ -2894,6 +2924,13 @@ enum Command {
         command: SkillCommand,
     },
 
+    /// Check the icon a skill, an extension or a workflow carries
+    #[command(about = "Check a package's icon")]
+    Icon {
+        #[command(subcommand)]
+        command: IconCommand,
+    },
+
     /// List, open, and serve Biorouter applications (built by Application Drafter)
     #[command(
         about = "List, open, and serve Biorouter applications",
@@ -3179,6 +3216,7 @@ fn get_command_name(command: &Option<Command>) -> &'static str {
         Some(Command::Knowledge { .. }) => "knowledge",
         Some(Command::Extension { .. }) => "extension",
         Some(Command::Skill { .. }) => "skill",
+        Some(Command::Icon { .. }) => "icon",
         Some(Command::Apps { .. }) => "apps",
         Some(Command::Doctor { .. }) => "doctor",
         Some(Command::SetupPath { .. }) => "setup-path",
@@ -4495,6 +4533,20 @@ async fn handle_dictionary_subcommand(command: DictionaryCommand) -> Result<()> 
     crate::commands::dictionary::handle(command.into_action()).await
 }
 
+fn handle_icon_subcommand(command: IconCommand) -> Result<()> {
+    match command {
+        IconCommand::Check {
+            paths,
+            output,
+            json,
+        } => crate::commands::icon::handle_check(crate::commands::icon::CheckArgs {
+            paths,
+            output,
+            json,
+        }),
+    }
+}
+
 async fn handle_skill_subcommand(command: SkillCommand) -> Result<()> {
     use crate::commands::skill;
     match command {
@@ -4901,6 +4953,7 @@ async fn dispatch(command: Option<Command>) -> anyhow::Result<()> {
         Some(Command::Knowledge { command }) => handle_knowledge_subcommand(command).await,
         Some(Command::Extension { command }) => handle_extension_subcommand(command).await,
         Some(Command::Skill { command }) => handle_skill_subcommand(command).await,
+        Some(Command::Icon { command }) => handle_icon_subcommand(command),
         Some(Command::Apps { command }) => handle_apps_subcommand(command).await,
         Some(Command::Serve(options)) => options.run().await,
         Some(Command::Web {
