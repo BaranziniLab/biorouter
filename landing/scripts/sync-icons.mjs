@@ -12,7 +12,10 @@
 // Where each icon comes from, always the released version, never a default branch:
 //
 //   skill      icon.svg beside SKILL.md, or at a bundle's top, in BaranziniLab/biorouter-skills at the
-//              skill's release tag (skill-<id>), in the folder catalog/skills.json gives as its path
+//              commit catalog/skills.json was synced from (its source_commit, or a pinned addition's own
+//              commit in catalog/app-skill-addition.json), in the folder skills.json gives as its path.
+//              Not the skill-<id> tag: a republish never moves it. At that commit the folders match the
+//              published zips, since the catalog's digests are the published ones.
 //   extension  icon.svg at the top of the .brxt, which is the folder of its repository it is built from
 //              (the repository root, or EXTENSION_NOTICE_PATHS's folder in lib/credits.mjs), at its
 //              release tag in catalog/extensions.json
@@ -28,6 +31,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { dirname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { extensionIconUrl, fetchBounded, PV16_CONCURRENCY } from './check-catalog.mjs';
+import { readSkillsCatalog } from './lib/app-skill-addition.mjs';
 import { findIcons, ownReferences, readIcon } from './lib/icon-check.mjs';
 import { ICON_KINDS, MIRROR, pageCards } from './write-icons.mjs';
 
@@ -36,13 +40,20 @@ export const SKILLS_REPO = 'BaranziniLab/biorouter-skills';
 /** At most this much of one icon is read: a larger file is refused by the check anyway. */
 export const ICON_MAX_BYTES = 4097;
 const PATH = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+/** A full commit id, as skills.json's source_commit holds it. */
+const COMMIT = /^[0-9a-f]{40}$/;
 
-/** The address of a skill's icon.svg at its release tag, or null. */
-export function skillIconUrl(row) {
+/**
+ * The address of a released skill's icon.svg at `commit`, the commit its row was synced from, or null.
+ * Null when the commit is not 40 lowercase hex characters, so a missing or broken source_commit reads nothing
+ * and never removes a mirror file.
+ */
+export function skillIconUrl(row, commit) {
   const tag = typeof row?.release?.tag === 'string' ? row.release.tag.trim() : '';
   const path = typeof row?.path === 'string' ? row.path.trim() : '';
+  if (typeof commit !== 'string' || !COMMIT.test(commit)) return null;
   if (!tag || !PATH.test(path) || path.split('/').some((s) => s === '.' || s === '..')) return null;
-  return `https://raw.githubusercontent.com/${SKILLS_REPO}/${encodeURIComponent(tag)}/${path}/icon.svg`;
+  return `https://raw.githubusercontent.com/${SKILLS_REPO}/${commit}/${path}/icon.svg`;
 }
 
 /**
@@ -53,9 +64,14 @@ export function iconSources(landing = LANDING) {
   const catalog = (name) => JSON.parse(readFileSync(join(landing, 'catalog', name), 'utf8')).items ?? [];
   const active = (rows) => rows.filter((r) => r?.status === 'active' && typeof r.id === 'string');
   const out = [];
-  for (const row of active(catalog('skills.json'))) {
-    const url = skillIconUrl(row);
-    out.push({ kind: 'skill', id: row.id, key: `skill:${row.id}`, ...(url ? { url } : { why: 'its row names no release tag or folder' }) });
+  const skills = readSkillsCatalog(join(landing, 'catalog'));
+  // A pinned addition's row was copied from its own commit, so its icon is read there too.
+  const pinned = new Map((skills?.appAdditions ?? []).map((a) => [a.id, a.commit]));
+  for (const row of active(skills?.items ?? [])) {
+    const commit = pinned.get(row.id) ?? skills?.source_commit;
+    const url = skillIconUrl(row, commit);
+    const why = typeof commit === 'string' && COMMIT.test(commit) ? 'its row names no release tag or folder' : 'catalog/skills.json has no source_commit of 40 lowercase hex characters';
+    out.push({ kind: 'skill', id: row.id, key: `skill:${row.id}`, ...(url ? { url } : { why }) });
   }
   for (const row of active(catalog('extensions.json'))) {
     const url = extensionIconUrl(row);

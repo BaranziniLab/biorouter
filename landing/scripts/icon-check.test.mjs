@@ -478,16 +478,30 @@ function syncSite(t) {
   cpSync(wf.file, join(s.dir, wf.file.slice(LANDING.length + 1)));
   return { ...s, workflowFile: join(s.dir, wf.file.slice(LANDING.length + 1)) };
 }
-const SKILLS = JSON.parse(readFileSync(join(LANDING, 'catalog', 'skills.json'), 'utf8')).items.filter((r) => r.status === 'active');
+const SKILLS_DOC = JSON.parse(readFileSync(join(LANDING, 'catalog', 'skills.json'), 'utf8'));
+/** The commit skills.json was synced from: where every skill's icon is read. */
+const SKILLS_COMMIT = SKILLS_DOC.source_commit;
+const SKILLS = SKILLS_DOC.items.filter((r) => r.status === 'active');
 const EXTENSIONS = JSON.parse(readFileSync(join(LANDING, 'catalog', 'extensions.json'), 'utf8')).items.filter((r) => r.status === 'active');
+const skillUrl = (row) => skillIconUrl(row, SKILLS_COMMIT);
 
 test('sync-icons reads each listed item\'s icon at its released version', () => {
   const sources = iconSources(LANDING);
   assert.equal(sources.length, SKILLS.length + EXTENSIONS.length + 1);
+  assert.match(SKILLS_COMMIT, /^[0-9a-f]{40}$/);
+  // A skill's icon is read at the commit skills.json was synced from, never at its skill-<id> tag,
+  // which a republish leaves on an older commit.
   const alignment = SKILLS.find((r) => r.id === 'alignment');
-  assert.equal(skillIconUrl(alignment), `https://raw.githubusercontent.com/BaranziniLab/biorouter-skills/skill-alignment/${alignment.path}/icon.svg`);
-  assert.equal(skillIconUrl({ release: { tag: 'skill-x' }, path: '../x' }), null);
-  assert.equal(skillIconUrl({ release: {}, path: 'x' }), null);
+  const at = `https://raw.githubusercontent.com/BaranziniLab/biorouter-skills/${SKILLS_COMMIT}/${alignment.path}/icon.svg`;
+  assert.equal(skillIconUrl(alignment, SKILLS_COMMIT), at);
+  assert.equal(sources.find((x) => x.key === 'skill:alignment').url, at);
+  const prefix = `https://raw.githubusercontent.com/BaranziniLab/biorouter-skills/${SKILLS_COMMIT}/`;
+  for (const s of sources.filter((x) => x.kind === 'skill')) assert.ok(s.url?.startsWith(prefix), `${s.key}: ${s.url ?? s.why}`);
+  assert.equal(skillIconUrl({ release: { tag: 'skill-x' }, path: '../x' }, SKILLS_COMMIT), null);
+  assert.equal(skillIconUrl({ release: {}, path: 'x' }, SKILLS_COMMIT), null);
+  // A missing or malformed commit gives no address.
+  const malformed = [undefined, null, '', 'HEAD', 'main', 'skill-alignment', SKILLS_COMMIT.slice(0, 39), `${SKILLS_COMMIT}0`, ` ${SKILLS_COMMIT}`, `${SKILLS_COMMIT.slice(0, 39)}g`, 'A'.repeat(40), `${SKILLS_COMMIT.slice(0, 20)}/../${SKILLS_COMMIT.slice(0, 16)}`];
+  for (const commit of malformed) assert.equal(skillIconUrl(alignment, commit), null, JSON.stringify(commit));
   for (const s of sources.filter((x) => x.url)) {
     assert.ok(s.url.startsWith('https://raw.githubusercontent.com/'), s.key);
     assert.doesNotMatch(s.url, /\/HEAD\//, s.key);
@@ -509,9 +523,9 @@ test('sync-icons writes what passes, keeps what fails, removes what is gone, and
   // The workflow's YAML carries its icon.
   writeFileSync(s.workflowFile, `${readFileSync(s.workflowFile, 'utf8').trimEnd()}\nicon: |\n${TWO_ACCENTS.trimEnd().split('\n').map((l) => `  ${l}`).join('\n')}\n`);
   const served = {
-    [skillIconUrl(SKILLS[0])]: () => new Response(CELLS),
-    [skillIconUrl(SKILLS[1])]: () => new Response(CELLS.replace('viewBox="0 0 16 16"', 'viewBox="0 0 24 24"')),
-    [skillIconUrl(SKILLS[3])]: () => {
+    [skillUrl(SKILLS[0])]: () => new Response(CELLS),
+    [skillUrl(SKILLS[1])]: () => new Response(CELLS.replace('viewBox="0 0 16 16"', 'viewBox="0 0 24 24"')),
+    [skillUrl(SKILLS[3])]: () => {
       throw new Error('connection reset');
     },
   };
@@ -547,14 +561,54 @@ test('sync-icons writes what passes, keeps what fails, removes what is gone, and
   // --only reads only the items named, and refuses a name that is not listed.
   const only = [];
   const one = await syncIcons({ landing: s.dir, fetchImpl: async (url) => (only.push(String(url)), new Response(CELLS)), own: [], only: new Set([`skill:${good}`, 'skill:not-listed']) });
-  assert.deepEqual(only, [skillIconUrl(SKILLS[0])]);
+  assert.deepEqual(only, [skillUrl(SKILLS[0])]);
   assert.equal(one.code, 1);
   assert.ok(one.lines.some((l) => l.startsWith('FAIL skill:not-listed is not a listed item')));
 });
 
+test('sync-icons reads no skill and removes no skill\'s mirror file when skills.json has no usable source_commit', async (t) => {
+  for (const commit of [undefined, '', 'skill-code-review', SKILLS_COMMIT.slice(0, 8), 'A'.repeat(40)]) {
+    const label = JSON.stringify(commit ?? 'no source_commit');
+    const s = syncSite(t);
+    const file = join(s.dir, 'catalog', 'skills.json');
+    const doc = JSON.parse(readFileSync(file, 'utf8'));
+    if (commit === undefined) delete doc.source_commit;
+    else doc.source_commit = commit;
+    writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
+    const kept = SKILLS.slice(0, 3).map((r) => r.id);
+    for (const id of kept) s.put('skill', id, CELLS);
+    const seen = [];
+    // Every address answers 404, which would remove a mirror file whose source was read.
+    const fetchImpl = async (url) => (seen.push(String(url)), new Response('', { status: 404 }));
+    const res = await syncIcons({ landing: s.dir, fetchImpl, own: [] });
+    assert.equal(res.code, 1, `${label}: ${res.lines.join('\n')}`);
+    assert.deepEqual(seen.filter((u) => u.includes('/biorouter-skills/')), [], `${label}: no skill is read`);
+    assert.deepEqual(res.changes.filter((c) => c.key.startsWith('skill:')), [], label);
+    for (const id of kept) {
+      assert.equal(readFileSync(join(s.dir, 'catalog', 'icons', 'skill', `${id}.svg`), 'utf8'), CELLS, `${label}: skill:${id} keeps its mirror file`);
+      assert.ok(res.lines.includes(`FAIL skill:${id}: catalog/skills.json has no source_commit of 40 lowercase hex characters; the mirror keeps its copy`), label);
+    }
+  }
+});
+
+test('a pinned addition\'s icon is read at the commit its row was copied from', (t) => {
+  const s = syncSite(t);
+  const [row, other] = SKILLS;
+  const commit = 'b'.repeat(40);
+  assert.notEqual(commit, SKILLS_COMMIT);
+  writeFileSync(
+    join(s.dir, 'catalog', 'app-skill-addition.json'),
+    JSON.stringify({ format: 2, additions: [{ id: row.id, commit, version: row.version, sha256: row.release.sha256 }] }),
+  );
+  const sources = iconSources(s.dir);
+  const at = (sha, r) => `https://raw.githubusercontent.com/BaranziniLab/biorouter-skills/${sha}/${r.path}/icon.svg`;
+  assert.equal(sources.find((x) => x.key === `skill:${row.id}`).url, at(commit, row));
+  assert.equal(sources.find((x) => x.key === `skill:${other.id}`).url, at(SKILLS_COMMIT, other));
+});
+
 test('sync-icons and write-icons together: the mirror they leave writes and checks', async (t) => {
   const s = syncSite(t);
-  const fetchImpl = async (url) => (String(url) === skillIconUrl(SKILLS[0]) ? new Response(CELLS) : new Response('', { status: 404 }));
+  const fetchImpl = async (url) => (String(url) === skillUrl(SKILLS[0]) ? new Response(CELLS) : new Response('', { status: 404 }));
   const res = await syncIcons({ landing: s.dir, fetchImpl, own: [] });
   assert.equal(res.code, 0, res.lines.join('\n'));
   assert.equal(res.lines.at(-1), 'then run: node landing/scripts/write-icons.mjs');
