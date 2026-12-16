@@ -12,7 +12,45 @@ pub mod openrouter;
 pub mod snowflake;
 pub mod text_tool_calls;
 
+use crate::conversation::message::MessageContent;
 use rmcp::model::ErrorData;
+
+/// Whether a text block holds nothing a model can read: it is empty, or only
+/// whitespace.
+///
+/// Providers refuse such a block outright. Bedrock answers "text content
+/// blocks must be non-empty" or "The text field in the ContentBlock object ...
+/// is blank", and the Claude API refuses a block with no non-whitespace text.
+/// The block stays in the stored chat, so one of them failed every later
+/// request in that chat, Retry included. Every format leaves it out instead,
+/// which is also what lets a chat already stored this way go on by itself.
+pub fn is_blank_text(text: &str) -> bool {
+    text.trim().is_empty()
+}
+
+/// Whether `content` is for the person and never for a model: a question
+/// card or an approval card ([`MessageContent::ActionRequired`], which also
+/// carries a question's answer, and the older
+/// [`MessageContent::ToolConfirmationRequest`]).
+///
+/// A waiting question keeps its card and its answer as rows the model's side
+/// of the chat can see, so a reload can draw the card and compaction can read
+/// it. What the model learns of the answer comes back in the tool's own result.
+/// No format sends these rows, and none may turn one into an empty block: that
+/// is how a finished waiting question used to break the chat on Bedrock.
+pub fn is_for_the_person_only(content: &MessageContent) -> bool {
+    matches!(
+        content,
+        MessageContent::ActionRequired(_) | MessageContent::ToolConfirmationRequest(_)
+    )
+}
+
+/// Whether a format sends nothing of `content`: [`is_for_the_person_only`], or
+/// a text block that [`is_blank_text`].
+pub fn is_never_sent(content: &MessageContent) -> bool {
+    is_for_the_person_only(content)
+        || matches!(content, MessageContent::Text(text) if is_blank_text(&text.text))
+}
 
 /// What a model reads for a failed tool call, or for a tool request that could
 /// not be used: the error's own sentence.
@@ -41,6 +79,202 @@ mod tests {
     use super::tool_error_text;
     use rmcp::model::{ErrorCode, ErrorData};
     use serde_json::json;
+
+    /// A stored chat with blank text blocks in it: whitespace before a tool
+    /// call, an empty model turn, and a whitespace block ahead of the person's
+    /// words. Every format must leave each blank block out, so a chat stored
+    /// this way goes on with its next message.
+    mod blank_text {
+        use crate::conversation::message::{Message, MessageContent};
+        use crate::model::ModelConfig;
+        use crate::providers::formats;
+        use crate::providers::utils::ImageFormat;
+        use rmcp::model::{object, CallToolRequestParams, CallToolResult, Content};
+        use serde_json::{json, Value};
+
+        const NEXT: &str = "Say hi in three words.";
+
+        fn stored() -> Vec<Message> {
+            vec![
+                Message::user().with_text("Which assay should I run first?"),
+                Message::assistant().with_text("   ").with_tool_request(
+                    "call-1",
+                    Ok(CallToolRequestParams {
+                        task: None,
+                        name: "a2ui__present_surface".into(),
+                        arguments: Some(object(json!({"wait": true}))),
+                        meta: None,
+                    }),
+                ),
+                Message::user().with_tool_response(
+                    "call-1",
+                    Ok(CallToolResult {
+                        content: vec![Content::text("ATAC-seq")],
+                        structured_content: None,
+                        is_error: Some(false),
+                        meta: None,
+                    }),
+                ),
+                // An empty model turn.
+                Message::assistant().with_text(""),
+                Message::user().with_text("\n\t ").with_text(NEXT),
+            ]
+        }
+
+        /// Every text the request carries, wherever the format puts it: a
+        /// `text` field, or a message's `content` string (not a tool result's,
+        /// and not the empty string some formats send beside tool calls).
+        fn texts(value: &Value, found: &mut Vec<String>) {
+            match value {
+                Value::Object(map) => {
+                    if let Some(Value::String(text)) = map.get("text") {
+                        found.push(text.clone());
+                    }
+                    if let Some(Value::String(content)) = map.get("content") {
+                        let is_tool = map.get("role").and_then(Value::as_str) == Some("tool")
+                            || map.get("type").and_then(Value::as_str) == Some("tool_result");
+                        let beside_calls = map
+                            .get("tool_calls")
+                            .and_then(Value::as_array)
+                            .is_some_and(|calls| !calls.is_empty());
+                        let not_a_text = is_tool || (beside_calls && content.is_empty());
+                        if !not_a_text {
+                            found.push(content.clone());
+                        }
+                    }
+                    if let Some(parts) = map.get("parts") {
+                        assert!(
+                            parts.as_array().is_some_and(|parts| !parts.is_empty()),
+                            "a turn with no parts: {value}"
+                        );
+                    }
+                    map.values().for_each(|value| texts(value, found));
+                }
+                Value::Array(items) => items.iter().for_each(|item| texts(item, found)),
+                _ => {}
+            }
+        }
+
+        fn assert_no_blank_text(format: &str, request: Value) {
+            let mut found = Vec::new();
+            texts(&request, &mut found);
+            for text in &found {
+                assert!(
+                    !formats::is_blank_text(text),
+                    "{format} sends a blank text block: {request}"
+                );
+                assert_eq!(
+                    text.trim(),
+                    text,
+                    "{format} joined a blank block into a text: {request}"
+                );
+            }
+            assert!(
+                found.iter().any(|text| text == NEXT),
+                "{format} still sends the person's words: {request}"
+            );
+        }
+
+        #[test]
+        fn every_format_leaves_out_a_blank_text_block() {
+            let messages = stored();
+            assert_no_blank_text(
+                "anthropic",
+                json!(formats::anthropic::format_messages(&messages)),
+            );
+            assert_no_blank_text(
+                "openai",
+                json!(formats::openai::format_messages(
+                    &messages,
+                    &ImageFormat::OpenAi
+                )),
+            );
+            assert_no_blank_text(
+                "openai responses",
+                formats::openai_responses::create_responses_request(
+                    &ModelConfig::new_or_fail("gpt-5.5"),
+                    "system",
+                    &messages,
+                    &[],
+                )
+                .unwrap(),
+            );
+            assert_no_blank_text("google", json!(formats::google::format_messages(&messages)));
+            assert_no_blank_text(
+                "databricks",
+                formats::databricks::create_request(
+                    &ModelConfig::new_or_fail("databricks-meta-llama-3-3-70b-instruct"),
+                    "system",
+                    &messages,
+                    &[],
+                    &ImageFormat::OpenAi,
+                )
+                .unwrap(),
+            );
+            assert_no_blank_text(
+                "snowflake",
+                json!(formats::snowflake::format_messages(&messages)),
+            );
+            for calls_without_text in [false, true] {
+                assert_no_blank_text(
+                    "ollama",
+                    json!(formats::ollama::format_messages(
+                        &messages,
+                        false,
+                        calls_without_text
+                    )),
+                );
+            }
+        }
+
+        /// Bedrock refuses a blank `Text` block, and Converse requires the
+        /// roles to alternate, so the empty model turn is left out and the two
+        /// user turns it separated are joined.
+        #[cfg(feature = "aws-providers")]
+        #[test]
+        fn bedrock_leaves_out_a_blank_text_block() {
+            use aws_sdk_bedrockruntime::types as bedrock;
+            for model in [
+                "us.anthropic.claude-opus-5-5",
+                "us.anthropic.claude-sonnet-4-6",
+                "amazon.nova-pro-v1:0",
+            ] {
+                let sent = formats::bedrock::to_bedrock_messages(model, &stored()).unwrap();
+                let roles: Vec<_> = sent.iter().map(|m| m.role().clone()).collect();
+                assert_eq!(
+                    roles,
+                    [
+                        bedrock::ConversationRole::User,
+                        bedrock::ConversationRole::Assistant,
+                        bedrock::ConversationRole::User,
+                    ],
+                    "{model}"
+                );
+                for message in &sent {
+                    assert!(!message.content().is_empty(), "{model}");
+                    for block in message.content() {
+                        if let bedrock::ContentBlock::Text(text) = block {
+                            assert!(!formats::is_blank_text(text), "{model}: {sent:?}");
+                        }
+                    }
+                }
+                assert!(
+                    matches!(sent[2].content().last(), Some(bedrock::ContentBlock::Text(text)) if text == NEXT),
+                    "{model}: {sent:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn a_card_or_blank_text_is_never_sent() {
+            assert!(formats::is_never_sent(&MessageContent::text("")));
+            assert!(formats::is_never_sent(&MessageContent::text(" \n\t")));
+            assert!(!formats::is_never_sent(&MessageContent::text(" a ")));
+            assert!(formats::is_never_sent(
+                &MessageContent::action_required_elicitation_response("q", json!(null))
+            ));
+        }
+    }
 
     #[test]
     fn a_tool_error_reads_as_its_own_sentence() {

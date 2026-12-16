@@ -57,6 +57,8 @@ pub fn format_messages(messages: &[Message]) -> Vec<Value> {
         let mut content = Vec::new();
         for msg_content in &message.content {
             match msg_content {
+                // A blank block is refused by the API, so it is left out.
+                MessageContent::Text(text) if super::is_blank_text(&text.text) => {}
                 MessageContent::Text(text) => {
                     content.push(json!({
                         TYPE_FIELD: TEXT_TYPE,
@@ -720,7 +722,7 @@ pub fn without_replayed_thinking<'a, I>(messages: I) -> Vec<Message>
 where
     I: IntoIterator<Item = &'a Message>,
 {
-    without_thinking_where(messages, |content| {
+    without_content_where(messages, |content| {
         matches!(
             content,
             MessageContent::Thinking(_) | MessageContent::RedactedThinking(_)
@@ -762,7 +764,7 @@ pub fn without_unsigned_thinking<'a, I>(messages: I) -> Vec<Message>
 where
     I: IntoIterator<Item = &'a Message>,
 {
-    without_thinking_where(
+    without_content_where(
         messages,
         |content| matches!(content, MessageContent::Thinking(thinking) if thinking.signature.is_empty()),
     )
@@ -770,8 +772,9 @@ where
 
 /// The agent-visible messages with every content item `drop` matches removed;
 /// see [`without_replayed_thinking`] for why an emptied message is dropped and
-/// its neighbours joined.
-fn without_thinking_where<'a, I>(
+/// its neighbours joined. Bedrock also leaves out what no model reads this way
+/// (`formats::is_never_sent`), for the same reason.
+pub(crate) fn without_content_where<'a, I>(
     messages: I,
     drop: impl Fn(&MessageContent) -> bool,
 ) -> Vec<Message>

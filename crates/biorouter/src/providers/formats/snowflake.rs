@@ -24,6 +24,9 @@ pub fn format_messages(messages: &[Message]) -> Vec<Value> {
 
         for msg_content in &message.content {
             match msg_content {
+                // A blank block is left out, as every format does; see
+                // `formats::is_blank_text`.
+                MessageContent::Text(text) if super::is_blank_text(&text.text) => {}
                 MessageContent::Text(text) => {
                     if !text_content.is_empty() {
                         text_content.push('\n');
@@ -73,7 +76,7 @@ pub fn format_messages(messages: &[Message]) -> Vec<Value> {
         }
 
         // Add message if it has text content
-        if !text_content.is_empty() {
+        if !super::is_blank_text(&text_content) {
             snowflake_messages.push(json!({
                 "role": role,
                 "content": text_content

@@ -141,7 +141,7 @@ fn format_messages(messages: &[Message], image_format: &ImageFormat) -> Vec<Data
         for content in &message.content {
             match content {
                 MessageContent::Text(text) => {
-                    if !text.text.is_empty() {
+                    if !super::is_blank_text(&text.text) {
                         let (items, multi) = format_text_content(&text.text, image_format);
                         content_array.extend(items);
                         has_multiple_content |= multi;

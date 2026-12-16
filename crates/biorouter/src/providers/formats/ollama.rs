@@ -497,7 +497,7 @@ pub fn format_messages(messages: &[Message], vision: bool, calls_without_text: b
                     && !has_google_native_replay_content(message);
                 for content in &message.content {
                     match content {
-                        MessageContent::Text(text) if !text.text.is_empty() => {
+                        MessageContent::Text(text) if !super::is_blank_text(&text.text) => {
                             texts.push(text.text.clone());
                         }
                         MessageContent::Thinking(block) if replay && !block.thinking.is_empty() => {
@@ -560,7 +560,7 @@ pub fn format_messages(messages: &[Message], vision: bool, calls_without_text: b
                 let mut images: Vec<String> = Vec::new();
                 for content in &message.content {
                     match content {
-                        MessageContent::Text(text) if !text.text.is_empty() => {
+                        MessageContent::Text(text) if !super::is_blank_text(&text.text) => {
                             texts.push(text.text.clone());
                             if vision {
                                 if let Some(path) = detect_image_path(&text.text) {
