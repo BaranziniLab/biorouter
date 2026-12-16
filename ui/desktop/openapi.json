@@ -9613,6 +9613,34 @@
         }
       }
     },
+    "/icons": {
+      "get": {
+        "tags": [
+          "super::routes::icons"
+        ],
+        "summary": "Every item's icon.",
+        "description": "Absent means the kind's plain mark, or, while `pending`, not yet known. An item's own file wins;\na bundle's member without one wears its bundle's; an item installed from the marketplace without\none wears the marketplace's.",
+        "operationId": "package_icons",
+        "responses": {
+          "200": {
+            "description": "Every item's icon",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageIcons"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid secret key"
+          },
+          "500": {
+            "description": "The icons could not be read"
+          }
+        }
+      }
+    },
     "/interrupt": {
       "post": {
         "tags": [
@@ -28867,6 +28895,130 @@
           "skipped"
         ]
       },
+      "PackageIcon": {
+        "type": "object",
+        "description": "One icon on the wire: numbers and hex colours only. The schema of [`Icon`], as the page reads it.",
+        "required": [
+          "color",
+          "marks"
+        ],
+        "properties": {
+          "accents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "0 to 2, `#rrggbb`, already held to the accent's band."
+          },
+          "color": {
+            "type": "string",
+            "description": "`#rrggbb`, already held to the tile's band."
+          },
+          "marks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PackageIconMark"
+            },
+            "description": "1 to 10."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PackageIconMark": {
+        "type": "object",
+        "description": "One mark of an icon.",
+        "required": [
+          "d"
+        ],
+        "properties": {
+          "d": {
+            "type": "string",
+            "description": "Absolute `M L C Q A Z` only, numbers with at most 3 decimals, at most 2,000 characters."
+          },
+          "fill": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`0` the line colour, `1` and `2` an accent; absent means no fill.",
+            "nullable": true,
+            "maximum": 2,
+            "minimum": 0
+          },
+          "stroke": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`0`, the line colour; absent means no stroke. Accents are never strokes.",
+            "nullable": true,
+            "maximum": 0,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "PackageIcons": {
+        "type": "object",
+        "description": "Every item's icon, as the page receives it. Absent means the kind's plain mark, or, while\n`pending`, not yet known.",
+        "required": [
+          "revision",
+          "skills",
+          "bundles",
+          "extensions",
+          "workflows",
+          "applications",
+          "market"
+        ],
+        "properties": {
+          "applications": {
+            "type": "object",
+            "description": "By app id.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PackageIcon"
+            }
+          },
+          "bundles": {
+            "type": "object",
+            "description": "By bundle name (`CatalogBundle.name`).",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PackageIcon"
+            }
+          },
+          "extensions": {
+            "type": "object",
+            "description": "By config key; Biorouter's own included.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PackageIcon"
+            }
+          },
+          "market": {
+            "type": "object",
+            "description": "The marketplace's, by `skill:<registry id>`, `extension:<registry id>`, `workflow:<id>`.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PackageIcon"
+            }
+          },
+          "pending": {
+            "type": "boolean",
+            "description": "Some items were not reached in time, or the marketplace's map is still being read. Ask again."
+          },
+          "revision": {
+            "type": "string",
+            "description": "A hash of the six maps: unchanged means nothing new to draw."
+          },
+          "skills": {
+            "type": "object",
+            "description": "By skill name.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PackageIcon"
+            }
+          },
+          "workflows": {
+            "type": "object",
+            "description": "By the id the Workflows page uses for a local workflow.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PackageIcon"
+            }
+          }
+        }
+      },
       "PackageSummary": {
         "type": "object",
         "description": "The part of an installed package's record the interface needs. The full\nrecord lives beside the skills as `biorouter-package.json`; see\n`crate::agents::skill_package`.",
@@ -37226,6 +37378,11 @@
             "items": {
               "$ref": "#/components/schemas/ExtensionConfig"
             },
+            "nullable": true
+          },
+          "icon": {
+            "type": "string",
+            "description": "The workflow's own icon: the text of an `icon.svg`, written under `icon: |`, as the\nmaker's guide (`docs/extensions/package-icons.md`) says. Read as written, and written back\nas a block the icon finder reads ([`icon_block_text`]: only its whitespace may change); the\nicon reader checks it wherever it is drawn, and a refused or missing icon shows the plain\nmark. Any value that is not a string reads as no icon, so a stray `icon:` never costs the\nworkflow. The last key, so `to_yaml` writes it last.",
             "nullable": true
           },
           "instructions": {

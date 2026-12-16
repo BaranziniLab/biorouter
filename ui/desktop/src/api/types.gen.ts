@@ -6798,6 +6798,93 @@ export type OrchestrationSnapshot = {
 export type Outcome = 'passed' | 'warning' | 'failed' | 'skipped';
 
 /**
+ * One icon on the wire: numbers and hex colours only. The schema of [`Icon`], as the page reads it.
+ */
+export type PackageIcon = {
+    /**
+     * 0 to 2, `#rrggbb`, already held to the accent's band.
+     */
+    accents?: Array<string>;
+    /**
+     * `#rrggbb`, already held to the tile's band.
+     */
+    color: string;
+    /**
+     * 1 to 10.
+     */
+    marks: Array<PackageIconMark>;
+};
+
+/**
+ * One mark of an icon.
+ */
+export type PackageIconMark = {
+    /**
+     * Absolute `M L C Q A Z` only, numbers with at most 3 decimals, at most 2,000 characters.
+     */
+    d: string;
+    /**
+     * `0` the line colour, `1` and `2` an accent; absent means no fill.
+     */
+    fill?: number | null;
+    /**
+     * `0`, the line colour; absent means no stroke. Accents are never strokes.
+     */
+    stroke?: number | null;
+};
+
+/**
+ * Every item's icon, as the page receives it. Absent means the kind's plain mark, or, while
+ * `pending`, not yet known.
+ */
+export type PackageIcons = {
+    /**
+     * By app id.
+     */
+    applications: {
+        [key: string]: PackageIcon;
+    };
+    /**
+     * By bundle name (`CatalogBundle.name`).
+     */
+    bundles: {
+        [key: string]: PackageIcon;
+    };
+    /**
+     * By config key; Biorouter's own included.
+     */
+    extensions: {
+        [key: string]: PackageIcon;
+    };
+    /**
+     * The marketplace's, by `skill:<registry id>`, `extension:<registry id>`, `workflow:<id>`.
+     */
+    market: {
+        [key: string]: PackageIcon;
+    };
+    /**
+     * Some items were not reached in time, or the marketplace's map is still being read. Ask again.
+     */
+    pending?: boolean;
+    /**
+     * A hash of the six maps: unchanged means nothing new to draw.
+     */
+    revision: string;
+    /**
+     * By skill name.
+     */
+    skills: {
+        [key: string]: PackageIcon;
+    };
+    /**
+     * By the id the Workflows page uses for a local workflow.
+     */
+    workflows: {
+        [key: string]: PackageIcon;
+    };
+};
+
+/**
  * The part of an installed package's record the interface needs. The full
  * record lives beside the skills as `biorouter-package.json`; see
  * `crate::agents::skill_package`.
@@ -11118,6 +11205,15 @@ export type Workflow = {
     decision_settings?: DecisionSettings | null;
     description: string;
     extensions?: Array<ExtensionConfig> | null;
+    /**
+     * The workflow's own icon: the text of an `icon.svg`, written under `icon: |`, as the
+     * maker's guide (`docs/extensions/package-icons.md`) says. Read as written, and written back
+     * as a block the icon finder reads ([`icon_block_text`]: only its whitespace may change); the
+     * icon reader checks it wherever it is drawn, and a refused or missing icon shows the plain
+     * mark. Any value that is not a string reads as no icon, so a stray `icon:` never costs the
+     * workflow. The last key, so `to_yaml` writes it last.
+     */
+    icon?: string | null;
     instructions?: string | null;
     knowledge_bases?: WorkflowKnowledgeBases | null;
     orchestration_plan?: WorkflowPlan | null;
@@ -17331,6 +17427,33 @@ export type StartTetrateSetupResponses = {
 };
 
 export type StartTetrateSetupResponse = StartTetrateSetupResponses[keyof StartTetrateSetupResponses];
+
+export type PackageIconsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/icons';
+};
+
+export type PackageIconsErrors = {
+    /**
+     * Unauthorized - invalid secret key
+     */
+    401: unknown;
+    /**
+     * The icons could not be read
+     */
+    500: unknown;
+};
+
+export type PackageIconsResponses = {
+    /**
+     * Every item's icon
+     */
+    200: PackageIcons;
+};
+
+export type PackageIconsResponse = PackageIconsResponses[keyof PackageIconsResponses];
 
 export type InterruptData = {
     body: InterruptRequest;

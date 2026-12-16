@@ -1020,6 +1020,7 @@ pub mod dictionary;
 pub mod errors;
 pub mod figures;
 pub mod folder_access;
+pub mod icons;
 pub mod knowledge;
 pub mod llamacpp;
 pub mod marketplace;
@@ -1121,6 +1122,7 @@ pub fn configure(state: Arc<crate::state::AppState>, secret_key: String) -> Rout
         .merge(serve_update::routes(state.clone()))
         .merge(skills::routes(state.clone()))
         .merge(marketplace::routes(state.clone()))
+        .merge(icons::routes(state.clone()))
         // No secret-key gate: the path carries a single-turn capability nonce, and
         // Codex sends no Authorization header at all, so a header scheme would
         // authenticate one client and not the other. See the module header.

@@ -80,6 +80,7 @@ on:
       - 'landing/marketplace-search.js'
       - 'landing/declarations.json'
       - 'landing/scripts/lib/declarations-cases.json'
+      - 'landing/icons.json'
       - 'docs/website/**/*.md'
       - 'docs/website/*.md'
   schedule:

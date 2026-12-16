@@ -23,9 +23,11 @@
 //! that built-in.
 
 pub mod colour;
+pub mod market;
 pub mod measure;
 pub mod preview;
 pub mod read;
+pub mod sources;
 
 use once_cell::sync::Lazy;
 use serde::Serialize;
