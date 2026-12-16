@@ -779,7 +779,7 @@
       "manifest_name": "spokeagent",
       "repository": "BaranziniLab/biorouter-spoke",
       "group": "tools",
-      "version": "0.5.2",
+      "version": "0.5.3",
       "status": "superseded_by:spoke",
       "aliases": [
         "spoke"
@@ -787,7 +787,7 @@
       "renamed_locally_to": "spoke",
       "job": "knowledge-graph.spoke",
       "role": "tool",
-      "summary": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Access requires a passcode from UCSF (see credentials page).",
+      "summary": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Connects through the SPOKE gateway with its shared public read-only account; no passcode is needed. Requires network access to the UCSF-hosted gateway.",
       "keywords": [
         "UCSF",
         "MCP",
@@ -802,7 +802,7 @@
             "kind": "dataset",
             "name": "SPOKE knowledge graph (Neo4j, about 43 million nodes)",
             "url": "https://spoke.rbvi.ucsf.edu",
-            "terms": "the lab's own graph; reached with a passcode from UCSF (SPOKEAgent's BAAM details and README); the sources it integrates keep their own terms",
+            "terms": "the lab's own graph; reached through the SPOKE gateway public read-only account; the sources it integrates keep their own terms",
             "credit": "Baranzini Lab, UCSF",
             "cite": null,
             "how": "read at run time"
@@ -825,9 +825,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.5.2",
+        "tag": "v0.5.3",
         "asset": "spokeagent.brxt",
-        "sha256": "364328caaffcf507096707894818aa186efc3304f28139782ffd604fca604728"
+        "sha256": "573ee8a40864ed0c93f0b46cc5030c9e7573ff8c1f43cc98899dee57615eb5e4"
       },
       "privacy": "public",
       "affiliation": null,
@@ -871,6 +871,13 @@
           "version": "0.5.2",
           "date": "2026-12-02",
           "note": "Naming patch: repository is now BaranziniLab/biorouter-spoke, README opens with the display name SPOKE Knowledge Graph and the line A Biorouter extension for the SPOKE knowledge graph. Code, tools, id and manifest display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.5.3",
+          "date": "2026-12-15",
+          "note": "Gateway public read-only access with certificate verification; removes embedded database credentials and the legacy passcode route.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -899,7 +906,7 @@
       "manifest_name": "spoke",
       "repository": "BaranziniLab/biorouter-spoke",
       "group": "tools",
-      "version": "0.5.2",
+      "version": "0.5.4",
       "status": "active",
       "aliases": [
         "spokeagent",
@@ -907,7 +914,7 @@
       ],
       "job": "knowledge-graph.spoke",
       "role": "tool",
-      "summary": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Access requires a passcode from UCSF (see credentials page). Replaces SPOKEAgent.",
+      "summary": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Connects through the SPOKE gateway with its shared public read-only account; no passcode is needed. Requires network access to the UCSF-hosted gateway. Replaces SPOKEAgent.",
       "keywords": [
         "UCSF",
         "MCP",
@@ -922,7 +929,7 @@
             "kind": "dataset",
             "name": "SPOKE knowledge graph (Neo4j, about 43 million nodes)",
             "url": "https://spoke.rbvi.ucsf.edu",
-            "terms": "the lab's own graph; reached with a passcode from UCSF (SPOKEAgent's BAAM details and README); the sources it integrates keep their own terms",
+            "terms": "the lab's own graph; reached through the SPOKE gateway public read-only account; the sources it integrates keep their own terms",
             "credit": "Baranzini Lab, UCSF",
             "cite": null,
             "how": "read at run time"
@@ -944,9 +951,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.5.2",
+        "tag": "v0.5.4",
         "asset": "spokeagent.brxt",
-        "sha256": "364328caaffcf507096707894818aa186efc3304f28139782ffd604fca604728"
+        "sha256": "2a87d2a819fedd952003e503ac14a94eb44383ada384a1fe01f5114896531cb3"
       },
       "privacy": "public",
       "affiliation": null,
@@ -990,6 +997,20 @@
           "version": "0.5.2",
           "date": "2026-12-02",
           "note": "Naming patch: repository is now BaranziniLab/biorouter-spoke, README opens with the display name SPOKE Knowledge Graph and the line A Biorouter extension for the SPOKE knowledge graph. Code, tools, id and manifest display name unchanged.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.5.3",
+          "date": "2026-12-15",
+          "note": "Gateway public read-only access with certificate verification; removes embedded database credentials and the legacy passcode route.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.5.4",
+          "date": "2026-12-16",
+          "note": "Adds the extension's own icon (icon.svg in the bundle). No code, tool, id or entry point change.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }

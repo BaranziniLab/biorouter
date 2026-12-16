@@ -58,12 +58,11 @@ window.BAAM_DETAILS = {
     ],
     tools: ['get_spoke_schema', 'resolve_entity', 'describe_node', 'find_path', 'query_spoke'],
     skills: ['spoke-knowledge-graph'],
-    needs: 'A passcode from UCSF, from the credentials page below. uv and Python 3.11 or later.',
+    needs: 'No passcode. UCSF network or VPN access: it connects through the SPOKE gateway with its shared public read-only account. uv and Python 3.11 or later.',
     sources: [
       'SPOKE knowledge graph (Neo4j, about 43 million nodes)',
       'Identifiers it resolves: DOID, Entrez, Ensembl, DrugBank, UMLS CUI, UBERON and GO'
-    ],
-    links: [{ label: 'SPOKEAgent credentials page', href: 'https://wiki.library.ucsf.edu/spaces/~Wanjun.Gu@ucsf.edu/pages/755904655/SPOKEAgent+Credentials' }]
+    ]
   },
   'biorouter-codegraph': {
     domain: 'Code',
