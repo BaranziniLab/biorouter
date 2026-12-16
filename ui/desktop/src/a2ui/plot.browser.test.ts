@@ -99,6 +99,11 @@ const RUNTIME = [
   plain(lib('plot.mjs'), 'plotKit'),
   plain(lib('plot-page.js'), 'plotPage'),
 ].join('\n');
+const PLOT_ADAPTERS = Object.fromEntries(
+  Object.entries(JSON.parse(lib('look-adapters.json')) as Record<string, unknown>).filter(
+    ([kind]) => kind.startsWith('plot.')
+  )
+);
 const POLICY =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; " +
   "font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'";
@@ -107,12 +112,16 @@ const POLICY =
  * One plot's document. It is drawn in the side panel's place, whose text sizes step with the width
  * as the dry run's do (18 px at 760, 15 at 360); in a chat every width draws at 15.
  */
-const documentOf = (data: Case['data'], mode: 'light' | 'dark') =>
+const documentOf = (data: Case['data'], mode: 'light' | 'dark', look?: unknown) =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
   `<meta http-equiv="Content-Security-Policy" content="${POLICY}"><style>${FACES}</style><script>` +
   `window.__BR_VIZ_HOST_THEME__='${mode}';window.__BR_VIZ_HOST_FAMILY__='parchment';` +
   `window.__BR_VIZ_HOST_PLACE__='panel';window.__BR_VIZ_TEXT__=${json({ caption: data.caption })};` +
-  `window.__BR_VIZ_LOOK_ADAPTERS__={};\n${RUNTIME}</script></head>` +
+  // A look is read through the plot's own entries in look-adapters.json, as the Rust side gives them.
+  (look
+    ? `window.__BR_VIZ_LOOK_ADAPTERS__=${json(PLOT_ADAPTERS)};window.__BR_VIZ_LOOK__=${json(look)};`
+    : `window.__BR_VIZ_LOOK_ADAPTERS__={};`) +
+  `\n${RUNTIME}</script></head>` +
   `<body><main class="fig"><div id="figure"></div></main>` +
   `<script>BioRouterViz.guard(()=>plotPage(document.getElementById('figure'),${json(data)}));</script>` +
   `</body></html>`;
@@ -329,5 +338,58 @@ describe.skipIf(!browser)('plots drawn by the page', () => {
     } finally {
       await page.close();
     }
+  });
+
+  /** One case drawn in light and dark at both widths, with its look or without, and read by `see`. */
+  const drawn = async <T>(name: string, withLook: boolean, see: () => T) => {
+    const c = CASES.find((one) => one.name === name)! as Case & { data: { look?: unknown } };
+    const out: { at: string; seen: T }[] = [];
+    for (const mode of ['light', 'dark'] as const) {
+      const page = await browser!.newPage({ viewport: { width: 776, height: 600 } });
+      try {
+        const html = documentOf(c.data, mode, withLook ? c.data.look : undefined);
+        await page.route(HOST, (route) => route.fulfill({ contentType: 'text/html', body: html }));
+        await page.goto(HOST);
+        for (const width of [760, 360]) {
+          await page.setViewportSize({ width: width + 16, height: 600 });
+          await settle(page);
+          out.push({ at: `${mode} ${width}px`, seen: await page.evaluate(see) });
+        }
+      } finally {
+        await page.close();
+      }
+    }
+    return out;
+  };
+
+  it('fades the points a layer gives an opacity', async () => {
+    const seen = await drawn('opacity-on-a-crowd', false, () =>
+      [...document.querySelectorAll('.fig-plot > svg circle[data-s]')].map((c) =>
+        c.getAttribute('opacity')
+      )
+    );
+    for (const { at, seen: opacities } of seen) {
+      expect(opacities.length, at).toBe(80);
+      expect(new Set(opacities), at).toEqual(new Set(['0.45']));
+    }
+  });
+
+  it('draws a look\'s grid, and takes the numbers off the bars for labels "none"', async () => {
+    const hair = () =>
+      [...document.querySelectorAll('.fig-plot > svg path')].filter(
+        (p) =>
+          /^M[\d.]+ [\d.]+[HV][\d.]+$/.test(p.getAttribute('d') ?? '') &&
+          p.getAttribute('stroke-width') === '1'
+      ).length;
+    const plain = await drawn('look-grid-on-points', false, hair),
+      grid = await drawn('look-grid-on-points', true, hair);
+    for (const [i, { at, seen }] of grid.entries())
+      expect(seen, at).toBeGreaterThan(plain[i].seen + 4);
+    const values = () =>
+      [...document.querySelectorAll('.fig-plot > svg text')].map((t) => t.textContent);
+    for (const { at, seen } of await drawn('look-labels-none-on-bars', false, values))
+      expect(seen, at).toContain('30.8');
+    for (const { at, seen } of await drawn('look-labels-none-on-bars', true, values))
+      expect(seen, at).not.toContain('30.8');
   });
 });

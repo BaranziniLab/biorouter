@@ -72,7 +72,7 @@
   };
   // How one styled mark is painted: the default dot, a shape, hollow, a stroke-only cross, an edge, a ring.
   const dotAttrs = (m, edge) => {
-    const st = { ...(m.shape && { shape: m.shape }), ...m.look }, stroke = ['cross', 'plus'].includes(st.shape);
+    const st = { ...(m.shape && { shape: m.shape }), ...(m.opacity != null && { opacity: m.opacity }), ...m.look }, stroke = ['cross', 'plus'].includes(st.shape);
     if (m.dot && !st.hollow && !stroke) return { 'stroke-width': edge, ...m.dot, ...(st.edge && { stroke: st.edge }), ...(st.opacity != null && { opacity: st.opacity }) };
     const a = st.hollow || stroke ? { fill: 'none', stroke: L.lineOf(m.color), 'stroke-width': stroke ? Math.max(2.25, m.r / 2) : Math.max(1.5, m.r / 3.6), ...(stroke && { 'stroke-linecap': 'round' }) } : { ...L.dot(m.color), 'stroke-width': edge };
     if (st.edge) a.stroke = st.edge;
@@ -188,7 +188,7 @@
   const lookPoints = (marks, d) => {
     const out = [];
     for (const m of marks) {
-      const st = LK.style(m.type || 'point', m.i, { color: m.color, size: m.r ? m.r * 2 : d });
+      const st = LK.style(m.type || 'point', m.i, { color: m.color, size: m.r ? m.r * 2 : d, ...(m.opacity != null && { opacity: m.opacity }) });
       if (st.hidden) continue;
       // `dot` is how a kind paints its own; a color asked for wins, and an open point takes it as its outline.
       if (st.color !== m.color || (m.open && st.hollow === false)) m.dot = m.open && st.hollow !== false ? { ...m.dot, stroke: L.lineOf(st.color) } : null;
@@ -212,7 +212,7 @@
       }
       return marks;
     }
-    if (marks.length <= S.marks.observationsUpTo) { const g = el(svg, 'g'); for (const m of marks) { const p = shapePath(m.shape, m.x, m.y, m.r); m.el = p ? el(g, 'path', { d: p, 'data-s': m.s, ...dotAttrs(m, edge) }) : el(g, 'circle', { cx: m.x, cy: m.y, r: m.r, 'data-s': m.s, 'stroke-width': edge, ...(m.dot ?? L.dot(m.color)) }); } return marks; }
+    if (marks.length <= S.marks.observationsUpTo) { const g = el(svg, 'g'); for (const m of marks) { const p = shapePath(m.shape, m.x, m.y, m.r); m.el = p ? el(g, 'path', { d: p, 'data-s': m.s, ...dotAttrs(m, edge) }) : el(g, 'circle', { cx: m.x, cy: m.y, r: m.r, 'data-s': m.s, 'stroke-width': edge, ...(m.dot ?? L.dot(m.color)), ...(m.opacity != null && { opacity: m.opacity }) }); } return marks; }
     const w = svg.width.baseVal.value, h = svg.height.baseVal.value, dpr = Math.min(3, devicePixelRatio || 1), c = html(null, 'canvas', 'fig-points'), k = c.getContext('2d');
     c.width = w * dpr; c.height = h * dpr; c.style.cssText = `width:${w}px;height:${h}px`; svg.after(c);
     // Faded marks are drawn in full and then thinned as one layer, so a crowd fades as much as a single point.
@@ -220,7 +220,7 @@
       k.setTransform(dpr, 0, 0, dpr, 0, 0); k.clearRect(0, 0, w, h); k.lineWidth = edge;
       const draw = (m) => {
         if (m.look) { const a = dotAttrs(m, edge), p = shapePath(m.look.shape, m.x, m.y, m.r), q = p ? new Path2D(p) : new Path2D(); if (!p) q.arc(m.x, m.y, m.r, 0, 7); const g0 = k.globalAlpha; k.globalAlpha = g0 * (a.opacity ?? 1); k.lineWidth = a['stroke-width']; if (a.fill !== 'none') { k.fillStyle = a.fill; k.fill(q); } k.strokeStyle = a.stroke; k.stroke(q); if (m.look.ring) { k.beginPath(); k.arc(m.x, m.y, m.r + 3.5, 0, 7); k.lineWidth = S.marks.ring; k.strokeStyle = m.look.ring; k.stroke(); } k.globalAlpha = g0; k.lineWidth = edge; return; }
-        const o = L.dot(m.color); k.beginPath(); k.arc(m.x, m.y, m.r, 0, 7); k.fillStyle = o.fill; k.fill(); k.strokeStyle = o.stroke; k.stroke();
+        const o = L.dot(m.color), g1 = k.globalAlpha; k.globalAlpha = g1 * (m.opacity ?? 1); k.beginPath(); k.arc(m.x, m.y, m.r, 0, 7); k.fillStyle = o.fill; k.fill(); k.strokeStyle = o.stroke; k.stroke(); k.globalAlpha = g1;
       };
       if (keep) { for (const m of marks) if (!keep(m)) draw(m); k.globalCompositeOperation = 'destination-in'; k.globalAlpha = level; k.fillRect(0, 0, w, h); k.globalCompositeOperation = 'source-over'; k.globalAlpha = 1; }
       for (const m of marks) if (!keep || keep(m)) draw(m);

@@ -879,7 +879,11 @@
     "open": true,
     "aside": true
    }
-  }
+  },
+  "idle": [
+   "shapes",
+   "some"
+  ]
  },
  "plot.line": {
   "main": "line",
@@ -1129,7 +1133,10 @@
     "open": true,
     "aside": true
    }
-  }
+  },
+  "idle": [
+   "shapes"
+  ]
  },
  "plot.cell": {
   "main": "cell",
@@ -1254,7 +1261,11 @@
     "open": true,
     "aside": true
    }
-  }
+  },
+  "idle": [
+   "shapes",
+   "some"
+  ]
  },
  "plot.box": {
   "main": "box",

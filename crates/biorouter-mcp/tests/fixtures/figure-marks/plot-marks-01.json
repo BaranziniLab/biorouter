@@ -12,7 +12,9 @@
      "genotype": "WT",
      "treatment": "Vehicle",
      "weight": 23.7,
-     "value": 23.7
+     "value": 23.7,
+     "x": "WT",
+     "y": 23.7
     }
    },
    {
@@ -24,7 +26,9 @@
      "genotype": "WT",
      "treatment": "Drug",
      "weight": 24.316666666666666,
-     "value": 24.316666666666666
+     "value": 24.316666666666666,
+     "x": "WT",
+     "y": 24.316666666666666
     }
    },
    {
@@ -36,7 +40,9 @@
      "genotype": "Het",
      "treatment": "Vehicle",
      "weight": 25.783333333333335,
-     "value": 25.783333333333335
+     "value": 25.783333333333335,
+     "x": "Het",
+     "y": 25.783333333333335
     }
    },
    {
@@ -48,7 +54,9 @@
      "genotype": "Het",
      "treatment": "Drug",
      "weight": 22.733333333333334,
-     "value": 22.733333333333334
+     "value": 22.733333333333334,
+     "x": "Het",
+     "y": 22.733333333333334
     }
    },
    {
@@ -60,7 +68,9 @@
      "genotype": "KO",
      "treatment": "Vehicle",
      "weight": 30.75,
-     "value": 30.75
+     "value": 30.75,
+     "x": "KO",
+     "y": 30.75
     }
    },
    {
@@ -72,7 +82,9 @@
      "genotype": "KO",
      "treatment": "Drug",
      "weight": 26.300000000000008,
-     "value": 26.300000000000008
+     "value": 26.300000000000008,
+     "x": "KO",
+     "y": 26.300000000000008
     }
    }
   ],
@@ -86,7 +98,9 @@
      "genotype": "WT",
      "treatment": "Vehicle",
      "weight": 23.7,
-     "value": 23.7
+     "value": 23.7,
+     "x": "WT",
+     "y": 23.7
     }
    },
    {
@@ -98,7 +112,9 @@
      "genotype": "WT",
      "treatment": "Drug",
      "weight": 24.316666666666666,
-     "value": 24.316666666666666
+     "value": 24.316666666666666,
+     "x": "WT",
+     "y": 24.316666666666666
     }
    },
    {
@@ -110,7 +126,9 @@
      "genotype": "Het",
      "treatment": "Vehicle",
      "weight": 25.783333333333335,
-     "value": 25.783333333333335
+     "value": 25.783333333333335,
+     "x": "Het",
+     "y": 25.783333333333335
     }
    },
    {
@@ -122,7 +140,9 @@
      "genotype": "Het",
      "treatment": "Drug",
      "weight": 22.733333333333334,
-     "value": 22.733333333333334
+     "value": 22.733333333333334,
+     "x": "Het",
+     "y": 22.733333333333334
     }
    },
    {
@@ -134,7 +154,9 @@
      "genotype": "KO",
      "treatment": "Vehicle",
      "weight": 30.75,
-     "value": 30.75
+     "value": 30.75,
+     "x": "KO",
+     "y": 30.75
     }
    },
    {
@@ -146,7 +168,9 @@
      "genotype": "KO",
      "treatment": "Drug",
      "weight": 26.300000000000008,
-     "value": 26.300000000000008
+     "value": 26.300000000000008,
+     "x": "KO",
+     "y": 26.300000000000008
     }
    }
   ],
@@ -160,7 +184,9 @@
      "genotype": "WT",
      "treatment": "Vehicle",
      "weight": 23.7,
-     "value": 23.7
+     "value": 23.7,
+     "x": "WT",
+     "y": 23.7
     }
    },
    {
@@ -172,7 +198,9 @@
      "genotype": "WT",
      "treatment": "Vehicle",
      "weight": 24.7,
-     "value": 24.7
+     "value": 24.7,
+     "x": "WT",
+     "y": 24.7
     }
    },
    {
@@ -184,7 +212,9 @@
      "genotype": "WT",
      "treatment": "Vehicle",
      "weight": 23.7,
-     "value": 23.7
+     "value": 23.7,
+     "x": "WT",
+     "y": 23.7
     }
    },
    {
@@ -196,7 +226,9 @@
      "genotype": "WT",
      "treatment": "Vehicle",
      "weight": 23.6,
-     "value": 23.6
+     "value": 23.6,
+     "x": "WT",
+     "y": 23.6
     }
    },
    {
@@ -208,7 +240,9 @@
      "genotype": "WT",
      "treatment": "Vehicle",
      "weight": 22.8,
-     "value": 22.8
+     "value": 22.8,
+     "x": "WT",
+     "y": 22.8
     }
    },
    {
@@ -220,7 +254,9 @@
      "genotype": "WT",
      "treatment": "Vehicle",
      "weight": 23.7,
-     "value": 23.7
+     "value": 23.7,
+     "x": "WT",
+     "y": 23.7
     }
    },
    {
@@ -232,7 +268,9 @@
      "genotype": "WT",
      "treatment": "Drug",
      "weight": 25,
-     "value": 25
+     "value": 25,
+     "x": "WT",
+     "y": 25
     }
    },
    {
@@ -244,7 +282,9 @@
      "genotype": "WT",
      "treatment": "Drug",
      "weight": 24.2,
-     "value": 24.2
+     "value": 24.2,
+     "x": "WT",
+     "y": 24.2
     }
    },
    {
@@ -256,7 +296,9 @@
      "genotype": "WT",
      "treatment": "Drug",
      "weight": 24.9,
-     "value": 24.9
+     "value": 24.9,
+     "x": "WT",
+     "y": 24.9
     }
    },
    {
@@ -268,7 +310,9 @@
      "genotype": "WT",
      "treatment": "Drug",
      "weight": 23.9,
-     "value": 23.9
+     "value": 23.9,
+     "x": "WT",
+     "y": 23.9
     }
    },
    {
@@ -280,7 +324,9 @@
      "genotype": "WT",
      "treatment": "Drug",
      "weight": 24.1,
-     "value": 24.1
+     "value": 24.1,
+     "x": "WT",
+     "y": 24.1
     }
    },
    {
@@ -292,7 +338,9 @@
      "genotype": "WT",
      "treatment": "Drug",
      "weight": 23.8,
-     "value": 23.8
+     "value": 23.8,
+     "x": "WT",
+     "y": 23.8
     }
    },
    {
@@ -304,7 +352,9 @@
      "genotype": "Het",
      "treatment": "Vehicle",
      "weight": 24.3,
-     "value": 24.3
+     "value": 24.3,
+     "x": "Het",
+     "y": 24.3
     }
    },
    {
@@ -316,7 +366,9 @@
      "genotype": "Het",
      "treatment": "Vehicle",
      "weight": 27.6,
-     "value": 27.6
+     "value": 27.6,
+     "x": "Het",
+     "y": 27.6
     }
    },
    {
@@ -328,7 +380,9 @@
      "genotype": "Het",
      "treatment": "Vehicle",
      "weight": 27.2,
-     "value": 27.2
+     "value": 27.2,
+     "x": "Het",
+     "y": 27.2
     }
    },
    {
@@ -340,7 +394,9 @@
      "genotype": "Het",
      "treatment": "Vehicle",
      "weight": 27.1,
-     "value": 27.1
+     "value": 27.1,
+     "x": "Het",
+     "y": 27.1
     }
    },
    {
@@ -352,7 +408,9 @@
      "genotype": "Het",
      "treatment": "Vehicle",
      "weight": 24.3,
-     "value": 24.3
+     "value": 24.3,
+     "x": "Het",
+     "y": 24.3
     }
    },
    {
@@ -364,7 +422,9 @@
      "genotype": "Het",
      "treatment": "Vehicle",
      "weight": 24.2,
-     "value": 24.2
+     "value": 24.2,
+     "x": "Het",
+     "y": 24.2
     }
    },
    {
@@ -376,7 +436,9 @@
      "genotype": "Het",
      "treatment": "Drug",
      "weight": 21.8,
-     "value": 21.8
+     "value": 21.8,
+     "x": "Het",
+     "y": 21.8
     }
    },
    {
@@ -388,7 +450,9 @@
      "genotype": "Het",
      "treatment": "Drug",
      "weight": 22.4,
-     "value": 22.4
+     "value": 22.4,
+     "x": "Het",
+     "y": 22.4
     }
    },
    {
@@ -400,7 +464,9 @@
      "genotype": "Het",
      "treatment": "Drug",
      "weight": 23.4,
-     "value": 23.4
+     "value": 23.4,
+     "x": "Het",
+     "y": 23.4
     }
    },
    {
@@ -412,7 +478,9 @@
      "genotype": "Het",
      "treatment": "Drug",
      "weight": 22.9,
-     "value": 22.9
+     "value": 22.9,
+     "x": "Het",
+     "y": 22.9
     }
    },
    {
@@ -424,7 +492,9 @@
      "genotype": "Het",
      "treatment": "Drug",
      "weight": 23.7,
-     "value": 23.7
+     "value": 23.7,
+     "x": "Het",
+     "y": 23.7
     }
    },
    {
@@ -436,7 +506,9 @@
      "genotype": "Het",
      "treatment": "Drug",
      "weight": 22.2,
-     "value": 22.2
+     "value": 22.2,
+     "x": "Het",
+     "y": 22.2
     }
    },
    {
@@ -448,7 +520,9 @@
      "genotype": "KO",
      "treatment": "Vehicle",
      "weight": 30.4,
-     "value": 30.4
+     "value": 30.4,
+     "x": "KO",
+     "y": 30.4
     }
    },
    {
@@ -460,7 +534,9 @@
      "genotype": "KO",
      "treatment": "Vehicle",
      "weight": 30.5,
-     "value": 30.5
+     "value": 30.5,
+     "x": "KO",
+     "y": 30.5
     }
    },
    {
@@ -472,7 +548,9 @@
      "genotype": "KO",
      "treatment": "Vehicle",
      "weight": 29.1,
-     "value": 29.1
+     "value": 29.1,
+     "x": "KO",
+     "y": 29.1
     }
    },
    {
@@ -484,7 +562,9 @@
      "genotype": "KO",
      "treatment": "Vehicle",
      "weight": 32.2,
-     "value": 32.2
+     "value": 32.2,
+     "x": "KO",
+     "y": 32.2
     }
    },
    {
@@ -496,7 +576,9 @@
      "genotype": "KO",
      "treatment": "Vehicle",
      "weight": 30.7,
-     "value": 30.7
+     "value": 30.7,
+     "x": "KO",
+     "y": 30.7
     }
    },
    {
@@ -508,7 +590,9 @@
      "genotype": "KO",
      "treatment": "Vehicle",
      "weight": 31.6,
-     "value": 31.6
+     "value": 31.6,
+     "x": "KO",
+     "y": 31.6
     }
    },
    {
@@ -520,7 +604,9 @@
      "genotype": "KO",
      "treatment": "Drug",
      "weight": 25.7,
-     "value": 25.7
+     "value": 25.7,
+     "x": "KO",
+     "y": 25.7
     }
    },
    {
@@ -532,7 +618,9 @@
      "genotype": "KO",
      "treatment": "Drug",
      "weight": 25.5,
-     "value": 25.5
+     "value": 25.5,
+     "x": "KO",
+     "y": 25.5
     }
    },
    {
@@ -544,7 +632,9 @@
      "genotype": "KO",
      "treatment": "Drug",
      "weight": 26.1,
-     "value": 26.1
+     "value": 26.1,
+     "x": "KO",
+     "y": 26.1
     }
    },
    {
@@ -556,7 +646,9 @@
      "genotype": "KO",
      "treatment": "Drug",
      "weight": 26.4,
-     "value": 26.4
+     "value": 26.4,
+     "x": "KO",
+     "y": 26.4
     }
    },
    {
@@ -568,7 +660,9 @@
      "genotype": "KO",
      "treatment": "Drug",
      "weight": 27.3,
-     "value": 27.3
+     "value": 27.3,
+     "x": "KO",
+     "y": 27.3
     }
    },
    {
@@ -580,7 +674,9 @@
      "genotype": "KO",
      "treatment": "Drug",
      "weight": 26.8,
-     "value": 26.8
+     "value": 26.8,
+     "x": "KO",
+     "y": 26.8
     }
    }
   ]

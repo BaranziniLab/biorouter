@@ -482,6 +482,233 @@ describe('words written on a heatmap', () => {
   });
 });
 
+// The gaps the lane reviews found, each with a case in plot-cases.json and a picture looked at.
+type Op = Record<string, unknown> & { op: string };
+const { lookLayer } = (await import(
+  /* @vite-ignore */ pathToFileURL(resolve(FIGURE, 'look.mjs')).href
+)) as {
+  lookLayer: (
+    words: unknown,
+    style: FigureStyle,
+    adapters: unknown
+  ) => {
+    normalize(raw: unknown): { look: unknown };
+    bind(look: unknown, kind: string, payload: unknown, env: unknown): LookBound;
+    check(raw: unknown, kind: string, payload: unknown, envs: unknown[]): { say: string };
+  };
+};
+/** A scene whose ops are read for their own fields. */
+type LookedScene = Omit<Scene, 'ops'> & { ops: Op[] };
+interface LookBound {
+  use(type: string, items: unknown): void;
+}
+const ADAPTERS = read<Record<string, unknown>>(
+  'crates/biorouter-mcp/src/autovisualiser/figure/look-adapters.json'
+);
+const LL = lookLayer(LW, S, ADAPTERS);
+const envOf = (mode: 'light' | 'dark') => {
+  const Lm = C.look('parchment', mode);
+  return { mode, family: 'parchment', colors: { ...Lm, defaultColors: Lm.colors } };
+};
+/** A case drawn with its own look, bound as the page binds it; with no look, as the page draws it plain. */
+const lookedAt = (name: string, width: number, withLook = true) => {
+  const c = caseOf(name) as Case & { data: { look?: unknown } };
+  const { fig } = kit.settled(c.data, run) as {
+    fig: Figure & { main?: string; types: Record<string, unknown> };
+  };
+  const look =
+    withLook && c.data.look
+      ? LL.bind(
+          LL.normalize(c.data.look).look,
+          `plot.${fig.main}`,
+          { marks: fig.types },
+          envOf('light')
+        )
+      : undefined;
+  if (look) for (const [type, items] of Object.entries(fig.types)) look.use(type, items);
+  const scene = kit.scene as (fig: Figure, at: Record<string, unknown>) => LookedScene;
+  return scene(fig, { width, size: C.textSize(width), L, look });
+};
+const lookSays = (name: string, look: unknown) => {
+  const { main, marks } = dry(name);
+  return LL.check(look, `plot.${main}`, { marks }, [envOf('light'), envOf('dark')]).say;
+};
+const meetsBox = (a: Box, b: Box) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+const wordsOf = (sc: Scene, role: string) => sc.words.filter((w) => w.role === role);
+const textOf = (w: Word) => [w.text].flat().join(' ');
+
+describe('a fit kept out of the key', () => {
+  it('is drawn, and the key shows the points alone', () => {
+    expect(caseOf('fit-left-out-of-the-key').receipt).toMatch(/^Drawn: 10 points, /);
+    for (const width of [760, 360]) {
+      const { sc } = sceneOf('fit-left-out-of-the-key', width);
+      expect(sc.key.map((k) => k.name)).toEqual(['A', 'B']);
+      expect((sc.key as { mark?: string }[]).map((k) => k.mark)).toEqual([undefined, undefined]);
+    }
+  });
+});
+
+describe('a side plot that hides its axis', () => {
+  it('leaves the main plot its names', () => {
+    for (const width of [760, 360]) {
+      const ticks = wordsOf(sceneOf('side-plot-hides-only-its-own-axis', width).sc, 'tick').map(
+        textOf
+      );
+      for (const name of ['Overall', 'Age under 65', 'Age 65 or older', 'Female', 'Male'])
+        expect(ticks, `${width}px`).toContain(name);
+    }
+  });
+
+  it('leaves a heatmap its gene names beside a tree', () => {
+    const cells = (caseOf('R41-heatmap-dendrogram').data as { table: { cells: string } }).table
+      .cells;
+    const genes = [
+      ...new Set(
+        cells
+          .trim()
+          .split('\n')
+          .slice(1)
+          .map((line) => line.split(',')[0])
+      ),
+    ];
+    expect(genes).toHaveLength(10);
+    const ticks = wordsOf(sceneOf('R41-heatmap-dendrogram', 760).sc, 'tick').map(textOf);
+    for (const gene of genes) expect(ticks).toContain(gene);
+  });
+});
+
+describe('panel letters beside a shared y title', () => {
+  it.each([
+    ['column-title-clear-of-letters', 760],
+    ['column-title-clear-of-letters', 360],
+    ['row-of-different-names-titled', 360],
+  ] as const)('%s at %spx: no letter touches a title, and the letters line up', (name, width) => {
+    const { sc } = sceneOf(name, width);
+    const letters = wordsOf(sc, 'letter'),
+      titles = wordsOf(sc, 'axis');
+    expect(letters.map(textOf)).toEqual(['A', 'B']);
+    for (const l of letters)
+      for (const t of titles) expect(meetsBox(l.box, t.box), `${l.text} ${t.text}`).toBe(false);
+    expect(new Set(letters.map((w) => Math.round(w.box[0]))).size).toBe(1);
+  });
+});
+
+describe('panels that plot different columns', () => {
+  it('give each its own x title', () => {
+    for (const width of [760, 360]) {
+      const titles = wordsOf(sceneOf('row-of-different-names-titled', width).sc, 'axis').map(
+        textOf
+      );
+      expect(titles, `${width}px`).toEqual(expect.arrayContaining(['drug', 'dose', 'viability']));
+    }
+  });
+});
+
+describe('the marks a look reads', () => {
+  it('carry where each is drawn, as x and y', () => {
+    const bar = dry('01-bars-sem').marks.bar[0];
+    expect([bar.v.x, bar.v.y]).toEqual(['WT', bar.v.value]);
+    const point = dry('02-scatter-marginals').marks.point[0];
+    expect(typeof point.v.x).toBe('number');
+    expect(typeof point.v.y).toBe('number');
+  });
+
+  it('let a look see a log axis over zeros', () => {
+    expect(lookSays('look-log-over-zeros', { y: { log: true } })).toContain(
+      'y log scale was not used: 1 value is 0 or below'
+    );
+  });
+});
+
+describe('words a layer takes', () => {
+  it('fade points, bars and fits by opacity', () => {
+    const pts = sceneOf('opacity-on-a-crowd', 760).sc.ops as Op[];
+    const marks = (pts.find((o) => o.op === 'points')!.marks as { opacity?: number }[]).map(
+      (m) => m.opacity
+    );
+    expect(new Set(marks)).toEqual(new Set([0.45]));
+    const bars = (sceneOf('opacity-and-weight', 760).sc.ops as Op[]).filter((o) => o.op === 'bar');
+    expect(bars.map((o) => o.opacity)).toEqual(Array(6).fill(0.55));
+  });
+
+  it('draw error bars heavier by weight', () => {
+    const lines = (sceneOf('opacity-and-weight', 760).sc.ops as Op[]).filter(
+      (o) => o.op === 'line' && !o.axis
+    );
+    expect(lines.map((o) => o.width)).toEqual(Array(6).fill(S.marks.boxLine * 2));
+  });
+
+  it('keep a whole plot out of the key, its groups still colored apart', () => {
+    for (const width of [760, 360]) {
+      const { sc } = sceneOf('plot-without-a-key', width);
+      expect(sc.key).toEqual([]);
+      const colors = (sc.ops as Op[]).find((o) => o.op === 'points')!.marks as { color: string }[];
+      expect(new Set(colors.map((m) => m.color)).size).toBe(2);
+    }
+  });
+
+  it('say in one sentence what to use where they cannot be honored', () => {
+    expect(caseOf('opacity-refused-on-text').receipt).toBe(
+      'This figure could not be drawn. text takes no opacity, since its ink is chosen to read on what lies under it; ' +
+        'for a quieter word, use color: "muted". Line 1: plot({x: "dose", y: "viability"}).points().text({text: "drug", opacity: 0.5})'
+    );
+    const table = 'x,y\n1,2\n2,3';
+    const said = (script: string) => kit.dry({ title: 't', table, script }, run, { L }).receipt;
+    expect(said('plot({x: "x", y: "y"}).points({opacity: 2})')).toMatch(
+      /^This figure could not be drawn\. points: opacity is a number from 0 to 1, as 0\.5; it is 2\./
+    );
+    expect(said('plot({x: "x", y: "y"}).points().errors({y: ["y", "y"], weight: 5})')).toContain(
+      'errors: weight is times the usual width, at most 3; 5 is drawn as 3.'
+    );
+    expect(said('plot({x: "x", y: "y", legend: "corner"}).points()')).toMatch(
+      /^This figure could not be drawn\. plot: legend is true or false; it is "corner"\./
+    );
+  });
+});
+
+describe('a look on a plot', () => {
+  it('takes the gap away between bars', () => {
+    const width = (sc: LookedScene) =>
+      sc.ops.filter((o) => o.op === 'bar').map((o) => (o.box as Box)[2] - (o.box as Box)[0]);
+    const plain = width(lookedAt('look-gap-none-on-bars', 760, false)),
+      none = width(lookedAt('look-gap-none-on-bars', 760));
+    for (const [i, w] of none.entries()) expect(w).toBeGreaterThan(plain[i] * 1.5);
+  });
+
+  it('draws grid lines under the marks', () => {
+    const grid = (sc: LookedScene) => sc.ops.filter((o) => o.op === 'line' && o.grid);
+    expect(grid(lookedAt('look-grid-on-points', 760, false))).toEqual([]);
+    const lines = grid(lookedAt('look-grid-on-points', 760));
+    expect(lines.length).toBeGreaterThan(4);
+    for (const o of lines) expect(o.axis).toBe(1);
+  });
+
+  it('takes the numbers off the bars with labels "none"', () => {
+    expect(wordsOf(lookedAt('look-labels-none-on-bars', 760, false), 'value')).toHaveLength(6);
+    expect(wordsOf(lookedAt('look-labels-none-on-bars', 760), 'value')).toEqual([]);
+  });
+
+  it('hides the color scale with legend "none", and puts it under the plot with "bottom"', () => {
+    const ramps = (sc: LookedScene) => sc.ops.filter((o) => o.op === 'ramp');
+    for (const width of [760, 360]) {
+      const plain = lookedAt('look-legend-none-hides-the-scale', width, false);
+      expect(ramps(plain)).toHaveLength(1);
+      expect(ramps(lookedAt('look-legend-none-hides-the-scale', width))).toEqual([]);
+      const under = lookedAt('look-legend-bottom-moves-the-scale', width),
+        low = Math.max(...wordsOf(under, 'tick').map((w) => w.box[3]));
+      expect(ramps(under)).toHaveLength(1);
+      expect(ramps(under)[0].y as number).toBeGreaterThan(low);
+      expect(under.height).toBeGreaterThan(plain.height);
+    }
+  });
+
+  it('says a bar plot draws no shapes', () => {
+    expect(lookSays('look-gap-none-on-bars', { shapes: true })).toContain(
+      'shapes: this figure has no groups of points or lines'
+    );
+  });
+});
+
 describe('a tool row', () => {
   // The catalog that names every kind gains `plot` with the Rust side; the row's words come first.
   it('reads "Rendering plot" for a plot', () => {
