@@ -227,6 +227,40 @@ class BuildRules(Rendered):
         (self.root / "src" / "sampleagent" / "linked.py").symlink_to(self.root / "src" / "sampleagent" / "cli.py")
         self.assertRefused("symbolic link")
 
+    ICON = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+        '<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor"/></svg>\n'
+    )
+
+    def built_bundle(self) -> Path:
+        manifest, files = self.check()
+        stable, _, _ = self.build.build(self.root, self.tmp / "dist", files, manifest)
+        return stable
+
+    def test_the_icon_beside_the_manifest_goes_at_the_bundles_top(self):
+        (self.root / "icon.svg").write_text(self.ICON, encoding="utf-8")
+        with zipfile.ZipFile(self.built_bundle()) as archive:
+            names = sorted(archive.namelist())
+            self.assertIn("icon.svg", names)
+            self.assertEqual(archive.read("icon.svg"), self.ICON.encode("utf-8"))
+        self.assertIn("manifest.json", names)
+
+    def test_an_adapter_without_an_icon_still_builds(self):
+        self.assertFalse((self.root / "icon.svg").exists())
+        with zipfile.ZipFile(self.built_bundle()) as archive:
+            names = sorted(archive.namelist())
+        self.assertIn("manifest.json", names)
+        self.assertFalse([n for n in names if n.endswith(".svg")])
+
+    def test_a_linked_icon_is_refused_even_when_the_link_is_broken(self):
+        if os.name == "nt":
+            self.skipTest("symbolic links need privileges on Windows")
+        (self.tmp / "elsewhere.svg").write_text(self.ICON, encoding="utf-8")
+        (self.root / "icon.svg").symlink_to(self.tmp / "elsewhere.svg")
+        self.assertRefused("icon.svg is a symbolic link")
+        (self.tmp / "elsewhere.svg").unlink()
+        self.assertRefused("icon.svg is a symbolic link")
+
     def make_previous(
         self, *, skills=("sample-tools",), version="0.1.0", repository=None, name="sampleagent", omit_version=False,
     ):

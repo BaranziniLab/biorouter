@@ -69,7 +69,10 @@ It refuses unless:
   describe, so a release workflow passes it for that one release only.
 
 The bundle is built from an explicit allowlist with fixed timestamps, so the
-same tree always gives the same bytes.
+same tree always gives the same bytes. The extension's own icon, icon.svg
+beside manifest.json, goes at the bundle's top when it is there. A missing
+icon is not refused here: the catalog's checks ask for it. A linked icon.svg
+is refused, like any other linked file.
 """
 
 from __future__ import annotations
@@ -91,6 +94,8 @@ from typing import Any, Callable, Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_FILES = ("manifest.json", "README.md", "LICENSE", "NOTICE", "pyproject.toml", "uv.lock")
+# The extension's own icon. Biorouter reads it from the bundle's top, beside manifest.json.
+ICON_FILE = "icon.svg"
 NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 VERSION = re.compile(r"\d+\.\d+\.\d+")
 ENV = re.compile(r"[A-Z][A-Z0-9_]{0,127}")
@@ -757,6 +762,10 @@ def check(
             raise Refused(f"the server does not list the kit tools {missing_kit_tools}.")
 
     files = [root / f for f in REQUIRED_FILES]
+    icon = root / ICON_FILE
+    # is_symlink as well, so a link (even a broken one) meets the refusal below instead of being skipped.
+    if icon.is_file() or icon.is_symlink():
+        files.append(icon)
     files += sorted(p for p in source.rglob("*.py") if "__pycache__" not in p.parts)
     files += [source / "adapter.json", vendored_record]
     files += [skills_dir / s / "SKILL.md" for s in found]

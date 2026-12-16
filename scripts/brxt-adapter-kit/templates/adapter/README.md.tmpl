@@ -50,6 +50,9 @@ uv run --frozen python scripts/version.py X.Y.Z           # moves every version 
 uv lock                                                   # after a version or dependency change
 ```
 
+Keep the extension's own icon in `icon.svg` beside `manifest.json`. The build puts it
+at the top of the bundle, where Biorouter reads it.
+
 Push a tag `vX.Y.Z` equal to the manifest version to publish a release. The release
 workflow refuses any other tag. Do not edit `src/@@PKG@@/_kit/` or `tests/kit_testing/`:
 they are vendored from the kit in the Biorouter repository
