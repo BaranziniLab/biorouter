@@ -190,8 +190,10 @@
                     draw(svg, { width, height, size }) {
                         const value = { domain: V.domain(reach(all), true), title: yTitle };
                         // Names that fit stand under the bars, wrapped or turned; longer ones lay the bars on their side. A run of a scale
-                        // stays upright and prints every nth label.
-                        const pitch = (width - size * 3.6) / text.length, fits = V.namesFit(text, pitch, size), up = fits || !!steps || V.namesStand(text, pitch, size), thin = !fits && !!steps;
+                        // stays upright and prints every nth label. A look that says which way the bars run (`bars`) is followed: upright,
+                        // long names turn and the figure grows to hold them.
+                        const pitch = (width - size * 3.6) / text.length, fits = V.namesFit(text, pitch, size);
+                        const up = look.bars === 'upright' || (look.bars !== 'sideways' && (fits || !!steps || V.namesStand(text, pitch, size))), thin = up && !fits && !!steps;
                         const tall = up ? height : Math.max(height, text.length * (sets.length * size * 1.3 + size) + size * 5);
                         grow(svg, width, tall);
                         const a = V.axes(svg, { width, height: tall, size, zero: true, x: thin ? { domain: [0.5, text.length + 0.5], values: [] } : up ? { names: text } : value, y: up ? value : { names: text } });

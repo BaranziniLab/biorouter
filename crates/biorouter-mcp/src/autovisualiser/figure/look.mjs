@@ -196,12 +196,28 @@ export const lookLayer = (words, S, A = {}) => {
     return copy(o, 0);
   };
   const isDefaultWord = (v) => v === null || (typeof v === 'string' && /^(default|normal|original|reset|auto)$/.test(lower(v)));
+  // Which way bars run, from a word or a short request ("vertical", "make the bars horizontal", "turn the chart sideways"):
+  // one way, and every other word one that only says what is turned. Anything else reads as no way at all. Rust has the same.
+  const BAR_WAYS = { upright: ['upright', 'vertical', 'vertically', 'standing', 'stand', 'up', 'column', 'columns'], sideways: ['sideways', 'horizontal', 'horizontally', 'side', 'lying', 'flat'] };
+  const BAR_FILLER = ['make', 'the', 'bars', 'bar', 'chart', 'charts', 'graph', 'plot', 'figure', 'turn', 'rotate', 'flip', 'it', 'a', 'lay', 'on', 'its', 'their', 'them', 'put', 'draw', 'show', 'set', 'please', 'be', 'to', 'run', 'should', 'with', 'so', 'they', 'are', 'in'];
+  const barsOf = (v) => {
+    if (typeof v !== 'string') return null;
+    let way = null;
+    for (const word of lower(v).split(/[^a-z]+/).filter(Boolean)) {
+      const here = Object.keys(BAR_WAYS).find((w) => BAR_WAYS[w].includes(word));
+      if (here && way && here !== way) return null;
+      if (here) way = here;
+      else if (!BAR_FILLER.includes(word)) return null;
+    }
+    return way;
+  };
   // One look that works, given with whatever could not be read, so the next call lands.
   const EXAMPLE = '{"text": "larger", "only": {"top": 2}, "rules": [{"marks": "TP53", "color": "navy"}]}';
   const normalize = (raw, issues = []) => {
     let o = raw;
     if (o == null || o === '') return { look: null, issues };
-    if (typeof o === 'string') { try { o = JSON.parse(o); } catch { issues.push({ at: 'look', say: `look is not JSON, so the default look stays; it takes settings, such as ${EXAMPLE}` }); return { look: null, issues }; } }
+    // A look that is only a request about the bars ("make the bars vertical") is that setting.
+    if (typeof o === 'string') { try { o = JSON.parse(o); } catch { const way = barsOf(o); if (!way) { issues.push({ at: 'look', say: `look is not JSON, so the default look stays; it takes settings, such as ${EXAMPLE}` }); return { look: null, issues }; } o = { bars: way }; } }
     try { o = plainData(o); } catch { issues.push({ at: 'look', say: 'look is not usable (nested too deeply or not plain data), so the default look stays' }); return { look: null, issues }; }
     if (Array.isArray(o)) o = { rules: o };
     if (!o || typeof o !== 'object') { issues.push({ at: 'look', say: 'look must be an object' }); return { look: null, issues }; }
@@ -245,6 +261,7 @@ export const lookLayer = (words, S, A = {}) => {
       else if (k === 'legend') { const s = lower(v === false ? 'none' : v === true || v == null ? 'auto' : v), p = W.legend.includes(s) ? s : W.legendWords[s]; p ? (out.legend = p) : bad(`a key place (${W.legend.join(', ')})`); }
       else if (k === 'grid') { typeof v === 'boolean' ? (out.grid = v) : /^(on|yes|true|show)$/.test(lower(v)) ? (out.grid = true) : /^(off|no|false|none|hide|remove)$/.test(lower(v)) ? (out.grid = false) : bad('true or false'); }
       else if (k === 'labels') { const s = typeof v === 'number' ? null : lower(v === false ? 'none' : v === true || v == null ? 'auto' : v), p = typeof v === 'number' ? Math.round(clamp(v, [0, LIM.labelsMax])) : W.labels.includes(s) ? s : W.labelWords[s] ?? (/^\d+$/.test(s ?? '') ? Math.round(clamp(+s, [0, LIM.labelsMax])) : null); p != null ? (out.labels = p) : bad(`a label amount (${W.labels.join(', ')}, or a number)`); }
+      else if (k === 'bars') { const way = barsOf(v); way ? (out.bars = way) : bad('upright or sideways'); }
       else if (k === 'shapes') { typeof v === 'boolean' ? (out.shapes = v) : /^(on|yes|true)$/.test(lower(v)) ? (out.shapes = true) : /^(off|no|false|none)$/.test(lower(v)) ? (out.shapes = false) : bad('true or false'); }
       else if (k === 'preset') { const ps = listOf(v).map((p) => { const s = lower(p); return W.presets[s] ? s : W.presetWords[s]; }); ps.every(Boolean) && ps.length ? (out.preset = [...new Set(ps)]) : bad(`a preset (${Object.keys(W.presets).join(', ')})`); }
       else if (k === 'palette') { const p = palette(v, issues); if (p) out.palette = p; }
@@ -978,17 +995,17 @@ export const lookLayer = (words, S, A = {}) => {
     const note = (s) => notes.includes(s) || notes.push(s);
     const report = () => { ensureAll(); for (const c of info.clash) noted.push(`${quote(c)} is both a mark word and a name here, so the name was used; {"mark": "${markTypeOf(c)}"} means every ${markTypeOf(c)}`); return [...new Set([...rules.map((r, n) => (hitsOf[n] ? null : notApplied(r, n))).filter(Boolean), ...said])]; };
     const applied = () => (ensureAll(), rules.filter((_, n) => hitsOf[n] > 0));
-    return { on: !!look, look, mode, paint, colors, ramp, diverge, style, key, called, text, width, height, axis: axisOf, range, font: look?.font, legend, get labels() { return labelMode(); }, grid, gap, shapes: shapesOn, get oneColor() { return oneColor; }, noted: () => (ensureAll(), [...new Set(noted)]), clash: info.clash, items: itemsOf, singled: (type) => (ensure(type), new Set(Object.keys(props[type] ?? {}).filter((i) => props[type][i].lift).map(Number))), use: (type, items) => itemsOf(type, items), get groups() { for (const t of Object.keys(types)) if (types[t]?.each) itemsOf(t); ensureAll(); return info.groups; }, deferred, note, notes, report, applied, ensureAll };
+    return { on: !!look, look, mode, paint, colors, ramp, diverge, style, key, called, text, width, height, axis: axisOf, range, font: look?.font, legend, get labels() { return labelMode(); }, grid, gap, bars: look?.bars, shapes: shapesOn, get oneColor() { return oneColor; }, noted: () => (ensureAll(), [...new Set(noted)]), clash: info.clash, items: itemsOf, singled: (type) => (ensure(type), new Set(Object.keys(props[type] ?? {}).filter((i) => props[type][i].lift).map(Number))), use: (type, items) => itemsOf(type, items), get groups() { for (const t of Object.keys(types)) if (types[t]?.each) itemsOf(t); ensureAll(); return info.groups; }, deferred, note, notes, report, applied, ensureAll };
   };
 
   // A setting, or a part of the page, that this kind never has: its adapter lists them, and a kind with no axes or no bars
   // needs no list. Nothing is known of a kind whose drawing is a script's.
-  const idleHere = (adapter, k) => !adapter.deferred && !!(adapter.idle?.includes(k) || (['grid', 'tick', 'axis'].includes(k) && !adapter.axes) || (k === 'gap' && adapter.main !== 'bar'));
+  const idleHere = (adapter, k) => !adapter.deferred && !!(adapter.idle?.includes(k) || (['grid', 'tick', 'axis'].includes(k) && !adapter.axes) || (k === 'gap' && adapter.main !== 'bar') || (k === 'bars' && !adapter.turns));
   // What is left of a look without the settings that change nothing in this kind, and a line for each of those.
   const unfit = (look, kind, payload) => {
     const adapter = A[kind] || { marks: {} };
     const rest = { ...look }, left = [], drop = (k, why = W.idle[k]) => { left.push(`${k}: ${why}`); delete rest[k]; };
-    for (const k of ['height', 'labels', 'shapes', 'gap', 'palette']) if (look[k] != null && look[k] !== false && idleHere(adapter, k)) drop(k);
+    for (const k of ['height', 'labels', 'shapes', 'gap', 'bars', 'palette']) if (look[k] != null && look[k] !== false && idleHere(adapter, k)) drop(k);
     // A figure that shows every name or none takes "none" alone.
     if (rest.labels != null && (typeof rest.labels === 'number' || ['fewer', 'more'].includes(rest.labels)) && idleHere(adapter, 'some')) drop('labels', W.idle.some);
     if (rest.palette && kind === 'mermaid' && /^\s*(graph|flowchart|sequenceDiagram|classDiagram|stateDiagram|erDiagram|mindmap)/m.test(payload?.code ?? '')) drop('palette', W.idle.plain);
@@ -1011,7 +1028,7 @@ export const lookLayer = (words, S, A = {}) => {
     const sized = /font-?size[^0-9a-z_]{0,4}[0-9.]+ *(px|pt|['"`,;)}\s]|$)|\bfont[^0-9a-z_]{1,4}\{[^}]*\bsize[^0-9a-z_]{0,3}[0-9]|\bfont[^0-9a-z_]{1,5}[^;}\n]{0,60}[0-9] *p[xt]\b/i.test(text);
     const series = tones || /--fig-series|\bstyle\s*\.\s*series|\bseries\b[^;\n]*\bstyle\b/.test(text), presets = (look.preset || []).map((p) => W.presets[p]);
     const follows = {
-      text: figure || !sized, height: figure, gap: false, shapes: false, palette: look.palette?.map ? tones : series, legend: keyed, grid: axes, labels: calls('nameMarks'),
+      text: figure || !sized, height: figure, gap: false, shapes: false, bars: false, palette: look.palette?.map ? tones : series, legend: keyed, grid: axes, labels: calls('nameMarks'),
       x: axes && !look.x?.log, y: axes && !look.y?.log, preset: presets.every((p) => (p.palette ? series : !p.redundant)),
     };
     const parts = { title: true, caption: true, key: keyed, axis: axes, tick: axes, name: calls('nameMarks', 'endLabels'), rule: calls('rule') };
@@ -1052,6 +1069,13 @@ export const lookLayer = (words, S, A = {}) => {
     }
     const reader = look ? [...done.map((model) => ({ model })), ...readerNotes(look, kind, payload, envs[0])] : [];
     return { look: asked, canonical: canonical(asked), lines, reader, say: say(lines, reader) };
+  };
+  // The names under a chart's bars (`turns` names where the payload keeps them, "labels" or "points.label"), and how long the
+  // longest is in letters. Past about 9 em (18 letters) a name cannot stand turned under its bar, so the bars may lie down.
+  const LONG_BAR_NAME = 18, SIDEWAYS = 'the bars may run sideways so their names fit, unless the look says {"bars": "upright"}';
+  const longestBarName = (adapter, payload) => {
+    const [list, key] = String(adapter.turns || '').split('.'), v = payload?.[list];
+    return Array.isArray(v) ? Math.max(0, ...v.map((x) => (key ? x?.[key] : x)).filter((n) => typeof n === 'string').map((n) => [...n].length)) : 0;
   };
   // Changes that are done as asked but may mislead or be hard to read: said in the figure, and in one line to the model.
   const readerNotes = (look, kind, payload, env) => {
@@ -1094,10 +1118,12 @@ export const lookLayer = (words, S, A = {}) => {
     if (look.palette?.name === 'default') already.push('palette "default" is the default');
     if (look.width?.frac === 1) already.push('the figure already takes the full width');
     if (already.length) out.push({ model: `${already.join('; ')}, so nothing changed there` });
-    // A narrow bar chart turns its bars sideways when the names do not fit under them: said, as it was not asked.
     // A taller figure than the ceiling allows, at the chat's usual width (the drawing holds it there too).
     if (look.height && !look.height.reset && look.height.aspect == null) { const nat = Math.round(Math.min(S.size.maxHeight, Math.max(S.size.minHeight, 720 * S.size.aspect))), raw = look.height.abs ?? (look.height.add != null ? nat + look.height.add : nat * look.height.mul); if (raw > LIM.height[1]) out.push({ model: `the height is held at ${LIM.height[1]} px` }); }
-        if (adapter.main === 'bar' && look.width && (['mm', 'cm', 'in'].includes(look.width.unit) || (look.width.abs != null && look.width.abs < 560) || look.width.frac < 1 || look.width.mul < 1)) out.push({ model: 'at this width the bars may run sideways so their names fit' });
+    // A bar chart lays its bars on their side when the names do not fit under them, at a narrow width or with long names:
+    // said, as it was not asked, with how to keep them standing.
+    const narrow = look.width && (['mm', 'cm', 'in'].includes(look.width.unit) || (look.width.abs != null && look.width.abs < 560) || look.width.frac < 1 || look.width.mul < 1);
+    if (adapter.turns && !look.bars && !barsOf(payload?.bars) && (narrow || longestBarName(adapter, payload) > LONG_BAR_NAME)) out.push({ model: SIDEWAYS });
     if (look.x?.title === false || look.y?.title === false || (look.rules || []).some((r) => r.marks.any?.some((s) => markTypeOf(s) === 'axis') && r.set.hidden)) out.push({ model: 'an axis has no title now, which is hard to read' });
     return out;
   };

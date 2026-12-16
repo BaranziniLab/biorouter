@@ -671,6 +671,7 @@
    "x",
    "y",
    "shapes",
+   "bars",
    "only",
    "rules",
    "preset",
@@ -723,7 +724,10 @@
    "nLabels": "labels",
    "legendPosition": "legend",
    "legend_position": "legend",
-   "legendPlace": "legend"
+   "legendPlace": "legend",
+   "orientation": "bars",
+   "orient": "bars",
+   "direction": "bars"
   },
   "markShortcuts": {
    "color": "color",
@@ -976,6 +980,7 @@
   "error": "this figure has no error bars (send error, or low and high)",
   "raw": "this figure has no raw points (send points, the values behind each mean)",
   "risk": "this figure has no number at risk table (send at_risk)",
-  "some": "this figure shows every name or none, so only \"none\" changes its names"
+  "some": "this figure shows every name or none, so only \"none\" changes its names",
+  "bars": "only a bar chart of named groups can turn its bars"
  }
 }

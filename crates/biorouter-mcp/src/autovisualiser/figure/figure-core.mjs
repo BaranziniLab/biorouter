@@ -77,6 +77,13 @@ export const figureCore = (S, measure) => {
       if ((finer.step / (max - min)) * length < Math.max(...finer.text.map(room))) break;
       got = finer;
     }
+    // On an axis too short for its numbers, as beside long names on a phone, they take the next coarser step while two
+    // remain: two numbers that can be read are better than three that touch.
+    while (k < STEPS.length - 1 && (got.step / (max - min)) * length < Math.max(...got.text.map(room))) {
+      const coarser = at(STEPS[++k]);
+      if (coarser.values.length < 2) break;
+      got = coarser;
+    }
     return got;
   };
   const ticksAt = (values) => ({ values, step: 0, text: values.map((v) => format(v)) });
@@ -210,13 +217,33 @@ export const figureCore = (S, measure) => {
     }
     return out;
   };
+  // How far apart rows of names down the side must stand so that no name reaches the next: every row is as tall as its
+  // tallest pair of neighbours.
+  const apartOf = (text, line) => { const halves = text.map((t) => (t.length * line) / 2); return Math.max(0, ...halves.map((half, i) => half + Math.max(halves[i - 1] ?? half, halves[i + 1] ?? half))); };
+  // Names down the side wrap at a little over a third of the width. Where one would take more than two lines there, the
+  // names take more of the width, while the plot keeps at least four times the text size (`room` is the width beside the
+  // axis): as much as two lines each need, else as much as makes the rows least tall. One name of four lines would make
+  // every row that tall, and twelve such rows are longer than an answer shows; at a phone's width two lines each are what
+  // keep a dozen long names within it.
+  const sideNames = (names, room, width, size, line) => {
+    const at = (share) => names.map((n) => wrap(n, width * share, size).lines), lines = (text) => Math.max(...text.map((t) => t.length));
+    const first = at(0.36), widest = (room - 4 * size) / width;
+    if (lines(first) <= 2 || widest <= 0.36) return first;
+    let best = first;
+    for (let share = Math.min(0.38, widest); ; share = Math.min(widest, share + 0.02)) {
+      const text = at(share);
+      if (lines(text) <= 2) return text;
+      if (apartOf(text, line) < apartOf(best, line)) best = text;
+      if (share >= widest) return best;
+    }
+  };
   // Where both axes go. An axis is numbers ({domain, title, values}) or names ({names}, titled only where the names need it); names on y give bars on their side.
   // `left` is the least room beside the plot, for a table under it; the axis title stays by its numbers (`inset`).
   const layout = ({ width, height: tall, size, x, y, left: least = 0, right = 0 }) => {
     const line = size * S.type.lineHeight;
     const scale = (axis, length, every, room) => (axis.values && axis.values.length <= A.valuesUpTo ? ticksAt(axis.values) : ticks(...axis.domain, length, every, room));
-    const yt = y.names ? { values: y.names.map((_, i) => i), text: y.names.map((n) => wrap(n, width * 0.36, size).lines) } : scale(y, tall - 4 * line, A.yEvery, () => line);
     const xTitle = x.title ? wrap(x.title, width, size).lines : [], yTitle = y.title ? wrap(y.title, tall, size).lines : [];
+    const yt = y.names ? { values: y.names.map((_, i) => i), text: sideNames(y.names, width - Math.max(right, 2) - (y.title ? yTitle.length * line + A.titleGap : 0) - A.tickGap - A.tick - 1, width, size, line) } : scale(y, tall - 4 * line, A.yEvery, () => line);
     const own = Math.ceil((y.title ? yTitle.length * line + A.titleGap : 0) + Math.max(0, ...yt.text.flat().map((t) => widthOf(t, size))) + A.tickGap + A.tick + 1);
     let left = Math.max(own, Math.ceil(least)), end = width - Math.max(right, 2);
     // Names across the bottom wrap into their band; when one still does not fit, they stay on one line and stagger over
@@ -237,11 +264,15 @@ export const figureCore = (S, measure) => {
         // The first names run down to the left of their ticks, so the plot may start further in; twice, since that narrows the pitch.
         // Only where even upright names would touch is every nth printed, and the figure says so (`note`).
         let turn = 90, every = 1;
+        const base = left;
         for (let k = 0; k < 2; k++) {
           const pitch = (end - left) / n, cos = Math.cos(((turn = turnOf(pitch, size) ?? 90) * Math.PI) / 180);
           every = turnOf(pitch, size) == null ? Math.ceil((A.turnClear * size) / pitch) : 1;
           left = Math.max(left, Math.ceil(Math.max(...w.map((wi, i) => (i % every ? 0 : wi * cos + size * 0.4 - (i + 0.5) * pitch)))));
         }
+        // Long names turned less than upright run far to the left, and the room they take there can crowd them out. Hanging
+        // straight down they take none, so where every name clears its neighbours at 90°, all of them are printed.
+        if (every > 1 && (end - base) / n >= A.turnClear * size) [turn, every, left] = [90, 1, base];
         const r = (turn * Math.PI) / 180, kept = w.filter((_, i) => i % every === 0);
         deep = Math.ceil(Math.max(...kept) * Math.sin(r) + size * (0.8 * Math.cos(r) + 0.3));
         levels = 1; xt = { values, text: text.map((t, i) => (i % every ? [] : t)), turn };
@@ -259,7 +290,7 @@ export const figureCore = (S, measure) => {
       const exact = names.indexOf(v), k = exact < 0 ? names.findIndex((n) => say(n) === say(v)) : exact;
       return k < 0 ? NaN : k;
     };
-    const halves = y.names ? yt.text.map((t) => (t.length * line) / 2) : [], apart = Math.max(0, ...halves.map((half, i) => half + Math.max(halves[i - 1] ?? half, halves[i + 1] ?? half)));
+    const apart = y.names ? apartOf(yt.text, line) : 0;
     const needs = y.names ? Math.ceil(tall - h + (apart + size * 0.25) * y.names.length) : 0;
     return {
       plot, line, needs, grow: deep ? Math.max(0, deep - line) : 0, inset: left - own, xTitle, yTitle, xTicks: xt, yTicks: yt, grid: !!A.grid && !x.names && !y.names,

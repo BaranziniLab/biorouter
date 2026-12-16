@@ -12,7 +12,7 @@ export type Segment = [{ x: number; y: number }, { x: number; y: number }];
 /** `dodge`, `at` and `every` only for names along the bottom that do not fit their band: the row of each name, where it is printed, and which are printed (every nth). */
 export interface Ticks { values: number[]; step: number; text: (string | string[])[]; dodge?: number[]; at?: number[]; every?: number; turn?: number; note?: string }
 /** `needs` is the height at which names down the side keep apart; 0 when there are none. `grid` is false unless the style asks. */
-export interface AxisLayout { plot: Plot; line: number; needs: number; grow: number; xTitle: string[]; yTitle: string[]; xTicks: Ticks; yTicks: Ticks; grid: boolean; band: number; x(v: number): number; y(v: number): number }
+export interface AxisLayout { plot: Plot; line: number; needs: number; grow: number; /** How far turned names push the plot in past its own numbers. */ inset: number; xTitle: string[]; yTitle: string[]; xTicks: Ticks; yTicks: Ticks; grid: boolean; band: number; x(v: number): number; y(v: number): number }
 /** SVG attributes for a filled mark: the fill a step nearer the ground, and a thin edge of its own hue. */
 export interface Body { fill: string; stroke: string; 'stroke-width': number }
 export interface Look {

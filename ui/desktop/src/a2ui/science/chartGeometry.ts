@@ -647,7 +647,8 @@ export class Pen {
       this.write(
         t,
         {
-          transform: `translate(${size * 0.82 + k * line} ${middle(t, plot.top, plot.bottom, height)}) rotate(-90)`,
+          // By its numbers, where turned names push the plot in (`inset`), as the HTML figure puts it.
+          transform: `translate(${a.inset + size * 0.82 + k * line} ${middle(t, plot.top, plot.bottom, height)}) rotate(-90)`,
           textAnchor: 'middle',
           fontSize: headSize,
           fill: headInk,

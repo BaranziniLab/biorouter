@@ -79,6 +79,8 @@ export interface BoundLook {
   labels: string | number;
   grid?: boolean;
   shapes: boolean;
+  /** Which way a bar chart's bars run, where the look says: "upright" or "sideways". */
+  bars?: 'upright' | 'sideways';
   /** What the reader must be told: hidden marks, a log axis under bars. */
   notes: string[];
   look?: { width?: unknown } | null;

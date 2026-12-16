@@ -63,7 +63,23 @@ const fixture = (kind: string) =>
   JSON.parse(readFileSync(resolve(MCP, `tests/fixtures/figures/${kind}.json`), 'utf8')).data;
 
 type Native = { component: string; [field: string]: unknown };
-type Pair = { native: Native; kind: string; data: Record<string, unknown> };
+type Pair = { native: Native; kind: string; data: Record<string, unknown>; look?: unknown };
+/** Twelve groups with long names, as a live check asked for them. */
+const LONG = [
+  'high-dose untreated cohort',
+  'low-dose treated cohort',
+  'placebo-controlled baseline cohort',
+  'extended follow-up responder cohort',
+  'early-onset non-responder cohort',
+  'late-onset combination therapy cohort',
+  'pediatric standard-of-care cohort',
+  'elderly reduced-dose cohort',
+  'high-risk adjuvant therapy cohort',
+  'low-risk observation-only cohort',
+  'crossover rescue therapy cohort',
+  'maintenance-phase long-term cohort',
+].map((d, i) => `Group ${i + 1} ${d}`);
+const SCORES = LONG.map((_, x) => 8 + ((x * 7) % 11));
 const PAIRS: Record<string, Pair> = {
   bar: {
     native: {
@@ -144,6 +160,20 @@ const PAIRS: Record<string, Pair> = {
       xLabels: fixture('heatmap').xLabels,
       yLabels: fixture('heatmap').yLabels,
       values: fixture('heatmap').values,
+    },
+  },
+  long: {
+    native: {
+      component: 'BarChart',
+      yTitle: 'Score',
+      points: LONG.map((label, x) => ({ x, y: SCORES[x], label })),
+    },
+    kind: 'chart',
+    data: {
+      type: 'bar',
+      labels: LONG,
+      datasets: [{ label: 'Score', data: SCORES }],
+      yAxisLabel: 'Score',
     },
   },
 };
@@ -260,11 +290,12 @@ const CANVAS = readFileSync(resolve(SRC, 'components/Layout/shell.css'), 'utf8')
 const json = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 
 /** The HTML figure of the same data, as the server puts it together. */
-function htmlFigure({ kind, data }: Pair, { mode, scale, family }: Required<Host>) {
+function htmlFigure({ kind, data, look }: Pair, { mode, scale, family }: Required<Host>) {
   const adapters = Object.entries(JSON.parse(read('figure/look-adapters.json')));
   const own = adapters.filter(([name]) => name === kind || name.startsWith(kind + '.'));
   const script = [
     'window.__BR_VIZ_TEXT__={}',
+    ...(look === undefined ? [] : [`window.__BR_VIZ_LOOK__=${json(look)}`]),
     `window.__BR_VIZ_LOOK_ADAPTERS__=${json(Object.fromEntries(own))}`,
     `window.__BR_VIZ_STYLE__=${json(JSON.parse(read('figure/figure-style.json')))}`,
     `window.__BR_VIZ_LOOK_WORDS__=${json(JSON.parse(read('figure/look-words.json')))}`,
@@ -530,6 +561,65 @@ describe.skipIf(!browser)('native charts', () => {
       await page.close();
     }
   }, 120_000);
+
+  // A live check: twelve groups with long names lay their bars on their side, each name four lines tall at a phone's
+  // width, so the answer cut the figure after five of them; and nothing could stand the bars up.
+  it.each(['light', 'dark'] as const)(
+    'keep a dozen long names beside their bars short enough to show whole, and stand them up when asked, in %s',
+    async (mode) => {
+      const { page, show, html, errors } = await stage({ mode });
+      // The names under the bars, or every word of the drawing in order, where a name beside a bar is its lines.
+      const names = (plot: string, under: boolean) =>
+        page.evaluate(
+          ([plot, under]) =>
+            [...document.querySelectorAll(`${plot} text${under ? '[data-tick="x"]' : ''}`)]
+              .map((t) => t.textContent)
+              .join(' '),
+          [plot, under] as const
+        );
+      const beside = async (plot: string) => {
+        const said = await names(plot, false);
+        return LONG.filter((name) => !said.includes(name));
+      };
+      // The height of everything the answer shows: an HTML figure taller than 720px is cut (liveFrames.ts).
+      const tall = (box: string) =>
+        page.evaluate((box) => document.querySelector(box)!.getBoundingClientRect().height, box);
+      const { long } = PAIRS;
+      try {
+        for (const width of [360, 760]) {
+          await page.setViewportSize({ width, height: 800 });
+          await show(long.native);
+          expect(await beside(PLOT), `${width}px`).toEqual([]);
+          expect(await names(PLOT, true), `${width}px`).not.toContain('Group');
+          expect(await tall('.br-figure'), `${width}px`).toBeLessThanOrEqual(720);
+          expect(await faults(page), `${width}px`).toEqual([]);
+          const own = await drawing(page, PLOT);
+          await html(long, own.wide);
+          expect(await beside('.fig-plot > svg'), `${width}px`).toEqual([]);
+          expect(await names('.fig-plot > svg', true), `${width}px`).not.toContain('Group');
+          expect(await tall('body'), `${width}px`).toBeLessThanOrEqual(720);
+          await page.goto(HOST);
+          // Upright, from the chart's own field or a look in words: the names turn under the bars.
+          for (const asked of [{ bars: 'upright' }, { look: { bars: 'vertical' } }]) {
+            await page.setViewportSize({ width, height: 800 });
+            await show({ ...long.native, ...asked });
+            expect(await names(PLOT, true), `${width}px ${JSON.stringify(asked)}`).toBe(
+              LONG.join(' ')
+            );
+            expect(await faults(page), `${width}px ${JSON.stringify(asked)}`).toEqual([]);
+          }
+          const wide = (await drawing(page, PLOT)).wide;
+          await html({ ...long, look: 'make the bars vertical' }, wide);
+          expect(await names('.fig-plot > svg', true), `${width}px`).toBe(LONG.join(' '));
+          await page.goto(HOST);
+        }
+        expect(errors).toEqual([]);
+      } finally {
+        await page.close();
+      }
+    },
+    120_000
+  );
 
   it('lead a name moved off its curve from where the curve ends', async () => {
     const { page, show, errors } = await stage({});

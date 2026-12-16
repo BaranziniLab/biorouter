@@ -221,6 +221,9 @@ pub struct Adapter {
     pub tone: bool,
     /// Settings and parts of the page that this kind never has.
     idle: Vec<String>,
+    /// A bar chart whose bars may stand or lie on their side, and where its payload keeps the names under them
+    /// ("labels", or "points.label"). Only these take `bars`.
+    pub turns: Option<String>,
 }
 
 impl Adapter {
@@ -230,7 +233,8 @@ impl Adapter {
         !self.deferred
             && (self.idle.iter().any(|idle| idle == key)
                 || (self.axes.is_none() && ["grid", "tick", "axis"].contains(&key))
-                || (key == "gap" && self.main != "bar"))
+                || (key == "gap" && self.main != "bar")
+                || (key == "bars" && self.turns.is_none()))
     }
 
     /// The mark type a type named in words is in this kind: a bar chart's points are its raw ones, its
@@ -2843,6 +2847,11 @@ pub fn reference(kind: &str) -> String {
     } else {
         ""
     };
+    let bars = if adapter.turns.is_some() {
+        " bars: upright or sideways."
+    } else {
+        ""
+    };
     [
         format!("Look for {kind}. Send only what differs; the rest stays the default."),
         format!("Marks: {marks}, title, axis, tick, key, caption."),
@@ -2860,7 +2869,7 @@ pub fn reference(kind: &str) -> String {
         "only: what keeps its color, the rest turn gray: \"TP53\", a list or {\"top\": 2}.".into(),
         format!("marks: a name, a group, a mark word (\"points\", \"lines\", \"names\", \"title\"), \"TP*\", a list, or {{\"where\": \"{test}\", \"top\": 10, \"bottom\": 3, \"group\": [...], \"not\": ...}}."),
         format!(
-            "In a rule: color, size, shape ({}), hollow, opacity, width, dash ({}), label (true, false or text), ring, edge, hidden, order (front, back), key (this rule's name in the key, or false). \"default\" takes any setting or change back.{gap}{less}",
+            "In a rule: color, size, shape ({}), hollow, opacity, width, dash ({}), label (true, false or text), ring, edge, hidden, order (front, back), key (this rule's name in the key, or false). \"default\" takes any setting or change back.{gap}{bars}{less}",
             W.shapes.join(", "),
             super::names(&W.dashes)
         ),

@@ -1892,11 +1892,21 @@ export function barsShown(component: Component): string | undefined {
   return top < all ? `${top} of ${all}` : undefined;
 }
 
+/** Which way a chart's own `bars` says its bars run, in the words the look reads them by. */
+const barWay = (bars: unknown) =>
+  bars === 'upright' || bars === 'vertical'
+    ? 'upright'
+    : bars === 'sideways' || bars === 'horizontal'
+      ? 'sideways'
+      : undefined;
+
 export function BarChart(props: ScientificProps) {
   const chart = useChart('Bar chart', props);
   const { figure, look, points, series, names, colors, highlight } = chart;
   const { xTitle, yTitle, yText, problem } = chart;
   const { top } = chart.component;
+  // Which way the bars run, when the look or the chart says so; else the names decide.
+  const way = look.bars ?? barWay(chart.component.bars);
   const many = names.length > 1;
   const groups = useMemo(() => {
     const at = new Map<number, { s: number; p: Point & { i: number } }[]>();
@@ -1947,10 +1957,15 @@ export function BarChart(props: ScientificProps) {
       const n = list.length;
       const fits = core.namesFit(text, (width - size * 3.6) / n, size);
       // Names stand under the bars, wrapped or turned; longer ones lay the bars on their side. Numbers stay upright
-      // and print every nth one.
+      // and print every nth one. Bars asked upright stand, and their long names turn; bars asked sideways lie down.
       const sideways = Math.ceil(n * (slots * size * 1.3 + size) + size * 5);
       const up =
-        fits || !named || core.namesStand(text, (width - size * 3.6) / n, size) || sideways > 1600;
+        way === 'upright' ||
+        (way !== 'sideways' &&
+          (fits ||
+            !named ||
+            core.namesStand(text, (width - size * 3.6) / n, size) ||
+            sideways > 1600));
       const thin = up && !fits && !named;
       if (!up) pen.height = Math.max(pen.height, sideways);
       const a = pen.axes(
@@ -2013,7 +2028,7 @@ export function BarChart(props: ScientificProps) {
       );
       return marks;
     },
-    [groups, points, names, colors, highlight, xTitle, yTitle, yText, many, look, figure]
+    [groups, points, names, colors, highlight, xTitle, yTitle, yText, many, look, figure, way]
   );
   const keys = useMemo(
     () => (many ? keyOf(names, colors, 'bar') : undefined),

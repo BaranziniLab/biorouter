@@ -148,6 +148,10 @@ describe('figure core', () => {
         expect(C.ticks(low, high, length, 72).values.length).toBeGreaterThanOrEqual(3);
     // Where a finer step would print numbers over each other, the round step stays.
     expect(C.ticks(0, 9.1, 60, 72, () => 22).text).toEqual(['0', '5']);
+    // An axis too short for three numbers that do not touch, beside long names on a phone, keeps two.
+    const room = (t: string) => C.widthOf(t, 16) + 12;
+    expect(C.ticks(0, 19, 64, 130, room).text).toEqual(['0', '10']);
+    expect(C.ticks(0, 19, 120, 130, room).text).toEqual(['0', '5', '10', '15']);
   });
 
   it('draws no grid and leaves room for both axis titles', () => {
@@ -290,6 +294,21 @@ describe('figure core', () => {
     'MOG antibody disease',
   ];
   const patients = Array.from({ length: 25 }, (_, i) => 'Patient ' + (i + 1));
+  // The names of a live check: twelve groups, each with a long description.
+  const longNames = [
+    'high-dose untreated cohort',
+    'low-dose treated cohort',
+    'placebo-controlled baseline cohort',
+    'extended follow-up responder cohort',
+    'early-onset non-responder cohort',
+    'late-onset combination therapy cohort',
+    'pediatric standard-of-care cohort',
+    'elderly reduced-dose cohort',
+    'high-risk adjuvant therapy cohort',
+    'low-risk observation-only cohort',
+    'crossover rescue therapy cohort',
+    'maintenance-phase long-term cohort',
+  ].map((d, i) => `Group ${i + 1} ${d}`);
   it.each([
     [['Healthy', 'Stage I', 'Stage II', 'Stage III'], 700, 18],
     [long, 700, 18],
@@ -417,6 +436,68 @@ describe('figure core', () => {
     );
     expect(steep.xTicks.every ?? 1).toBe(1);
     expect(steep.xTicks.note).toBeUndefined();
+  });
+
+  // Twelve long names down the side of a phone-wide chart wrapped to four lines each in a third of the width, so every row
+  // was four lines tall and the answer cut the figure after five of them.
+  it('gives long names down the side the width for two lines each, so the rows stay tight', () => {
+    const value = { domain: [0, 100] as [number, number], title: 'Value' };
+    // The figure in an answer in a window 360px wide.
+    const narrow = C.layout({
+      width: 300,
+      height: 320,
+      size: 15,
+      x: value,
+      y: { names: longNames },
+    });
+    expect(narrow.yTicks.text.map((t) => [t].flat().length)).toEqual(longNames.map(() => 2));
+    expect(narrow.yTicks.text.map((t) => [t].flat().join(' '))).toEqual(longNames);
+    // Rows two lines tall: the figure is shorter than the height an answer shows whole.
+    expect(narrow.needs).toBeLessThanOrEqual(600);
+    expect(narrow.plot.right - narrow.plot.left).toBeGreaterThan(4 * 15 - 1);
+    // On that short axis the numbers still stand apart.
+    const xs = narrow.xTicks.values.map(narrow.x),
+      ws = narrow.xTicks.text.map((t) => C.widthOf([t].flat().join(''), 15));
+    xs.forEach(
+      (x, i) => i && expect(x - xs[i - 1]).toBeGreaterThan((ws[i] + ws[i - 1]) / 2 + 15 / 2)
+    );
+    // Names that take two lines in a third of the width keep it, so a wide figure is as it was.
+    const wide = C.layout({ width: 760, height: 441, size: 18, x: value, y: { names: longNames } });
+    expect(wide.yTicks.text).toEqual(longNames.map((n) => C.wrap(n, 760 * 0.36, 18).lines));
+    // With too little room for two lines, the names still take what makes the rows least tall, and the plot keeps its room.
+    const tight = C.layout({
+      width: 280,
+      height: 320,
+      size: 15,
+      x: value,
+      y: { names: longNames },
+    });
+    const row = (text: string[][]) => {
+      const halves = text.map((t) => (t.length * 15 * 1.25) / 2);
+      const apart = halves.map((h, i) => h + Math.max(halves[i - 1] ?? h, halves[i + 1] ?? h));
+      return Math.max(...apart) + 15 * 0.25;
+    };
+    const frame = 320 - (tight.plot.bottom - tight.plot.top);
+    const third = longNames.map((n) => C.wrap(n, 280 * 0.36, 15).lines);
+    expect(tight.needs).toBeLessThan(frame + longNames.length * row(third));
+    expect(tight.plot.right - tight.plot.left).toBeGreaterThan(4 * 15 - 1);
+  });
+
+  // Bars stood up by request, twelve long names under them: turned less than upright, the first names took so much room
+  // to the left that every second name was left out, where hanging straight down all of them fit.
+  it('hangs long names straight down rather than leave any out', () => {
+    const L = C.layout({
+      width: 344,
+      height: 320,
+      size: 15,
+      x: { names: longNames },
+      y: { domain: [0, 100], title: 'Value' },
+    });
+    expect(L.xTicks.turn).toBe(90);
+    expect(L.xTicks.every ?? 1).toBe(1);
+    expect(L.xTicks.note).toBeUndefined();
+    expect(L.xTicks.text.map((t) => [t].flat().join(' '))).toEqual(longNames);
+    expect(L.x(1) - L.x(0)).toBeGreaterThanOrEqual(S.axis.turnClear * 15);
   });
 
   it('reads a run of times or doses as a scale, and numbered groups as names', () => {

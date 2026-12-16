@@ -1423,6 +1423,109 @@
      }
     ]
    }
+  },
+  "longBars": {
+   "type": "bar",
+   "title": "Twelve groups",
+   "labels": [
+    "Group 1 high-dose untreated cohort",
+    "Group 2 low-dose treated cohort",
+    "Group 3 placebo-controlled baseline cohort",
+    "Group 4 extended follow-up responder cohort",
+    "Group 5 early-onset non-responder cohort",
+    "Group 6 late-onset combination therapy cohort",
+    "Group 7 pediatric standard-of-care cohort",
+    "Group 8 elderly reduced-dose cohort",
+    "Group 9 high-risk adjuvant therapy cohort",
+    "Group 10 low-risk observation-only cohort",
+    "Group 11 crossover rescue therapy cohort",
+    "Group 12 maintenance-phase long-term cohort"
+   ],
+   "yAxisLabel": "Value",
+   "datasets": [
+    {
+     "label": "Value",
+     "data": [
+      72,
+      35,
+      18,
+      86,
+      44,
+      61,
+      27,
+      53,
+      90,
+      12,
+      67,
+      39
+     ]
+    }
+   ]
+  },
+  "longPoints": {
+   "component": "BarChart",
+   "points": [
+    {
+     "x": 1,
+     "y": 72,
+     "label": "Group 1 high-dose untreated cohort"
+    },
+    {
+     "x": 2,
+     "y": 35,
+     "label": "Group 2 low-dose treated cohort"
+    },
+    {
+     "x": 3,
+     "y": 18,
+     "label": "Group 3 placebo-controlled baseline cohort"
+    },
+    {
+     "x": 4,
+     "y": 86,
+     "label": "Group 4 extended follow-up responder cohort"
+    },
+    {
+     "x": 5,
+     "y": 44,
+     "label": "Group 5 early-onset non-responder cohort"
+    },
+    {
+     "x": 6,
+     "y": 61,
+     "label": "Group 6 late-onset combination therapy cohort"
+    },
+    {
+     "x": 7,
+     "y": 27,
+     "label": "Group 7 pediatric standard-of-care cohort"
+    },
+    {
+     "x": 8,
+     "y": 53,
+     "label": "Group 8 elderly reduced-dose cohort"
+    },
+    {
+     "x": 9,
+     "y": 90,
+     "label": "Group 9 high-risk adjuvant therapy cohort"
+    },
+    {
+     "x": 10,
+     "y": 12,
+     "label": "Group 10 low-risk observation-only cohort"
+    },
+    {
+     "x": 11,
+     "y": 67,
+     "label": "Group 11 crossover rescue therapy cohort"
+    },
+    {
+     "x": 12,
+     "y": 39,
+     "label": "Group 12 maintenance-phase long-term cohort"
+    }
+   ]
   }
  },
  "cases": [
@@ -3573,7 +3676,7 @@
     "labels": "fewer",
     "font": "Arial"
    },
-   "say": "Look: Not applied as asked: labels: this figure has no names to show or hide. Done as asked, but the default draws no grid, so nothing changed there; at this width the bars may run sideways so their names fit.",
+   "say": "Look: Not applied as asked: labels: this figure has no names to show or hide. Done as asked, but the default draws no grid, so nothing changed there; the bars may run sideways so their names fit, unless the look says {\"bars\": \"upright\"}.",
    "labels": "fewer",
    "frame": {
     "text": 10.666666666666666,
@@ -5012,7 +5115,7 @@
     "text": "7pt",
     "font": "Arial"
    },
-   "say": "Look: Done as asked, but at this width the bars may run sideways so their names fit.",
+   "say": "Look: Done as asked, but the bars may run sideways so their names fit, unless the look says {\"bars\": \"upright\"}.",
    "labels": "auto",
    "frame": {
     "text": 9.333333333333332,
@@ -9775,6 +9878,140 @@
      }
     }
    ]
+  },
+  {
+   "name": "bars stand upright, in the word a model uses",
+   "kind": "chart.bar",
+   "payload": "longBars",
+   "look": {
+    "bars": "vertical"
+   },
+   "canonical": {
+    "bars": "upright"
+   },
+   "say": "",
+   "styles": []
+  },
+  {
+   "name": "an orientation of horizontal lays the bars on their side",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "orientation": "horizontal"
+   },
+   "canonical": {
+    "bars": "sideways"
+   },
+   "say": "",
+   "styles": []
+  },
+  {
+   "name": "a look that only asks for vertical bars is that setting",
+   "kind": "chart.bar",
+   "payload": "longBars",
+   "look": "make the bars vertical",
+   "canonical": {
+    "bars": "upright"
+   },
+   "say": "",
+   "styles": []
+  },
+  {
+   "name": "a look that turns the chart sideways is that setting",
+   "kind": "BarChart",
+   "payload": "longPoints",
+   "look": "turn the chart sideways",
+   "canonical": {
+    "bars": "sideways"
+   },
+   "say": "",
+   "styles": []
+  },
+  {
+   "name": "horizontal bars, said in a setting",
+   "kind": "BarChart",
+   "payload": "longPoints",
+   "look": {
+    "bars": "horizontal bars"
+   },
+   "canonical": {
+    "bars": "sideways"
+   },
+   "say": "",
+   "styles": []
+  },
+  {
+   "name": "a sentence that asks for more than the bars is not read as the bars",
+   "kind": "chart.bar",
+   "payload": "longBars",
+   "look": "make the text larger and the bars vertical",
+   "canonical": null,
+   "say": "Look: Not applied as asked: look is not JSON, so the default look stays; it takes settings, such as {\"text\": \"larger\", \"only\": {\"top\": 2}, \"rules\": [{\"marks\": \"TP53\", \"color\": \"navy\"}]}.",
+   "styles": []
+  },
+  {
+   "name": "bars that run neither way are refused",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "bars": "diagonal",
+    "text": "larger"
+   },
+   "canonical": {
+    "text": "x1.2"
+   },
+   "say": "Look: Not applied as asked: bars \"diagonal\" is not upright or sideways.",
+   "styles": []
+  },
+  {
+   "name": "bars in a figure with no bars to turn",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "bars": "upright"
+   },
+   "canonical": {
+    "bars": "upright"
+   },
+   "say": "Look: Not applied as asked: bars: only a bar chart of named groups can turn its bars.",
+   "styles": []
+  },
+  {
+   "name": "a histogram keeps its bars upright",
+   "kind": "histogram",
+   "payload": "bins",
+   "look": {
+    "direction": "sideways"
+   },
+   "canonical": {
+    "bars": "sideways"
+   },
+   "say": "Look: Not applied as asked: bars: only a bar chart of named groups can turn its bars.",
+   "styles": []
+  },
+  {
+   "name": "a look on long names says the bars may lie down, and how to stand them",
+   "kind": "chart.bar",
+   "payload": "longBars",
+   "look": {
+    "text": "larger"
+   },
+   "canonical": {
+    "text": "x1.2"
+   },
+   "say": "Look: Done as asked, but the bars may run sideways so their names fit, unless the look says {\"bars\": \"upright\"}.",
+   "styles": []
+  },
+  {
+   "name": "bars auto takes the setting back",
+   "kind": "BarChart",
+   "payload": "longPoints",
+   "look": {
+    "bars": "auto"
+   },
+   "canonical": null,
+   "say": "Look: Done as asked, but the bars may run sideways so their names fit, unless the look says {\"bars\": \"upright\"}.",
+   "styles": []
   }
  ],
  "merges": [
@@ -10379,6 +10616,46 @@
       "color": "navy"
      }
     ]
+   }
+  },
+  {
+   "name": "bars stay through a change of text",
+   "stored": {
+    "bars": "upright"
+   },
+   "next": {
+    "text": "larger"
+   },
+   "merged": {
+    "bars": "upright",
+    "text": "x1.2"
+   }
+  },
+  {
+   "name": "a later way for the bars wins",
+   "stored": {
+    "bars": "upright",
+    "text": "x1.2"
+   },
+   "next": {
+    "bars": "sideways"
+   },
+   "merged": {
+    "bars": "sideways",
+    "text": "x1.2"
+   }
+  },
+  {
+   "name": "bars auto takes the way back",
+   "stored": {
+    "bars": "sideways",
+    "text": "x1.2"
+   },
+   "next": {
+    "bars": "auto"
+   },
+   "merged": {
+    "text": "x1.2"
    }
   }
  ]

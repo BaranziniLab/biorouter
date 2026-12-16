@@ -953,6 +953,8 @@ struct Look {
     x: Option<Map<String, Value>>,
     y: Option<Map<String, Value>>,
     shapes: Option<bool>,
+    /// Which way a bar chart's bars run: "upright" or "sideways". Unset, the names decide.
+    bars: Option<&'static str>,
     preset: Vec<String>,
     rules: Vec<Rule>,
     reset_all: bool,
@@ -1031,6 +1033,7 @@ impl Look {
             "x" => self.x = None,
             "y" => self.y = None,
             "shapes" => self.shapes = None,
+            "bars" => self.bars = None,
             "preset" => self.preset.clear(),
             "rules" => self.rules.clear(),
             "only" => self.rules.retain(|rule| !rule.only),
@@ -1119,6 +1122,95 @@ fn instead(given: &str) -> Option<&'static String> {
     (words.get(&word)).or_else(|| words.get(word.strip_suffix('s').unwrap_or(&word)))
 }
 
+/// Which way bars run, from a word or a short request ("vertical", "make the bars horizontal", "turn the chart
+/// sideways"): one way, and every other word one that only says what is turned. Anything else reads as no way at
+/// all. look.mjs has the same.
+fn bars_of(given: &str) -> Option<&'static str> {
+    const WAYS: [(&str, &[&str]); 2] = [
+        (
+            "upright",
+            &[
+                "upright",
+                "vertical",
+                "vertically",
+                "standing",
+                "stand",
+                "up",
+                "column",
+                "columns",
+            ],
+        ),
+        (
+            "sideways",
+            &[
+                "sideways",
+                "horizontal",
+                "horizontally",
+                "side",
+                "lying",
+                "flat",
+            ],
+        ),
+    ];
+    const FILLER: [&str; 33] = [
+        "make", "the", "bars", "bar", "chart", "charts", "graph", "plot", "figure", "turn",
+        "rotate", "flip", "it", "a", "lay", "on", "its", "their", "them", "put", "draw", "show",
+        "set", "please", "be", "to", "run", "should", "with", "so", "they", "are", "in",
+    ];
+    let mut way = None;
+    for word in lower(given)
+        .split(|c: char| !c.is_ascii_lowercase())
+        .filter(|w| !w.is_empty())
+    {
+        let here = WAYS
+            .iter()
+            .find(|(_, words)| words.contains(&word))
+            .map(|(w, _)| *w);
+        match (here, way) {
+            (Some(here), Some(was)) if here != was => return None,
+            (Some(here), _) => way = Some(here),
+            (None, _) if !FILLER.contains(&word) => return None,
+            (None, _) => {}
+        }
+    }
+    way
+}
+
+/// Past about 9 em (18 letters) a name cannot stand turned under its bar, so the bars may lie down.
+const LONG_BAR_NAME: usize = 18;
+const SIDEWAYS: &str =
+    r#"the bars may run sideways so their names fit, unless the look says {"bars": "upright"}"#;
+
+/// Whether the figure's own data says which way its bars run (a chart's `bars`).
+fn told_bars(payload: &Value) -> bool {
+    payload["bars"].as_str().and_then(bars_of).is_some()
+}
+
+/// What a figure drawn with no look chooses by itself, and how to change it, in one sentence for the model: a bar
+/// chart of named groups lays its bars on their side when the names are too long to stand under them. None where
+/// it chooses nothing, or its data says which way.
+pub fn chosen_by_itself(kind: &str, payload: &Value) -> Option<String> {
+    let names = marks::adapter(kind).turns.as_deref()?;
+    (!told_bars(payload) && longest_bar_name(names, payload) > LONG_BAR_NAME).then(|| {
+        let mut said = SIDEWAYS.to_owned();
+        if let Some(first) = said.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        said + "."
+    })
+}
+
+/// How long, in letters, the longest name under a chart's bars is. `names` says where the payload keeps them:
+/// "labels", or "points.label".
+fn longest_bar_name(names: &str, payload: &Value) -> usize {
+    let (list, key) = names.split_once('.').unwrap_or((names, ""));
+    (payload[list].as_array().into_iter().flatten())
+        .filter_map(|x| if key.is_empty() { x } else { &x[key] }.as_str())
+        .map(|n| n.chars().count())
+        .max()
+        .unwrap_or(0)
+}
+
 /// A look (an object, its JSON text, or a bare list of rules) in the form the rest of this file reads.
 fn normalize(raw: &Value, issues: &mut Issues) -> Option<Look> {
     let parsed;
@@ -1131,12 +1223,19 @@ fn normalize(raw: &Value, issues: &mut Issues) -> Option<Look> {
                 parsed = v;
                 given = &parsed;
             }
-            Err(_) => {
-                issues.say(format!(
-                    "look is not JSON, so the default look stays; it takes settings, such as {EXAMPLE}"
-                ));
-                return None;
-            }
+            // A look that is only a request about the bars ("make the bars vertical") is that setting.
+            Err(_) => match bars_of(s) {
+                Some(way) => {
+                    parsed = json!({ "bars": way });
+                    given = &parsed;
+                }
+                None => {
+                    issues.say(format!(
+                        "look is not JSON, so the default look stays; it takes settings, such as {EXAMPLE}"
+                    ));
+                    return None;
+                }
+            },
         },
         _ => {}
     }
@@ -1457,6 +1556,10 @@ fn setting(
                 "a label amount ({}, or a number)",
                 W.labels.join(", ")
             ))),
+        },
+        "bars" => match v.as_str().and_then(bars_of) {
+            Some(way) => out.bars = Some(way),
+            None => issues.say(expected("upright or sideways".into())),
         },
         "shapes" => match switch(v, &["on", "yes", "true"], &["off", "no", "false", "none"]) {
             Some(shapes) => out.shapes = Some(shapes),
@@ -2305,6 +2408,7 @@ fn canonical(look: &Look) -> Option<Value> {
     put("x", look.x.clone().map(Value::Object));
     put("y", look.y.clone().map(Value::Object));
     put("shapes", look.shapes.map(|v| json!(v)));
+    put("bars", look.bars.map(|v| json!(v)));
     put(
         "preset",
         match look.preset.as_slice() {
@@ -2383,6 +2487,7 @@ fn merge(earlier: Option<&Look>, later: Option<&Look>, issues: &mut Issues) -> O
     replace(&mut out.labels, &b.labels);
     replace(&mut out.font, &b.font);
     replace(&mut out.shapes, &b.shapes);
+    replace(&mut out.bars, &b.bars);
     if !b.preset.is_empty() {
         out.preset.clone_from(&b.preset);
     }
@@ -2544,6 +2649,7 @@ fn unread(look: &mut Look, payload: &Value) -> Vec<String> {
         ("height", look.height.is_some(), figure),
         ("gap", look.gap.is_some(), false),
         ("shapes", look.shapes.is_some(), false),
+        ("bars", look.bars.is_some(), false),
         ("palette", look.palette.is_some(), palette),
         ("legend", look.legend.is_some(), keyed),
         ("grid", look.grid.is_some(), axes),
@@ -2628,6 +2734,7 @@ fn unfit(look: &mut Look, kind: &str, payload: &Value) -> Vec<String> {
             look.shapes.filter(|on| *on).and_then(|_| idle("shapes")),
         ),
         ("gap", look.gap.as_ref().and_then(|_| idle("gap"))),
+        ("bars", look.bars.and_then(|_| idle("bars"))),
         ("palette", palette),
         (
             "grid",
@@ -2886,6 +2993,7 @@ fn state(look: &Look, drawn: Option<Drawn>) -> String {
         let on = if on { "a shape per group" } else { "no shapes" };
         on.into()
     }));
+    parts.extend(look.bars.map(|way| format!("bars {way}")));
     if !look.preset.is_empty() {
         parts.push(format!("preset {}", look.preset.join(" and ")));
     }
@@ -3060,11 +3168,19 @@ fn reader_notes(look: &Look, kind: &str, payload: &Value, env: &Env) -> Vec<Stri
     }
     out.extend((unchanged(look, kind).iter()).map(|same| format!("{same}{NO_CHANGE}")));
     out.extend(held_height(look));
+    // A bar chart lays its bars on their side when the names do not fit under them, at a narrow width or with long
+    // names: said, as it was not asked, with how to keep them standing.
     let narrow = width.unit.is_some_and(|u| ["mm", "cm", "in"].contains(&u))
         || width.abs.is_some_and(|w| w < 560.0)
         || narrower;
-    if adapter.main == "bar" && narrow {
-        out.push("at this width the bars may run sideways so their names fit".into());
+    if let Some(names) = adapter
+        .turns
+        .as_deref()
+        .filter(|_| look.bars.is_none() && !told_bars(payload))
+    {
+        if narrow || longest_bar_name(names, payload) > LONG_BAR_NAME {
+            out.push(SIDEWAYS.into());
+        }
     }
     if leaves_an_axis_untitled(look) {
         out.push("an axis has no title now, which is hard to read".into());

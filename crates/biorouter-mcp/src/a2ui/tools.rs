@@ -369,29 +369,36 @@ adjust = Controls([{name:"p", label:"P below", type:"choice", value:$/p, options
     }))
 }
 
-/// One line on what the view's looks could not do, or empty. The components are read in the order they are
-/// shown, with the values they are bound to.
+/// One line on what the view's looks could not do, or empty, and what a figure with no look chose by itself. The
+/// components are read in the order they are shown, with the values they are bound to.
 fn look_line(messages: &[Value]) -> String {
-    let mut looks = Vec::new();
+    let (mut looks, mut chosen) = (Vec::new(), Vec::new());
     for surface in super::fold(messages).unwrap_or_default() {
         let mut pending = vec!["root"];
         while let Some(id) = pending.pop() {
             let Some(component) = surface.components.get(id) else {
                 continue;
             };
-            if let (Some(look), Some(kind)) =
-                (component.get("look"), component["component"].as_str())
-            {
-                looks.push((
+            match (component.get("look"), component["component"].as_str()) {
+                (Some(look), Some(kind)) => looks.push((
                     id.to_owned(),
                     look::check(Some(look), None, kind, component),
-                ));
+                )),
+                (None, Some(kind)) => chosen.extend(look::chosen_by_itself(kind, component)),
+                _ => {}
             }
             let children: Vec<&str> = children(component).collect();
             pending.extend(children.into_iter().rev());
         }
     }
-    look::say_each(&looks)
+    chosen.dedup();
+    let said = look::say_each(&looks);
+    [said]
+        .into_iter()
+        .chain(chosen)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 // A single component schema must resolve all its local references without
@@ -753,6 +760,43 @@ mod tests {
         assert_eq!(said.matches("Look: ").count(), 1, "{said}");
     }
 
+    /// A bar chart whose names are too long to stand under its bars lays them on their side by itself, and the
+    /// answer says so and how to stand them up, so the model is not left to guess the chart cannot.
+    #[test]
+    fn a_bar_chart_says_its_bars_may_run_sideways_and_how_to_stand_them() {
+        let said = |fields: &str| {
+            let source = format!(
+                "root = BarChart(points=[{{x:1,y:2,label:\"Group 1 high-dose untreated cohort\"}},{{x:2,y:5,label:\"Group 2 low-dose treated cohort\"}}]{fields})"
+            );
+            let shown = present(json!({ "express": source })).unwrap();
+            shown.content[1].as_text().unwrap().text.clone()
+        };
+        let line = said("");
+        assert!(
+            line.ends_with(
+                "\nThe bars may run sideways so their names fit, unless the look says {\"bars\": \"upright\"}."
+            ),
+            "{line}"
+        );
+        // Told which way, the chart has nothing to say.
+        for told in [
+            r#", bars="upright""#,
+            r#", bars="horizontal""#,
+            r#", look={bars:"vertical"}"#,
+        ] {
+            assert!(!said(told).contains("sideways"), "{told}: {}", said(told));
+        }
+        // Short names stand under their bars, and nothing is said.
+        let short =
+            present(json!({ "express": "root = BarChart(points=[{x:1,y:2,label:\"A\"}])" }))
+                .unwrap();
+        assert!(!short.content[1]
+            .as_text()
+            .unwrap()
+            .text
+            .contains("sideways"));
+    }
+
     type Asked = (CreateElicitationRequestParams, Meta);
 
     /// A client that answers every question the same way, and keeps the last one it was asked.
@@ -1100,7 +1144,7 @@ mod tests {
 
     #[test]
     fn each_legacy_kind_has_a_valid_figure_in_the_live_catalog() {
-        assert_eq!(FigureKind::ALL.len(), 33);
+        assert_eq!(FigureKind::ALL.len(), 34);
         for kind in FigureKind::ALL {
             let result = attach_figure(
                 CallToolResult::success(vec![]),
