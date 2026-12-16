@@ -70,15 +70,15 @@
       "id": "spoke",
       "name": "SPOKE Knowledge Graph",
       "organization": "BaranziniLab · UCSF",
-      "version": "v0.5.2",
-      "description": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Access requires a passcode from UCSF (see credentials page). Replaces SPOKEAgent.",
+      "version": "v0.5.3",
+      "description": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Connects through the SPOKE gateway with its shared public read-only account; no passcode is needed. Requires network access to the UCSF-hosted gateway. Replaces SPOKEAgent.",
       "tags": [
         "UCSF",
         "MCP",
         "Knowledge Graph"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-spoke",
-      "download": "https://github.com/BaranziniLab/biorouter-spoke/releases/download/v0.5.2/spokeagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-spoke/releases/download/v0.5.3/spokeagent.brxt",
       "filename": "spokeagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public",

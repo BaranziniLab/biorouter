@@ -401,7 +401,7 @@
           "kind": "dataset",
           "name": "SPOKE knowledge graph (Neo4j, about 43 million nodes)",
           "url": "https://spoke.rbvi.ucsf.edu",
-          "terms": "the lab's own graph; reached with a passcode from UCSF (SPOKEAgent's BAAM details and README); the sources it integrates keep their own terms",
+          "terms": "the lab's own graph; reached through the SPOKE gateway public read-only account; the sources it integrates keep their own terms",
           "credit": "Baranzini Lab, UCSF",
           "cite": null,
           "how": "read at run time"
@@ -436,7 +436,7 @@
       "written_for_biorouter": [],
       "earlier": [],
       "moved_to": null,
-      "licence_files": "https://github.com/BaranziniLab/biorouter-spoke/blob/v0.5.2/NOTICE",
+      "licence_files": "https://github.com/BaranziniLab/biorouter-spoke/blob/v0.5.3/NOTICE",
       "record": null
     },
     "codegraphagent": {
