@@ -98,11 +98,11 @@ For a full figure, call `a2ui__describe_figure` with a kind for its schema and e
 {"kind":"chart","data":{"type":"bar","labels":["North","South"],"datasets":[{"label":"Available desks","data":[4,7]}]}}
 ```
 
-Use `a2ui__render_dashboard` for a report with multiple panels. The built-in renderer packages all figure libraries locally and supplies the offline artifact alongside its A2UI description. A model-authored Figure can describe a result but cannot inject an HTML viewer. Draw most plots with kind `plot`: your table and a short script of layers, such as `plot({x: "dose", y: "viability"}).points()`, checked before the page is made. The other kinds are ready-made figures, examples and not a limit. The 34 kinds are listed below.
+Use `a2ui__render_dashboard` for a report with multiple panels. The built-in renderer packages all figure libraries locally and supplies the offline artifact alongside its A2UI description. A model-authored Figure can describe a result but cannot inject an HTML viewer. Draw most plots with [kind `plot`](plot-figures.md): your table and a short script of layers, such as `plot({x: "dose", y: "viability"}).points()`, checked before the page is made. The other kinds are ready-made figures, examples and not a limit. The 34 kinds are listed below.
 
 | Figure family | Kind |
 | --- | --- |
-| A plot of your own table, in layers | `plot` |
+| [A plot of your own table, in layers](plot-figures.md) | `plot` |
 | Comparisons and distributions | `chart`, `histogram`, `boxplot`, `bubble`, `area`, `radar`, `donut`, `gauge` |
 | Statistical results | `volcano`, `manhattan`, `kaplan_meier`, `forest` |
 | Connections and flows | `network`, `sankey`, `chord` |
@@ -113,6 +113,7 @@ Use `a2ui__render_dashboard` for a report with multiple panels. The built-in ren
 
 ## Related documentation
 
+- [Plot figures](plot-figures.md): the reference for kind `plot`
 - [Extensions and skills guide](../extensions-and-skills-guide.md)
 - [Figure libraries and offline display](../../desktop-ui/artifact-cdn-assets.md)
 - [Environment variables](../../configuration/environment-variables.md) for `BIOROUTER_AUTOVIS_CDN` and `BIOROUTER_AUTOVIS_DEBUG`

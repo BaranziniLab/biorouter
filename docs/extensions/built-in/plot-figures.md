@@ -40,10 +40,12 @@ Each figure gets its own id. The part from `Drawn:` on is the receipt: what the 
 | `caption` | What a reader needs to read the figure. | 600 characters |
 | `table` | The data: CSV text, rows, columns, or several tables by name. | 256 KiB as JSON |
 | `script` | JavaScript that draws the figure, with the words below. | 32 KiB |
-| `layers` | The same figure written without code. | 64 layers |
-| `controls` | Sliders, lists, switches and frames under the figure. | 4 controls |
+| `layers` | The same figure written without code. | 64 layers, 32 KiB as JSON |
+| `controls` | Sliders, lists, switches and frames under the figure. | 4 controls, 16 KiB as JSON |
 
-Give `script` or `layers`, never both. The whole call Biorouter keeps stays under 512 KiB, measured after any linked table is put in. `input` is read as `table`, and a script may read `INPUT` as `TABLE`. Both are older spellings.
+Give `script` or `layers`, never both. Every other field, such as `plot`, `x`, `y` and `colors` beside `layers`, counts toward one limit of 16 KiB as JSON together. The whole call Biorouter keeps stays under 512 KiB, measured after any linked table is put in. `input` is read as `table`, and a script may read `INPUT` as `TABLE`. Both are older spellings.
+
+`data` may also be sent as JSON written in a string. It is read as the object, and the chat keeps the object. A string that does not parse is refused with a sentence that says where it breaks.
 
 ## The table
 
@@ -75,14 +77,14 @@ This call keeps one patient's doses and events as two tables:
 ```
 
 ```text
-Drawn: 4 bars, 5 points. At 360px 2 names had no free place and read on hover: Scan: partial response, Scan: stable.
+Drawn: 4 bars, 5 points. At 760px 1 name had no free place and reads on hover: Scan: stable. At 360px 2 names had no free place and read on hover: Scan: partial response, Scan: stable.
 ```
 
 CSV text is also the plainest spelling for the [secret guard](../../security/secret-guard.md#which-string-is-a-figures-script). In rows, a column's name decides how the guard reads its cells: a column named `script` or `description` is read as a command, and one named `file` or `path` as a path. A cell is refused only when it names a secret file, but CSV text has no such columns: it is read as prose.
 
 ### A table from another figure
 
-A table, or one table of several, may be `{"from": "<figure id>"}` to draw from a figure already in the chat. A plot gives its own table. Another kind gives its whole data, which the script reshapes. Only the calling chat's figures are found, and a call that may not read the chat finds none. The sentences for a link that does not work are in [What is refused before anything runs](#what-is-refused-before-anything-runs).
+A table, or one table of several, may be `{"from": "<figure id>"}` to draw from a figure already in the chat. A plot gives its own table, and a custom figure gives its `input`. Any other kind holds no table, so a link to it is refused. Only the calling chat's figures are found, and a call that may not read the chat finds none. The sentences for a link that does not work are in [What is refused before anything runs](#what-is-refused-before-anything-runs).
 
 ## The script
 
@@ -119,7 +121,7 @@ Each layer may take its own table first, then its options. It inherits the plot'
 | `.line()` | a line through the rows, or a curve of a function | `series`, `order: "given"`, `step`, `dash`, `weight`, `domain` |
 | `.area()` | an area down to zero, or a band between two columns | `stack`, `step` |
 | `.bars()` | a bar for each row or group | `of`, `stack`, `label` |
-| `.errors()` | error bars | `by`, `of` |
+| `.errors()` | error bars | `by`, `of`, `weight` |
 | `.box()` | a box and whiskers for each group | |
 | `.density()` | a smooth distribution | `side`, `trim` |
 | `.hist()` | a histogram | `bins` |
@@ -133,7 +135,7 @@ Each layer may take its own table first, then its options. It inherits the plot'
 | `.bracket(a, b, p)` | a significance bracket | stars from a number `p`, or a text |
 | `.draw((pen) => ...)` | anything else, on the plot's scale | `pen.x(v)`, `pen.y(v)`, `pen.line`, `pen.path`, `pen.circle`, `pen.bar`, `pen.text`, `pen.color` |
 
-The layers from `.points()` to `.ellipse()` also take `x`, `y`, `color`, `hover` (a column shown on hover) and `as` (the layer's own name, for looks and sentences). All but `.fit()` take `legend: false`, which keeps the layer's groups out of the key. The options most scripts need:
+The layers from `.points()` to `.ellipse()` also take `x`, `y`, `color`, `hover` (a column shown on hover), `as` (the layer's own name, for looks and sentences) and `legend: false`, which keeps the layer's groups out of the key. `plot({legend: false})` keeps every layer's groups out, unless a layer says otherwise. All of them but `.text()` take `opacity`, a number from 0 to 1. `.errors()` takes `weight`, as `.line()` and `.links()` do: `.bars({of: "mean", opacity: 0.55}).errors({by: "sem", weight: 2})`. `.text()`, `.rule()`, `.band()` and `plot()` take no `opacity`, and the sentence that refuses it says what to use instead. The options most scripts need:
 
 - `of` joins the rows that share one place: `"mean"`, `"median"`, `"count"`, `"sum"`, `"min"` or `"max"`.
 - `by` on error bars is `"sem"`, `"sd"` or `"ci"` around the mean, `"iqr"` or `"range"` around the median, or a column that holds the half width.
@@ -143,7 +145,7 @@ The layers from `.points()` to `.ellipse()` also take `x`, `y`, `color`, `hover`
 - A number on an axis of names is a place: 0 is the first name, 0.5 is halfway to the second.
 - A line joins its points in x order. `order: "given"` keeps the table's order.
 
-Words from other libraries are read where they mean the same thing: `colour` and `fill` as `color`, `xend` as `x2`, `nudge_x` as `dx`, ggplot2's `position` and `group`, and layer names such as `scatter`, `geom_point`, `errorbar` or `violin`. A word the kit does not know is refused with the words it does take.
+Words from other libraries are read where they mean the same thing: `colour` and `fill` as `color`, `xend` as `x2`, `nudge_x` as `dx`, ggplot2's `position` and `group`, and layer names such as `scatter`, `geom_point`, `errorbar` or `violin`. A word the kit does not know is refused with the words it does take, and `alpha` or `transparency`, on a layer that takes `opacity`, with `Did you mean "opacity"?` as well.
 
 ### Axes, colors and titles
 
@@ -151,6 +153,8 @@ Words from other libraries are read where they mean the same thing: `colour` and
 - `.colors({Up: "terracotta", Down: "blue", Other: "gray"})` gives each group a color. `.colors({log: true})` spreads a number color over decades.
 - `.shapes({Response: "triangle-right"})` gives a group a shape.
 - `.title("A panel")` names one panel. The figure's own title is the `title` in `data`.
+
+A plot gives its groups the ten muted colors of the figure style in turn. Past the tenth, each group is drawn in gray, and the receipt names those groups in one sentence: `Groups past the tenth (Lambda, Mu) share the gray; group them or split the figure.` Past three names it counts the rest, as `(Lambda, Mu, Nu and 2 more)`. A group the script colors itself with `.colors()` is not named, and neither is a quiet name such as `Other` or `NS`, which is gray on purpose and uses up no color.
 
 ### Spans
 
@@ -288,7 +292,7 @@ The script runs once before the page is made, at 760 and 360 pixels, the two wid
 | The script | The model is told |
 | ---------- | ----------------- |
 | misspells a column | `This figure could not be drawn. bars: no column "genotyp" for x. Did you mean "genotype"? The table has genotype, treatment, weight. Line 1: plot({x: "genotyp", y: "weight"}).bars({of: "mean"})` |
-| uses an option the layer does not have | `This figure could not be drawn. points has no option "alpha". It takes x, y, color, hover, as, shape, size, name, label, width, shift, of, open, dodge, legend. Line 1: plot({x: "genotype", y: "weight"}).points({radius: 3, alpha: 0.5})` |
+| uses an option the layer does not have | `This figure could not be drawn. points has no option "alpha". Did you mean "opacity"? It takes x, y, color, hover, as, shape, size, name, label, width, shift, of, open, dodge, legend, opacity. Line 1: plot({x: "genotype", y: "weight"}).points({radius: 3, alpha: 0.5})` |
 | asks for a layer the kit does not have | `This figure could not be drawn. plot has no .pie(). Its layers are .points, .line, .area, .bars, .errors, .box, .density, .hist, .tiles, .text, .links, .fit, .ellipse. Line 1: plot({x: "genotype", y: "weight"}).geom_point().pie()` |
 | throws an error | `This figure could not be drawn. TypeError: r.weight.toFixed is not a function. Line 1: const m = TABLE.map((r) => r.weight.toFixed(1))` |
 | makes a plot with no layer | `Nothing was drawn. A plot has no layer, so it is empty. Add one, as .points().` |
@@ -296,6 +300,10 @@ The script runs once before the page is made, at 760 and 360 pixels, the two wid
 | puts two rows in one bar | `Drawn: 5 bars. bars: 1 row of 6 left out: no number in "weight" (row 5 holds "NA"). bars: 2 rows share one place (WT, Vehicle), so bars cover each other. Say of: "mean", or stack: true.` |
 | reads several tables without naming one | `This figure could not be drawn. points: TABLE holds several tables (a, b). Name one: plot(TABLE.a, {...}). Line 1: plot({x: "genotype", y: "weight"}).points()` |
 | fails at one value of a control | `Drawn: 5 points. Controls: floor = 22. With floor = 40 the script fails: no mouse is heavier than 40. Line 2: if (!keep.length) throw new Error("no mouse is heavier than " + VALUE.floor)` |
+| writes words from another table over heat map cells they do not label | `Drawn: 12 cells, 3 words. At 760px 3 words of text sit on cells they do not label: "TP53", "MYC", "EGFR". Put them in a plot beside the cells, as .right(plot(table, {y}).text({...}), {size: 0.3}). At 360px 3 words of text sit on cells they do not label: "TP53", "MYC", "EGFR". Put them in a plot beside the cells, as .right(plot(table, {y}).text({...}), {size: 0.3}).` |
+| would draw more than 50,000 marks | `This figure could not be drawn. The plot would draw 50,001 marks; it draws 50,000 at most. Join rows with of, or bin them with .hist().` |
+
+A word that comes from a cell's own row, or names the cell's place, is that cell's label and is not counted here. A plot draws 50,000 marks at most. That refusal is about the whole figure, so it names no line of the script.
 
 The page checks the figure again at the width it is drawn at. In a live turn, a problem it finds there goes back to the model, as any figure's drawing problem does.
 
@@ -305,18 +313,24 @@ The server checks the call before it runs the script, and refuses it with one of
 
 | When | The sentence |
 | ---- | ------------ |
+| `data` is JSON in a string that does not parse | `` `data` is a JSON string that does not parse (it ends before its last }); send the object itself, not a string. `` |
 | the title is blank | `` `title` is empty. Say what the figure shows. `` |
 | a field is too long | `` `title` has 161 characters; the limit is 160. Shorten it. `` |
 | the script is too large | `` `script` is 40 KiB; the limit is 32 KiB. Shorten it or move data into `table`. `` |
 | the table is too large | `` `table` is 301 KiB; the limit is 256 KiB. Summarize the data or leave out the columns the figure does not use. `` |
 | there are too many layers | `` `layers` has 65; the limit is 64. Draw it with a script. `` |
 | there are too many controls | `controls: at most 4 fit under a figure, not 5.` |
+| the layers are too large as JSON | `` `layers` is 41 KiB as JSON; the limit is 32 KiB. Move data into `table`. `` |
+| the controls are too large as JSON | `` `controls` is 21 KiB as JSON; the limit is 16 KiB. Give fewer options or values. `` |
+| the fields beside the table are too large | `` `colors` and `x` are 19 KiB as JSON together; the limit is 16 KiB. Move data into `table`. `` |
 | both a script and layers | `Give script or layers, not both.` |
 | neither | `Give a script, as plot({x, y}).points(), or layers.` |
 | the script loads something | `A figure runs offline: remove fetch( and put the data in table.` |
 | a linked figure is not in the chat | `` No figure fig-x in this chat; send its data as `table`. `` |
 | a linked figure holds no table | `` Figure fig-x holds no table; put the data itself in `table`. `` |
 | a linked figure was too large to keep | `` Figure fig-x is too large to draw from by its id; put the data itself in `table`. `` |
+
+For `data` in a string, the words in parentheses say where it breaks, such as `it ends inside a quoted string`, `it ends before its last }`, `it is empty`, or a line and a column. The fields beside the table are named largest first: up to four by name, or the largest and how many others.
 
 The offline check looks for `fetch(`, `new XMLHttpRequest`, `new WebSocket`, `new EventSource`, `import(` and an `import` line. It gives a model that meant well a plain sentence. It is not the boundary: the page's sandbox and its offline policy are.
 
@@ -329,6 +343,8 @@ Look: now only top 3 (Het, KO, KO) in color, the rest gray.
 ```
 
 A later look needs only the figure's id and the look. Biorouter runs the script again on the data it kept, to judge the new look. When no figure check can run, the look is left to the page, which applies it as it draws.
+
+A look's `bars` setting turns the bars of a bar chart, kind `chart`, upright or sideways. It also reads `orientation` and `direction`, words such as `vertical` and `horizontal`, and a short request such as `make the bars horizontal`. A plot does not take it, and says `Look: Not applied as asked: bars: only a bar chart of named groups can turn its bars.` Its bars run as the script draws them. For bars that lie sideways, put the names on y and a span on x, which draws a lane for each row (see [Spans](#spans)).
 
 ## Reports
 

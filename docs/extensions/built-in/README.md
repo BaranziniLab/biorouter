@@ -8,7 +8,8 @@ Come here when you want to know what a specific built-in capability can do, or w
 
 | Document | What it covers |
 |----------|----------------|
-| [A2UI](auto-visualiser.md) | Interactive answers, text alternatives, reviewable follow-ups and the full list of 32 figure kinds. Includes worked examples for agent authors. |
+| [A2UI](auto-visualiser.md) | Interactive answers, text alternatives, reviewable follow-ups and the full list of 34 figure kinds. Includes worked examples for agent authors. |
+| [Plot figures](plot-figures.md) | The reference for `render_figure` with kind `plot`: a figure drawn from your table with a short script of layers, its limits, the receipts the model is told, and its looks. |
 | [Chat Recall](chat-recall.md) | Searching your past session history by keyword or session ID so BioRouter can pull earlier context into the current conversation. Unlike most built-ins, this one ships disabled by default. |
 | [Dictionary](dictionary.md) | The words an agent may suggest or add when you ask, and how to keep or undo them. It is on for new chats unless you turned chat suggestions off. |
 | [Code Execution](code-execution.md) | Code Mode: instead of calling MCP tools one at a time, the model writes a short JavaScript program that batches many tool calls into a single execution. |
