@@ -906,7 +906,7 @@
       "manifest_name": "spoke",
       "repository": "BaranziniLab/biorouter-spoke",
       "group": "tools",
-      "version": "0.5.4",
+      "version": "0.5.5",
       "status": "active",
       "aliases": [
         "spokeagent",
@@ -914,7 +914,7 @@
       ],
       "job": "knowledge-graph.spoke",
       "role": "tool",
-      "summary": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Connects through the SPOKE gateway with its shared public read-only account; no passcode is needed. Requires network access to the UCSF-hosted gateway. Replaces SPOKEAgent.",
+      "summary": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Connects through the read-only SPOKE gateway. A gateway username and password from the Baranzini Lab are temporarily required, along with UCSF network or VPN access. Both credentials must be configured privately; there is no default-account fallback. Replaces SPOKEAgent.",
       "keywords": [
         "UCSF",
         "MCP",
@@ -951,9 +951,9 @@
       },
       "licence": "Apache-2.0",
       "release": {
-        "tag": "v0.5.4",
+        "tag": "v0.5.5",
         "asset": "spokeagent.brxt",
-        "sha256": "2a87d2a819fedd952003e503ac14a94eb44383ada384a1fe01f5114896531cb3"
+        "sha256": "97cde6eaf26839e3268b741f014a53a7b3225b9c747ace6807a3c1af9948ae95"
       },
       "privacy": "public",
       "affiliation": null,
@@ -1011,6 +1011,13 @@
           "version": "0.5.4",
           "date": "2026-12-16",
           "note": "Adds the extension's own icon (icon.svg in the bundle). No code, tool, id or entry point change.",
+          "origin": "in-house",
+          "licence": "Apache-2.0"
+        },
+        {
+          "version": "0.5.5",
+          "date": "2026-12-16",
+          "note": "Temporary restricted access: requires a gateway username and password configured privately; removes the automatic public-account fallback.",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
