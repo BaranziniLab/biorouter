@@ -79,8 +79,14 @@ describe('the store', () => {
     await settled();
     expect(a.current?.color).toBe('#82508e');
     expect(b.current).toBeNull();
-    expect(vi.mocked(fetch).mock.calls).toEqual([
-      ['http://localhost/icons', { headers: { 'X-Secret-Key': 'test' } }],
+    expect(asked()).toBe(1);
+    // Through the generated client, so the address and the secret are the app's own.
+    const [sent] = vi.mocked(fetch).mock.calls[0] as unknown as [Request];
+    expect(sent).toBeInstanceOf(Request);
+    expect([sent.method, sent.url, sent.headers.get('X-Secret-Key')]).toEqual([
+      'GET',
+      'http://localhost/icons',
+      'test',
     ]);
   });
 
@@ -178,6 +184,29 @@ describe('the store', () => {
     await settled();
     expect(a.current?.color).toBe('#82508e');
     for (const spy of said) expect(spy).not.toHaveBeenCalled();
+  });
+
+  /**
+   * Only a whole answer says an item has no icon. A body that is not one, an empty one included,
+   * leaves every place empty rather than drawing the plain mark over an icon still to come.
+   */
+  it('takes nothing from an answer that names no revision', async () => {
+    answers = [
+      () => new Response(null, { status: 200 }),
+      answer({}),
+      answer({ revision: 1, skills: { a: icon() } }),
+      () => new Response('{"skills":{}}', { headers: { 'Content-Type': 'text/plain' } }),
+      answer({ revision: '1', skills: { a: icon() } }),
+    ];
+    const [a, b] = [read('skill', 'a'), read('skill', 'b')];
+    for (const times of [1, 2, 3, 4]) {
+      await settled();
+      expect(asked()).toBe(times);
+      expect([a.current, b.current]).toEqual([undefined, undefined]);
+      window.dispatchEvent(new Event('focus'));
+    }
+    await settled();
+    expect([a.current?.color, b.current]).toEqual(['#82508e', null]);
   });
 
   it('asks again while the answer is pending, and knows what is missing only at the end', async () => {

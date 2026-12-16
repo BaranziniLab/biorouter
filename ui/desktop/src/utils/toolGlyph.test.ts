@@ -9,7 +9,6 @@ import { refreshPackageIcons, resetPackageIconsForTests } from './packageIcons';
 import {
   BUILT_IN_EXTENSION_KEYS,
   TOOL_GLYPHS,
-  extensionGlyphFor,
   isBuiltInExtension,
   parseToolName,
   toolGlyphFor,
@@ -265,10 +264,9 @@ describe('the ladder', () => {
       if (!name.endsWith('automation_script'))
         expect(toolGlyphKind(successor), successor).toBe(kind);
     }
-    // The tool that was always desktop control, and the card, still say so.
+    // The tool that was always desktop control still says so.
     expect(toolGlyphKind('computercontroller__computer_control')).toBe('copilot');
     expect(toolGlyphKind('computercontroller__click')).toBe('copilot');
-    expect(extensionGlyphFor('computercontroller').kind).toBe('copilot');
   });
 
   /**
@@ -314,9 +312,17 @@ describe('the ladder', () => {
  * shipped, or the Puzzle.
  */
 describe('external extensions draw their own icon, or the Puzzle', () => {
-  it('resolves marketplace and invented extensions to the extension glyph', () => {
+  afterEach(() => {
+    resetPackageIconsForTests();
+    client.setConfig({ headers: { 'X-Secret-Key': null } });
+    vi.unstubAllGlobals();
+  });
+
+  it('resolves marketplace and invented extensions to the extension glyph', async () => {
+    client.setConfig({ headers: { 'X-Secret-Key': 'test' } });
+    vi.stubGlobal('fetch', async () => Response.json({ revision: '1', extensions: {} }));
     const puzzle = drawn(ENTITY_ICONS.extension);
-    for (const name of [
+    const names = [
       'spokeagent__query_graph',
       'playwrightagent__browser_navigate',
       'ucsfomopagent__run_sql',
@@ -326,19 +332,45 @@ describe('external extensions draw their own icon, or the Puzzle', () => {
       'acme__read_file',
       'acme__shell',
       'acme__text_editor',
-    ]) {
+    ];
+    const rows = names.map(
+      (name) => render(createElement(toolGlyphFor(name).Icon, { className: 'mark' })).container
+    );
+    await act(async () => refreshPackageIcons());
+    names.forEach((name, i) => {
       expect(toolGlyphKind(name, { command: 'view' }), name).toBe('extension');
-      expect(drawn(toolGlyphFor(name).Icon), name).toBe(puzzle);
-    }
+      expect(rows[i].innerHTML, name).toBe(puzzle);
+    });
+  });
+
+  /**
+   * Nothing is drawn and then swapped: until the daemon answers, and through an answer that
+   * fails, the row keeps a 16px place for the mark and draws no Puzzle in it.
+   */
+  it('keeps an empty place of the mark until the daemon answers for the extension', async () => {
+    client.setConfig({ headers: { 'X-Secret-Key': 'test' } });
+    const answers = [
+      async () => new Response('', { status: 404 }),
+      async () => Response.json({ revision: '1', extensions: {} }),
+    ];
+    vi.stubGlobal('fetch', () => answers.shift()!());
+    const { container } = render(
+      createElement(toolGlyphFor('acme__query').Icon, { className: 'mark' })
+    );
+    const place = container.firstElementChild as HTMLElement;
+    expect(place).toBeEmptyDOMElement();
+    expect(place).toHaveClass('mark');
+    expect(place).toHaveStyle({ width: '16px', height: '16px', visibility: 'hidden' });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+    expect(container.firstElementChild).toBe(place);
+    expect(place).toBeEmptyDOMElement();
+    await act(async () => refreshPackageIcons());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+    const html = container.innerHTML;
+    expect(html).toBe(drawn(ENTITY_ICONS.extension));
   });
 
   describe('once the daemon sends the icons', () => {
-    afterEach(() => {
-      resetPackageIconsForTests();
-      client.setConfig({ headers: { 'X-Secret-Key': null } });
-      vi.unstubAllGlobals();
-    });
-
     it("draws the maker's on every row of the extension, under any id it has had", async () => {
       const path = 'M2 2L14 14';
       const icon = { color: '#82508e', marks: [{ d: path, stroke: 0 }] };
@@ -365,15 +397,14 @@ describe('external extensions draw their own icon, or the Puzzle', () => {
   it('keeps one component for an extension, so a row drawn again keeps its mark', () => {
     const { Icon } = toolGlyphFor('acme__read_file');
     expect(toolGlyphFor('acme__shell').Icon).toBe(Icon);
-    expect(extensionGlyphFor('Acme').Icon).toBe(Icon);
+    // A coding agent's child names the same server through its own MCP prefix.
+    expect(toolGlyphFor('mcp__acme__list').Icon).toBe(Icon);
     expect(toolGlyphFor('other__shell').Icon).not.toBe(Icon);
   });
 
-  it("draws an external extension's card as its tool rows", () => {
-    for (const name of ['SPOKEAgent', 'spokeagent', 'PlaywrightAgent', 'Some Third Party']) {
-      expect(extensionGlyphFor(name).kind, name).toBe('extension');
+  it("never takes an external extension for one of Biorouter's own", () => {
+    for (const name of ['SPOKEAgent', 'spokeagent', 'PlaywrightAgent', 'Some Third Party'])
       expect(isBuiltInExtension(name), name).toBe(false);
-    }
   });
 });
 
@@ -425,38 +456,32 @@ describe('one glyph per concept', () => {
     expect(toolGlyphFor('mystery_tool').Icon).toBe(TOOL_GLYPHS.unknown);
   });
 
-  it("draws an extension's card with the glyph its tool rows draw", () => {
-    for (const key of ['knowledge', 'computercontroller', 'datasql', 'memory', 'a2ui']) {
-      expect(extensionGlyphFor(key).Icon, key).toBe(TOOL_GLYPHS[toolGlyphKind(`${key}__x`)]);
-    }
-    // Toolboxes draw their default action.
-    expect(extensionGlyphFor('developer').kind).toBe('code');
-    expect(extensionGlyphFor('webdocuments').kind).toBe('web');
-  });
-
   it('keeps the figure glyph on saved calls without giving it to unrelated extensions', () => {
     for (const key of ['autovisualiser', 'autovisualizer']) {
       for (const tool of ['render_figure', 'describe_figure', 'render_dashboard']) {
         const call = `mcp__biorouter__${key}__${tool}`;
         expect(parseToolName(call)).toEqual({ extension: key, tool });
-        expect(toolGlyphFor(call).Icon).toBe(extensionGlyphFor('A2UI').Icon);
+        expect(toolGlyphFor(call).Icon).toBe(TOOL_GLYPHS.figure);
       }
     }
     expect(toolGlyphKind('external__present_surface')).toBe('extension');
     expect(toolGlyphKind('a2ui_plugin__render_figure')).toBe('extension');
   });
 
-  it('finds a built-in card by its display name', () => {
-    expect(extensionGlyphFor('A2UI').kind).toBe('figure');
-    expect(extensionGlyphFor('Biorouter Copilot').kind).toBe('copilot');
-    expect(extensionGlyphFor('Web & Documents').kind).toBe('web');
-    expect(extensionGlyphFor('Auto Visualiser').kind).toBe('figure');
-    expect(extensionGlyphFor('Application Drafter').kind).toBe('app');
-    expect(extensionGlyphFor('Workspace Control').kind).toBe('workspace');
-    expect(extensionGlyphFor('Code Execution').kind).toBe('code');
-    expect(extensionGlyphFor('Chat Recall').kind).toBe('recall');
-    expect(extensionGlyphFor('Extension Manager').kind).toBe('extension');
-    expect(extensionGlyphFor('decisions').kind).toBe('decision');
+  it('knows a built-in extension by its display name', () => {
+    for (const name of [
+      'A2UI',
+      'Biorouter Copilot',
+      'Web & Documents',
+      'Auto Visualiser',
+      'Application Drafter',
+      'Workspace Control',
+      'Code Execution',
+      'Chat Recall',
+      'Extension Manager',
+      'decisions',
+    ])
+      expect(isBuiltInExtension(name), name).toBe(true);
   });
 });
 
@@ -465,10 +490,9 @@ describe('the answers the old shim gave', () => {
   it('come from the one ladder', () => {
     expect(toolGlyphFor('knowledge__kb_search').Icon).toBe(ENTITY_ICONS.knowledge);
     expect(toolGlyphFor('developer__text_editor', { command: 'view' }).Icon).toBe(TOOL_GLYPHS.read);
-    expect(drawn(toolGlyphFor('spokeagent__query_graph').Icon)).toBe(drawn(ENTITY_ICONS.extension));
-    expect(extensionGlyphFor(parseToolName('memory__remember_memory').extension).Icon).toBe(
-      TOOL_GLYPHS.memory
-    );
+    // Its own icon, or the Puzzle: what the rows above draw.
+    expect(toolGlyphFor('spokeagent__query_graph').kind).toBe('extension');
+    expect(toolGlyphFor('memory__remember_memory').Icon).toBe(TOOL_GLYPHS.memory);
   });
 });
 
@@ -555,12 +579,12 @@ describe('BUILT_IN_EXTENSION_KEYS matches the crates', () => {
     const meta = read('biorouter/src/config/extensions.rs');
     const table = meta.match(/const BUILTIN_EXTENSION_METADATA[\s\S]*?=\s*&\[([\s\S]*?)\];/)![1];
     for (const m of table.matchAll(/\(\s*"([^"]+)",\s*"([^"]+)"/g)) {
-      expect(extensionGlyphFor(m[2]), m[2]).toEqual(extensionGlyphFor(m[1]));
+      expect(isBuiltInExtension(m[1]), m[1]).toBe(true);
+      expect(isBuiltInExtension(m[2]), m[2]).toBe(true);
     }
     const display = meta.match(/fn bundled_extension_display_name[\s\S]*?\n\}/)?.[0] ?? '';
     for (const m of display.matchAll(/"([^"]+)"\s*=>\s*return Some\("([^"]+)"\)/g)) {
       expect(isBuiltInExtension(m[2]), m[2]).toBe(true);
-      expect(extensionGlyphFor(m[2]), m[2]).toEqual(extensionGlyphFor(m[1]));
     }
   });
 });

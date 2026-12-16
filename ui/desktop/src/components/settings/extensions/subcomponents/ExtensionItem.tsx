@@ -4,12 +4,10 @@ import { Switch } from '../../../ui/switch';
 import { Badge } from '../../../ui/badge';
 import { InfoTip } from '../../../ui/info-tip';
 import { RowActions, RowContextMenu, type RowActionItem } from '../../../ui/row-actions';
-import { ENTITY_ICONS } from '../../../icons/entity-icons';
 import { PackageIcon } from '../../../icons/PackageIcon';
 import { FixedExtensionEntry } from '../../../ConfigContext';
 import BuiltInBadge from '../../../ui/BuiltInBadge';
 import { PrivacyBadge } from '../../../ui/PrivacyBadge';
-import { extensionGlyphFor } from '../../../../utils/toolGlyph';
 import { getSubtitle, getFriendlyTitle, isBuiltInExtension } from './ExtensionList';
 import { classifyExtension, extensionPairingRefused } from '../extensionPrivacy';
 import type { DefaultProvider } from '../ExtensionsSection';
@@ -158,10 +156,6 @@ export default function ExtensionItem({
    */
   const credit = builtIn ? null : extensionCredit(credits, catalog?.registry, extension.name);
 
-  // Until the daemon sends the icons: a specific glyph for Biorouter's own extensions only, and the
-  // Puzzle for every other (owner message 11), an external server named "memory" included.
-  const Glyph = builtIn ? extensionGlyphFor(extension.name).Icon : ENTITY_ICONS.extension;
-
   const menu: RowActionItem[] = editable
     ? [
         {
@@ -194,13 +188,8 @@ export default function ExtensionItem({
         // How the list finds this row's switch again after the row has moved to the other group.
         data-extension-name={extension.name}
       >
-        <PackageIcon
-          kind="extension"
-          id={extension.name}
-          size={16}
-          className="br-ext-glyph"
-          before={<Glyph className="br-ext-glyph" aria-hidden="true" />}
-        />
+        {/* Its maker's icon, Biorouter's own included, or the Puzzle when it ships none. */}
+        <PackageIcon kind="extension" id={extension.name} size={16} className="br-ext-glyph" />
         <div className="br-ext-text">
           {/*
            * ⚠ `min-w-0` belongs on the TITLE, not only on the column above it. A

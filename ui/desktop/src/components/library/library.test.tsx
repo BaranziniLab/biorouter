@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createElement } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { client } from '../../api/client.gen';
@@ -10,11 +11,12 @@ import { resetPackageIconsForTests } from '../../utils/packageIcons';
 import bundledCredits from '../baam/credits.fallback.json';
 import { readCreditsDocument, registryCredit } from '../baam/credits';
 import { FALLBACK_REGISTRY } from '../baam/registry';
+import { ENTITY_ICONS } from '../icons/entity-icons';
 import { getExtensionDetails, presentableLoad, skillTopic, startHere } from './catalog';
-import { Tile } from './Artwork';
+import { CategoryIcon, Tile } from './Artwork';
 import { CURATOR, fact, madeBy } from './cardTestHelpers';
 import { CARD_COPY } from './copy';
-import { assignments, categories, categoryHues, glyphs } from './glyphs';
+import { categories, glyphs } from './glyphs';
 import { leadOf } from './lead';
 import { LibraryCard } from './LibraryCard';
 import { LibraryPage } from './LibraryPage';
@@ -45,31 +47,6 @@ describe('catalog boundaries', () => {
     }
     expect(getExtensionDetails('__proto__')).toBeUndefined();
   });
-  it('maps each published ID to a local glyph', () => {
-    for (const id of [
-      ...FALLBACK_REGISTRY.skills.map((s) => 'skill-' + s.id),
-      ...FALLBACK_REGISTRY.extensions.map((e) => 'ext-' + e.id),
-      'wf-ehr-diabetes-dashboard',
-      'ext-builtin-a2ui',
-      'ext-builtin-autovisualiser',
-      'ext-builtin-autovisualizer',
-    ])
-      expect(glyphs.has(assignments.get(id) ?? ''), id).toBe(true);
-  });
-  it("draws gptr's mark for gptr and its own skills, listed or not", () => {
-    const mark = (kind: LibraryKind, item: Pick<LibraryItem, 'name' | 'registryId'>) => {
-      const local = { id: 'local', source: 'personal', description: 'R with code' } as LibraryItem;
-      const { container } = render(<Tile kind={kind} item={{ ...local, ...item }} />);
-      return container.querySelector('rect[fill="#c5645f"] + rect[fill="#5a7eb4"]') !== null;
-    };
-    // An install under the older id is listed under its registry id.
-    expect(mark('extension', { name: 'gptragent', registryId: 'gptr' })).toBe(true);
-    expect(mark('extension', { name: 'gptr' })).toBe(true);
-    for (const name of ['gptr', 'gptr-live-r', 'gptr-orchestration'])
-      expect(mark('skill', { name }), name).toBe(true);
-    for (const name of ['high-performance-r', 'ggplot', 'gptricks'])
-      expect(mark('skill', { name }), name).toBe(false);
-  });
   it('files every bundled skill under exactly one topic, and nothing else', () => {
     // A skill new to the bundled catalog needs a line in skillTopics.json.
     const filed = Object.values(skillTopics.topics).flat();
@@ -78,7 +55,6 @@ describe('catalog boundaries', () => {
   it('draws every topic, and files a skill it does not know by its BAAM category', () => {
     const topics = Object.keys(skillTopics.topics);
     expect(Object.keys(categories.skill)).toEqual(topics);
-    expect(Object.keys(categoryHues.skill)).toEqual(topics);
     for (const topic of topics) expect(glyphs.has(categories.skill[topic]), topic).toBe(true);
     const known = new Set(FALLBACK_REGISTRY.skills.map((skill) => skill.category));
     expect(Object.keys(skillTopics.fallback).sort()).toEqual([...known].sort());
@@ -195,6 +171,60 @@ describe("an item's own icon", () => {
     draw();
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  /**
+   * The app holds no picture for any item: not by its name, its words or its topic. Until the
+   * daemon answers, and through an answer that fails, the tile's place is there and empty.
+   */
+  it('never draws a picture of its own choosing, before an answer or after a failed one', async () => {
+    const named = {
+      id: 'local',
+      source: 'installed',
+      name: 'gptr',
+      description: 'Clinical genomics in R, with plots and SQL',
+      tags: ['genomics', 'clinical'],
+      keywords: ['database'],
+      category: 'Clinical & health',
+    } as LibraryItem;
+    const answers = [
+      () => new Promise<Response>(() => {}),
+      async () => new Response('', { status: 404 }),
+      async () => Response.json({ revision: '1', skills: {} }),
+    ];
+    vi.mocked(fetch).mockImplementation(() => answers.shift()!());
+    const tile = () => render(<Tile kind="skill" item={named} />).container.firstElementChild!;
+
+    const waiting = tile();
+    expect(waiting).toBeEmptyDOMElement();
+    expect(waiting).toHaveStyle({ width: '36px', height: '36px', visibility: 'hidden' });
+    cleanup();
+    resetPackageIconsForTests();
+
+    const failed = tile();
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(failed).toBeEmptyDOMElement();
+
+    window.dispatchEvent(new Event('focus'));
+    await waitFor(() => expect(failed.querySelector('svg')).not.toBeNull());
+    const plain = render(<ENTITY_ICONS.skill />).container.innerHTML;
+    expect(failed.innerHTML).toBe(plain);
+    expect(failed).not.toHaveAttribute('data-own');
+  });
+});
+
+describe('a section heading', () => {
+  it('draws its category, and the plain mark of its kind for one it has no drawing for', () => {
+    const heading = (kind: LibraryKind, category: string) =>
+      render(<CategoryIcon kind={kind} category={category} />).container.firstElementChild!;
+    const known = heading('skill', 'Sequencing & genomics');
+    expect(known.querySelectorAll('path')).toHaveLength(2);
+    for (const kind of ['skill', 'extension', 'workflow'] as const)
+      for (const category of ['Other', 'Something new', 'constructor']) {
+        const plain = render(createElement(ENTITY_ICONS[kind])).container.innerHTML;
+        expect(heading(kind, category).innerHTML, `${kind} ${category}`).toBe(plain);
+      }
   });
 });
 

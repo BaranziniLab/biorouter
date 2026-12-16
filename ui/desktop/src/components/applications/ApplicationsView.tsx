@@ -34,7 +34,7 @@ import type { AppExportRequest, AppExportResult } from '../../utils/appExportReq
 import { failureSentence } from '../../utils/ipcError';
 import { isBrowserSurface } from '../../utils/surface';
 import { modelDisplayName } from '../bottom_menu/modelLabel';
-import { refreshPackageIcons, usePackageIconsMissing } from '../../utils/packageIcons';
+import { refreshPackageIcons } from '../../utils/packageIcons';
 import { userActionHeaders } from '../../utils/userAction';
 import { subscribeSessionRemoved } from '../../utils/sessionListCache';
 import {
@@ -48,25 +48,27 @@ import {
 } from './buildChat';
 import { appsCopy as copy } from './copy';
 
-/** Loading is rows that are the shape of rows, not a line of prose in dead space. */
-function ApplicationItemSkeleton() {
+/** The size of the icon beside an application's title: its own, or the plain application mark. */
+const APPLICATION_ICON_SIZE = 36;
+
+/**
+ * Loading is rows that are the shape of rows, not a line of prose in dead space: the icon's place,
+ * then the two lines.
+ */
+export function ApplicationItemSkeleton() {
   return (
     <div className="biorouter-list-row flex items-center gap-3">
+      <Skeleton
+        aria-hidden="true"
+        className="shrink-0 rounded-container"
+        style={{ width: APPLICATION_ICON_SIZE, height: APPLICATION_ICON_SIZE }}
+      />
       <div className="min-w-0 flex-1">
         <Skeleton className="h-4 w-48" />
         <Skeleton className="mt-1 h-3 w-64" />
       </div>
     </div>
   );
-}
-
-/**
- * An application's own icon. Its place is there from the first frame, so the text beside it never
- * moves. A daemon from before icons has none to send, and its rows stay as they were.
- */
-function ApplicationIcon({ id }: { id: string }) {
-  if (usePackageIconsMissing()) return null;
-  return <PackageIcon kind="application" id={id} size={36} />;
 }
 
 export default function ApplicationsView() {
@@ -583,7 +585,7 @@ export function ApplicationItem({
         aria-busy={isLaunching || isExporting || isOpeningChat}
         data-testid="app-row"
       >
-        <ApplicationIcon id={app.id} />
+        <PackageIcon kind="application" id={app.id} size={APPLICATION_ICON_SIZE} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <h3 className="min-w-0 truncate text-label text-text-default">{app.title}</h3>
@@ -676,7 +678,7 @@ function BrokenApplicationItem({
   return (
     <RowContextMenu items={menu}>
       <div className="biorouter-list-row flex items-center gap-3" data-testid="app-row">
-        <ApplicationIcon id={app.id} />
+        <PackageIcon kind="application" id={app.id} size={APPLICATION_ICON_SIZE} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <h3 className="min-w-0 truncate text-label text-text-default">{app.title}</h3>

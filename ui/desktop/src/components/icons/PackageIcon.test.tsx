@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { cleanup, render, waitFor } from '@testing-library/react';
+import { render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { client } from '../../api/client.gen';
 import { resetPackageIconsForTests } from '../../utils/packageIcons';
-import { ApplicationItem } from '../applications/ApplicationsView';
+import { ApplicationItem, ApplicationItemSkeleton } from '../applications/ApplicationsView';
 import { TooltipProvider } from '../ui/Tooltip';
 import { ENTITY_ICONS } from './entity-icons';
 import { PackageIcon } from './PackageIcon';
@@ -93,21 +93,23 @@ describe('PackageIcon', () => {
     expect(tile.style).toHaveLength(0);
   });
 
-  it('draws what stood before until the daemon answers, and from a daemon without the route', async () => {
+  /** Nothing is drawn and then swapped: not a guess before the answer, not one after a failure. */
+  it('keeps its empty place through an answer that fails, and draws once one comes', async () => {
     let send: (response: Response) => void = () => {};
     vi.mocked(fetch).mockReturnValueOnce(new Promise((resolve) => (send = resolve)));
-    const { container } = render(
-      <PackageIcon kind="skill" id="own" size={36} before={<i>before</i>} />
-    );
+    const { container } = render(<PackageIcon kind="extension" id="own" size={36} />);
+    const place = container.firstElementChild as HTMLElement;
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
-    expect(container.innerHTML).toBe('<i>before</i>');
+    expect(container.childElementCount).toBe(1);
+    expect(place).toBeEmptyDOMElement();
     send(new Response('', { status: 404 }));
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(container.innerHTML).toBe('<i>before</i>');
+    expect(container.firstElementChild).toBe(place);
+    expect(place).toBeEmptyDOMElement();
 
+    answer = () => Response.json({ revision: '1', extensions: { own: icon } });
     window.dispatchEvent(new Event('focus'));
     await waitFor(() => expect(container.querySelectorAll('path')).toHaveLength(3));
-    expect(container.querySelector('i')).toBeNull();
   });
 
   it.each([16, 36, 56] as const)(
@@ -125,7 +127,7 @@ describe('PackageIcon', () => {
     }
   );
 
-  it("keeps an application row's place from the first frame, and none on an older daemon", async () => {
+  it("keeps an application row's place from the first frame, through an answer that fails", async () => {
     const app = { id: 'own', title: 'Own', description: '' } as Parameters<
       typeof ApplicationItem
     >[0]['app'];
@@ -144,21 +146,30 @@ describe('PackageIcon', () => {
       );
       return container.querySelector('[data-testid="app-row"]')!;
     };
-    answer = () => Response.json({ revision: '1', applications: { own: icon } });
-    const first = row();
-    expect(first.firstElementChild).toHaveStyle({ width: '36px', visibility: 'hidden' });
-    await waitFor(() => expect(first.firstElementChild).toHaveAttribute('data-own'));
-
-    cleanup();
-    resetPackageIconsForTests();
     answer = () => new Response('', { status: 404 });
-    const older = row();
-    await waitFor(() =>
-      expect(older.firstElementChild).toContainElement(older.querySelector('h3'))
-    );
+    const first = row();
+    const place = first.firstElementChild;
+    expect(place).toHaveStyle({ width: '36px', height: '36px', visibility: 'hidden' });
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    // The title never moves: the place stays, empty, until an answer comes.
+    expect(first.firstElementChild).toBe(place);
+    expect(place).toBeEmptyDOMElement();
+
     answer = () => Response.json({ revision: '1', applications: { own: icon } });
     window.dispatchEvent(new Event('focus'));
-    await waitFor(() => expect(older.firstElementChild).toHaveAttribute('data-own'));
+    await waitFor(() => expect(first.firstElementChild).toHaveAttribute('data-own'));
+  });
+
+  it('keeps the same place on a row that is still loading', () => {
+    const { container } = render(<ApplicationItemSkeleton />);
+    const [place, text] = [...container.firstElementChild!.children] as HTMLElement[];
+    expect(place).toHaveAttribute('data-slot', 'skeleton');
+    expect(place).toHaveStyle({ width: '36px', height: '36px' });
+    expect(place).toHaveClass('shrink-0');
+    expect(text).toContainElement(
+      container.querySelectorAll('[data-slot="skeleton"]')[1] as HTMLElement
+    );
   });
 });
 

@@ -6,13 +6,14 @@
  *
  * It asks when the first icon is drawn, then whenever the catalog changes, the window is focused or
  * a page that lists items opens ({@link refreshPackageIcons}). A failure is quiet: what is drawn
- * stays, and the next of those moments asks again. A daemon from before the route answers 404 and is
- * treated the same way.
+ * stays, an item not yet answered for keeps its empty place, and the next of those moments asks
+ * again.
  *
  * ⚠ The answer is not trusted to be drawable. {@link readPackageIcon} checks every icon before
  * anything reads a path or a colour from it, and one that fails is no icon at all.
  */
 import { useSyncExternalStore } from 'react';
+import { packageIcons } from '../api';
 import { client } from '../api/client.gen';
 import { CATALOG_CHANGED_EVENT } from './catalogSubscription';
 import { allExtensionKeys } from './extensionRenames';
@@ -77,24 +78,21 @@ let icons = noIcons();
 let revision: unknown;
 /** Whether a whole answer has arrived, so an item that is not in it has no icon. */
 let answered = false;
-/** Whether an ask has failed and nothing has ever arrived. */
-let missing = false;
 let asking = false;
 let changedWhileAsking = false;
 let listening = false;
 const checked = new WeakMap<object, PackageIconDrawing | null>();
 const listeners = new Set<() => void>();
 
+/** One answer from `GET /icons`, or null for anything that is not one. */
 async function ask(): Promise<Record<string, unknown> | null> {
+  // Before `renderer.tsx` has told the client where its daemon is, there is nobody to ask.
   const { baseUrl, headers } = client.getConfig();
-  const secret = new Headers(headers as HeadersInit | undefined).get('X-Secret-Key');
-  if (!baseUrl || !secret) return null;
+  if (!baseUrl || !new Headers(headers as HeadersInit | undefined).get('X-Secret-Key')) return null;
   try {
-    const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/icons`, {
-      headers: { 'X-Secret-Key': secret },
-    });
-    const body: unknown = response.ok ? await response.json() : null;
-    return isRecord(body) ? body : null;
+    // Read as JSON whatever the answer says it is; anything else is no answer.
+    const { data } = await packageIcons({ parseAs: 'json' });
+    return isRecord(data) && typeof data.revision === 'string' ? data : null;
   } catch {
     return null;
   }
@@ -103,7 +101,6 @@ async function ask(): Promise<Record<string, unknown> | null> {
 function take(body: Record<string, unknown>, whole: boolean) {
   if (body.revision === revision && (answered || !whole)) return;
   revision = body.revision;
-  missing = false;
   const next = noIcons();
   for (const group of GROUPS) {
     const given = body[group];
@@ -128,10 +125,6 @@ async function refresh() {
       const pending = body?.pending === true;
       if (pending) left -= 1;
       if (body) take(body, !pending || left === 0);
-      else if (!answered && revision === undefined && !missing) {
-        missing = true;
-        tell();
-      }
       if (pending) await new Promise((resolve) => setTimeout(resolve, PENDING_DELAY_MS));
       else if (!changedWhileAsking) break;
     }
@@ -213,21 +206,12 @@ export function usePackageIcon(
   return useSyncExternalStore(subscribe, read, read);
 }
 
-/**
- * Whether the daemon was asked and no icon has ever come from it, as from one older than the route.
- * A row that had no picture before keeps no place for one then, and keeps it otherwise.
- */
-export function usePackageIconsMissing(): boolean {
-  const read = () => missing;
-  return useSyncExternalStore(subscribe, read, read);
-}
-
 /** For tests: forget every answer, as a window that has just opened. */
 export function resetPackageIconsForTests() {
   window.removeEventListener(CATALOG_CHANGED_EVENT, catalogChanged);
   window.removeEventListener('focus', refreshPackageIcons);
   icons = noIcons();
   revision = undefined;
-  answered = missing = asking = changedWhileAsking = listening = false;
+  answered = asking = changedWhileAsking = listening = false;
   listeners.clear();
 }
