@@ -35,7 +35,8 @@
 // The static tiles: each card in baam.html whose listing has an icon gets it as plain <path d> markup
 // from the checked numbers, with its colours as data-pi and data-pi-accents, which baam.js turns into
 // the tile's colour mixes (baam.css). A tile this script drew whose listing no longer has an icon goes
-// back to the page's plain mark. Every other tile is left as it is.
+// back to its kind's plain mark (PLAIN_MARKS), never a picture chosen by its name. Every other tile is
+// left as it is.
 //
 // It warns, and does not fail, when two listings' drawings are near twins (outlines under .03 apart).
 // No dependencies.
@@ -58,8 +59,16 @@ export const MAX_BYTES = 1024 * 1024;
 export const TWIN = 0.03;
 /** What a mirrored file may be named, before `.svg`: a registry id. */
 const ID = /^[a-z0-9][a-z0-9._-]{0,127}$/;
-/** The page's plain mark (GLYPH_DEFAULT in baam.js), for a tile whose listing lost its icon. */
-export const PLAIN_MARK = '<svg class="glyph" viewBox="0 0 16 16"><rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/><path d="M8 5.25v5.5M5.25 8h5.5"/></svg>';
+/**
+ * Each kind's plain mark, for a tile whose listing has no icon: the app's (PLAIN in
+ * ui/desktop/src/components/icons/PackageIcon.tsx, the Puzzle, Skill and Pipeline of ENTITY_ICONS)
+ * at two thirds of their 24 unit size. baam.js draws the same strings (its PLAIN_MARKS).
+ */
+export const PLAIN_MARKS = Object.freeze({
+  extension: '<svg class="glyph" viewBox="0 0 16 16"><path d="M10.26 2.927a.667 .667 0 0 0 1.12-.316 1.667 1.667 0 1 1 2.009 2.01 .667 .667 0 0 0-.316 1.12l1.122 1.121a1.609 1.609 0 0 1 0 2.276L13.073 10.26a.667 .667 0 0 1-1.12-.316 1.667 1.667 0 1 0-2.009 2.01 .667 .667 0 0 1 .316 1.12l-1.122 1.121a1.609 1.609 0 0 1-2.276 0L5.74 13.073a.667 .667 0 0 0-1.12 .316 1.667 1.667 0 1 1-2.009-2.01 .667 .667 0 0 0 .316-1.12l-1.122-1.121a1.609 1.609 0 0 1 0-2.276L2.927 5.74a.667 .667 0 0 1 1.12 .316 1.667 1.667 0 1 0 2.009-2.01 .667 .667 0 0 1-.316-1.12l1.122-1.121a1.609 1.609 0 0 1 2.276 0z"/></svg>',
+  skill: '<svg class="glyph" viewBox="0 0 16 16"><rect x="2.333" y="2.333" width="11.333" height="11.333" rx="2.667"/><path d="M8.5 4.667 6 8.333h4L7.5 11.333"/></svg>',
+  workflow: '<svg class="glyph" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="5" height="5" rx="1.167"/><rect x="9.5" y="1.5" width="5" height="5" rx="1.167"/><rect x="9.5" y="9.5" width="5" height="5" rx="1.167"/><path d="M6.5 4h3M12 6.5v3"/></svg>',
+});
 
 // ── The page ─────────────────────────────────────────────────────────────────
 
@@ -154,7 +163,7 @@ export function fillTiles(html, icons) {
       next = tileMarkup(card.tile.open, icon);
       drawn++;
     } else if (drawnHere(card.tile.open)) {
-      next = `<div class="${classes(card.tile.open).join(' ')}" aria-hidden="true">${PLAIN_MARK}</div>`;
+      next = `<div class="${classes(card.tile.open).join(' ')}" aria-hidden="true">${PLAIN_MARKS[card.kind]}</div>`;
       restored.push(card.key || card.kind);
     }
     if (next === null) continue;

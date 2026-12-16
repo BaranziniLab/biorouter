@@ -241,7 +241,8 @@ test('an extension built from a folder of its repository links the NOTICE in tha
   // gptr Agent lives in the gptr package repository from 1.3.1, under mcp-bridge/;
   // that tag has no NOTICE at the repository root.
   // The gptragent row and its entry left with its listing (owner decision 2026-12-06).
-  assert.deepEqual({ ...EXTENSION_NOTICE_PATHS }, { gptr: 'mcp-bridge/NOTICE' });
+  // BiorOffice's .brxt is built from extension/, where its NOTICE is.
+  assert.deepEqual({ ...EXTENSION_NOTICE_PATHS }, { bioroffice: 'extension/NOTICE', gptr: 'mcp-bridge/NOTICE' });
   assert.equal(buildCredits(CATALOGS).extensions.gptragent, undefined);
   const row = CATALOGS.extensions.items.find((r) => r.id === 'gptr');
   assert.equal(row.repository, 'Broccolito/gptr');
@@ -249,9 +250,15 @@ test('an extension built from a folder of its repository links the NOTICE in tha
     buildCredits(CATALOGS).extensions.gptr.licence_files,
     `https://github.com/Broccolito/gptr/blob/${row.release.tag}/mcp-bridge/NOTICE`,
   );
+  const office = CATALOGS.extensions.items.find((r) => r.id === 'bioroffice');
+  assert.equal(office.repository, 'BaranziniLab/biorouter-office');
+  assert.equal(
+    buildCredits(CATALOGS).extensions.bioroffice.licence_files,
+    `https://github.com/BaranziniLab/biorouter-office/blob/${office.release.tag}/extension/NOTICE`,
+  );
   // Every other extension keeps its NOTICE at the root, at its own release tag.
   for (const [id, entry] of Object.entries(buildCredits(CATALOGS).extensions)) {
-    if (id === 'gptr' || entry.licence_files === null) continue;
+    if (Object.hasOwn(EXTENSION_NOTICE_PATHS, id) || entry.licence_files === null) continue;
     assert.match(entry.licence_files, /^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\/[^/]+\/NOTICE$/, id);
   }
 });

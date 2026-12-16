@@ -21,7 +21,7 @@ import {
   ICONS_SOURCE,
   ICONS_VERSION,
   MAX_ENTRIES,
-  PLAIN_MARK,
+  PLAIN_MARKS,
   build,
   fillTiles,
   pageCards,
@@ -268,8 +268,46 @@ test('the page builds an icon from nodes, never from text', () => {
   assert.match(draw, /createElementNS\(SVG_NS, 'path'\)/);
   assert.match(draw, /setAttribute\('d', m\.d\)/);
   assert.doesNotMatch(draw, /innerHTML|outerHTML|insertAdjacentHTML/);
-  // A tile write-icons.mjs drew is never overwritten by the page's fallback drawings.
-  assert.match(BAAM_JS, /if \(!kind \|\| !tile \|\| tile\.hasAttribute\('data-pi'\)\) return;/);
+  // A rendered card takes its static tile as nodes too.
+  const restore = BAAM_JS.slice(BAAM_JS.indexOf('  function restoreTiles('), BAAM_JS.indexOf('  function toggleButton('));
+  assert.match(restore, /tile\.replaceWith\(kept\.cloneNode\(true\)\)/);
+  assert.doesNotMatch(restore, /innerHTML|outerHTML|insertAdjacentHTML/);
+});
+
+/** baam.js's PLAIN_MARKS, evaluated as the page holds them. */
+function pagePlainMarks() {
+  const m = /\n  const PLAIN_MARKS = (\{\n[\s\S]*?\n  \});\n/.exec(BAAM_JS);
+  assert.ok(m, 'baam.js has PLAIN_MARKS');
+  // eslint-disable-next-line no-new-func
+  return new Function(`return ${m[1]};`)();
+}
+
+test('a card\'s picture is its listing\'s own icon or its kind\'s plain mark, never one chosen by its name', () => {
+  // One plain mark per kind, the same on the page and in the static tiles write-icons draws.
+  assert.deepEqual(pagePlainMarks(), { ...PLAIN_MARKS });
+  assert.deepEqual(Object.keys(PLAIN_MARKS).sort(), ['extension', 'skill', 'workflow']);
+  for (const [kind, mark] of Object.entries(PLAIN_MARKS)) {
+    assert.match(mark, /^<svg class="glyph" viewBox="0 0 16 16">(<(path|rect) [^<>]*\/>)+<\/svg>$/, kind);
+    assert.doesNotMatch(mark, /\s(fill|stroke|color|style|class)="[^"]*"[^>]*\/>/, `${kind}: a mark's shapes carry no colour or class`);
+  }
+  assert.equal(new Set(Object.values(PLAIN_MARKS)).size, 3, 'each kind has its own mark');
+  // A rendered extension card starts from the extension mark, whatever its id, name or category.
+  const card = BAAM_JS.slice(BAAM_JS.indexOf('  function extCardHtml('), BAAM_JS.indexOf('  function buildExtChips('));
+  const tiles = [...card.matchAll(/<div class="icon-tile"[^>]*>(.*?)<\/div>/g)].map((t) => t[1]);
+  assert.deepEqual(tiles, ['${PLAIN_MARKS.extension}']);
+  // Nothing on the page picks a drawing by an item's id, name, download slug or category
+  // (the old GLYPHS by domain, BIO_GLYPHS by slug and BRAND_GLYPHS by id): every tile is
+  // drawn from icons.json (drawIcon), copied from its static card (restoreTiles) or left
+  // with the mark write-icons wrote.
+  for (const name of ['glyphFor', 'bioGlyph', 'GLYPHS', 'BIO_GLYPHS', 'BIO_KIND', 'BRAND_GLYPHS', 'GLYPH_DEFAULT']) {
+    assert.doesNotMatch(BAAM_JS, new RegExp(`\\b${name}\\b`), `baam.js still has ${name}`);
+  }
+  assert.doesNotMatch(BAAM_JS, /PLAIN_MARKS\[(?!['"](extension|skill|workflow)['"]\])/, 'a plain mark is chosen by kind only');
+  assert.doesNotMatch(BAAM_JS, /tile\.innerHTML|\.icon-tile[^\n]*innerHTML/, 'no tile is written as text');
+  // The tile's look does not follow a listing's id or privacy either.
+  const css = readFileSync(join(LANDING, 'baam.css'), 'utf8');
+  assert.doesNotMatch(css, /\[data-(privacy|registry-id|tags|org)[^\]]*\][^{]*\.icon-tile/, 'baam.css styles a tile by a listing attribute');
+  assert.doesNotMatch(css, /\.icon-tile\s+\.gptr-/);
 });
 
 // ── 4. write-icons.mjs ───────────────────────────────────────────────────────
@@ -374,7 +412,7 @@ test('a static tile is plain markup from the checked numbers, with its colors as
   assert.doesNotMatch(markup, /\s(fill|stroke|color|style)=/);
 });
 
-test('a tile whose listing loses its icon goes back to the plain mark', (t) => {
+test('a tile whose listing loses its icon goes back to its kind\'s plain mark', (t) => {
   const s = site(t);
   s.put('skill', SKILL.id, CELLS);
   assert.equal(run({ landing: s.dir, own: [] }).code, 0);
@@ -387,9 +425,15 @@ test('a tile whose listing loses its icon goes back to the plain mark', (t) => {
   assert.equal(after.length, before.length);
   after.forEach((card, i) => {
     const cls = /class="([^"]*)"/.exec(before[i].tile.open)[1];
-    assert.equal(s.read('baam.html').slice(card.tile.start, card.tile.end), `<div class="${cls}" aria-hidden="true">${PLAIN_MARK}</div>`);
+    assert.equal(s.read('baam.html').slice(card.tile.start, card.tile.end), `<div class="${cls}" aria-hidden="true">${PLAIN_MARKS.skill}</div>`);
   });
   assert.deepEqual(JSON.parse(s.read('icons.json')).icons, {});
+  // Every other card lost its icon on the first run (the copy's mirror held only one): each tile
+  // holds the plain mark of its card's kind, the same for every card of that kind.
+  const page = s.read('baam.html');
+  const cards = pageCards(page);
+  for (const kind of ['extension', 'skill', 'workflow']) assert.ok(cards.some((c) => c.kind === kind), `the page has a ${kind} card`);
+  for (const card of cards) assert.equal(card.tile.inner, PLAIN_MARKS[card.kind], card.key);
 });
 
 test('write-icons fails, and writes nothing, on a refused, unlisted, misnamed or linked file', (t) => {

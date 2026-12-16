@@ -93,10 +93,12 @@ check-privacy-registry:
 # `check-everything`: it resolves Playwright out of ui/desktop/node_modules and
 # needs a chromium, neither of which a bare checkout has. CI runs it as its own
 # job, and the landing deploy is gated on it. The credits suite beside it reads
-# every card's credit line, the curator lines and the provenance panel the same way.
+# every card's credit line, the curator lines and the provenance panel the same way,
+# and the icons suite every card's picture.
 check-shelf:
     node --test landing/scripts/baam-privacy-facet.test.mjs
     node --test landing/scripts/baam-credits.browser.test.mjs
+    node --test landing/scripts/baam-icons.browser.test.mjs
 
 # Default release command
 release-binary:

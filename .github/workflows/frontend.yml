@@ -266,6 +266,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: node landing/scripts/write-icons.mjs --check
 
+      # The icon check, write-icons and the page's drawing code: a card's
+      # picture is its listing's own icon or its kind's plain mark, never one
+      # chosen by its id, name or category.
+      - name: The marketplace icon tests
+        working-directory: ${{ github.workspace }}
+        if: ${{ !cancelled() }}
+        run: node --test landing/scripts/icon-check.test.mjs
+
       # docs.html's agents table is the one privacy surface with no generator.
       # Its checker runs in the Pages deploy — which is AFTER merge, i.e. too
       # late to stop the drift landing. These two steps are the pre-merge half:
@@ -408,6 +416,12 @@ jobs:
       - name: BAAM credit lines and panel
         working-directory: .
         run: node --test landing/scripts/baam-credits.browser.test.mjs
+
+      # Every card's picture, in light and dark: its icons.json entry or its
+      # kind's plain mark, never a picture chosen by its id, name or category.
+      - name: BAAM card icons
+        working-directory: .
+        run: node --test landing/scripts/baam-icons.browser.test.mjs
 
   # ── Unit tests ────────────────────────────────────────────────────────────
   # On a pull request, three shards at once (`--shard=i/3`, vitest's own file

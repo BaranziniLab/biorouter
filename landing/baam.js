@@ -290,78 +290,20 @@
     return false;
   }
 
-  /* ── Row glyphs: a small line icon for each kind of extension ── */
-  const GLYPHS = {
-    'Clinical data': '<ellipse cx="8" cy="3.75" rx="5" ry="1.9"/><path d="M3 3.75v8.5c0 1.05 2.24 1.9 5 1.9s5-.85 5-1.9v-8.5"/><path d="M3 8c0 1.05 2.24 1.9 5 1.9S13 9.05 13 8"/>',
-    'Knowledge graphs': '<circle cx="3.75" cy="4" r="1.75"/><circle cx="12.25" cy="4" r="1.75"/><circle cx="8" cy="12.25" r="1.75"/><path d="M5.5 4h5M4.6 5.6l2.5 5M11.4 5.6l-2.5 5"/>',
-    'Code': '<path d="M5.5 4.25 1.75 8l3.75 3.75M10.5 4.25 14.25 8l-3.75 3.75"/>',
-    'Productivity': '<path d="M9.25 1.75H4.5A1.25 1.25 0 0 0 3.25 3v10a1.25 1.25 0 0 0 1.25 1.25h7A1.25 1.25 0 0 0 12.75 13V5.25z"/><path d="M9.25 1.75v3.5h3.5M5.75 8.5h4.5M5.75 11h4.5"/>',
-    'Lab & ELN': '<path d="M6 1.75h4M6.75 1.75v4.4L3 12.55a1.1 1.1 0 0 0 .95 1.7h8.1a1.1 1.1 0 0 0 .95-1.7L9.25 6.15v-4.4"/><path d="M4.4 10.25h7.2"/>',
-    'Compute & workflows': '<rect x="2" y="2.25" width="12" height="4.75" rx="1.25"/><rect x="2" y="9" width="12" height="4.75" rx="1.25"/><path d="M4.75 4.6h.01M4.75 11.4h.01"/>',
-    'Imaging': '<rect x="2" y="2.5" width="12" height="11" rx="1.5"/><circle cx="6" cy="6.25" r="1.25"/><path d="m14 10.75-3.25-3.25L4 13.5"/>',
-    'Literature': '<path d="M8 4C6.5 2.9 4.5 2.5 2 2.75v9.5c2.5-.25 4.5.15 6 1.25 1.5-1.1 3.5-1.5 6-1.25v-9.5C11.5 2.5 9.5 2.9 8 4zM8 4v9.5"/>',
-    'Genomics & omics': '<path d="M4.5 1.75c0 4.2 7 4.3 7 12.5M11.5 1.75c0 4.2-7 4.3-7 12.5"/><path d="M5.6 4.25h4.8M5.6 11.75h4.8M6.9 8h2.2"/>',
-    'Chemistry & structure': '<path d="M8 1.75 13.4 4.9v6.2L8 14.25 2.6 11.1V4.9z"/><circle cx="8" cy="8" r="2"/>',
-    'Web & browser': '<circle cx="8" cy="8" r="6.25"/><path d="M1.75 8h12.5M8 1.75c1.75 1.75 2.6 3.8 2.6 6.25S9.75 12.5 8 14.25C6.25 12.5 5.4 10.45 5.4 8S6.25 3.5 8 1.75z"/>'
+  /* ── Plain marks: a listing with no icon of its own ──
+     The app draws such an item with its kind's plain mark, in a neutral tile
+     (PLAIN in ui/desktop/src/components/icons/PackageIcon.tsx: the Puzzle, the
+     Skill and the Pipeline of ENTITY_ICONS, here at two thirds of their 24
+     unit size). So does this page: a card's picture is never chosen by the
+     item's id, name, keywords or category. These are PLAIN_MARKS in
+     scripts/write-icons.mjs, which draws them into baam.html's static tiles;
+     icon-check.test.mjs holds the two equal. */
+  const PLAIN_MARKS = {
+    extension: '<svg class="glyph" viewBox="0 0 16 16"><path d="M10.26 2.927a.667 .667 0 0 0 1.12-.316 1.667 1.667 0 1 1 2.009 2.01 .667 .667 0 0 0-.316 1.12l1.122 1.121a1.609 1.609 0 0 1 0 2.276L13.073 10.26a.667 .667 0 0 1-1.12-.316 1.667 1.667 0 1 0-2.009 2.01 .667 .667 0 0 1 .316 1.12l-1.122 1.121a1.609 1.609 0 0 1-2.276 0L5.74 13.073a.667 .667 0 0 0-1.12 .316 1.667 1.667 0 1 1-2.009-2.01 .667 .667 0 0 0 .316-1.12l-1.122-1.121a1.609 1.609 0 0 1 0-2.276L2.927 5.74a.667 .667 0 0 1 1.12 .316 1.667 1.667 0 1 0 2.009-2.01 .667 .667 0 0 1-.316-1.12l1.122-1.121a1.609 1.609 0 0 1 2.276 0z"/></svg>',
+    skill: '<svg class="glyph" viewBox="0 0 16 16"><rect x="2.333" y="2.333" width="11.333" height="11.333" rx="2.667"/><path d="M8.5 4.667 6 8.333h4L7.5 11.333"/></svg>',
+    workflow: '<svg class="glyph" viewBox="0 0 16 16"><rect x="1.5" y="1.5" width="5" height="5" rx="1.167"/><rect x="9.5" y="1.5" width="5" height="5" rx="1.167"/><rect x="9.5" y="9.5" width="5" height="5" rx="1.167"/><path d="M6.5 4h3M12 6.5v3"/></svg>'
   };
-  /* Biomedical skill rows get a glyph for their kind of analysis, so the 63
-     rows of that group do not repeat one picture. Keyed by the download slug;
-     a slug missing here keeps the row's own icon. */
-  const BIO_GLYPHS = {
-    reads: '<path d="M2 4.5h7.5M6.5 8H14M2 11.5h9"/>',
-    helix: GLYPHS['Genomics & omics'],
-    wave: '<path d="M2 8c2-3.5 4-3.5 6 0s4 3.5 6 0"/><path d="M2 12.5h12" opacity=".45"/>',
-    cells: '<circle cx="5.25" cy="5.5" r="2.5"/><circle cx="11.25" cy="4.75" r="1.75"/><circle cx="9.5" cy="11" r="2.75"/>',
-    molecule: GLYPHS['Chemistry & structure'],
-    network: GLYPHS['Knowledge graphs'],
-    chart: '<path d="M2 13.5h12M4.5 13.5V9.5M8 13.5V3.5M11.5 13.5V7"/>',
-    database: GLYPHS['Clinical data'],
-    tree: '<path d="M1.75 7.5H5M5 3.5v8M5 3.5h9M5 11.5h3M8 8.75v5.5M8 8.75h6M8 14.25h6"/>',
-    microbe: '<circle cx="8" cy="8" r="6.25"/><circle cx="6" cy="6.25" r="1"/><circle cx="10.25" cy="7.25" r="1.25"/><circle cx="7.25" cy="10.5" r=".75"/>',
-    matrix: '<rect x="2.25" y="2.25" width="11.5" height="11.5" rx="1.5"/><path d="M2.25 6.1h11.5M2.25 9.9h11.5M6.1 2.25v11.5M9.9 2.25v11.5"/>',
-    imaging: GLYPHS['Imaging'],
-    pipeline: GLYPHS['Compute & workflows'],
-    doc: GLYPHS['Productivity'],
-    flask: GLYPHS['Lab & ELN']
-  };
-  const BIO_KIND = {
-    'alignment': 'reads', 'alignment-files': 'reads', 'alternative-splicing': 'wave', 'atac-seq': 'helix',
-    'causal-genomics': 'helix', 'chemoinformatics': 'molecule', 'chip-seq': 'helix', 'clinical-biostatistics': 'chart',
-    'clinical-databases': 'database', 'clip-seq': 'wave', 'comparative-genomics': 'tree', 'copy-number': 'helix',
-    'crispr-screens': 'flask', 'data-visualization': 'chart', 'database-access': 'database', 'differential-expression': 'wave',
-    'ecological-genomics': 'tree', 'epidemiological-genomics': 'tree', 'epitranscriptomics': 'wave', 'experimental-design': 'chart',
-    'expression-matrix': 'matrix', 'flow-cytometry': 'cells', 'gene-regulatory-networks': 'network', 'genome-annotation': 'helix',
-    'genome-assembly': 'reads', 'genome-engineering': 'helix', 'genome-intervals': 'reads', 'hi-c-analysis': 'matrix',
-    'imaging-mass-cytometry': 'imaging', 'immunoinformatics': 'cells', 'liquid-biopsy': 'helix', 'long-read-sequencing': 'reads',
-    'machine-learning': 'network', 'metabolomics': 'molecule', 'metagenomics': 'microbe', 'methylation-analysis': 'helix',
-    'microbiome': 'microbe', 'multi-omics-integration': 'network', 'pathway-analysis': 'network', 'phasing-imputation': 'reads',
-    'phylogenetics': 'tree', 'population-genetics': 'chart', 'primer-design': 'reads', 'proteomics': 'molecule',
-    'read-alignment': 'reads', 'read-qc': 'reads', 'reporting': 'doc', 'restriction-analysis': 'reads',
-    'ribo-seq': 'wave', 'rna-quantification': 'wave', 'rna-structure': 'wave', 'sequence-io': 'reads',
-    'sequence-manipulation': 'reads', 'single-cell': 'cells', 'small-rna-seq': 'wave', 'spatial-transcriptomics': 'imaging',
-    'structural-biology': 'molecule', 'systems-biology': 'network', 'tcr-bcr-analysis': 'cells', 'temporal-genomics': 'chart',
-    'variant-calling': 'helix', 'workflow-management': 'pipeline', 'workflows': 'pipeline'
-  };
-  function bioGlyph(card) {
-    const dl = card.querySelector('.skill-dl-btn');
-    const kind = dl && BIO_KIND[slugOf(dl.getAttribute('href'))];
-    const tile = card.querySelector('.icon-tile');
-    // A tile write-icons.mjs drew holds the skill's own icon: keep it.
-    if (!kind || !tile || tile.hasAttribute('data-pi')) return;
-    tile.innerHTML = `<svg class="glyph" viewBox="0 0 16 16" aria-hidden="true">${BIO_GLYPHS[kind]}</svg>`;
-  }
-  /* gptr draws its own logo without the word, as the app's library does
-     ('gptr' in ui/desktop/src/components/library/glyphs.tsx). */
-  const BRAND_GLYPHS = {
-    'gptr': '<path d="M8 .6 14.41 4.3v7.4L8 15.4 1.59 11.7V4.3Z"/><path d="M3.75 5.5 6.25 8l-2.5 2.5"/><rect class="gptr-bar" x="7.5" y="8" width="1.5" height="3"/><rect class="gptr-block" x="10" y="5" width="3" height="6"/>'
-  };
-  const GLYPH_DEFAULT = '<rect x="2.25" y="2.25" width="11.5" height="11.5" rx="2"/><path d="M8 5.25v5.5M5.25 8h5.5"/>';
   function detailsFor(id) { return (window.BAAM_DETAILS || {})[id] || null; }
-  function glyphFor(id) {
-    const d = detailsFor(id);
-    const paths = BRAND_GLYPHS[id] || (d && GLYPHS[d.domain]) || GLYPH_DEFAULT;
-    return `<svg class="glyph" viewBox="0 0 16 16" aria-hidden="true">${paths}</svg>`;
-  }
 
   /* ── Item icons: each listing's own drawing ──
      Every skill, extension and workflow carries its own icon.svg, drawn by its
@@ -370,8 +312,10 @@
      "<kind>:<registry id>", and draws the same icons into baam.html's static
      tiles with their colours as data-pi and data-pi-accents. Here a tile is
      drawn from icons.json, else coloured from those attributes, else left
-     with the drawings above, which stay as the fallback for a listing with no
-     icon of its own. An entry is drawn only after the renderer's two checks
+     with its kind's plain mark (PLAIN_MARKS above). A rendered extension
+     card first takes the tile its static card carried (harvestTiles), so a
+     missing icons.json never trades a maker's icon for the plain mark. An
+     entry is drawn only after the renderer's two checks
      (WIRE_PATH and WIRE_COLOR in scripts/lib/icon-check.mjs), with
      createElementNS and setAttribute: no icon text ever reaches innerHTML. */
   const ICONS_VERSION = 1;
@@ -493,6 +437,26 @@
       if (own) setIconColours(tile, own.color, own.accents);
     });
   }
+
+  /* The static extension cards' tiles that write-icons.mjs drew from the
+     mirror, by registry id, read before the static grid is emptied. */
+  const harvestedTiles = new Map();
+  function harvestTiles() {
+    document.querySelectorAll('#extensions-grid .ext-card').forEach(card => {
+      const tile = card.querySelector('.icon-tile[data-pi]');
+      const id = extIdOf(card);
+      if (id && tile) harvestedTiles.set(id, tile);
+    });
+  }
+  /* Each rendered extension card in `scope` gets a copy of its static tile, as
+     nodes (never as text); paintTiles then draws over it what icons.json holds. */
+  function restoreTiles(scope) {
+    scope.querySelectorAll('.ext-card').forEach(card => {
+      const tile = card.querySelector('.icon-tile');
+      const kept = harvestedTiles.get(extIdOf(card));
+      if (tile && kept) tile.replaceWith(kept.cloneNode(true));
+    });
+  }
   function toggleButton(name) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -560,7 +524,7 @@
       : '';
     return `<div class="ext-card${featCls}" data-registry-id="${registryId}" data-tags="${keywords}" data-license="${license}" data-org="${orgToken}" data-privacy="${privacy}" data-extension-name="${extName}"${affAttr}>
       <div class="ext-card-header">
-        <div class="icon-tile" aria-hidden="true">${glyphFor(extension.id)}</div>
+        <div class="icon-tile" aria-hidden="true">${PLAIN_MARKS.extension}</div>
         <div class="ext-meta"><h3>${name}</h3><div class="ext-org">${org}</div></div>
         <a href="${github}" target="_blank" rel="noopener" class="ext-gh-link" title="${name} on GitHub" aria-label="${name} on GitHub"></a>
       </div>
@@ -621,6 +585,8 @@
     // The static cards' credit lines, read before the static grid is emptied:
     // the line a rendered card shows when credits.json has none for it.
     harvestCredits();
+    // And their tiles: the icon a rendered card shows when icons.json has none for it.
+    harvestTiles();
     // A visitor may be reading a static panel while the two feeds load.
     const expanded = new Set([...document.querySelectorAll('#extensions-grid .ext-card.open')].map(extIdOf));
     const focused = document.activeElement.closest('#extensions-grid .ext-card');
@@ -648,6 +614,7 @@
     const staticGrid = document.getElementById('extensions-grid');
     if (staticGrid) staticGrid.innerHTML = '';
     fillCardCredits(document.getElementById('extensions-section'));
+    restoreTiles(document.getElementById('extensions-section'));
     paintTiles(document.getElementById('extensions-section'));
 
     buildExtChips(extensions);
@@ -883,7 +850,6 @@
       let cat = card.dataset.cat;
       if (!cat) { const g = card.closest('[data-cat]'); cat = g ? g.dataset.cat : ''; }
       card._cat = cat || '';
-      if (card._cat === 'biomedical') bioGlyph(card);
       // The catalog version (data-version), as a small chip after the type
       // line. A sibling of .skill-type, not inside it: the type line is a
       // searched field and the version is not.

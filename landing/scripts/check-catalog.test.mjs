@@ -1251,6 +1251,10 @@ test('PV16 reads the default branch of each active row, in the folder the extens
   const gptr = rows.find((r) => r.id === 'gptr');
   assert.equal(extensionRepoFileUrl(gptr, 'NOTICE'), 'https://raw.githubusercontent.com/Broccolito/gptr/HEAD/mcp-bridge/NOTICE');
   assert.ok(seen.includes('https://raw.githubusercontent.com/Broccolito/gptr/HEAD/mcp-bridge/manifest.json'));
+  // BiorOffice's .brxt is every file under extension/, where its README, NOTICE and manifest are.
+  for (const file of PV16_FILES) {
+    assert.ok(seen.includes(`https://raw.githubusercontent.com/BaranziniLab/biorouter-office/HEAD/extension/${file}`), file);
+  }
   assert.ok(seen.every((u) => u.startsWith('https://raw.githubusercontent.com/')));
 });
 
@@ -1284,6 +1288,8 @@ test('PV16 reads each active extension\'s icon.svg at its release tag, in the fo
   assert.ok(seen.every((u) => u.startsWith('https://raw.githubusercontent.com/') && u.endsWith('/icon.svg') && !u.includes('/HEAD/')));
   const gptr = rows.find((r) => r.id === 'gptr');
   assert.equal(catalogCheck.extensionIconUrl(gptr), `https://raw.githubusercontent.com/Broccolito/gptr/${encodeURIComponent(gptr.release.tag)}/mcp-bridge/icon.svg`);
+  const office = rows.find((r) => r.id === 'bioroffice');
+  assert.equal(catalogCheck.extensionIconUrl(office), `https://raw.githubusercontent.com/BaranziniLab/biorouter-office/${office.release.tag}/extension/icon.svg`);
   const cdw = rows.find((r) => r.id === 'cdw');
   assert.equal(catalogCheck.extensionIconUrl(cdw), `https://raw.githubusercontent.com/BaranziniLab/biorouter-ucsf-cdw/${cdw.release.tag}/icon.svg`);
   // A tag is one path segment: a "+" or a "/" in it is encoded, never read as a path.
