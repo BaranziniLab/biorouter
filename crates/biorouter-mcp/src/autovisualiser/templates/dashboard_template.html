@@ -180,7 +180,14 @@
         var label = 'Figure ' + (figureNumber += 1);
         var fig = add(panels, 'figure', '', panel.width === 'half' ? '' : 'full');
         fig.id = 'figure-' + figureNumber;
-        if (panel.title) add(fig, section.title ? 'h3' : 'h2', panel.title, 'name');
+        // A figure with no caption is named by its title, or by its number when it has none.
+        var captioned = !!(panel.caption && String(panel.caption).trim());
+        var name = panel.title || (captioned ? '' : label);
+        if (name) {
+          var heading = add(fig, section.title ? 'h3' : 'h2', name, 'name');
+          heading.id = fig.id + '-name';
+          if (!captioned) fig.setAttribute('aria-labelledby', heading.id);
+        }
 
         if (panel.error) {
           var note = add(fig, 'div', '', 'fig-note');
@@ -196,9 +203,11 @@
           iframes.push({ el: frame, panel: panel, title: panel.title || label });
         }
 
-        var caption = add(fig, 'figcaption', '', 'fig-caption');
-        add(caption, 'b', label);
-        if (panel.caption) add(caption, 'span').innerHTML = inlineMd(escapeHtml(panel.caption));
+        if (captioned) {
+          var caption = add(fig, 'figcaption', '', 'fig-caption');
+          add(caption, 'b', label);
+          add(caption, 'span').innerHTML = inlineMd(escapeHtml(panel.caption));
+        }
         if (panel.notes) {
           var notes = add(fig, 'details', '', 'fig-data');
           add(notes, 'summary', 'Notes');
@@ -228,8 +237,8 @@
 
     // -- where the chat may cut it ---------------------------------------------
     // A long report is shown in an answer down to the foot of a whole figure. This says where those are: each
-    // height no figure stands across, with the number of figures below it. What is below the frame's own edge
-    // is out of the keyboard's reach too, until the chat opens the rest.
+    // height no figure stands across, with the number of figures below it and above it. What is below the
+    // frame's own edge is out of the keyboard's reach too, until the chat opens the rest.
     if (style.place === 'chat' && window.parent !== window) {
       var figures = Array.from(main.querySelectorAll('figure'));
       var parts = Array.from(main.querySelectorAll(':scope > *, section > *, figure'));
@@ -237,7 +246,10 @@
         var at = figures.map(function (el) { var r = el.getBoundingClientRect(); return [r.top + scrollY, r.bottom + scrollY]; });
         var cuts = at.map(function (r) { return r[1]; }).sort(function (a, b) { return a - b; })
           .filter(function (y, i, all) { return y - (i ? all[i - 1] : 0) > 1 && !at.some(function (r) { return r[0] < y - 1 && r[1] > y + 1; }); })
-          .map(function (y) { return [Math.ceil(y), at.filter(function (r) { return r[0] >= y - 1; }).length]; });
+          .map(function (y) {
+            var below = at.filter(function (r) { return r[0] >= y - 1; }).length;
+            return [Math.ceil(y), below, at.length - below];
+          });
         window.parent.postMessage({ type: 'biorouter-report-cuts', v: 1, cuts: cuts }, '*');
         parts.forEach(function (el) { el.inert = el.getBoundingClientRect().top >= innerHeight; });
       };

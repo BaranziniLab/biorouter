@@ -100,9 +100,10 @@ export function InlineArtifact({
     known?.height ??
     expectedHeight({ kind: source.figure, report }, width, figureStyle.size);
   const tall = intrinsic > TALLEST_WHOLE && !whole;
-  // A report says where its figures end, and is cut there. Any other page is cut where it falls.
+  // A report is cut under its third figure, and one of three or fewer is shown whole. Any other
+  // page is cut where it falls.
   const places = report ? (cuts ?? known?.cuts) : undefined;
-  const under = tall && places?.length ? reportCut(places, intrinsic) : null;
+  const under = tall && places?.length ? reportCut(places) : null;
   const blind = tall && !places?.length;
   const cut = blind || !!under;
 
@@ -275,9 +276,7 @@ export function InlineArtifact({
       {under && (
         <div className="br-inline-artifact__more">
           <Button type="button" variant="secondary" size="sm" onClick={openRest}>
-            {under.hidden
-              ? `Show ${under.hidden} more ${under.hidden === 1 ? 'figure' : 'figures'}`
-              : 'Show the rest'}
+            {`Show ${under.hidden} more ${under.hidden === 1 ? 'figure' : 'figures'}`}
           </Button>
         </div>
       )}

@@ -170,17 +170,28 @@ describe('the place of a figure', () => {
     expect(rememberedHeight('fig:a', 700)).toBeUndefined();
   });
 
-  it('ends under a whole figure when a report is cut', () => {
-    const cuts = [
-      { at: 300, hidden: 2 },
-      { at: 540, hidden: 1 },
-      { at: 900, hidden: 0 },
+  it('ends under the third figure when a report is cut, and never cuts three or fewer', () => {
+    /** A report of this many figures, one under the other, each this tall. */
+    const column = (figures: number, tall = 420) =>
+      Array.from({ length: figures }, (_, i) => ({
+        at: 80 + tall * (i + 1),
+        hidden: figures - i - 1,
+        shown: i + 1,
+      }));
+    for (const figures of [1, 2, 3]) expect(reportCut(column(figures)), `${figures}`).toBeNull();
+    // However tall the three are, they are shown whole.
+    expect(reportCut(column(3, 1400))).toBeNull();
+    expect(reportCut(column(4))).toEqual({ at: 1340, hidden: 1, shown: 3 });
+    expect(reportCut(column(10))).toEqual({ at: 1340, hidden: 7, shown: 3 });
+    // Two figures side by side, where a window is wide: the cut is never under a fourth.
+    const rows = [
+      { at: 500, hidden: 3, shown: 2 },
+      { at: 900, hidden: 1, shown: 4 },
+      { at: 1300, hidden: 0, shown: 5 },
     ];
-    expect(reportCut(cuts, 940)).toEqual(cuts[1]);
-    // The first figure is shown whole however tall it is, and a few words under the last are too.
-    expect(reportCut(cuts.slice(2), 2000)).toEqual(cuts[2]);
-    expect(reportCut(cuts.slice(2), 1000)).toBeNull();
-    expect(reportCut([], 2000)).toBeNull();
+    expect(reportCut(rows)).toEqual(rows[0]);
+    expect(reportCut([{ at: 500, hidden: 2, shown: 4 }])).toEqual({ at: 500, hidden: 2, shown: 4 });
+    expect(reportCut([])).toBeNull();
   });
 
   it('is a guess from the style before that', () => {

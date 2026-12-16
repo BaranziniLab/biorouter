@@ -213,17 +213,17 @@ export function rememberedHeight(key: string, width: number): Height | undefined
 /** A figure at this size is shown whole; a taller one is cut and opens beside the chat. */
 export const TALLEST_WHOLE = 720;
 export const CUT_HEIGHT = 560;
-/** Less than this below the last figure is words, and is shown with it. */
-const REST = 160;
+/** A tall report shows this many figures in an answer, and the rest open under them. */
+export const REPORT_SHOWS = 3;
 
 /**
- * Where a tall report is cut in an answer: under the last whole figure that fits, or under the first
- * when that alone is taller. Null when no more than a few words would be hidden.
+ * Where a tall report is cut in an answer: under its third figure, or the last whole row before
+ * it. Null when no figure would be hidden, so a report of three figures or fewer is shown whole.
  */
-export function reportCut(cuts: readonly ReportCut[], height: number): ReportCut | null {
-  const fits = cuts.filter(({ at }) => at <= CUT_HEIGHT);
+export function reportCut(cuts: readonly ReportCut[]): ReportCut | null {
+  const fits = cuts.filter(({ shown }) => shown <= REPORT_SHOWS);
   const cut = fits[fits.length - 1] ?? cuts[0];
-  return !cut || (cut.hidden === 0 && height - cut.at < REST) ? null : cut;
+  return !cut || cut.hidden === 0 ? null : cut;
 }
 
 const DIAGRAMS = new Set([

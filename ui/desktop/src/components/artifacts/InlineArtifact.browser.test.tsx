@@ -251,14 +251,14 @@ interface Drawn {
 }
 
 /** A figure of the crate's own example data. Only kinds whose template needs no library. */
-function example(kind: string, more: Partial<Drawn> = {}, look?: object): Drawn {
+function example(kind: string, more: Partial<Drawn> = {}, look?: object, named = true): Drawn {
   const { data: given, page } = JSON.parse(
     readFileSync(resolve(CRATE, `tests/fixtures/figures/${kind}.json`), 'utf8')
   );
   const title = given.title ?? 'Figure';
   const html = read(`templates/${kind}_template.html`)
     .replace('{{ASSETS}}', '')
-    .replace('{{FIGURE}}', () => runtimeOf(kind, { title }, look))
+    .replace('{{FIGURE}}', () => runtimeOf(kind, named ? { title } : {}, look))
     .replace(/\{\{TITLE\}\}/g, () => title)
     .replace(/\{\{[A-Z]+_(?:DATA|CODE)\}\}/, () => json(page ?? given));
   return {
@@ -279,15 +279,25 @@ const block = (height: number, label: string) =>
     `document.querySelector('main').innerHTML='<button>${label}</button><div style="height:${height}px;background:#7aa5">${label}</div>'`
   );
 
-const report = (panels: number): Drawn => {
-  const { html } = example('boxplot');
+/** A report of this many plates. A plate's title and caption may be left out. */
+const report = (
+  panels: number,
+  {
+    id = 'plates',
+    title = (n: number): string | null => `Plate ${n}`,
+    caption = (_n: number): string | null => 'Yield by arm.',
+  } = {}
+): Drawn => {
+  // A figure that was given no title has none of its own either, as the report would say it.
+  const named = example('boxplot').html;
+  const unnamed = example('boxplot', {}, undefined, false).html;
   const sections = [
     {
       title: 'Every plate',
       description: 'One figure for each plate, in the order they were read.',
       panels: Array.from({ length: panels }, (_, index) => ({
-        title: `Plate ${index + 1}`,
-        caption: 'Yield by arm.',
+        title: title(index + 1),
+        caption: caption(index + 1),
         notes: null,
         height: null,
         width: 'full',
@@ -300,7 +310,7 @@ const report = (panels: number): Drawn => {
   return {
     title: 'Plate report',
     kind: 'dashboard',
-    id: 'plates',
+    id,
     tool: 'a2ui__render_dashboard',
     html: read('templates/dashboard_template.html')
       .replace('{{FIGURE}}', () => runtimeOf('dashboard', {}))
@@ -313,8 +323,8 @@ const report = (panels: number): Drawn => {
       .replace('{{PANEL_STORE}}', () =>
         sections[0].panels
           .map(
-            (_, i) =>
-              `<script type="text/plain" id="autovis-panel-${i}">${Buffer.from(html).toString('base64')}</script>`
+            (one, i) =>
+              `<script type="text/plain" id="autovis-panel-${i}">${Buffer.from(one.title ? named : unnamed).toString('base64')}</script>`
           )
           .join('\n')
       ),
@@ -376,12 +386,12 @@ describe('figures in an answer', () => {
 
   async function open(
     props: Mount,
-    { width = 900, height = 800, mode = 'light', family = 'parchment' } = {}
+    { width = 900, height = 800, mode = 'light', family = 'parchment', scale = SHOTS ? 2 : 1 } = {}
   ) {
     const context = await browser!.newContext({
       viewport: { width, height },
       reducedMotion: 'reduce',
-      deviceScaleFactor: SHOTS ? 2 : 1,
+      deviceScaleFactor: scale,
     });
     tab = await context.newPage();
     tab.setDefaultTimeout(10_000);
@@ -553,15 +563,11 @@ describe('figures in an answer', () => {
     }
   }, 60_000);
 
-  it('cuts a tall report under a whole figure and opens the rest where it stands', async (ctx) => {
-    if (!browser) return ctx.skip();
-    await open({ figures: [{ ...report(10), after: 'Ten plates.' }], follow: true });
-    await drawn('Plate report');
-    await still();
-    const box = block_('Plate report').locator('[data-inline-artifact]');
-    await expect(box.getAttribute('data-cut')).resolves.toBeNull();
+  /** What a report's own page shows in the chat. */
+  const insideReport = async (title: string) => {
+    const box = block_(title).locator('[data-inline-artifact]');
     const frame = (await (await box.locator('iframe').elementHandle())!.contentFrame())!;
-    const inside = () =>
+    return () =>
       frame.evaluate(() => {
         const figures = [...document.querySelectorAll('figure')];
         return {
@@ -569,20 +575,61 @@ describe('figures in an answer', () => {
           view: innerHeight,
           panels: figures.length,
           built: document.querySelectorAll('iframe[srcdoc]').length,
-          first: Math.ceil(figures[0].getBoundingClientRect().bottom),
+          third: Math.ceil(figures[Math.min(2, figures.length - 1)].getBoundingClientRect().bottom),
           kept: figures.filter((figure) => !figure.inert).length,
+          // The first three have drawn and said how tall they are.
+          sized: [...document.querySelectorAll('iframe')]
+            .slice(0, 3)
+            .every((panel) => panel.srcdoc && panel.style.height !== '360px'),
         };
       });
+  };
+
+  it('shows a tall report of two or three figures whole', async (ctx) => {
+    if (!browser) return ctx.skip();
+    for (const panels of [2, 3]) {
+      await open({ figures: [report(panels)] }, { width: 360, height: 800 });
+      await drawn('Plate report');
+      await still();
+      const box = block_('Plate report').locator('[data-inline-artifact]');
+      const inside = await insideReport('Plate report');
+      await expect
+        .poll(async () => (await inside()).view, { message: `${panels} figures` })
+        .toBeGreaterThan(720);
+      const whole = await inside();
+      expect(whole.panels).toBe(panels);
+      expect(whole.view, 'nothing of it is cut').toBe(whole.tall);
+      expect(whole.kept, 'every figure is in reach').toBe(panels);
+      expect(await box.getByRole('button').count()).toBe(0);
+      await expect(box.getAttribute('data-cut')).resolves.toBeNull();
+      await tab.context().close();
+    }
+  }, 120_000);
+
+  it('cuts a tall report under its third figure and opens the rest where it stands', async (ctx) => {
+    if (!browser) return ctx.skip();
+    await open({ figures: [{ ...report(10), after: 'Ten plates.' }], follow: true });
+    await drawn('Plate report');
+    await still();
+    const box = block_('Plate report').locator('[data-inline-artifact]');
+    await expect(box.getAttribute('data-cut')).resolves.toBeNull();
+    const inside = await insideReport('Plate report');
     const cut = await inside();
     expect(cut.panels).toBe(10);
     expect(cut.tall).toBeGreaterThan(3000);
-    expect(cut.view, 'down to the foot of the first figure').toBe(cut.first);
-    expect(cut.kept, 'the keyboard reaches what is shown').toBe(1);
-    expect(cut.built, 'only what is above the cut is drawn').toBeLessThan(5);
+    expect(cut.view, 'down to the foot of the third figure').toBe(cut.third);
+    expect(cut.kept, 'the keyboard reaches what is shown').toBe(3);
+    expect(cut.built, 'only what is near the cut is drawn').toBeLessThan(7);
 
-    // The reader is at the end of the chat, which follows what grows there.
-    await viewport().evaluate((list) => list.scrollTo(0, list.scrollHeight));
-    const more = box.getByRole('button', { name: 'Show 9 more figures' });
+    // The reader is at the end of the chat, which follows what grows there. The figures above the
+    // cut are drawn once they are seen, and the cut moves with them.
+    const end = () => viewport().evaluate((list) => list.scrollTo(0, list.scrollHeight));
+    await end();
+    await expect.poll(async () => (await inside()).sized, { timeout: 20_000 }).toBe(true);
+    await still();
+    await end();
+    await still();
+    const more = box.getByRole('button', { name: 'Show 7 more figures' });
     const place = (await box.boundingBox())!.y;
     await more.click();
     await more.waitFor({ state: 'detached' });
@@ -955,6 +1002,64 @@ describe('figures in an answer', () => {
     await tab.waitForTimeout(400);
     expect(await kept('errors')).toHaveLength(1);
   }, 60_000);
+
+  it.runIf(SHOTS)(
+    'pictures of reports',
+    async () => {
+      if (!browser) return;
+      mkdirSync(SHOTS!, { recursive: true });
+      const figures = [
+        // Two figures, the first with no caption: shown whole, named by its title alone.
+        {
+          ...report(2, { id: 'two', caption: (n) => (n === 1 ? null : 'Yield by arm.') }),
+          after: 'Two plates.',
+        },
+        // Five, the third with neither title nor caption: cut under the third, named by its number.
+        {
+          ...report(5, {
+            id: 'five',
+            title: (n) => (n === 3 ? null : `Plate ${n}`),
+            caption: (n) => (n === 2 || n === 3 ? null : 'Yield by arm.'),
+          }),
+          after: 'Five plates.',
+        },
+      ];
+      for (const mode of ['light', 'dark'])
+        for (const width of [360, 900]) {
+          // One pixel to a point: at two, Chromium tells a report's own page half its height, and
+          // what is below that half is never drawn.
+          await open({ figures }, { width, height: 2600, mode, scale: 1 });
+          const blocks = tab.locator('[data-figure-block]');
+          for (let i = 0; i < figures.length; i++) {
+            const one = blocks.nth(i);
+            await one.evaluate((element) => {
+              element.scrollIntoView({ block: 'start' });
+              element.closest('[data-radix-scroll-area-viewport]')!.scrollTop -= 24;
+            });
+            await one.locator('iframe[data-loaded="true"]').waitFor({ timeout: 20_000 });
+            const frame = one.locator('iframe').contentFrame();
+            await expect
+              .poll(() => frame.locator('iframe[srcdoc]').count(), { timeout: 20_000 })
+              .toBeGreaterThanOrEqual(Math.min(3, i ? 5 : 2));
+            await still();
+            await tab.waitForTimeout(800);
+            // The frame stands 8px outside its box, as a figure's does.
+            const { x, y, width: wide, height: tall } = (await one.boundingBox())!;
+            await tab.screenshot({
+              path: resolve(SHOTS!, `report-${mode}-${width}-${i}.png`),
+              clip: {
+                x: Math.max(0, x - 8),
+                y: Math.max(0, y - 8),
+                width: wide + 16,
+                height: tall + 16,
+              },
+            });
+          }
+          await tab.context().close();
+        }
+    },
+    600_000
+  );
 
   it.runIf(SHOTS)(
     'pictures',

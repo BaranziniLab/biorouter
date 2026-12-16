@@ -1992,10 +1992,12 @@ describe.skipIf(!browser)('the report', () => {
         null,
         { timeout: 30_000 }
       );
-      expect(await page.locator('figcaption').allTextContents()).toEqual([
-        'Figure 1Who is asked.',
-        'Figure 2',
-        'Figure 3',
+      // A figure with no caption is named by its title alone: no line holds a number alone.
+      expect(await page.locator('figcaption').allTextContents()).toEqual(['Figure 1Who is asked.']);
+      expect(await page.locator('figure .name').allTextContents()).toEqual([
+        'Quality control',
+        'Markup',
+        'Dose',
       ]);
       expect(await page.locator('.fig-note').allTextContents()).toEqual([
         'This figure could not be drawn.Give at least one dataset.',

@@ -34,10 +34,11 @@ export interface FigureState {
   /** The quick looks that change something in it, when the figure says. */
   looks?: QuickLook[];
 }
-/** A height of a report no figure stands across, and how many figures come below it. */
+/** A height of a report no figure stands across, and how many figures come above and below it. */
 export interface ReportCut {
   at: number;
   hidden: number;
+  shown: number;
 }
 export type FigureAction = 'table' | 'plot' | 'reset';
 export type FigureFileKind = 'copy' | 'svg' | 'png';
@@ -195,14 +196,26 @@ function figureState(data: Record<string, unknown>): FigureState | null {
 
 const MAX_CUTS = 200;
 
+const count = (value: unknown): value is number =>
+  Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_CUTS;
+
+/**
+ * A report says, at each place, how many figures are below it and how many above. One of an older
+ * chat says only the first: there, one figure is taken to stand above the first place.
+ */
 function reportCuts(data: Record<string, unknown>): ReportCut[] | null {
   if (data.v !== 1 || !Array.isArray(data.cuts) || data.cuts.length > MAX_CUTS) return null;
+  const places = data.cuts.filter(Array.isArray);
+  const counted = places.length > 0 && places.every((place) => place.length > 2);
+  if (!counted && places.some((place) => place.length > 2)) return null;
   const cuts: ReportCut[] = [];
-  for (const [at, hidden] of data.cuts.filter(Array.isArray)) {
+  for (const [at, hidden, said] of places) {
     const last = cuts[cuts.length - 1];
     if (!Number.isFinite(at) || at < 1 || at > MAX_HEIGHT || (last && at <= last.at)) return null;
-    if (!Number.isInteger(hidden) || hidden < 0 || hidden > MAX_CUTS) return null;
-    cuts.push({ at, hidden });
+    if (!count(hidden)) return null;
+    const shown = counted ? said : (cuts[0]?.hidden ?? hidden) + 1 - hidden;
+    if (!count(shown) || (last && (hidden > last.hidden || shown < last.shown))) return null;
+    cuts.push({ at, hidden, shown });
   }
   return cuts;
 }

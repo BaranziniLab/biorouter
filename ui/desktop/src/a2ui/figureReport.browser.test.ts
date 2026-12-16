@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * A report of three panels, one failing, drawn and measured in Chromium.
+ * A report of four panels, two failing, drawn and measured in Chromium.
  *
  * The page is put together as Rust does it: each library once in the store, each panel a document
  * of its own that leaves its libraries out. The first panel also leaves out the figure runtime,
@@ -78,6 +78,7 @@ const DATA = {
         }),
         panel({ title: 'Markup', index: 1, assets: ['mermaid'] }),
         panel({ title: 'Dose', error: 'Give at least one dataset.' }),
+        panel({ caption: '  ', error: 'Give a table.' }),
       ],
     },
   ],
@@ -187,13 +188,21 @@ describe.skipIf(!browser)('a report of figures', () => {
   it('numbers its figures, says which failed and fits a phone', async () => {
     const { page, errors } = await open(1100, { THEME: 'light', PLACE: 'panel' });
     try {
-      expect(await page.locator('figcaption').allTextContents()).toEqual([
-        'Figure 1Who is asked.',
-        'Figure 2',
-        'Figure 3',
+      // A caption starts with its number. A figure with none is named by its title, or by its
+      // number when it has no title either: no line holds a number alone.
+      expect(await page.locator('figcaption').allTextContents()).toEqual(['Figure 1Who is asked.']);
+      expect(await page.locator('figure .name').allTextContents()).toEqual([
+        'Quality control',
+        'Markup',
+        'Dose',
+        'Figure 4',
       ]);
+      // A figure is read by its caption, or by its name where it has none.
+      for (const name of ['Markup', 'Dose', 'Figure 4'])
+        await expect(page.getByRole('figure', { name, exact: true }).count()).resolves.toBe(1);
       expect(await page.locator('.fig-note').allTextContents()).toEqual([
         'This figure could not be drawn.Give at least one dataset.',
+        'This figure could not be drawn.Give a table.',
       ]);
 
       const [first, second, third] = await topsOf(page);

@@ -191,12 +191,21 @@ describe('the one listener', () => {
     const cuts = (list: unknown, v = 1) =>
       say(frame, { type: 'biorouter-report-cuts', v, cuts: list });
     cuts([
+      [412, 3, 2],
+      [900, 0, 5],
+    ]);
+    expect(heard.onCuts).toHaveBeenCalledExactlyOnceWith([
+      { at: 412, hidden: 3, shown: 2 },
+      { at: 900, hidden: 0, shown: 5 },
+    ]);
+    // A report of an older chat says only what is below: one figure stands above its first place.
+    cuts([
       [412, 2],
       [900, 0],
     ]);
-    expect(heard.onCuts).toHaveBeenCalledExactlyOnceWith([
-      { at: 412, hidden: 2 },
-      { at: 900, hidden: 0 },
+    expect(heard.onCuts).toHaveBeenLastCalledWith([
+      { at: 412, hidden: 2, shown: 1 },
+      { at: 900, hidden: 0, shown: 3 },
     ]);
     for (const bad of [
       'all',
@@ -204,16 +213,30 @@ describe('the one listener', () => {
       [[412, -1]],
       [[412, 1.5]],
       [['412', 1]],
+      [[412, 1, -1]],
+      [[412, 1, 0.5]],
       [
         [900, 1],
         [412, 0],
+      ],
+      [
+        [412, 1, 1],
+        [900, 0],
+      ],
+      [
+        [412, 1, 2],
+        [900, 0, 1],
+      ],
+      [
+        [412, 0, 2],
+        [900, 1, 2],
       ],
       [[30_000, 0]],
       Array.from({ length: 201 }, (_, i) => [i + 1, 0]),
     ])
       cuts(bad);
     cuts([[412, 2]], 2);
-    expect(heard.onCuts).toHaveBeenCalledTimes(1);
+    expect(heard.onCuts).toHaveBeenCalledTimes(2);
   });
 
   it('gives the panel the scroll position at most every 100ms, the last one included', () => {
