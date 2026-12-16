@@ -86,35 +86,35 @@ fn question_in(message: &Message) -> Option<&ActionRequiredData> {
     })
 }
 
-/// A run nobody watches, a subagent and a script all ask the same question, and none of them may
-/// hold its call open for it: the view comes back at once, to be answered in the chat.
-#[tokio::test(flavor = "multi_thread")]
-async fn where_nobody_can_answer_the_view_comes_back_at_once() {
-    let data = TempDir::new().unwrap();
-    let sessions = Arc::new(SessionManager::new(data.path().to_path_buf()));
+/// The extension manager of a chat with A2UI and Code Execution.
+async fn with_a2ui_and_scripts(sessions: &Arc<SessionManager>) -> Arc<ExtensionManager> {
     let manager = Arc::new(ExtensionManager::new(
         Arc::new(tokio::sync::Mutex::new(None)),
-        Arc::clone(&sessions),
+        Arc::clone(sessions),
     ));
     for name in ["a2ui", "code_execution"] {
         manager.add_extension(extension(name)).await.unwrap();
     }
+    manager
+}
+
+/// A run nobody watches and a subagent ask the same question, and neither may hold its call open
+/// for it: the view comes back at once, to be answered in the chat.
+#[tokio::test(flavor = "multi_thread")]
+async fn where_nobody_can_answer_the_view_comes_back_at_once() {
+    let data = TempDir::new().unwrap();
+    let sessions = Arc::new(SessionManager::new(data.path().to_path_buf()));
+    let manager = with_a2ui_and_scripts(&sessions).await;
     let view = json!({ "express": QUESTION, "wait": true });
-    let script = format!(
-        "import {{ present_surface }} from \"a2ui\"; record_result(present_surface({view}));"
-    );
     let person = chat(&sessions, SessionType::User).await;
     let child = chat(&sessions, SessionType::SubAgent).await;
     let unread = "20991231_1".to_owned();
     let ask = || call("a2ui__present_surface", view.clone());
-    let run_script = || call("code_execution__execute_code", json!({ "code": &script }));
 
     for (case, session, call, watched) in [
         // A schedule's run and `POST /agent/call_tool` mark themselves the same way.
         ("a run without a person", &person, ask(), false),
-        ("a script in such a run", &person, run_script(), false),
         ("a subagent", &child, ask(), true),
-        ("a script", &person, run_script(), true),
         // It may be a subagent's.
         ("a chat that cannot be read", &unread, ask(), true),
         // A headless terminal run ends other extensions' questions with a word to the person. This
@@ -145,6 +145,53 @@ async fn where_nobody_can_answer_the_view_comes_back_at_once() {
         assert!(text.contains(NO_ANSWER), "{case}: {text}");
         let asked = ActionRequiredManager::global().drain_requests(session);
         assert!(asked.is_empty(), "{case} asked anyway: {asked:?}");
+    }
+}
+
+/// A script cannot wait: what it presents is drawn nowhere, so a question asked from one used to be
+/// told it stays open while nobody could see it, and the model asked the person to answer it (live
+/// check F6). Refused before the server is reached, with words that send the model to the direct
+/// call, whether or not a person watches.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_script_that_waits_is_sent_to_the_direct_call() {
+    let data = TempDir::new().unwrap();
+    let sessions = Arc::new(SessionManager::new(data.path().to_path_buf()));
+    let manager = with_a2ui_and_scripts(&sessions).await;
+    let view = json!({ "express": QUESTION, "wait": true });
+    let script = format!(
+        "import {{ present_surface }} from \"a2ui\"; record_result(present_surface({view}));"
+    );
+    let person = chat(&sessions, SessionType::User).await;
+    for watched in [true, false] {
+        let run = async {
+            let script = call("code_execution__execute_code", json!({ "code": &script }));
+            let cap = CallCapability::public_enforced();
+            let stop = CancellationToken::new();
+            let running = manager.dispatch_tool_call(&person, script, cap, stop);
+            running.await.unwrap().result.await
+        };
+        let run = async {
+            if watched {
+                run.await
+            } else {
+                without_human_surface(run).await
+            }
+        };
+        let said = match tokio::time::timeout(BOUND, run).await {
+            Ok(Ok(result)) => serde_json::to_string(&result.content).unwrap(),
+            Ok(Err(error)) => error.message.to_string(),
+            Err(_) => panic!("a script waited for an answer"),
+        };
+        assert!(
+            said.contains("A script cannot wait for an answer"),
+            "{said}"
+        );
+        assert!(said.contains("a2ui__present_surface` directly"), "{said}");
+        for claim in [NO_ANSWER, "stays open"] {
+            assert!(!said.contains(claim), "{said}");
+        }
+        let asked = ActionRequiredManager::global().drain_requests(&person);
+        assert!(asked.is_empty(), "a script asked anyway: {asked:?}");
     }
 }
 

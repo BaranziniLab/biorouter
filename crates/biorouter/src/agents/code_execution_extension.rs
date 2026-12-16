@@ -350,6 +350,36 @@ fn person_tool_script_refusal(
     )
 }
 
+/// The executed-calls failure class of a script's question that asked to wait.
+const WAIT_IN_SCRIPT: &str = "question_wait_in_script";
+
+/// What the person reads on the script's row for that call.
+const WAIT_IN_SCRIPT_NOTE: &str =
+    "A script cannot wait for an answer, so the question was not asked.";
+
+/// What the script, and so the model, is told instead of an answer. A script's call of
+/// `present_surface` returns only a text summary (`completed_sub_call_outcome` hands no view on),
+/// so a question asked from one is drawn nowhere, and a call that waited would be told the question
+/// stays open when nobody can see it (live check F6). The last sentence keeps the advice true where
+/// the chat is not offered the direct tool.
+const WAIT_IN_SCRIPT_REFUSAL: &str = "A script cannot wait for an answer: nothing a script \
+     presents is shown to the person, so no question was asked. To ask and wait, call \
+     `a2ui__present_surface` directly, as its own tool call and not inside a script, with `wait` \
+     set to true. If that tool is not on your list, ask in your answer and stop.";
+
+/// Whether a script's call is the built-in A2UI `present_surface` asked to wait for its answer,
+/// by the predicate `ExtensionManager::can_wait_for_an_answer` uses for the same argument. The
+/// older names of the server are the same one.
+fn waits_for_an_answer(tool_name: &str, evaluated: Option<&rmcp::model::JsonObject>) -> bool {
+    matches!(
+        tool_name.split_once("__"),
+        Some((
+            "a2ui" | "autovisualiser" | "autovisualizer",
+            "present_surface"
+        ))
+    ) && evaluated.is_some_and(|given| given.get("wait") == Some(&Value::Bool(true)))
+}
+
 /// The person capability whose read or change tool `tool_name` (prefixed) is in the chat
 /// `extension_manager` serves (`ExtensionManager::person_tool`). With no manager there is no
 /// chat and nothing a script calls can be dispatched; Crew's two tools are then taken to be
@@ -621,7 +651,7 @@ impl ToolInfo {
             tool_name: tool_name.to_string(),
             full_name: tool.name.as_ref().to_string(),
             description: if tool.name.as_ref() == "a2ui__present_surface" {
-                "Returns a text summary in scripts. Call a2ui__present_surface directly to display the interactive view.".to_owned()
+                "Returns a text summary in scripts and cannot wait for an answer. Call a2ui__present_surface directly to show the view or to wait for an answer.".to_owned()
             } else {
                 tool.description.as_deref().unwrap_or_default().to_owned()
             },
@@ -4412,6 +4442,15 @@ impl CodeExecutionClient {
                 kind,
                 user_note: None,
                 error: refusal,
+            }),
+            // After every refusal above, so a policy that denies the tool is the one the model
+            // hears: "call it directly" would only lead it to the same denial. Here and not at the
+            // server, which cannot tell a script's call from a subagent's: both are answered with
+            // the view, and only a script's is dropped before anyone sees it.
+            None if waits_for_an_answer(tool_name, evaluated) => Err(PreDispatchRefusal {
+                kind: WAIT_IN_SCRIPT,
+                user_note: Some(WAIT_IN_SCRIPT_NOTE),
+                error: WAIT_IN_SCRIPT_REFUSAL.to_owned(),
             }),
             None => Ok(()),
         }
@@ -10639,6 +10678,61 @@ mod crew_catalogue_tests {
         )
         .await
         .is_ok());
+    }
+
+    /// Live check F6: a script's question that asks to wait is refused before dispatch, because a
+    /// script hands no view on and nobody would see the question. The refusal sends the model to
+    /// the direct call, never says a question is open, and gives the person one plain line. The
+    /// same call without `wait`, and a tool of another server, pass this door.
+    #[tokio::test]
+    async fn a_script_question_that_waits_is_refused_before_dispatch() {
+        async fn admit(tool: &str, arguments: &str) -> Result<String, PreDispatchRefusal> {
+            CodeExecutionClient::admit_sub_call(
+                "a-chat",
+                crate::privacy::CallCapability::for_test(
+                    crate::privacy::ProviderTier::Private,
+                    true,
+                ),
+                None,
+                tool,
+                arguments,
+                None,
+                &CancellationToken::new(),
+            )
+            .await
+        }
+        const ASKS: &str = r#"{"express":"root = Question(\"Which assay?\", [\"RNA-seq\", \"ATAC-seq\"])","wait":true}"#;
+        for tool in ["a2ui__present_surface", "autovisualiser__present_surface"] {
+            let refusal = admit(tool, ASKS)
+                .await
+                .expect_err("a script cannot wait for an answer");
+            assert_eq!(refusal.kind, WAIT_IN_SCRIPT, "{tool}");
+            assert!(
+                refusal
+                    .error
+                    .contains("call `a2ui__present_surface` directly"),
+                "{}",
+                refusal.error
+            );
+            for claim in ["No answer yet", "stays open", "still open"] {
+                assert!(!refusal.error.contains(claim), "{}", refusal.error);
+            }
+            assert_eq!(refusal.user_note, Some(WAIT_IN_SCRIPT_NOTE));
+        }
+        for (tool, arguments) in [
+            (
+                "a2ui__present_surface",
+                r#"{"express":"root = Text(\"A\")"}"#,
+            ),
+            (
+                "a2ui__present_surface",
+                r#"{"express":"root = Text(\"A\")","wait":false}"#,
+            ),
+            ("custom__present_surface", ASKS),
+            ("a2ui__describe_catalog", r#"{"wait":true}"#),
+        ] {
+            assert!(admit(tool, arguments).await.is_ok(), "{tool} {arguments}");
+        }
     }
 
     /// The same backstop holds Model setup's and Settings' read and change tools, so a binding

@@ -21,7 +21,7 @@ A2UI is a built-in capability enabled by default. Use **Settings â†’ Advanced â†
 
 A2UI replaces Auto Visualiser. The old names `autovisualiser` and `autovisualizer` remain aliases, including for a saved disabled preference. Existing HTML figures and dashboards still open in the sandboxed artifact panel. You can read an older answer without turning on a tool for a new request.
 
-When you want an interactive view, write Express directly in the answer or call `a2ui__present_surface` directly. Calling it inside a script returns a text summary. Existing scripts can still hand off figure HTML to the sandboxed preview. Supported chart data also has a native preview in the conversation. Opening a saved view does not require a CDN, a remote schema or an external map server. Connecting to a hosted model to ask a question still uses that provider.
+When you want an interactive view, write Express directly in the answer or call `a2ui__present_surface` directly; it stays a direct tool when Code Execution is on. Calling it inside a script returns a text summary, and a script cannot use it to wait for an answer. Existing scripts can still hand off figure HTML to the sandboxed preview. Supported chart data also has a native preview in the conversation. Opening a saved view does not require a CDN, a remote schema or an external map server. Connecting to a hosted model to ask a question still uses that provider.
 
 ## Authoring a useful answer
 
