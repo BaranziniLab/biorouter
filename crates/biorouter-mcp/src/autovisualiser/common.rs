@@ -744,7 +744,8 @@ fn told_of(
     // A diagram's page is handed its source, so its payload is told beside it.
     let beside = payload.is_some_and(|(slot, _)| !template.contains(slot));
     // A chart's bars may turn on their side by themselves, which is said even with no look.
-    let parse = asked || beside || matches!(figure.kind, "custom" | "chart");
+    // So may its series run past the palette's colors, which is said too.
+    let parse = asked || beside || matches!(figure.kind, "custom" | "chart") || crowds(figure.kind);
     let data = payload
         .filter(|_| parse)
         .and_then(|(_, json)| serde_json::from_str(json).ok())
@@ -788,10 +789,82 @@ fn told_of(
             Err(_) => {}
         }
     }
+    // Past the palette's tenth color a series is gray. That is said, unless a look gives the page other colors.
+    let painted = told
+        .iter()
+        .any(|(name, look)| *name == "LOOK" && look::gives_colors(look));
+    if let Some(said) = crowded(figure.kind, &data).filter(|_| !painted) {
+        checked
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .crowded = Some(said);
+    }
     if beside {
         told.push(("PAYLOAD", data));
     }
     told
+}
+
+/// The kinds whose page gives each series a color of the palette in turn, and gray past the tenth.
+fn crowds(kind: &str) -> bool {
+    matches!(
+        kind,
+        "chart" | "area" | "bubble" | "radar" | "kaplan_meier" | "network"
+    )
+}
+
+/// What a figure says when it has more series than colors, read from the payload its page draws: the names the
+/// page colors, in the order it colors them. A series given its own color is not gray, so it is not named.
+fn crowded(kind: &str, data: &Value) -> Option<String> {
+    let own = |set: &Value, keys: &[&str]| {
+        keys.iter()
+            .any(|key| set[*key].as_str().is_some_and(|c| !c.trim().is_empty()))
+    };
+    let sets = |list: &Value, keys: &[&str]| -> Vec<(String, bool)> {
+        (list.as_array().into_iter().flatten())
+            .map(|set| {
+                (
+                    set["label"].as_str().unwrap_or_default().to_owned(),
+                    own(set, keys),
+                )
+            })
+            .collect()
+    };
+    let (what, series) = match kind {
+        "chart" => (
+            "Series",
+            sets(&data["datasets"], &["borderColor", "backgroundColor"]),
+        ),
+        "area" | "bubble" => ("Series", sets(&data["datasets"], &["color"])),
+        "radar" => ("Series", sets(&data["datasets"], &[])),
+        "kaplan_meier" => ("Series", sets(&data["groups"], &["color"])),
+        // As the page names them: a node's group, "Other" for one with none, and "Nodes" when none has one.
+        "network" => {
+            let group = |n: &Value| {
+                n["group"]
+                    .as_str()
+                    .filter(|g| !g.is_empty())
+                    .map(str::to_owned)
+            };
+            let nodes = data["nodes"].as_array()?;
+            let grouped = nodes.iter().any(|n| group(n).is_some());
+            let mut seen: Vec<(String, bool)> = Vec::new();
+            for n in nodes {
+                let g = group(n).unwrap_or_else(|| if grouped { "Other" } else { "Nodes" }.into());
+                if !seen.iter().any(|(s, _)| *s == g) {
+                    seen.push((g, false));
+                }
+            }
+            ("Groups", seen)
+        }
+        _ => return None,
+    };
+    let names: Vec<String> = series.iter().map(|(name, _)| name.clone()).collect();
+    let past: Vec<String> = (look::past_the_palette(&names).into_iter())
+        .filter(|at| !series[*at].1)
+        .map(|at| look::series_name(&names[at]))
+        .collect();
+    look::past_the_palette_sentence(what, &past)
 }
 
 /// Put [`ATTRIBUTION_COMMENT`] at the top of a template's `<head>`.

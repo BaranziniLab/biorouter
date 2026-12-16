@@ -395,3 +395,89 @@ fn oversized_express_keeps_tracking_nested_delimiters() {
     assert!(!result.contains("private_test"));
     assert!(stream.take_messages().is_empty());
 }
+
+/// Past the palette's tenth color the app draws a series in its gray, and the summary says which in one sentence:
+/// for line, bar and scatter charts, a survival plot and a network. Ten series, a quiet one, a look's palette and
+/// a highlight say nothing.
+#[test]
+fn a_native_figure_with_more_series_than_colors_says_which_share_the_gray() {
+    const NAMES: [&str; 15] = [
+        "Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta", "Iota", "Kappa",
+        "Lambda", "Mu", "Nu", "Xi", "Omicron",
+    ];
+    const SAID: &str =
+        "Series past the tenth (Lambda, Mu) share the gray; group them or split the figure.";
+    let read = |component: Value| {
+        let mut component = component;
+        component["id"] = json!("root");
+        summarize(&parse_messages(&create(json!([component])).to_string()).unwrap())
+    };
+    let points = |names: &[&str]| -> Value {
+        (names.iter().enumerate())
+            .flat_map(|(k, name)| {
+                [
+                    json!({"x": 1, "y": k, "series": name}),
+                    json!({"x": 2, "y": k + 1, "series": name}),
+                ]
+            })
+            .collect()
+    };
+    for chart in ["LineChart", "BarChart", "ScatterPlot"] {
+        let summary =
+            read(json!({"component": chart, "title": "Cohorts", "points": points(&NAMES[..12])}));
+        assert!(
+            summary.ends_with(&format!("\n{SAID}")),
+            "{chart}: {summary}"
+        );
+        assert_eq!(summary.matches("past the tenth").count(), 1, "{summary}");
+    }
+    let many = read(json!({"component": "LineChart", "points": points(&NAMES)}));
+    assert!(
+        many.contains("Series past the tenth (Lambda, Mu, Nu and 2 more) share the gray;"),
+        "{many}"
+    );
+    let quiet = [&NAMES[..10], &["Other"]].concat();
+    for (why, chart) in [
+        (
+            "ten",
+            json!({"component": "LineChart", "points": points(&NAMES[..10])}),
+        ),
+        (
+            "quiet",
+            json!({"component": "LineChart", "points": points(&quiet)}),
+        ),
+        (
+            "palette",
+            json!({"component": "LineChart", "points": points(&NAMES[..12]), "look": {"colors": "okabe-ito"}}),
+        ),
+        (
+            "highlight",
+            json!({"component": "LineChart", "points": points(&NAMES[..12]), "highlight": "Alpha"}),
+        ),
+    ] {
+        assert!(!read(chart).contains("past the tenth"), "{why}");
+    }
+    let unlit =
+        json!({"component": "LineChart", "points": points(&NAMES[..12]), "highlight": "Nobody"});
+    assert!(read(unlit).contains(SAID));
+
+    let series: Vec<Value> = (NAMES[..11].iter())
+        .map(|label| json!({"label": label, "points": [{"time": 0, "survival": 1}, {"time": 5, "survival": 0.5}]}))
+        .collect();
+    let survival = read(json!({"component": "KaplanMeierPlot", "series": series}));
+    assert!(
+        survival.contains("Series past the tenth (Lambda) share the gray;"),
+        "{survival}"
+    );
+    let nodes: Vec<Value> = (NAMES[..12].iter())
+        .map(|name| json!({"id": name, "label": name, "group": name}))
+        .collect();
+    let edges = json!([{"source": "Alpha", "target": "Beta"}]);
+    for graph in ["NetworkGraph", "PipelineGraph"] {
+        let drawn = read(json!({"component": graph, "nodes": nodes, "edges": edges}));
+        assert!(
+            drawn.contains("Groups past the tenth (Lambda, Mu) share the gray;"),
+            "{graph}: {drawn}"
+        );
+    }
+}

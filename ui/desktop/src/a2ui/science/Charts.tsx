@@ -1634,7 +1634,11 @@ export function LineChart(props: ScientificProps) {
   const [outer, ref] = useWidth();
   const direct = useEndNames(figure, names, outer, look);
   const many = names.length > 1;
-  const dash = direct ? NO_DASH : figure.style.dash;
+  // Past the tenth the lines are gray, and each takes a dash its neighbors do not.
+  const dash = useMemo(
+    () => (direct ? NO_DASH : figure.core.dashes(names.length)),
+    [direct, figure.core, names.length]
+  );
   const draw = useCallback(
     (pen: Pen) => {
       const { core, width, size, style } = pen;

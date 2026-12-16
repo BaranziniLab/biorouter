@@ -1157,6 +1157,11 @@ A panel's `figure` is a render_figure call. `width` is full (default) or half. G
         if !said.is_empty() {
             receipt.push_str(&format!("\n{said}"));
         }
+        for (number, look) in &looks {
+            if let Some(crowded) = &look.crowded {
+                receipt.push_str(&format!("\nFigure {number}: {crowded}"));
+            }
+        }
         if !failures.is_empty() {
             // render_dashboard is stateless and re-renders the WHOLE report, so ask
             // for every panel, not only the failed ones: otherwise a retry drops the
@@ -2108,8 +2113,9 @@ impl A2uiRouter {
                 None => "To change how it looks, send kind and data again with the look.".to_owned(),
             };
             let line = if said.is_empty() { said.clone() } else { format!("\n{said}") };
+            let crowded = look.crowded.as_ref().map(|c| format!("\n{c}")).unwrap_or_default();
             *receipt = rmcp::model::Content::text(format!(
-                "Figure {id} is in the answer. {change} Do not draw it again to show or confirm it.{own}{line}"
+                "Figure {id} is in the answer. {change} Do not draw it again to show or confirm it.{own}{line}{crowded}"
             ))
             .with_audience(vec![rmcp::model::Role::Assistant]);
         }

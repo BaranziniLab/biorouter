@@ -125,6 +125,10 @@ export const figureCore = (S, measure) => {
       .map((v) => Math.round(255 * enc(Math.min(1, Math.max(0, v)))).toString(16).padStart(2, '0')).join('').toUpperCase();
   };
   const isQuiet = (name) => S.quiet.includes(String(name).trim().toLowerCase());
+  // One dash a line, k for the k-th series. Past the style's own (the tenth), the lines are gray, so each takes the
+  // dashed patterns in turn and no two gray lines side by side look alike.
+  const dashed = S.dash.filter(Boolean);
+  const dashes = (n) => Array.from({ length: n }, (_, k) => (k < S.dash.length ? S.dash[k] : dashed[(k - S.dash.length) % dashed.length]));
   // Everything a figure needs to know about one theme family and mode. `place` is where the figure sits: the side
   // panel has its own ground, everywhere else the conversation's. The page itself is never painted; this is only
   // the colour that a label's edge, a box and a cell gap take so that they read as the ground behind them.
@@ -344,5 +348,5 @@ export const figureCore = (S, measure) => {
     return `Tell me about ${what}:\n${some.map(told).join('\n')}${inside.length > 20 ? `\nand ${format(inside.length - 20, 1)} more` : ''}`.slice(0, 1900);
   };
 
-  return { parts, widthOf, wrap, namesFit, turnOf, namesStand, printedEvery, runOf, format, ticks, domain, places, textSize, titleSize, height, diameter, mix, contrast, isQuiet, look, box, swarm, spread, crosses, placeNames, layout, nearest, told, placeLabel, within, rangeWords, question };
+  return { parts, widthOf, wrap, namesFit, turnOf, namesStand, printedEvery, runOf, format, ticks, domain, places, textSize, titleSize, height, diameter, mix, contrast, isQuiet, dashes, look, box, swarm, spread, crosses, placeNames, layout, nearest, told, placeLabel, within, rangeWords, question };
 };

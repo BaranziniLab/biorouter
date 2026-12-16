@@ -700,6 +700,6 @@
   window.BioRouterViz = {
     ends: () => !endsOff, style: { ...L, mode, family, scale, place, look: chosen }, marks: S.marks, text: given, guard, fail, flaw, ask, zoomable, el, write, note, axes, points, region, bar, endNames, endLabels, keepIn, calledNow, nameMarks, rule, table, figure, useLook, shapePath,
     colors: (names, roles) => LK.colors(names, roles), ramp: (t) => LK.ramp(L.ramp)(t), diverge: (t) => LK.diverge(L.diverge)(t), inkOn: L.inkOn, onFill, body: L.body, edgeOf: L.edgeOf, lineOf: L.lineOf, wordOf: L.wordOf,
-    format: C.format, domain: C.domain, wrap: C.wrap, namesFit: C.namesFit, namesStand: C.namesStand, turnOf: C.turnOf, printedEvery: C.printedEvery, runOf: C.runOf, measure: C.widthOf, box: C.box, swarm: C.swarm, spread: C.spread, crosses: C.crosses, placeNames: C.placeNames,
+    format: C.format, domain: C.domain, wrap: C.wrap, namesFit: C.namesFit, namesStand: C.namesStand, turnOf: C.turnOf, printedEvery: C.printedEvery, runOf: C.runOf, measure: C.widthOf, box: C.box, swarm: C.swarm, spread: C.spread, crosses: C.crosses, placeNames: C.placeNames, dashes: C.dashes,
   };
 })();

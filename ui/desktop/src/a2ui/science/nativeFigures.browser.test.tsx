@@ -983,6 +983,47 @@ describe.skipIf(!browser)('native charts', () => {
     }
   }, 120_000);
 
+  // Past the tenth a line is gray, so each takes a dash its neighbors do not have: a solid gray line beside another
+  // is two series no one can tell apart.
+  it.each(['light', 'dark'] as const)(
+    'give each gray line past the tenth a dash of its own, in %s',
+    async (mode) => {
+      const { page, show, errors } = await stage({ mode });
+      const names = [...LONG, 'rescue cohort after relapse'];
+      const points = names.flatMap((series, k) =>
+        [0, 1, 2, 3].map((x) => ({ x, y: 10 + k + x * (1 + k / 8), series }))
+      );
+      try {
+        for (const width of [760, 360]) {
+          await page.setViewportSize({ width, height: 900 });
+          await show({ component: 'LineChart', title: 'Cohorts', points });
+          await settle(page);
+          const drawn = await page.evaluate((plot) => {
+            const dash = (s: number) =>
+              document
+                .querySelector(`${plot} path[data-s="${s}"]`)
+                ?.getAttribute('stroke-dasharray') ?? '';
+            const keys = [...document.querySelectorAll('.br-figure__key button svg line')];
+            return {
+              lines: [9, 10, 11, 12].map(dash),
+              keys: keys.slice(9, 13).map((l) => l.getAttribute('stroke-dasharray') ?? ''),
+            };
+          }, PLOT);
+          const [tenth, ...gray] = drawn.lines;
+          expect(gray.every(Boolean), `${width}: ${drawn.lines}`).toBe(true);
+          for (const [k, dash] of gray.entries())
+            expect(dash, `${width}: line ${k + 11}`).not.toBe(k ? gray[k - 1] : tenth);
+          expect(drawn.keys, `${width}`).toEqual(drawn.lines);
+          expect(await faults(page), `${width}px`).toEqual([]);
+        }
+        expect(errors).toEqual([]);
+      } finally {
+        await page.close();
+      }
+    },
+    120_000
+  );
+
   it('keep a survival curve on its own scale, and name lines in the key when time runs backwards', async () => {
     const { page, show, errors } = await stage();
     const picture = async (name: string, look?: unknown) => {

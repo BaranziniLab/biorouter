@@ -716,6 +716,16 @@ describe('ten series', () => {
     }
   });
 
+  it('gives the gray lines past the tenth dashes their neighbors do not have', () => {
+    const dashes = C.dashes(24);
+    expect(dashes.slice(0, S.dash.length)).toEqual(S.dash);
+    for (let k = S.dash.length; k < dashes.length; k++) {
+      expect(dashes[k], `line ${k + 1}`).not.toBe('');
+      expect(dashes[k], `line ${k + 1}`).not.toBe(dashes[k - 1]);
+    }
+    expect(C.dashes(3)).toEqual(S.dash.slice(0, 3));
+  });
+
   // A color word takes the palette's own color when one is near ("blue" is the house blue). The
   // later colors are muted or sit apart in hue, so no word moves onto one of them.
   const first6 = (style: FigureStyle): FigureStyle => {

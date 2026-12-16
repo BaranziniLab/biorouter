@@ -6,7 +6,7 @@
 //! starts, as `biorouterd`'s `main` does, so the spawned worker is the real code path with no binary to build.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 use biorouter::figure_worker::{self, MEMORY, TIME_LIMIT};
@@ -21,6 +21,13 @@ biorouter::keep_this_test_binary_off_the_os_credential_store!();
 #[ctor::ctor]
 fn answer_the_worker_role() {
     figure_worker::run_if_invoked();
+}
+
+/// Held by a test that times the worker, and by one that keeps a worker busy for many seconds, so the second does
+/// not slow the first past its bound.
+fn timed() -> MutexGuard<'static, ()> {
+    static TIMED: Mutex<()> = Mutex::new(());
+    TIMED.lock().unwrap_or_else(|held| held.into_inner())
 }
 
 fn figure_folder() -> PathBuf {
@@ -357,6 +364,31 @@ fn the_gate() {
     assert!(failed.is_empty(), "the gate fails:\n{}", failed.join("\n"));
 }
 
+/// A plot past the kit's 50,000 marks gets the kit's own sentence, however far past: the marks are counted before
+/// they are made. They were counted after, and past about 315,000 points the clock or the memory limit stopped the
+/// worker first and said that instead. The rows are the script's own, as a model makes them, and the answer comes in
+/// a quarter of the time limit.
+#[test]
+fn far_too_many_marks_are_said_before_they_are_made() {
+    let _timed = timed();
+    for (rows, written) in [(400_000, "400,000"), (2_000_000, "2,000,000")] {
+        let data = json!({"title": "Every read", "table": [{"n": rows}],
+            "script": "const reads = Array.from({length: TABLE[0].n}, (_, i) => ({position: i, depth: (i * 7919) % 100}));\n\
+                       plot(reads, {x: 'position', y: 'depth'}).points()"});
+        let (got, ms) = through_the_worker(&data);
+        eprintln!("{ms:>6} ms  {written} points");
+        assert_eq!(
+            got,
+            format!(
+                "This figure could not be drawn. The plot would draw {written} marks; it draws 50,000 at most. \
+                 Join rows with of, or bin them with .hist()."
+            ),
+            "{ms} ms"
+        );
+        assert!(ms < TIME_LIMIT.as_millis() / 4, "{written} points: {ms} ms");
+    }
+}
+
 /// The page reads the data with `JSON.parse`, which reads every number exactly. The worker does too, so a value
 /// serde_json would read one step off (126.44999999999999 as 126.45) prints as it does on the page.
 #[test]
@@ -472,6 +504,7 @@ fn a_thirty_fold_string_is_refused() {
 
 #[test]
 fn a_busy_loop_is_stopped() {
+    let _timed = timed();
     // One loop that never ends is ended by the loop limit, long before the clock: its own sentence, within a
     // tenth of the time limit (the shipped app: about 0.1 s, at most 1.5 s; a debug build: about 1.5 s, at most
     // 15 s).

@@ -462,6 +462,56 @@ describe('a figure with too many marks', () => {
       /^The plot would draw 60,000 marks;/
     );
   });
+
+  // Live check, 2026-12-15: 400,000 points ran out of time before they were counted.
+  it('counts the rows before it reads them, and leaves out a row with no place', () => {
+    const settles = (script: string) => () => kit.settled({ table: [{ n: 1 }], script }, run);
+    // A row the kit may count but never list: its columns are read only after the count.
+    const unlisted = `const one = new Proxy({a: 1, b: 2}, {ownKeys() { throw new Error('listed'); }});
+      plot(Array.from({length: 60001}, () => one), {x: 'a', y: 'b'}).points()`;
+    expect(settles(unlisted)).toThrow(
+      /^The plot would draw 60,001 marks; it draws 50,000 at most\. Join rows with of, or bin them with \.hist\(\)\.$/
+    );
+    // 60,000 rows, of which 15,000 have no y, are 45,000 points, and so are rows whose last 15,000 have none.
+    const gaps = (test: string) =>
+      `plot(Array.from({length: 60000}, (_, i) => ({a: i, b: ${test} ? i : null})), {x: 'a', y: 'b'}).points()`;
+    for (const test of ['i % 4', 'i < 45000']) expect(settles(gaps(test)), test).not.toThrow();
+  });
+});
+
+describe('a plot with more groups than colors', () => {
+  const GREEK = [
+    'Alpha',
+    'Beta',
+    'Gamma',
+    'Delta',
+    'Epsilon',
+    'Zeta',
+    'Eta',
+    'Theta',
+    'Iota',
+    'Kappa',
+  ];
+  const said = (names: string[]) => {
+    const rows = names.flatMap((g) => [0, 1, 2].map((t) => ({ t, v: t + g.length, g })));
+    const script = "plot(TABLE, {x: 't', y: 'v', color: 'g'}).line()";
+    return kit.dry({ table: rows, script }, run, { L }).receipt;
+  };
+
+  it('says which groups share the gray past the tenth, once', () => {
+    const receipt = said([...GREEK, 'Lambda', 'Mu']);
+    const sentence =
+      'Groups past the tenth (Lambda, Mu) share the gray; group them or split the figure.';
+    expect(receipt.split(sentence)).toHaveLength(2);
+    expect(said([...GREEK, 'Lambda', 'Mu', 'Nu', 'Xi', 'Omicron'])).toContain(
+      'Groups past the tenth (Lambda, Mu, Nu and 2 more) share the gray;'
+    );
+  });
+
+  it('says nothing for ten groups, or for a quiet group that is gray by intent', () => {
+    for (const names of [GREEK, [...GREEK, 'Other']])
+      expect(said(names), names[names.length - 1]).not.toContain('past the tenth');
+  });
 });
 
 describe('a table with nothing in it', () => {

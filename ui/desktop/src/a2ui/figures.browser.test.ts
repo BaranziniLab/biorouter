@@ -1653,7 +1653,6 @@ describe.skipIf(!browser)('the script every figure shares', () => {
         BioRouterViz.write(axis, 'Placebo', { x: 10, y: 40, 'font-size': 14 });
         BioRouterViz.write(axis, 'Low dose', { x: 30, y: 40, 'font-size': 14 });
         BioRouterViz.write(axis, 'n = 3', { x: 200, y: 40, 'font-size': 11 });
-        BioRouterViz.write(svg, 'Cut off', { x: 700, y: 80, 'font-size': 14 });
         BioRouterViz.write(svg, 'Nonsense', { x: 300, y: 120, 'font-size': 14 });
         BioRouterViz.write(svg, 'Missense', { x: 330, y: 126, 'font-size': 14, transform: 'rotate(-30 330 126)' });
         BioRouterViz.write(svg, 'A name that was too l…', { x: 300, y: 200, 'font-size': 14 });
@@ -1663,6 +1662,14 @@ describe.skipIf(!browser)('the script every figure shares', () => {
         Object.assign(document.createElement('div'), { style: 'width: 900px; height: 4px' }),
         Object.assign(document.createElement('div'), { textContent: 'Scrolledaway', style: 'width: 40px; overflow: auto' }));`)
     );
+    await settle(page);
+    // figure() moves a word drawn past the edge back inside, so the cut word is written once the
+    // page has painted: the rules must still see a word that runs out of the drawing.
+    await page.evaluate(() => {
+      type Viz = { write: (on: Element, text: string, at: Record<string, number>) => Element };
+      const viz = (window as unknown as { BioRouterViz: Viz }).BioRouterViz;
+      viz.write(document.querySelector('main svg')!, 'Cut off', { x: 700, y: 80, 'font-size': 14 });
+    });
     await settle(page);
     const found = (await faults(page)).join('\n');
     expect(found).toContain('"Placebo" meets "Low dose"');
@@ -2106,6 +2113,61 @@ describe.skipIf(!browser)('a timeline', () => {
       await page.close();
     }
   }, 120_000);
+});
+
+describe.skipIf(!browser)('a line chart with more series than colors', () => {
+  const NAMES = [
+    'Alpha',
+    'Beta',
+    'Gamma',
+    'Delta',
+    'Epsilon',
+    'Zeta',
+    'Eta',
+    'Theta',
+    'Iota',
+    'Kappa',
+  ];
+  const datasets = [...NAMES, 'Lambda', 'Mu', 'Nu'].map((label, k) => ({
+    label: `${label} cohort, followed from enrolment`,
+    data: [10 + k, 14 + k * 1.5, 12 + k * 2, 18 + k * 1.2],
+  }));
+  const chart = {
+    ...exampleOf('chart'),
+    page: { type: 'line', title: 'Cohorts', labels: ['Jan', 'Feb', 'Mar', 'Apr'], datasets },
+  };
+
+  it.each(PLACES.filter(({ family, place }) => family === 'parchment' && place === 'chat'))(
+    'gives each gray line past the tenth a dash its neighbors do not have ($mode)',
+    async ({ mode }) => {
+      const [page, show] = await stage();
+      try {
+        for (const width of [760, 360]) {
+          await page.setViewportSize({ width, height: 900 });
+          await show(documentOf(chart, { mode, place: 'chat' }));
+          await settle(page);
+          const drawn = await page.evaluate(() => {
+            const dash = (s: number) =>
+              document
+                .querySelector(`.fig-plot path[data-s="${s}"]`)
+                ?.getAttribute('stroke-dasharray') ?? '';
+            const keys = [...document.querySelectorAll('.fig-key line')].map(
+              (l) => l.getAttribute('stroke-dasharray') ?? ''
+            );
+            return { lines: [9, 10, 11, 12].map(dash), keys: keys.slice(9, 13) };
+          });
+          const [tenth, ...gray] = drawn.lines;
+          expect(gray.every(Boolean), `${width}: ${drawn.lines}`).toBe(true);
+          for (const [k, dash] of gray.entries())
+            expect(dash, `${width}: line ${k + 11}`).not.toBe(k ? gray[k - 1] : tenth);
+          expect(drawn.keys, `${width}`).toEqual(drawn.lines);
+        }
+      } finally {
+        await page.close();
+      }
+    },
+    120_000
+  );
 });
 
 describe.skipIf(!browser)('a custom view', () => {

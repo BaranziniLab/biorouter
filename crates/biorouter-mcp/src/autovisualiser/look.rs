@@ -1125,21 +1125,23 @@ fn instead(given: &str) -> Option<&'static String> {
 }
 
 /// Which way a chart's own data says its bars run, read as a look reads `bars`: the key or a word the look takes
-/// for it (`orientation`, `direction`), and the same words for each way. A word that is no way is said.
+/// for it (`orientation`, `direction`), and the same words for each way. A word under `bars` that is no way is
+/// said. Under another key it may mean something else, such as an angle, so it is let be.
 pub(super) fn bars_said(chart: &Map<String, Value>) -> Result<Option<&'static str>, String> {
-    let is_bars = |key: &String| key_of(key, &W.keys.look, &W.keys.look_aliases) == Some("bars");
-    let Some((key, given)) = chart
+    let way = |given: &Value| given.as_str().and_then(bars_of);
+    if let Some((key, given)) = chart
         .iter()
-        .find(|(key, given)| is_bars(key) && !given.is_null())
-    else {
-        return Ok(None);
-    };
-    match given.as_str().and_then(bars_of) {
-        Some(way) => Ok(Some(way)),
-        None => Err(format!(
-            r#"{key} {given} is not upright or sideways; say "bars": "upright" or "bars": "sideways""#
-        )),
+        .find(|(key, given)| key.eq_ignore_ascii_case("bars") && !given.is_null())
+    {
+        return way(given).map(Some).ok_or_else(|| {
+            format!(r#"{key} {given} is not upright or sideways; say "bars": "upright" or "bars": "sideways""#)
+        });
     }
+    let is_bars = |key: &String| key_of(key, &W.keys.look, &W.keys.look_aliases) == Some("bars");
+    Ok(chart
+        .iter()
+        .filter(|(key, _)| is_bars(key))
+        .find_map(|(_, given)| way(given)))
 }
 
 /// Which way bars run, from a word or a short request ("vertical", "make the bars horizontal", "turn the chart
@@ -1233,6 +1235,68 @@ pub fn chosen_by_itself(kind: &str, payload: &Value) -> Option<String> {
         }
         said + "."
     })
+}
+
+/// Where in a list of series names the palette has run out: past the tenth color, each one drawn in the gray. A
+/// quiet name ("Other", "Background") is gray by intent and never uses up a color. figure-core.mjs colors alike.
+pub fn past_the_palette(names: &[String]) -> Vec<usize> {
+    let quiet = STYLE["quiet"].as_array();
+    let colors = STYLE["modes"]["light"]["series"]
+        .as_array()
+        .map_or(0, Vec::len);
+    let loud = |name: &String| {
+        let name = name.trim().to_lowercase();
+        !quiet.is_some_and(|q| q.iter().any(|x| *x == name.as_str()))
+    };
+    (names.iter().enumerate())
+        .filter(|(_, name)| loud(name))
+        .skip(colors)
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// Whether a look as written gives a figure other colors: a palette or a preset, by any of their names.
+pub fn gives_colors(look: &Value) -> bool {
+    match look {
+        Value::Object(map) => map.iter().any(|(key, given)| {
+            !given.is_null()
+                && matches!(
+                    key_of(key, &W.keys.look, &W.keys.look_aliases),
+                    Some("palette" | "preset")
+                )
+        }),
+        Value::Array(layers) => layers.iter().any(gives_colors),
+        Value::String(text) => serde_json::from_str::<Value>(text)
+            .is_ok_and(|look| !look.is_string() && gives_colors(&look)),
+        _ => false,
+    }
+}
+
+/// A series' name as a receipt lists it: on one line, at most 40 letters.
+pub fn series_name(name: &str) -> String {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty() {
+        "unnamed".to_owned()
+    } else if name.chars().nth(40).is_some() {
+        format!("{}…", name.chars().take(40).collect::<String>())
+    } else {
+        name
+    }
+}
+
+/// One sentence for a receipt when a figure has more series than colors: which share the gray, named as given (three,
+/// and how many more), and what to do. `what` is the word for them, as "Series" or "Groups". None for no names.
+pub fn past_the_palette_sentence(what: &str, past: &[String]) -> Option<String> {
+    let listed = match past {
+        [] => return None,
+        [a, b, c, rest @ ..] if !rest.is_empty() => {
+            format!("{a}, {b}, {c} and {} more", rest.len())
+        }
+        all => all.join(", "),
+    };
+    Some(format!(
+        "{what} past the tenth ({listed}) share the gray; group them or split the figure."
+    ))
 }
 
 /// How long, in letters, the longest name under a chart's bars is. `names` says where the payload keeps them:
@@ -2754,6 +2818,8 @@ pub struct Checked {
     shared: Findings,
     /// With no look at all, what the figure chose by itself and how to choose otherwise ([`chosen_by_itself`]).
     chose: Option<String>,
+    /// The series the palette has no color left for, which share the gray ([`past_the_palette_sentence`]).
+    pub crowded: Option<String>,
 }
 
 impl Checked {
@@ -3562,6 +3628,7 @@ pub fn check_panel(asked: &Asked, kind: &str, payload: &Value) -> Checked {
         done: fresh.done,
         shared,
         chose: None,
+        crowded: None,
     }
 }
 

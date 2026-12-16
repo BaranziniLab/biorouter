@@ -39,7 +39,10 @@ export interface FigureCore {
   format(n: number, step?: number): string; ticks(min: number, max: number, length: number, every: number, room?: (text: string) => number): Ticks; domain(values: Iterable<number>, zero?: boolean): [number, number]; places(values: (number | null)[]): number;
   /** Text and title sizes step with the width (`type.text`, `type.title`; one number in the answer, from `places.chat`); one size for everything in a plot. */
   textSize(width: number): number; titleSize(width: number): number; height(width: number): number; diameter(count: number, width?: number): number;
-  mix(from: string, to: string, t: number): string; contrast(a: string, b: string): number; isQuiet(name: string): boolean; look(family: string, mode: Mode, place?: Place): Look;
+  mix(from: string, to: string, t: number): string; contrast(a: string, b: string): number; isQuiet(name: string): boolean;
+  /** One dash a line for `n` series: the style's own, then the dashed ones in turn for the gray lines past them. */
+  dashes(n: number): string[];
+  look(family: string, mode: Mode, place?: Place): Look;
   box(values: number[]): { values: number[]; q1: number; median: number; q3: number; low: number; high: number };
   swarm(groups: number[][], y: (v: number) => number, room: number): { diameter: number; groups: { v: number; dx: number; y: number }[][] };
   spread<T extends { y: number }>(items: T[], gap: number, bottom: number): (T & { at: number })[];

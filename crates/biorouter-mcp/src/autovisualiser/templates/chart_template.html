@@ -35,6 +35,8 @@
                 return pen.fillStyle[0] === '#' ? pen.fillStyle : +alpha ? '#' + [r, g, b].map((v) => (+v).toString(16).padStart(2, '0')).join('') : null;
             };
             // Kept unless the look has since changed that series.
+            // One dash a line: past the tenth the lines are gray, and each takes a dash its neighbors do not.
+            const dashes = V.dashes(names.length);
             const plain = S.colors(names), color = V.colors(names).map((c, k) => (c !== plain[k] ? c : hue(DATA.type === 'line' ? sets[k].borderColor || sets[k].backgroundColor : sets[k].backgroundColor || sets[k].borderColor) ?? c));
 
             // Every observation with its payload index. Plain values take their x from the labels.
@@ -267,7 +269,7 @@
                 cursor: true,
                 select: scaled && !spelled ? 'x' : undefined,
                 direct,
-                key: many && keyOf('line', direct ? [] : __BR_VIZ_STYLE__.dash),
+                key: many && keyOf('line', direct ? [] : dashes),
                 data: data(pairs ? xs : labels, (x) => x, xTitle),
                 draw(svg, { width, height, size }) {
                     const ends = direct && V.ends(), { printed, right } = V.endNames(names, ends, width, size);
@@ -286,7 +288,7 @@
                         return j < 1 ? line.at(-1).py : p.py + ((q.py - p.py) * (a.plot.right - p.px)) / (q.px - p.px);
                     };
                     const shown = sets.map((_, k) => k).filter((k) => !look.style('line', k, {}).hidden);
-                    const drawn = shown.map((k) => ({ k, line: lines[k].filter(finite).map((p) => ({ ...p, px: a.x(p.x), py: a.y(p.y) })), style: look.style('line', k, { color: color[k], width: M.line, dash: direct ? null : __BR_VIZ_STYLE__.dash[k] || null }) }));
+                    const drawn = shown.map((k) => ({ k, line: lines[k].filter(finite).map((p) => ({ ...p, px: a.x(p.x), py: a.y(p.y) })), style: look.style('line', k, { color: color[k], width: M.line, dash: direct ? null : dashes[k] || null }) }));
                     for (const { k, line, style } of drawn) if (sets[k].fill && line.length > 1) V.el(svg, 'path', { 'data-s': k, 'clip-path': a.clip, d: path([...line.map((p) => [p.px, p.py]), [line.at(-1).px, floor], [line[0].px, floor]]) + 'Z', fill: style.color, 'fill-opacity': M.band });
                     const sites = drawn.flatMap(({ k, line }) => line.filter((p) => inside(p.px)).map((p) => ({ p, c: p.px, s: k, edge: V.lineOf(color[k]) })));
                     if (rawest) rawPoints(svg, sites, a.y, Math.min(48, Math.max(14, ((a.plot.right - a.plot.left) / Math.max(1, xs.length - 1)) * 0.6)), 13, true);

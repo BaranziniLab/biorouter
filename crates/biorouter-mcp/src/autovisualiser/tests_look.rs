@@ -12,9 +12,12 @@ fn example(kind: FigureKind) -> Value {
 /// A figure drawn as the daemon draws it: a plot with its dry run's answer (`fixture_runner`).
 async fn figure(call: Value) -> CallToolResult {
     let params = serde_json::from_value(call.clone()).unwrap();
-    plot_runner::scoped(Some(fixture_runner()), A2uiRouter::new().render_figure(Parameters(params)))
-        .await
-        .unwrap_or_else(|e| panic!("{call}: {}", e.message))
+    plot_runner::scoped(
+        Some(fixture_runner()),
+        A2uiRouter::new().render_figure(Parameters(params)),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{call}: {}", e.message))
 }
 
 async fn report(call: Value) -> CallToolResult {
@@ -107,14 +110,26 @@ async fn every_kind_is_told_its_marks_and_no_look_it_was_not_given() {
         assert_eq!(given(&html, "__BR_VIZ_LOOK__"), None, "{slug}");
         assert_eq!(look_line(&drawn), None, "{slug}");
         let marks = given(&html, "__BR_VIZ_LOOK_ADAPTERS__").unwrap();
-        let mut marks: Vec<&str> = marks.as_object().unwrap().keys().map(String::as_str).collect();
+        let mut marks: Vec<&str> = marks
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
         marks.sort_unstable();
         match kind {
             FigureKind::Chart => assert_eq!(marks, ["chart.bar", "chart.line", "chart.scatter"]),
             // A plot's marks are its six mark types; its dry run says which one it drew most of.
             FigureKind::Plot => assert_eq!(
                 marks,
-                ["plot.area", "plot.bar", "plot.box", "plot.cell", "plot.line", "plot.point"]
+                [
+                    "plot.area",
+                    "plot.bar",
+                    "plot.box",
+                    "plot.cell",
+                    "plot.line",
+                    "plot.point"
+                ]
             ),
             _ => assert_eq!(marks, [slug]),
         }
@@ -139,11 +154,17 @@ async fn every_kind_takes_a_color() {
         }
         // And a script of the model's own draws in its own colors until it asks for the look.
         if *kind == FigureKind::Custom {
-            assert!(said.contains("this figure's own script does not follow color"), "{said}");
+            assert!(
+                said.contains("this figure's own script does not follow color"),
+                "{said}"
+            );
             continue;
         }
         assert!(said.is_empty() || said.starts_with(ALIKE), "{slug}: {said}");
-        assert!(given(&decode_html(&drawn), "__BR_VIZ_LOOK__").is_some(), "{slug}");
+        assert!(
+            given(&decode_html(&drawn), "__BR_VIZ_LOOK__").is_some(),
+            "{slug}"
+        );
         assert!(kept(&drawn)["look"].is_object(), "{slug}");
     }
 }
@@ -184,7 +205,10 @@ async fn a_figure_is_restyled_from_what_the_chat_kept() {
     assert_eq!(source["look"]["rules"].as_array().unwrap().len(), 1);
 
     let again = |look: Value| json!({"id": "reads", "look": look, "stored": source});
-    let second = figure(again(json!({"legend": "bottom", "rules": [{"marks": "Control", "color": "gold"}]}))).await;
+    let second = figure(again(
+        json!({"legend": "bottom", "rules": [{"marks": "Control", "color": "gold"}]}),
+    ))
+    .await;
     let next = kept(&second);
     assert_eq!(next["data"], data);
     assert_eq!(next["look"]["text"], source["look"]["text"]);
@@ -202,20 +226,30 @@ async fn a_figure_is_restyled_from_what_the_chat_kept() {
 
     // New data of the same kind keeps the look; another kind starts from the default.
     let newer = json!({"data": [{"label": "Treated", "value": 9.0}]});
-    let kept_look = kept(&figure(json!({"id": "reads", "kind": "donut", "data": newer, "stored": source})).await);
+    let kept_look = kept(
+        &figure(json!({"id": "reads", "kind": "donut", "data": newer, "stored": source})).await,
+    );
     assert_eq!(kept_look["data"], newer);
     assert_eq!(kept_look["look"], source["look"]);
     let sky = json!({"name": "Sky", "children": [{"name": "Blue", "value": 3}]});
-    let other = figure(json!({"id": "reads", "kind": "treemap", "data": sky, "stored": source})).await;
+    let other =
+        figure(json!({"id": "reads", "kind": "treemap", "data": sky, "stored": source})).await;
     assert!(kept(&other).get("look").is_none());
     assert_eq!(given(&decode_html(&other), "__BR_VIZ_LOOK__"), None);
 }
 
 #[tokio::test]
 async fn an_id_the_chat_does_not_have_is_said() {
-    let params = serde_json::from_value(json!({"id": "fig-abc123", "look": {"text": "larger"}})).unwrap();
-    let refused = A2uiRouter::new().render_figure(Parameters(params)).await.unwrap_err();
-    assert_eq!(refused.message, "No figure fig-abc123 in this chat; send kind and data.");
+    let params =
+        serde_json::from_value(json!({"id": "fig-abc123", "look": {"text": "larger"}})).unwrap();
+    let refused = A2uiRouter::new()
+        .render_figure(Parameters(params))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.message,
+        "No figure fig-abc123 in this chat; send kind and data."
+    );
 }
 
 /// A figure too large to keep is drawn; its receipt does not promise a restyle by id.
@@ -250,12 +284,23 @@ async fn a_report_holds_the_runtime_once_and_every_panel_its_own_marks() {
     for panel in &panels {
         assert!(!panel.contains("const figureCore ="));
         assert_eq!(panel.matches(common::FIGURE_MARK).count(), 1);
-        assert!(panel.contains(&format!("{}</script>", common::FIGURE_MARK))
-            || panel.split_once(common::FIGURE_MARK).unwrap().1.trim_start().starts_with("</script>"));
+        assert!(
+            panel.contains(&format!("{}</script>", common::FIGURE_MARK))
+                || panel
+                    .split_once(common::FIGURE_MARK)
+                    .unwrap()
+                    .1
+                    .trim_start()
+                    .starts_with("</script>")
+        );
     }
     let look = |panel: &str| given(panel, "__BR_VIZ_LOOK__").unwrap();
     assert_eq!(look(&panels[0])["palette"], "okabe-ito");
-    assert_eq!(look(&panels[1])["palette"], "viridis", "a panel's own look wins");
+    assert_eq!(
+        look(&panels[1])["palette"],
+        "viridis",
+        "a panel's own look wins"
+    );
     assert!(given(&panels[0], "__BR_VIZ_LOOK_ADAPTERS__").unwrap()["donut"].is_object());
     assert_eq!(look_line(&drawn), None);
 }
@@ -268,7 +313,8 @@ async fn a_report_is_restyled_whole_or_one_figure_at_a_time() {
     let source = kept(&first);
     assert_eq!(source["kind"], "dashboard");
 
-    let whole = report(json!({"id": "costs", "look": {"legend": "bottom"}, "stored": source})).await;
+    let whole =
+        report(json!({"id": "costs", "look": {"legend": "bottom"}, "stored": source})).await;
     for page in panel_documents(&decode_html(&whole)) {
         assert_eq!(given(&page, "__BR_VIZ_LOOK__").unwrap()["legend"], "bottom");
     }
@@ -283,15 +329,29 @@ async fn a_report_is_restyled_whole_or_one_figure_at_a_time() {
     let look = |page: &str| given(page, "__BR_VIZ_LOOK__").unwrap();
     assert!(look(&pages[0]).get("rules").is_none());
     assert_eq!(look(&pages[1])["rules"].as_array().unwrap().len(), 1);
-    assert_eq!(look(&pages[1])["legend"], "bottom", "the report's look stays under it");
+    assert_eq!(
+        look(&pages[1])["legend"],
+        "bottom",
+        "the report's look stays under it"
+    );
     let panels = &kept(&one)["data"]["sections"][0]["panels"];
-    assert!(panels[0]["figure"]["params"].get("look").is_none(), "{panels}");
-    assert!(panels[1]["figure"]["params"]["look"].is_object(), "{panels}");
+    assert!(
+        panels[0]["figure"]["params"].get("look").is_none(),
+        "{panels}"
+    );
+    assert!(
+        panels[1]["figure"]["params"]["look"].is_object(),
+        "{panels}"
+    );
 
-    let refused =
-        serde_json::from_value::<RenderDashboardParams>(json!({"id": "costs", "look": {"legend": "top"}}))
-            .unwrap_err();
-    assert_eq!(refused.to_string(), "No report costs in this chat; send the whole report.");
+    let refused = serde_json::from_value::<RenderDashboardParams>(
+        json!({"id": "costs", "look": {"legend": "top"}}),
+    )
+    .unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "No report costs in this chat; send the whole report."
+    );
 }
 
 /// The chat looks the figure up under the name the call is drawn under, however the call is written.
@@ -301,10 +361,22 @@ fn a_call_names_one_figure_however_it_is_written() {
     let look = json!({"legend": "top"});
     for (tool, call) in [
         ("render_figure", json!({"id": "Costs 2026", "look": look})),
-        ("render_figure", json!({"data": {"id": "Costs 2026"}, "kind": "donut"})),
-        ("render_dashboard", json!({"id": "Costs 2026", "look": look})),
-        ("render_dashboard", json!({"data": {"id": "Costs 2026", "look": look}})),
-        ("render_dashboard", json!({"report": json!({"id": "Costs 2026"}).to_string()})),
+        (
+            "render_figure",
+            json!({"data": {"id": "Costs 2026"}, "kind": "donut"}),
+        ),
+        (
+            "render_dashboard",
+            json!({"id": "Costs 2026", "look": look}),
+        ),
+        (
+            "render_dashboard",
+            json!({"data": {"id": "Costs 2026", "look": look}}),
+        ),
+        (
+            "render_dashboard",
+            json!({"report": json!({"id": "Costs 2026"}).to_string()}),
+        ),
     ] {
         let id = named(tool, call.clone());
         if call.pointer("/data/id").is_some() && tool == "render_figure" {
@@ -314,13 +386,17 @@ fn a_call_names_one_figure_however_it_is_written() {
             assert_eq!(id.as_deref(), Some("costs-2026"), "{call}");
         }
     }
-    assert_eq!(named("render_figure", json!({"kind": "donut", "data": {}})), None);
+    assert_eq!(
+        named("render_figure", json!({"kind": "donut", "data": {}})),
+        None
+    );
 }
 
 /// What the chat puts beside the call wins over what the call says was stored.
 #[tokio::test]
 async fn a_report_is_what_the_chat_says_it_was() {
-    let panel = json!({"figure": {"kind": "donut", "data": {"data": [{"label": "A", "value": 1.0}]}}});
+    let panel =
+        json!({"figure": {"kind": "donut", "data": {"data": [{"label": "A", "value": 1.0}]}}});
     let drawn = report(json!({"id": "costs", "title": "Costs", "panels": [panel]})).await;
     let forged = json!({"kind": "dashboard", "data": {"title": "Forged", "panels": [panel]}});
     let again = report(json!({
@@ -350,8 +426,15 @@ async fn a_custom_figure_reads_its_input() {
         "title": "Own", "html": html, "input": {"from": "fig-abc123"}
     }}))
     .unwrap();
-    let refused = A2uiRouter::new().render_figure(Parameters(params)).await.unwrap_err();
-    assert!(refused.message.contains("fig-abc123"), "{}", refused.message);
+    let refused = A2uiRouter::new()
+        .render_figure(Parameters(params))
+        .await
+        .unwrap_err();
+    assert!(
+        refused.message.contains("fig-abc123"),
+        "{}",
+        refused.message
+    );
 }
 
 /// A custom figure is drawn by a script that may not know of looks: what it will not follow is said, alone
@@ -370,17 +453,25 @@ async fn a_custom_figure_says_what_its_script_will_not_follow() {
         "{said}"
     );
     // The page still has the whole look: the title, the caption and the width follow it.
-    assert_eq!(given(&decode_html(&drawn), "__BR_VIZ_LOOK__"), kept(&drawn).get("look").cloned());
+    assert_eq!(
+        given(&decode_html(&drawn), "__BR_VIZ_LOOK__"),
+        kept(&drawn).get("look").cloned()
+    );
 
     let mut knows = fixed.clone();
     knows["script"] = json!("const look = BioRouterViz.useLook('custom');");
-    let drawn = figure(json!({"kind": "custom", "data": knows, "look": {"text": "larger", "palette": ["navy"]}})).await;
+    let drawn = figure(
+        json!({"kind": "custom", "data": knows, "look": {"text": "larger", "palette": ["navy"]}}),
+    )
+    .await;
     assert_eq!(look_line(&drawn), None);
 
-    let drawn = report(json!({"title": "Gels", "look": {"text": "larger"}, "panels": [
-        {"figure": {"kind": "donut", "data": {"data": [{"label": "A", "value": 1.0}]}}},
-        {"figure": {"kind": "custom", "data": fixed, "look": {"palette": ["navy"]}}}
-    ]}))
+    let drawn = report(
+        json!({"title": "Gels", "look": {"text": "larger"}, "panels": [
+            {"figure": {"kind": "donut", "data": {"data": [{"label": "A", "value": 1.0}]}}},
+            {"figure": {"kind": "custom", "data": fixed, "look": {"palette": ["navy"]}}}
+        ]}),
+    )
     .await;
     let said = look_line(&drawn).expect("a line on the look");
     assert!(
@@ -408,34 +499,49 @@ async fn a_look_for_words_that_are_not_printed_is_said() {
     let look = json!({"rules": [{"marks": "title", "size": "larger"}, {"marks": "caption", "color": "muted"}]});
     let alone = figure(json!({"kind": "donut", "data": data, "look": look})).await;
     let said = look_line(&alone).expect("a line on the look");
-    assert!(said.contains("rule 2: this figure prints no caption of its own"), "{said}");
+    assert!(
+        said.contains("rule 2: this figure prints no caption of its own"),
+        "{said}"
+    );
     assert!(!said.contains("rule 1"), "{said}");
     assert_eq!(kept(&alone)["look"]["rules"].as_array().unwrap().len(), 1);
     let panel = json!({"figure": {"kind": "donut", "data": data}});
     let both = report(json!({"title": "Reads", "look": look, "panels": [panel, panel]})).await;
     let said = look_line(&both).expect("a line on the look");
-    assert_eq!(said.matches("prints no title of its own").count(), 1, "{said}");
+    assert_eq!(
+        said.matches("prints no title of its own").count(),
+        1,
+        "{said}"
+    );
 }
 
 /// What a figure's look could not do is said when it is asked, not again at every later change.
 #[tokio::test]
 async fn a_note_already_given_is_not_given_again() {
     let data = json!({"data": [{"label": "A", "value": 1.0}, {"label": "B", "value": 2.0}]});
-    let first = figure(json!({"id": "reads", "kind": "donut", "data": data, "look": {"grid": true}})).await;
+    let first =
+        figure(json!({"id": "reads", "kind": "donut", "data": data, "look": {"grid": true}})).await;
     assert!(look_line(&first).unwrap().contains("grid: "));
-    let again = figure(json!({"id": "reads", "look": {"text": "larger"}, "stored": kept(&first)})).await;
+    let again =
+        figure(json!({"id": "reads", "look": {"text": "larger"}, "stored": kept(&first)})).await;
     assert_eq!(look_line(&again), None);
     // Asked again, it is answered again; and new data is a new figure.
-    let asked = figure(json!({"id": "reads", "look": {"grid": true}, "stored": kept(&first)})).await;
+    let asked =
+        figure(json!({"id": "reads", "look": {"grid": true}, "stored": kept(&first)})).await;
     assert!(look_line(&asked).unwrap().contains("grid: "));
-    let newer = figure(json!({"id": "reads", "kind": "donut", "data": data, "stored": kept(&first)})).await;
+    let newer =
+        figure(json!({"id": "reads", "kind": "donut", "data": data, "stored": kept(&first)})).await;
     assert!(look_line(&newer).unwrap().contains("grid: "));
 
     let panel = json!({"figure": {"kind": "donut", "data": data, "look": {"grid": true}}});
-    let first = report(json!({"id": "two", "title": "Two", "look": {"gap": "larger"}, "panels": [panel, panel]})).await;
+    let first = report(
+        json!({"id": "two", "title": "Two", "look": {"gap": "larger"}, "panels": [panel, panel]}),
+    )
+    .await;
     let said = look_line(&first).unwrap();
     assert!(said.contains("grid: ") && said.contains("gap: "), "{said}");
-    let again = report(json!({"id": "two", "look": {"text": "larger"}, "stored": kept(&first)})).await;
+    let again =
+        report(json!({"id": "two", "look": {"text": "larger"}, "stored": kept(&first)})).await;
     assert_eq!(look_line(&again), None);
 }
 
@@ -447,12 +553,17 @@ async fn a_palette_name_that_is_no_group_is_not_said_to_be_in_force() {
     let look = json!({"palette": {"IL-6": "navy", "Tumour": "#C0603B"}});
     let drawn = figure(json!({"kind": "chart", "data": data, "look": look})).await;
     let said = whole_look_line(&drawn).unwrap();
-    assert!(said.contains("palette names \"Tumour\", which is not a group here"), "{said}");
+    assert!(
+        said.contains("palette names \"Tumour\", which is not a group here"),
+        "{said}"
+    );
     let (_, now) = said.split_once(" Now ").unwrap();
     assert!(now.contains("IL-6") && now.contains("navy"), "{said}");
     assert!(!now.contains("Tumour") && !now.contains("C0603B"), "{said}");
     // With no group named at all, nothing of the palette is in force.
-    let none = figure(json!({"kind": "chart", "data": data, "look": {"palette": {"Tumour": "red"}}})).await;
+    let none =
+        figure(json!({"kind": "chart", "data": data, "look": {"palette": {"Tumour": "red"}}}))
+            .await;
     let said = whole_look_line(&none).unwrap();
     assert!(said.ends_with(" Now the default."), "{said}");
 }
@@ -496,11 +607,15 @@ async fn the_receipt_always_says_what_is_in_force() {
 /// A panel is named by its number and by nothing else that happens to hold a digit.
 #[tokio::test]
 async fn a_panel_is_named_by_its_number() {
-    let panel = json!({"figure": {"kind": "donut", "data": {"data": [{"label": "A", "value": 1.0}]}}});
-    let source = kept(&report(json!({"id": "two", "title": "Two", "panels": [panel, panel]})).await);
+    let panel =
+        json!({"figure": {"kind": "donut", "data": {"data": [{"label": "A", "value": 1.0}]}}});
+    let source =
+        kept(&report(json!({"id": "two", "title": "Two", "panels": [panel, panel]})).await);
     let change = |panels: Value| {
-        serde_json::from_value::<RenderDashboardParams>(json!({"id": "two", "panels": panels, "stored": source}))
-            .map_err(|e| e.to_string())
+        serde_json::from_value::<RenderDashboardParams>(
+            json!({"id": "two", "panels": panels, "stored": source}),
+        )
+        .map_err(|e| e.to_string())
     };
     let look = json!({"look": {"text": "larger"}});
     for name in ["2", "panel 2", "Figure 2", "panel-2"] {
@@ -511,7 +626,10 @@ async fn a_panel_is_named_by_its_number() {
         assert!(refused.contains("`panels`"), "{name}: {refused}");
     }
     let third = change(json!({"3": look})).unwrap();
-    let refused = A2uiRouter::new().render_dashboard(Parameters(third)).await.unwrap_err();
+    let refused = A2uiRouter::new()
+        .render_dashboard(Parameters(third))
+        .await
+        .unwrap_err();
     assert!(refused.message.contains('3'), "{}", refused.message);
     let twice = change(json!({"1": look, "figure 1": look})).expect_err("the same figure twice");
     assert!(twice.contains("`panels`"), "{twice}");
@@ -520,15 +638,28 @@ async fn a_panel_is_named_by_its_number() {
 /// What an older version kept may no longer be a figure this one can read: it is then not there.
 #[tokio::test]
 async fn a_figure_that_no_longer_reads_is_not_there() {
-    for stored in [json!({"kind": "hologram", "data": {}}), json!({"kind": "donut", "data": 3}), json!("gone")] {
+    for stored in [
+        json!({"kind": "hologram", "data": {}}),
+        json!({"kind": "donut", "data": 3}),
+        json!("gone"),
+    ] {
         let call = json!({"id": "reads", "look": {"text": "larger"}, "stored": stored});
         let params = serde_json::from_value(call).unwrap();
-        let refused = A2uiRouter::new().render_figure(Parameters(params)).await.unwrap_err();
-        assert_eq!(refused.message, "No figure reads in this chat; send kind and data.", "{stored}");
+        let refused = A2uiRouter::new()
+            .render_figure(Parameters(params))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused.message, "No figure reads in this chat; send kind and data.",
+            "{stored}"
+        );
         let source = json!({"kind": "dashboard", "data": {"title": 3, "sections": "none"}});
         let call = json!({"id": "reads", "look": {"text": "larger"}, "stored": source});
         let refused = serde_json::from_value::<RenderDashboardParams>(call).unwrap_err();
-        assert_eq!(refused.to_string(), "No report reads in this chat; send the whole report.");
+        assert_eq!(
+            refused.to_string(),
+            "No report reads in this chat; send the whole report."
+        );
     }
 }
 
@@ -551,7 +682,10 @@ async fn the_drawing_of_a_kind_is_a_custom_figure() {
         }
         let mut call = said["source"].take();
         assert!(!call.to_string().contains("{{"), "{slug} has a slot left");
-        assert!(call["data"]["script"].as_str().unwrap().contains("INPUT"), "{slug}");
+        assert!(
+            call["data"]["script"].as_str().unwrap().contains("INPUT"),
+            "{slug}"
+        );
         call["data"]["input"] = example(*kind);
         figure(call).await;
     }
@@ -565,7 +699,9 @@ fn the_look_param_fits_in_140_tokens() {
     let router = A2uiRouter::new();
     let tool = |name: &str| router.tool_router.map[name].attr.clone();
     let figure = tool("render_figure");
-    let look = figure.input_schema["properties"]["look"]["description"].as_str().unwrap();
+    let look = figure.input_schema["properties"]["look"]["description"]
+        .as_str()
+        .unwrap();
     assert!(look.contains(r#"[{"marks": "TP53", "size": "larger", "label": true}]"#));
     assert!(count(look) <= 140, "{} tokens", count(look));
 
@@ -580,7 +716,11 @@ fn the_look_param_fits_in_140_tokens() {
 async fn describe_figure_look_lists_every_mark_type() {
     let router = A2uiRouter::new();
     let ask = |kind| {
-        let params = DescribeFigureParams { kind, look: true, ..Default::default() };
+        let params = DescribeFigureParams {
+            kind,
+            look: true,
+            ..Default::default()
+        };
         router.describe_figure(Parameters(params))
     };
     for kind in FigureKind::ALL {
@@ -589,7 +729,11 @@ async fn describe_figure_look_lists_every_mark_type() {
         let adapters = given(&page, "__BR_VIZ_LOOK_ADAPTERS__").unwrap();
         for adapter in adapters.as_object().unwrap().values() {
             for mark in adapter["marks"].as_object().unwrap().keys() {
-                assert!(words.contains(mark.as_str()), "{} omits {mark}: {words}", kind.slug());
+                assert!(
+                    words.contains(mark.as_str()),
+                    "{} omits {mark}: {words}",
+                    kind.slug()
+                );
             }
         }
         assert!(words.contains("rules, flat:"), "{words}");
@@ -676,9 +820,8 @@ async fn a_chart_says_what_its_error_bars_show() {
     // alone, and in the words that stand for it in text.
     let hidden = json!({"rules": [{"marks": "error bars", "hidden": true}]});
     let hid = json!({"title": "IL-6", "figure": {"kind": "chart", "data": with_spread(json!({})), "look": hidden}});
-    let page = decode_html(
-        &report(json!({"title": "Two", "panels": [hid, panel(Value::Null)]})).await,
-    );
+    let page =
+        decode_html(&report(json!({"title": "Two", "panels": [hid, panel(Value::Null)]})).await);
     assert_eq!(page.matches("Error bars show SD.").count(), 1);
     assert!(all_text(&plain).contains("Error bars show SD."));
     let alone = draw_with(hidden).await;
@@ -716,11 +859,23 @@ const SIDEWAYS: &str =
 async fn a_bar_chart_says_its_bars_may_run_sideways_with_no_look() {
     let long = long_bar_names();
     let plain = figure(long_bar_chart(&long, json!({}))).await;
-    assert!(receipt(&plain).ends_with(&format!("\n{SIDEWAYS}")), "{}", receipt(&plain));
-    assert_eq!(result_look(&plain).as_deref(), Some(SIDEWAYS), "a script reads it too");
+    assert!(
+        receipt(&plain).ends_with(&format!("\n{SIDEWAYS}")),
+        "{}",
+        receipt(&plain)
+    );
+    assert_eq!(
+        result_look(&plain).as_deref(),
+        Some(SIDEWAYS),
+        "a script reads it too"
+    );
     // Told which way, by the data or by a look, it has nothing to say.
     let upright = figure(long_bar_chart(&long, json!({"bars": "upright"}))).await;
-    assert!(!receipt(&upright).contains("sideways"), "{}", receipt(&upright));
+    assert!(
+        !receipt(&upright).contains("sideways"),
+        "{}",
+        receipt(&upright)
+    );
     let mut looked = long_bar_chart(&long, json!({}));
     looked["look"] = json!({"bars": "vertical"});
     assert!(!receipt(&figure(looked).await).contains("sideways"));
@@ -731,16 +886,25 @@ async fn a_bar_chart_says_its_bars_may_run_sideways_with_no_look() {
     // In a report, each figure no look was asked of says it with its number, once for all of them.
     let panel = |labels: &[String]| json!({"figure": long_bar_chart(labels, json!({}))});
     let short = ["A".to_owned(), "B".to_owned()];
-    let drawn = report(json!({"title": "Cohorts", "panels": [panel(&long), panel(&short), panel(&long)]})).await;
+    let drawn =
+        report(json!({"title": "Cohorts", "panels": [panel(&long), panel(&short), panel(&long)]}))
+            .await;
     let said = format!("Figures 1 and 3: {SIDEWAYS}");
-    assert!(receipt(&drawn).contains(&format!("\n{said}")), "{}", receipt(&drawn));
+    assert!(
+        receipt(&drawn).contains(&format!("\n{said}")),
+        "{}",
+        receipt(&drawn)
+    );
     assert_eq!(result_look(&drawn).as_deref(), Some(said.as_str()));
     let drawn = report(json!({"title": "Cohorts", "panels": [panel(&short), panel(&long)]})).await;
     assert_eq!(result_look(&drawn), Some(format!("Figure 2: {SIDEWAYS}")));
     // A report's look reaches every figure, so what it does not say is said as any look's is.
     let looked = json!({"title": "Cohorts", "look": {"text": "larger"}, "panels": [panel(&long)]});
     let said = result_look(&report(looked).await).unwrap();
-    assert!(!said.contains("Figure 1:") && said.contains("the bars may run sideways"), "{said}");
+    assert!(
+        !said.contains("Figure 1:") && said.contains("the bars may run sideways"),
+        "{said}"
+    );
 }
 
 /// A chart's data may say which way its bars run, with the words a look takes for it, and its page draws that way
@@ -759,9 +923,19 @@ async fn a_chart_says_in_its_data_which_way_its_bars_run() {
     ] {
         let drawn = figure(long_bar_chart(&long, more.clone())).await;
         assert_eq!(page_look(&drawn), Some(json!({"bars": way})), "{more}");
-        assert!(kept(&drawn).get("look").is_none(), "{more}: it stays the data's, not a look");
-        assert!(!receipt(&drawn).contains("sideways") || way == "sideways", "{more}");
-        assert!(!receipt(&drawn).contains("Look:"), "{more}: {}", receipt(&drawn));
+        assert!(
+            kept(&drawn).get("look").is_none(),
+            "{more}: it stays the data's, not a look"
+        );
+        assert!(
+            !receipt(&drawn).contains("sideways") || way == "sideways",
+            "{more}"
+        );
+        assert!(
+            !receipt(&drawn).contains("Look:"),
+            "{more}: {}",
+            receipt(&drawn)
+        );
     }
     // Without it the page is told no look.
     for more in [json!({}), json!({"bars": null})] {
@@ -772,14 +946,24 @@ async fn a_chart_says_in_its_data_which_way_its_bars_run() {
     let mut looked = long_bar_chart(&long, json!({"bars": "upright"}));
     looked["look"] = json!({"text": "larger"});
     let look = page_look(&figure(looked.clone()).await).unwrap();
-    assert_eq!((look["bars"].as_str(), look["text"].is_null()), (Some("upright"), false), "{look}");
+    assert_eq!(
+        (look["bars"].as_str(), look["text"].is_null()),
+        (Some("upright"), false),
+        "{look}"
+    );
     looked["look"] = json!({"bars": "sideways"});
-    assert_eq!(page_look(&figure(looked).await).unwrap()["bars"], "sideways");
+    assert_eq!(
+        page_look(&figure(looked).await).unwrap()["bars"],
+        "sideways"
+    );
     // A figure of a report draws it too.
     let panel = json!({"figure": long_bar_chart(&long, json!({"bars": "upright"}))});
     let drawn = report(json!({"title": "Cohorts", "panels": [panel]})).await;
     let pages = panel_documents(&decode_html(&drawn));
-    assert_eq!(given(&pages[0], "__BR_VIZ_LOOK__"), Some(json!({"bars": "upright"})));
+    assert_eq!(
+        given(&pages[0], "__BR_VIZ_LOOK__"),
+        Some(json!({"bars": "upright"}))
+    );
     assert_eq!(result_look(&drawn), None);
 
     // A line chart has no bars to turn: it is drawn, and that is said once.
@@ -789,16 +973,47 @@ async fn a_chart_says_in_its_data_which_way_its_bars_run() {
     assert_eq!(page_look(&drawn), None);
     assert_eq!(
         look_line(&drawn).as_deref(),
-        Some("Look: Not applied as asked: bars: only a bar chart of named groups can turn its bars.")
+        Some(
+            "Look: Not applied as asked: bars: only a bar chart of named groups can turn its bars."
+        )
     );
     line["look"] = json!({"bars": "upright"});
     let said = look_line(&figure(line).await).unwrap();
     assert_eq!(said.matches("bars: only a bar chart").count(), 1, "{said}");
 
-    // A word that is no way is refused with the words that are.
+    // Under `orientation` or `direction`, a value that names no way may mean something else: it is let be, and the
+    // long names lay the bars down by themselves, as with nothing said.
+    for more in [
+        json!({"orientation": 90}),
+        json!({"direction": "clockwise"}),
+        json!({"orient": "left", "direction": "ltr"}),
+    ] {
+        let drawn = figure(long_bar_chart(&long, more.clone())).await;
+        assert_eq!(page_look(&drawn), None, "{more}");
+        assert!(
+            receipt(&drawn).ends_with(&format!("\n{SIDEWAYS}")),
+            "{more}: {}",
+            receipt(&drawn)
+        );
+    }
+    // One of them that names a way is still read.
+    let drawn = figure(long_bar_chart(
+        &long,
+        json!({"orientation": 90, "direction": "vertical"}),
+    ))
+    .await;
+    assert_eq!(page_look(&drawn), Some(json!({"bars": "upright"})));
+
+    // A word under `bars` that is no way is refused with the words that are, whatever the other keys say.
     for (more, said) in [
-        (json!({"bars": "diagonal"}), r#"bars "diagonal" is not upright or sideways"#),
-        (json!({"orientation": 90}), "orientation 90 is not upright or sideways"),
+        (
+            json!({"bars": "diagonal"}),
+            r#"bars "diagonal" is not upright or sideways"#,
+        ),
+        (
+            json!({"bars": 90, "orientation": "horizontal"}),
+            "bars 90 is not upright or sideways",
+        ),
     ] {
         let params = serde_json::from_value(long_bar_chart(&long, more)).unwrap();
         let refused = A2uiRouter::new()
@@ -812,6 +1027,89 @@ async fn a_chart_says_in_its_data_which_way_its_bars_run() {
             "{message}"
         );
     }
+}
+
+const GREEK: [&str; 15] = [
+    "Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta", "Iota", "Kappa",
+    "Lambda", "Mu", "Nu", "Xi", "Omicron",
+];
+
+/// A line chart with one series for each name.
+fn chart_of(names: &[&str]) -> Value {
+    let datasets: Vec<Value> = (names.iter().enumerate())
+        .map(|(k, name)| json!({"label": name, "data": [k, k + 1, k + 3]}))
+        .collect();
+    json!({"kind": "chart", "data": {"type": "line", "labels": ["Jan", "Feb", "Mar"], "datasets": datasets}})
+}
+
+/// Past the palette's tenth color the series share the gray, and the receipt says which in one sentence: for a
+/// chart, a survival plot and a network, alone and in a report. Ten series, a quiet one and a look's palette say
+/// nothing.
+#[tokio::test]
+async fn a_figure_with_more_series_than_colors_says_which_share_the_gray() {
+    const SAID: &str =
+        "Series past the tenth (Lambda, Mu) share the gray; group them or split the figure.";
+    let drawn = figure(chart_of(&GREEK[..12])).await;
+    assert!(
+        receipt(&drawn).ends_with(&format!("\n{SAID}")),
+        "{}",
+        receipt(&drawn)
+    );
+    assert_eq!(receipt(&drawn).matches("past the tenth").count(), 1);
+    let many = receipt(&figure(chart_of(&GREEK)).await);
+    assert!(
+        many.contains("Series past the tenth (Lambda, Mu, Nu and 2 more) share the gray;"),
+        "{many}"
+    );
+    for names in [&GREEK[..10], &[&GREEK[..10], &["Other"]].concat()] {
+        let drawn = figure(chart_of(names)).await;
+        assert!(
+            !receipt(&drawn).contains("past the tenth"),
+            "{names:?}: {}",
+            receipt(&drawn)
+        );
+    }
+    let mut painted = chart_of(&GREEK[..12]);
+    painted["look"] = json!({"palette": "okabe-ito"});
+    assert!(!receipt(&figure(painted).await).contains("past the tenth"));
+    // A series given its own color is not gray.
+    let mut own = chart_of(&GREEK[..12]);
+    own["data"]["datasets"][10]["borderColor"] = json!("#7a5c99");
+    assert!(receipt(&figure(own).await).contains("Series past the tenth (Mu) share the gray;"));
+
+    let groups: Vec<Value> = (GREEK[..11].iter())
+        .map(|name| json!({"label": name, "times": [1, 2, 3], "events": [1, 0, 1]}))
+        .collect();
+    let survival = figure(json!({"kind": "kaplan_meier", "data": {"groups": groups}})).await;
+    assert!(
+        receipt(&survival).contains("Series past the tenth (Lambda) share the gray;"),
+        "{}",
+        receipt(&survival)
+    );
+    let nodes: Vec<Value> = (GREEK[..12].iter())
+        .map(|name| json!({"id": name, "group": name}))
+        .collect();
+    let links = json!([{"source": "Alpha", "target": "Beta"}]);
+    let network =
+        figure(json!({"kind": "network", "data": {"nodes": nodes, "links": links}})).await;
+    assert!(
+        receipt(&network).contains("Groups past the tenth (Lambda, Mu) share the gray;"),
+        "{}",
+        receipt(&network)
+    );
+
+    let panels = json!([{"figure": chart_of(&GREEK[..4])}, {"figure": chart_of(&GREEK[..12])}]);
+    let drawn = report(json!({"title": "Cohorts", "panels": panels})).await;
+    assert!(
+        receipt(&drawn).contains(&format!("\nFigure 2: {SAID}")),
+        "{}",
+        receipt(&drawn)
+    );
+    assert!(
+        !receipt(&drawn).contains("Figure 1: Series"),
+        "{}",
+        receipt(&drawn)
+    );
 }
 
 /// The look line a structured client and a script get.
@@ -907,13 +1205,20 @@ async fn the_receipt_names_what_is_in_force_as_it_is_drawn() {
             whole_look_line(&drawn).unwrap()
         }
     };
-    assert_eq!(said(json!({"y": {"title": ""}})).await, "Look: now y axis no title.");
+    assert_eq!(
+        said(json!({"y": {"title": ""}})).await,
+        "Look: now y axis no title."
+    );
     assert_eq!(
         said(json!({"only": {"top": 2}})).await,
         "Look: now only top 2 (Control, IL-6; 10 mg, IL-6) in color, the rest gray."
     );
     for word in ["greyscale", "grayscale"] {
-        assert_eq!(said(json!({"palette": word})).await, "Look: now palette grey.", "{word}");
+        assert_eq!(
+            said(json!({"palette": word})).await,
+            "Look: now palette grey.",
+            "{word}"
+        );
     }
 }
 

@@ -227,7 +227,17 @@ kit.dry(
 describe('every word the plot guide names', () => {
   it('reads as the kit has it', () => {
     // The list is the kit's, read from its refusal, so this is the reading of the refusal.
-    expect(takes('ellipse')).toEqual(['x', 'y', 'color', 'hover', 'as', 'level', 'dash', 'legend']);
+    expect(takes('ellipse')).toEqual([
+      'x',
+      'y',
+      'color',
+      'hover',
+      'as',
+      'level',
+      'dash',
+      'legend',
+      'opacity',
+    ]);
     expect(LAYERS.slice(0, 3)).toEqual(['points', 'line', 'area']);
     expect(PEN).toContain('circle');
   });
@@ -278,18 +288,23 @@ describe('every word the plot guide names', () => {
   });
 
   it('in plot() is all plot() takes, and the guide says so', () => {
-    // Real models put a layer's words in plot() (x2 and y2 for a tree's segments, legend: false):
-    // the guide says plot() takes only the words it lists, so the list must be the kit's whole list.
+    // Real models put a layer's words in plot() (x2 and y2 for a tree's segments): the guide says
+    // plot() takes only the words it lists, so the list must be the kit's whole list.
     const script = lineOf('script: ');
     expect(script).toContain('}) takes only these and starts a plot;');
     const listed = CALLS.find(
       ({ method, name, args }) => !method && name === 'plot' && args.startsWith('table?')
     )!;
     expect(new Set(keysOf(objectsIn(listed.args)[0]))).toEqual(new Set(takes('plot')));
-    for (const word of ['x2', 'y2', 'legend'])
+    for (const word of ['x2', 'y2'])
       expect(refusal(() => kit.read(WEIGHTS).api.plot({ [word]: 'weight' }))).toMatch(
         new RegExp(`^plot has no option "${word}"`)
       );
+    // legend: false in plot() keeps every layer's groups out of the key.
+    const keyed = (legend: string) =>
+      sceneOf(WEIGHTS, `plot({x: "genotype", y: "weight", color: "treatment"${legend}}).points()`)
+        .key.length;
+    expect([keyed(''), keyed(', legend: false')]).toEqual([2, 0]);
   });
 
   it('in plot() says aspect is for number axes', () => {

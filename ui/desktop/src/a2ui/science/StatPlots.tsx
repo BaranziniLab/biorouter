@@ -508,7 +508,11 @@ export function KaplanMeierPlot({ component: given, ask, readOnly }: ScientificP
   const [outer, ref] = useWidth();
   const direct = useEndNames(figure, names, outer, look);
   const many = names.length > 1;
-  const dash = direct ? undefined : figure.style.dash;
+  // Past the tenth the lines are gray, and each takes a dash its neighbors do not.
+  const dash = useMemo(
+    () => (direct ? undefined : figure.core.dashes(names.length)),
+    [direct, figure.core, names.length]
+  );
   const xTitle = title(component.xTitle) || 'Time';
   const unit = unitOf(xTitle);
   const percent = useCallback(

@@ -1140,7 +1140,7 @@ impl Env {
             .map_or("#000000", String::as_str)
     }
 
-    /// A quiet name never uses up a color, and past the sixth a group is gray.
+    /// A quiet name never uses up a color, and past the tenth a group is gray.
     fn default_colors(&self, names: &[String]) -> Vec<String> {
         let quiet = STYLE["quiet"].as_array();
         let mut next = self.series.iter();

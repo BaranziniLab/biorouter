@@ -56,6 +56,8 @@
                 const wide = (v) => V.measure(V.format(v), size);
                 return xs.length > 2 && xs.every((v, j) => Number(v.toPrecision(3)) === v && (!j || (v - xs[j - 1]) * px > (wide(v) + wide(xs[j - 1])) / 2 + size * 0.6)) ? xs : undefined;
             };
+            // One dash a line: past the tenth the lines are gray, and each takes a dash its neighbors do not.
+            const dashes = V.dashes(names.length);
             const plain = S.colors(names), color = V.colors(names).map((c, k) => (c !== plain[k] ? c : hue(sets[k].color) ?? c));
             // The labels along x: a run is drawn to scale, words one step apart, from edge to edge since an area has no bars to centre.
             const most = Math.max(DATA.labels.length, ...sets.map((s) => s.data.length)), labels = Array.from({ length: most }, (_, j) => DATA.labels[j] ?? String(j + 1));
@@ -116,7 +118,7 @@
                 cursor: true,
                 select: run.numbers ? 'x' : undefined,
                 direct: !!named,
-                key: many && names.map((name, k) => ({ name, group: name, color: color[k], mark: filled ? 'bar' : 'line', dash: filled || named ? undefined : __BR_VIZ_STYLE__.dash[k] })),
+                key: many && names.map((name, k) => ({ name, group: name, color: color[k], mark: filled ? 'bar' : 'line', dash: filled || named ? undefined : dashes[k] })),
                 data: { columns: [xTitle, ...(many ? names : [yTitle || names[0]])], rows: labels.map((label, j) => [label, ...sets.map((s) => s.data[j])]) },
                 draw(svg, { width, height, size }) {
                     const styled = (k, st) => (filled ? look.style('area', k, st) : look.style('line', k, look.style('area', k, st))), shown = names.map((_, k) => k).filter((k) => !styled(k, {}).hidden);
@@ -129,7 +131,7 @@
                     if (!run.numbers) printRun(svg, a, run, xs, width, size);
                     const p = a.plot, hold = (y) => Math.max(p.top, Math.min(p.bottom, y)), marks = [], dots = [], last = [], lines = [];
                     for (const k of shown) {
-                        const st = styled(k, { color: color[k], width: M.line, dash: filled || named ? null : __BR_VIZ_STYLE__.dash[k] || null });
+                        const st = styled(k, { color: color[k], width: M.line, dash: filled || named ? null : dashes[k] || null });
                         const pts = layers[k].map((q, j) => ({ ...q, j, x: a.x(xs[j]) })).filter((q) => filled || !q.none), wide = pts.length === 1 ? (a.x(1) - a.x(0)) * 0.35 : 0, edges = wide ? [-wide, wide].map((by) => ({ ...pts[0], x: pts[0].x + by })) : pts, over = edges.map((q) => [q.x, hold(a.y(q.hi))]);
                         if (filled) V.region(V.el(svg, 'g', { 'clip-path': a.clip }), path([...over, ...edges.map((q) => [q.x, hold(a.y(q.lo))]).reverse()]) + 'Z', color[k], { 'data-s': k, look: st });
                         else V.el(svg, 'path', { 'data-s': k, 'clip-path': a.clip, d: path(over), fill: 'none', stroke: V.lineOf(st.color), 'stroke-width': st.width, 'stroke-dasharray': st.dash, opacity: st.opacity, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });

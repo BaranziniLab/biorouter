@@ -438,6 +438,49 @@ export const plotKit = (C, S, LW) => {
     return v;
   };
 
+  // A figure draws 50,000 marks at most: past that the page slows to a stop, and no one reads the marks one by one.
+  const MOST_MARKS = 50000;
+  const thousands = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  // The whole figure has too many marks, so the refusal names no line of the script, wherever the count passed the cap.
+  const tooMany = (n) => {
+    const e = new Mistake(
+      `The plot would draw ${thousands(n)} marks; it draws ${thousands(MOST_MARKS)} at most. Join rows with of, or bin them with .hist().`
+    );
+    e.whole = true;
+    throw e;
+  };
+  // The layers that draw one mark for each row with a place.
+  const ROW_MARKS = ['points', 'bars', 'text', 'tiles', 'links', 'errors'];
+  // How many of rows from..to have a place on x and y, as tidy() reads it, read until more than `room` have one: the
+  // count and the row it stopped at. A channel that is a number places every row. A row of numbers is read with no
+  // call at all, since Boa takes longer over one call than over the rest of the loop.
+  const placedRows = (rows, cols, x, y, from, to, room) => {
+    const has = (v) => (typeof v === 'number' ? v - v === 0 : v != null && (typeof v !== 'string' || tidy(v) != null)),
+      column = (s) => (cols && typeof s === 'string' && Array.isArray(cols[s]) ? cols[s] : null),
+      [cx, cy] = [column(x), column(y)],
+      [kx, ky] = [x, y].map((s) => (typeof s === 'string' ? s : null)),
+      at = (r, i, c, k) => (c ? c[i] : k === null ? 0 : cols ? cols[k] : k === 'value' ? r : undefined);
+    let n = 0,
+      i = from;
+    if (!cols && kx !== null && ky !== null)
+      for (; i < to && n <= room; i++) {
+        const r = rows[i];
+        if (typeof r === 'object' && r !== null) {
+          const u = r[kx],
+            v = r[ky];
+          if (typeof u === 'number' && typeof v === 'number' ? u - u === 0 && v - v === 0 : has(u) && has(v)) n++;
+        } else if (has(at(r, i, null, kx)) && has(at(r, i, null, ky))) n++;
+      }
+    else
+      for (; i < to && n <= room; i++) {
+        const r = rows[i],
+          own = !cols && typeof r === 'object' && r !== null,
+          u = own && kx !== null ? r[kx] : at(r, i, cx, kx);
+        if (has(u) && has(own && ky !== null ? r[ky] : at(r, i, cy, ky))) n++;
+      }
+    return [n, i];
+  };
+
   // One script's plots. `input` is the figure's data, the table every plot starts from.
   const read = (given0) => {
     const input = rowsOf(given0);
@@ -490,6 +533,31 @@ export const plotKit = (C, S, LW) => {
       return { get: () => spec, fixed: spec };
     };
 
+    // A layer with a mark for each row is counted from its rows before they are read, so a table far past the cap
+    // is refused in the time it takes to count it. Counted after its marks were made, 400,000 points ran out of time
+    // first. A row with no x or no y has no place and is not counted, as the count after the drawing leaves it out.
+    let rowMarks = 0;
+    const countRows = (p, type, opt, given) => {
+      if (!ROW_MARKS.includes(type) || opt.of != null || (type === 'errors' && typeof opt.by === 'string')) return;
+      const [x, y] = ['x', 'y'].map((k) => (opt[k] !== undefined ? opt[k] : p.base[k]));
+      // A function or a span may leave a row with no place, which only the drawing finds out.
+      const unsure = (s) => s == null || typeof s === 'function' || Array.isArray(s);
+      if (unsure(x) || unsure(y) || opt.x2 !== undefined || opt.y2 !== undefined) return;
+      const cols = Array.isArray(given) || !given || typeof given !== 'object' ? null : given,
+        rows = cols ? Object.values(cols).find(Array.isArray) : given;
+      if (!Array.isArray(rows)) return;
+      // At most a million rows a call: Boa counts every turn of a loop against one limit for each call.
+      let from = 0;
+      while (from < rows.length && rowMarks <= MOST_MARKS) {
+        const [n, end] = placedRows(rows, cols, x, y, from, Math.min(rows.length, from + 1e6), MOST_MARKS - rowMarks);
+        rowMarks += n;
+        from = end;
+      }
+      // Once the figure is past the cap, the rows not yet read count as they stand: reading each one took longer than
+      // the time a figure has, and it changes the number said, never whether the plot is refused.
+      if (rowMarks > MOST_MARKS) tooMany(rowMarks + rows.length - from);
+    };
+
     const layer = (p, type, args) => {
       const who = type,
         fn = typeof args[0] === 'function' ? args.shift() : null,
@@ -498,6 +566,7 @@ export const plotKit = (C, S, LW) => {
         given = fn ? null : (own ?? p.given);
       // plot({legend: false}) keeps every layer's groups out of the key, unless a layer says otherwise.
       if (opt.legend === undefined && p.base.legend === false) opt.legend = false;
+      if (!fn) countRows(p, type, opt, given);
       const t = fn ? null : table(given, who),
         l = { type, p, t, fn, opt, as: opt.as, from: own === undefined ? 'plot' : 'own' };
       for (const k of ['x', 'y']) {
@@ -1761,6 +1830,16 @@ export const plotKit = (C, S, LW) => {
     const toneOf = new Map(
       shown.map((n, i) => [n, roles[i] === 'ink' && look.on && dressed[i] === L.series[0] ? plain[i] : dressed[i]])
     );
+    // A group the palette has no color left for is gray, and the receipt says which. The tool says it alike.
+    const gray = (c) => String(c).toLowerCase() === L.other.toLowerCase(),
+      spent = shown.filter((n, i) => roles[i] === 'other' && !tones[n] && !C.isQuiet(n) && gray(toneOf.get(n)));
+    if (spent.length) {
+      const name = (n) => {
+        const t = String(n).split(/\s+/).filter(Boolean).join(' ');
+        return !t ? 'unnamed' : [...t].length > 40 ? [...t].slice(0, 40).join('') + '…' : t;
+      };
+      note(`Groups past the tenth (${listed(spent.map(name), 3)}) share the gray; group them or split the figure.`);
+    }
     const heatOf = (h) => {
       if (h.log) {
         const a = Math.log10(h.lo),
@@ -4376,15 +4455,9 @@ export const plotKit = (C, S, LW) => {
           ? new Set(l.items.map((it) => `${it[p.cat]}|${it.g}`)).size
           : l.items.length;
   };
-  // A figure draws 50,000 marks at most: past that the page slows to a stop, and no one reads the marks one by one.
-  const MOST_MARKS = 50000;
-  const thousands = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   const capped = (fig) => {
     const n = fig.all.reduce((sum, p) => sum + p.layers.reduce((a, l) => a + planned(p, l), 0), 0);
-    if (n > MOST_MARKS)
-      stop(
-        `The plot would draw ${thousands(n)} marks; it draws ${thousands(MOST_MARKS)} at most. Join rows with of, or bin them with .hist().`
-      );
+    if (n > MOST_MARKS) tooMany(n);
     return fig;
   };
   const summary = (fig, sc) => {
@@ -4519,6 +4592,7 @@ export const plotKit = (C, S, LW) => {
   // Where a mistake was made: the line of the script, quoted, so the model can find it. A runner names the script
   // figure-script.js and puts it on its second line.
   const where = (e, script) => {
+    if (e?.whole) return '';
     const m = /figure-script\.js:(\d+)(?::(\d+))?/.exec(String(e?.stack));
     const n = m && +m[1] - 1,
       text = n > 0 && String(script ?? '').split('\n')[n - 1];
