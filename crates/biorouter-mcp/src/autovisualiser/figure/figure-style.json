@@ -72,13 +72,13 @@
     "soft": 0.42,
     "after": 180
   },
-  "dash": ["", "", "", "7 4", "2 4", "9 4 2 4"],
-  "shape": ["circle", "circle", "circle", "square", "triangle", "diamond"],
+  "dash": ["", "", "", "7 4", "2 4", "9 4 2 4", "14 6", "9 4 2 4 2 4", "4 4 4 10", "16 5 6 5"],
+  "shape": ["circle", "circle", "circle", "square", "triangle", "diamond", "triangle-down", "cross", "plus", "star"],
   "quiet": ["other", "others", "not significant", "ns", "n.s.", "background", "rest", "unassigned"],
   "modes": {
     "light": {
-      "series": ["#5083B2", "#C57849", "#355F51", "#674373", "#A0687A", "#7C5F2F"],
-      "lines": ["#5083B2", "#C57849", "#355F51", "#674373", "#A0687A", "#7C5F2F"],
+      "series": ["#5083B2", "#C57849", "#355F51", "#674373", "#A0687A", "#7C5F2F", "#737297", "#797951", "#6A8F74", "#A086A6"],
+      "lines": ["#5083B2", "#C57849", "#355F51", "#674373", "#A0687A", "#7C5F2F", "#737297", "#797951", "#6A8F74", "#A086A6"],
       "other": "#8B8B88",
       "otherPoint": "#CFCFCC",
       "otherArea": "#D6D6D3",
@@ -93,8 +93,8 @@
       "onFill": ["#FFFFFF", "#000000"]
     },
     "dark": {
-      "series": ["#72A8DA", "#DA8C62", "#A5CFC4", "#937398", "#B47E88", "#EACC97"],
-      "lines": ["#72A8DA", "#DA8C62", "#A5CFC4", "#937398", "#B47E88", "#EACC97"],
+      "series": ["#72A8DA", "#DA8C62", "#A5CFC4", "#937398", "#B47E88", "#EACC97", "#9295BC", "#B0AE84", "#85A98C", "#BDA0C0"],
+      "lines": ["#72A8DA", "#DA8C62", "#A5CFC4", "#937398", "#B47E88", "#EACC97", "#9295BC", "#B0AE84", "#85A98C", "#BDA0C0"],
       "other": "#85857F",
       "otherPoint": "#6A6A66",
       "otherArea": "#4F4F4B",
@@ -201,16 +201,16 @@
     "other": {
       "modes": {
         "light": {
-          "series": ["#6A74B7", "#EA8379", "#9CC3D5", "#FFBC5C", "#B395BD", "#929292"],
-          "lines": ["#48519A", "#B9493F", "#4F92AF", "#AC7C2B", "#8A5C8C", "#6E6E6E"],
+          "series": ["#6A74B7", "#EA8379", "#9CC3D5", "#FFBC5C", "#B395BD", "#929292", "#C2D6AD", "#47BC96", "#7A7249", "#A17275"],
+          "lines": ["#48519A", "#B9493F", "#4F92AF", "#AC7C2B", "#8A5C8C", "#6E6E6E", "#80926C", "#209F7B", "#7A7249", "#A17275"],
           "up": "#E46C51",
           "down": "#4DBBD5",
           "upLine": "#C4492F",
           "downLine": "#1F8AA5"
         },
         "dark": {
-          "series": ["#757FC8", "#EA8379", "#A9D0E1", "#FFBC5C", "#A587B1", "#92918B"],
-          "lines": ["#757FC8", "#EA8379", "#A9D0E1", "#FFBC5C", "#A587B1", "#92918B"],
+          "series": ["#757FC8", "#EA8379", "#A9D0E1", "#FFBC5C", "#A587B1", "#92918B", "#CDDFB5", "#62C3A9", "#898157", "#CD677B"],
+          "lines": ["#757FC8", "#EA8379", "#A9D0E1", "#FFBC5C", "#A587B1", "#92918B", "#CDDFB5", "#62C3A9", "#898157", "#CD677B"],
           "up": "#EE7C62",
           "down": "#4DBBD5",
           "upLine": "#EE7C62",

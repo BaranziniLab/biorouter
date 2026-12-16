@@ -54,7 +54,7 @@
 
         // Flat gray boxes, no border, ink text, thin ink arrows.
         const settings = (size, tight) => {
-            const colors = V.colors(Array.from({ length: 6 }, (_, i) => `Part ${i + 1}`)), lead = (kind, i) => (kind.test(mermaidCode) ? colors[i % 6] : L.fill), branch = (i) => lead(/^\s*gitGraph/m, i), twelve = (f) => Object.fromEntries(Array.from({ length: 12 }, (_, i) => f(i)).flat());
+            const colors = V.colors(L.series.map((_, i) => `Part ${i + 1}`)), lead = (kind, i) => (kind.test(mermaidCode) ? colors[i % colors.length] : L.fill), branch = (i) => lead(/^\s*gitGraph/m, i), twelve = (f) => Object.fromEntries(Array.from({ length: 12 }, (_, i) => f(i)).flat());
             const scale = twelve((i) => [[`cScale${i}`, lead(/^\s*radar-beta/m, i)], [`cScaleLabel${i}`, L.ink], [`cScaleInv${i}`, L.ink], [`cScalePeer${i}`, L.fill], [`git${i}`, branch(i)], [`gitInv${i}`, L.ink], [`gitBranchLabel${i}`, branch(i) === L.fill ? L.ink : V.inkOn(branch(i))], [`pie${i + 1}`, colors[i] ?? L.other]]);
             return {
                 startOnLoad: false, securityLevel: 'strict', theme: 'base', fontFamily: FONT, fontSize: size, suppressErrorRendering: true, handDrawnSeed: 1, // the same source draws the same pixels

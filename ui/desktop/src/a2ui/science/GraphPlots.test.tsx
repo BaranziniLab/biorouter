@@ -220,7 +220,7 @@ describe('network and pipeline', () => {
   });
 
   it('gathers the groups past the palette under one name', () => {
-    const many = Array.from({ length: 9 }, (_, i) => ({
+    const many = Array.from({ length: 13 }, (_, i) => ({
       id: 'n' + i,
       label: 'N' + i,
       group: 'G' + i,
@@ -231,7 +231,8 @@ describe('network and pipeline', () => {
     const keys = [...container.querySelectorAll('.br-figure__key button')].map(
       (k) => k.textContent
     );
-    expect(keys).toEqual(['G0', 'G1', 'G2', 'G3', 'G4', 'G5', 'Other']);
+    // Ten colors, then one gray for the rest.
+    expect(keys).toEqual([...Array.from({ length: 10 }, (_, i) => 'G' + i), 'Other']);
   });
 
   it('lists every link, and the steps that have none', () => {

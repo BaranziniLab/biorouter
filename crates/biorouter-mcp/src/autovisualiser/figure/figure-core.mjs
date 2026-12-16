@@ -143,7 +143,7 @@ export const figureCore = (S, measure) => {
       // Words in a series' colour: its line value, moved toward the ink until it reads as text.
       wordOf: (hex) => { let c = lineOf(hex); for (let t = 1; contrast(c, ground) < 4.5 && t <= 10; t++) c = mix(lineOf(hex), F.ink, t / 10); return c; },
       // A quiet name never uses up a colour, so the group being shown is always the first one.
-      colors: (names) => { let i = 0; return names.map((n) => (isQuiet(n) || i >= M.series.length ? M.other : M.series[i++])); }, // past the sixth, gray: a repeated hue would name two series alike
+      colors: (names) => { let i = 0; return names.map((n) => (isQuiet(n) || i >= M.series.length ? M.other : M.series[i++])); }, // past the tenth, gray: a repeated hue would name two series alike
       ramp: (t) => mix(F.low, M.high, Math.min(1, Math.max(0, t))),
       diverge: (t) => mix(F.zero, t < 0 ? M.negative : M.positive, Math.min(1, Math.abs(t))),
       inkOn: (hex) => (contrast(M.onFill[0], hex) >= contrast(M.onFill[1], hex) ? M.onFill[0] : M.onFill[1]),

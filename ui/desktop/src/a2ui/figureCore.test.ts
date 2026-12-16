@@ -272,11 +272,11 @@ describe('figure core', () => {
     }
   );
 
-  it('turns series past six gray and lets a quiet name use up no color', () => {
+  it('turns series past ten gray and lets a quiet name use up no color', () => {
     const L = C.look('parchment', 'light');
-    const eight = L.colors(Array.from({ length: 8 }, (_, k) => 'S' + k));
-    expect(eight.slice(6)).toEqual([S.modes.light.other, S.modes.light.other]);
-    expect(new Set(L.colors(Array.from({ length: 6 }, (_, k) => 'S' + k))).size).toBe(6);
+    const twelve = L.colors(Array.from({ length: 12 }, (_, k) => 'S' + k));
+    expect(twelve.slice(10)).toEqual([S.modes.light.other, S.modes.light.other]);
+    expect(new Set(L.colors(Array.from({ length: 10 }, (_, k) => 'S' + k))).size).toBe(10);
     expect(L.colors(['Other', 'Cases', 'Controls'])).toEqual([
       S.modes.light.other,
       ...S.modes.light.series.slice(0, 2),
@@ -542,9 +542,13 @@ describe('figure style', () => {
     }
   });
 
-  it.each(MODES)('has six series of hex colors in %s, and text that never shrinks', (mode) => {
+  it.each(MODES)('has ten series of hex colors in %s, and text that never shrinks', (mode) => {
     const M = S.modes[mode];
-    expect([M.series.length, M.lines.length]).toEqual([6, 6]);
+    const Q = S.quick.other.modes[mode];
+    expect([M.series.length, M.lines.length, Q.series.length, Q.lines.length]).toEqual([
+      10, 10, 10, 10,
+    ]);
+    expect([S.dash.length, S.shape.length]).toEqual([10, 10]);
     for (const [key, value] of Object.entries(M))
       for (const color of [value].flat()) expect(color, key).toMatch(/^#[0-9A-Fa-f]{6}$/);
     for (const key of ['text', 'title'] as const)
@@ -648,6 +652,109 @@ describe('figure colors', () => {
     // Never a plain primary: pure red is 0.26 in OKLCH, pure blue 0.31.
     for (const c of L.series) floor(FLOOR.chroma - LL.lch(c)[1], 0, `${c} chroma`);
     expect(low).toEqual([]);
+  });
+});
+
+// Live check, 2026-12-15: series seven and eight were both the Other gray, so Eta and Theta looked
+// alike and shared one entry in the key.
+describe('ten series', () => {
+  // Each floor is a little under what was measured on 2026-12-16: normal 12.2, color blind 5.5, and
+  // the house's later colors within 0.03 of the lightness of its blue and terracotta.
+  const FLOOR = { normal: 12, colorBlind: 5.4, band: 0.04 };
+  const VISIONS = ['normal', 'protan', 'deutan', 'tritan'] as const;
+  const OTHER = figureCore(merge(S, S.quick.other) as FigureStyle, measure);
+  const palettes = MODES.flatMap((mode) => [
+    ['the house colors', mode, C] as const,
+    ['Other colors', mode, OTHER] as const,
+  ]);
+  it.each(palettes)('gives %s in %s ten colors that read apart', (name, mode, core) => {
+    const L = core.look('parchment', mode);
+    const colors = L.colors(Array.from({ length: 10 }, (_, k) => 'Group ' + (k + 1)));
+    expect(new Set(colors).size, 'ten colors').toBe(10);
+    expect(colors, 'none is the Other gray').not.toContain(L.other);
+    const low: string[] = [];
+    const list = [...colors, L.other];
+    for (const vision of VISIONS) {
+      const seen = (c: string) => (vision === 'normal' ? c : simulateCvd(c, vision));
+      const least = vision === 'normal' ? FLOOR.normal : FLOOR.colorBlind;
+      // A color past the sixth against every other color and the gray; the first six are held above.
+      for (let i = 6; i < 10; i++)
+        for (let j = 0; j < list.length; j++)
+          if (j !== i && !(j > i && j < 10)) {
+            const d = deltaE00(seen(list[i]), seen(list[j]));
+            if (!(d >= least)) low.push(`${vision}: ${i + 1} and ${j + 1}: ${d.toFixed(2)}`);
+          }
+    }
+    // The house's later colors sit in the lightness of its blue and terracotta, not darker.
+    if (core === C) {
+      const [blue, terracotta] = L.series.map((c) => LL.lch(c)[0]);
+      const band = [
+        Math.min(blue, terracotta) - FLOOR.band,
+        Math.max(blue, terracotta) + FLOOR.band,
+      ];
+      for (const c of L.series.slice(6)) {
+        const lightness = LL.lch(c)[0];
+        if (lightness < band[0] || lightness > band[1])
+          low.push(
+            `${c} lightness ${lightness.toFixed(3)} outside ${band.map((b) => b.toFixed(3))}`
+          );
+      }
+    }
+    expect(low, name).toEqual([]);
+  });
+
+  it('draws lines past the third with a dash of their own, which round caps leave open', () => {
+    expect(S.dash.slice(0, 3)).toEqual(['', '', '']);
+    const dashes = S.dash.slice(3);
+    expect(new Set(dashes).size).toBe(dashes.length);
+    for (const dash of dashes) {
+      const parts = dash.split(' ').map(Number);
+      expect(parts.length % 2, dash).toBe(0);
+      // A round cap adds the line's width to each dash, so a gap needs a pixel more than that.
+      for (const gap of parts.filter((_, i) => i % 2))
+        expect(gap - S.marks.line, dash).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  // A color word takes the palette's own color when one is near ("blue" is the house blue). The
+  // later colors are muted or sit apart in hue, so no word moves onto one of them.
+  const first6 = (style: FigureStyle): FigureStyle => {
+    const cut = (m: { series: string[]; lines: string[] }) => ({
+      series: m.series.slice(0, 6),
+      lines: m.lines.slice(0, 6),
+    });
+    return merge(style, {
+      modes: { light: cut(style.modes.light), dark: cut(style.modes.dark) },
+      quick: {
+        other: {
+          modes: { light: cut(S.quick.other.modes.light), dark: cut(S.quick.other.modes.dark) },
+        },
+      },
+    }) as FigureStyle;
+  };
+  const words = Object.keys((W as { hues: Record<string, number> }).hues);
+  const styles = MODES.flatMap((mode) => [
+    ['the house colors', mode, S] as const,
+    ['Other colors', mode, merge(S, S.quick.other) as FigureStyle] as const,
+  ]);
+  it.each(styles)('keeps every color word where it was with %s in %s', (_name, mode, style) => {
+    const topColor = (s: FigureStyle, word: string) => {
+      const layer = lookLayer(W, s, A);
+      const L = figureCore(s, () => 0).look('parchment', mode);
+      const b = layer.bind(
+        layer.normalize({ rules: [{ marks: { top: 1 }, color: word }] }).look,
+        'chart.bar',
+        T.payloads.bar,
+        { mode, colors: { ...L, defaultColors: L.colors } }
+      );
+      const colors = b.colors(b.groups);
+      const key = b.key(
+        b.groups.map((name, i) => ({ name, group: name, color: colors[i], mark: 'bar' }))
+      );
+      return key.find((k) => k.name === 'Top 1')?.color;
+    };
+    const moved = words.filter((word) => topColor(style, word) !== topColor(first6(style), word));
+    expect(moved).toEqual([]);
   });
 });
 

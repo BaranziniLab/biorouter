@@ -723,6 +723,30 @@ describe.skipIf(!browser)('a figure with a look', () => {
     expect(errors).toEqual([]);
   });
 
+  // Live check, 2026-12-15: every part past the sixth was drawn the same gray.
+  it.each(['light', 'dark'] as const)(
+    'gives each part of a Mermaid pie of eight its own color, in %s',
+    async (mode) => {
+      const mermaid = EXAMPLES.find(({ kind }) => kind === 'mermaid')!;
+      const parts = ['Alpha', 'Beta', 'Gamma', 'Delta', 'Epsilon', 'Zeta', 'Eta', 'Theta'];
+      const code = ['pie title Samples', ...parts.map((name, i) => `  "${name}" : ${18 - i}`)].join(
+        '\n'
+      );
+      errors.length = 0;
+      await show(documentOf({ ...mermaid, data: { code }, page: code }, { place: 'chat', mode }));
+      await page.locator('.fig-plot svg .pieCircle').first().waitFor();
+      await settle(page);
+      const fills = await page.evaluate(() =>
+        [...document.querySelectorAll('.fig-plot svg .pieCircle')].map(
+          (slice) => getComputedStyle(slice).fill
+        )
+      );
+      expect(fills).toHaveLength(8);
+      expect(new Set(fills).size).toBe(8);
+      expect(errors).toEqual([]);
+    }
+  );
+
   // A kind that draws its words itself has to read the look for them too.
   it.each(['timeline', 'mindmap', 'mermaid', 'sequence', 'class_diagram', 'donut'])(
     'makes every word of a %s larger, in the font asked for',

@@ -80,6 +80,62 @@ const LONG = [
   'maintenance-phase long-term cohort',
 ].map((d, i) => `Group ${i + 1} ${d}`);
 const SCORES = LONG.map((_, x) => 8 + ((x * 7) % 11));
+/** Ten series, as many as the palette has colors. */
+const GREEK = [
+  'Alpha',
+  'Beta',
+  'Gamma',
+  'Delta',
+  'Epsilon',
+  'Zeta',
+  'Eta',
+  'Theta',
+  'Iota',
+  'Kappa',
+];
+const SITES = ['Site A', 'Site B', 'Site C'];
+const siteScores = (k: number) => SITES.map((_, j) => 20 + ((k * 7 + j * 11) % 30) + k);
+const DAYS = [0, 2, 4, 6, 8, 10, 12];
+const dayScores = (k: number) =>
+  DAYS.map((_, i) => 10 + k * 6 + i * (2 + (k % 3)) + ((i * (k + 3)) % 5));
+const MANY: Record<string, Pair> = {
+  'ten bars': {
+    native: {
+      component: 'BarChart',
+      yTitle: 'Score',
+      points: GREEK.flatMap((s, k) =>
+        siteScores(k).map((y, x) => ({ x, y, label: SITES[x], series: s }))
+      ),
+    },
+    kind: 'chart',
+    data: {
+      type: 'bar',
+      labels: SITES,
+      datasets: GREEK.map((label, k) => ({ label, data: siteScores(k) })),
+      yAxisLabel: 'Score',
+    },
+  },
+  'eight lines': {
+    native: {
+      component: 'LineChart',
+      xTitle: 'Day',
+      yTitle: 'Score',
+      points: GREEK.slice(0, 8).flatMap((s, k) =>
+        dayScores(k).map((y, i) => ({ x: DAYS[i], y, series: s }))
+      ),
+    },
+    kind: 'chart',
+    data: {
+      type: 'line',
+      datasets: GREEK.slice(0, 8).map((label, k) => ({
+        label,
+        data: dayScores(k).map((y, i) => ({ x: DAYS[i], y })),
+      })),
+      xAxisLabel: 'Day',
+      yAxisLabel: 'Score',
+    },
+  },
+};
 const PAIRS: Record<string, Pair> = {
   bar: {
     native: {
@@ -724,6 +780,39 @@ describe.skipIf(!browser)('native charts', () => {
         expect(Math.abs(own.high - other.high)).toBeLessThan(2);
       } finally {
         await page.close();
+      }
+    },
+    60_000
+  );
+
+  // Live check, 2026-12-15: Eta and Theta, the seventh and eighth, were one gray.
+  it.each(['light', 'dark'] as const)(
+    'give each of ten bars and eight lines its own color, as the HTML figure does, in %s',
+    async (mode) => {
+      const paints = (plot: string) =>
+        [
+          ...new Set(
+            [...document.querySelectorAll(`${plot} [data-s], ${plot} [data-m]`)].map((node) => {
+              const { fill, stroke } = getComputedStyle(node);
+              return node.tagName === 'path' && fill === 'none' ? stroke : fill;
+            })
+          ),
+        ].sort();
+      for (const [name, n] of [
+        ['ten bars', 10],
+        ['eight lines', 8],
+      ] as const) {
+        const { page, show, html } = await stage({ mode });
+        try {
+          await show(MANY[name].native);
+          const own = await page.evaluate(paints, PLOT);
+          await html(MANY[name], (await drawing(page, PLOT)).wide);
+          const other = await page.evaluate(paints, '.fig-plot > svg');
+          expect(own.length, `${name}, native`).toBe(n);
+          expect(other, `${name}, HTML`).toEqual(own);
+        } finally {
+          await page.close();
+        }
       }
     },
     60_000

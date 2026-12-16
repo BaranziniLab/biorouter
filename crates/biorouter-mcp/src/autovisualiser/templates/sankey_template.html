@@ -33,7 +33,7 @@
             const deep = Math.max(...layers), columns = d3.range(deep + 1).map((k) => first.nodes.filter((n) => n.layer === k));
             const passing = columns.map((_, k) => ends.filter(([from, to]) => layers[from] < k && layers[to] > k).length), skips = passing.some(Boolean);
 
-            // Colors tell the categories. Without them, up to six sources tell their own flows apart and the rest is gray; else one blue.
+            // Colors tell the categories. Without them, up to ten sources, one per palette color, tell their own flows apart and the rest is gray; else one blue.
             const sources = columns[0].map((n) => n.name), named = DATA.nodes.some((n) => n.category), split = !named && sources.length > 1 && sources.length <= S.series.length;
             const groups = named ? [...new Set(DATA.nodes.map((n) => n.category || 'Other'))] : split ? sources : ['All'], colors = V.colors(groups);
             const side = DATA.nodes.map((n) => groups.indexOf(named ? n.category || 'Other' : split ? n.name : 'All')), color = side.map((s) => (s < 0 ? S.other : colors[s]));
