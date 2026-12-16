@@ -1271,7 +1271,7 @@ mod tests {
         // `spokeagent-0.4.1.brxt`; from v0.5.0 it downloads the release's
         // unversioned `spokeagent.brxt`. Since the BAAM switch after 1.94.7 the id is
         // `spoke`, still downloading the legacy-named bundle until a named one ships.
-        assert_eq!(spoke.version, "v0.5.3");
+        assert_eq!(spoke.version, "v0.5.4");
         assert_eq!(spoke.filename, "spokeagent.brxt");
         assert_eq!(spoke.extension_name, "spoke");
         assert!(
