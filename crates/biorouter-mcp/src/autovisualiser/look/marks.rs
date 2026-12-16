@@ -160,6 +160,8 @@ pub struct Spec {
     can: Option<Vec<String>>,
     /// They go with another mark (its error bar, its raw points), so only a rule that names them changes them.
     pub aside: bool,
+    /// The marks carry their own fields, in each mark's `v`: a plot's marks hold the columns of their row.
+    open: bool,
 }
 
 /// `each` is one way to the marks or a list of ways: the first that finds marks wins.
@@ -231,14 +233,16 @@ impl Adapter {
                 || (key == "gap" && self.main != "bar"))
     }
 
-    /// The mark type a type named in words is in this kind: a bar chart's points are its raw ones, and its
-    /// whiskers are error bars.
-    fn type_in(&self, mark: &'static str) -> &'static str {
-        let here = |mark: &str| get(&self.marks, mark).is_some();
+    /// The mark type a type named in words is in this kind: a bar chart's points are its raw ones, its
+    /// whiskers are error bars, and a plot's edges are its links. `empty` are the open types with no marks
+    /// here, which this figure does not have.
+    fn type_in(&self, mark: &'static str, empty: &[&str]) -> &'static str {
+        let here = |mark: &str| get(&self.marks, mark).is_some() && !empty.contains(&mark);
         let other = match mark {
             "raw" => "point",
             "point" => "raw",
             "box" => "error",
+            "edge" => "link",
             _ => return mark,
         };
         if !here(mark) && here(other) {
@@ -248,16 +252,16 @@ impl Adapter {
         }
     }
 
-    fn type_of(&self, word: &str) -> Option<&'static str> {
-        mark_type_of(word).map(|mark| self.type_in(mark))
+    fn type_of(&self, word: &str, empty: &[&str]) -> Option<&'static str> {
+        mark_type_of(word).map(|mark| self.type_in(mark, empty))
     }
 
     /// Whether a selector names a whole mark type by its word.
-    fn names_type(&self, sel: &Marks, mark: &str) -> bool {
+    fn names_type(&self, sel: &Marks, mark: &str, empty: &[&str]) -> bool {
         let mut words = sel.any.iter().flatten();
-        (sel.mark.iter().flatten()).any(|t| self.type_in(t) == mark)
-            || words.any(|s| self.type_of(s) == Some(mark))
-            || sel.or.iter().any(|part| self.names_type(part, mark))
+        (sel.mark.iter().flatten()).any(|t| self.type_in(t, empty) == mark)
+            || words.any(|s| self.type_of(s, empty) == Some(mark))
+            || sel.or.iter().any(|part| self.names_type(part, mark, empty))
     }
 
     fn can(&self, mark: &str) -> Option<Vec<&str>> {
@@ -371,8 +375,8 @@ const CAN_PARTS: [(&str, &[&str]); 2] = [
 ];
 
 /// Strokes and text, which have no fill to carry an edge.
-const THIN: [&str; 10] = [
-    "line", "rule", "edge", "name", "title", "axis", "tick", "error", "raw", "risk",
+const THIN: [&str; 11] = [
+    "line", "rule", "edge", "link", "name", "title", "axis", "tick", "error", "raw", "risk",
 ];
 
 /// How much of its color a filled mark is drawn with on this ground: a bar's body is a step nearer the ground.
@@ -401,7 +405,7 @@ pub fn type_names() -> String {
 /// A word that means the same for a mark with no such property: "bigger lines" are thicker.
 fn same_as(mark: &str, key: &str) -> Option<&'static str> {
     match (mark, key) {
-        ("line" | "rule" | "edge" | "box" | "error", "size") => Some("width"),
+        ("line" | "rule" | "edge" | "link" | "box" | "error", "size") => Some("width"),
         ("title" | "axis" | "tick" | "name" | "risk", "width") => Some("size"),
         _ => None,
     }
@@ -481,17 +485,15 @@ impl Cell {
 
 #[derive(Debug, Default)]
 pub struct Item {
-    values: Vec<(&'static str, Cell)>,
+    /// Each field's name: the adapter's own, or for an open type a key of the mark's own.
+    values: Vec<(Cow<'static, str>, Cell)>,
     name: Option<String>,
     group: Option<String>,
 }
 
 impl Item {
     fn cell(&self, field: &str) -> Option<&Cell> {
-        self.values
-            .iter()
-            .find(|(f, _)| *f == field)
-            .map(|(_, v)| v)
+        self.values.iter().find(|(f, _)| f == field).map(|(_, v)| v)
     }
     fn number(&self, field: &str) -> Option<f64> {
         match self.cell(field) {
@@ -706,7 +708,21 @@ fn extract(spec: &'static Spec, root: &Value) -> Vec<Item> {
                 }
                 let value = field.at.as_ref().and_then(|at| walk.get(at));
                 if let Some(value) = value.and_then(|v| cell(&v)) {
-                    item.values.push((name, value));
+                    item.values.push((Cow::Borrowed(name), value));
+                }
+            }
+            let own = walk.above(0).filter(|_| spec.open);
+            for (key, value) in own
+                .and_then(|node| node.get("v")?.as_object())
+                .into_iter()
+                .flatten()
+            {
+                // A key the page cannot hold as a field of its own, or one already read, is passed over.
+                if key == "__proto__" || item.cell(key).is_some() {
+                    continue;
+                }
+                if let Some(value) = cell(value) {
+                    item.values.push((Cow::Owned(key.clone()), value));
                 }
             }
             for (name, field) in &spec.fields {
@@ -714,7 +730,7 @@ fn extract(spec: &'static Spec, root: &Value) -> Vec<Item> {
                     .computed
                     .and_then(|which| computed(which, Some(field), &item, walk));
                 if let Some(value) = value.as_ref().and_then(cell) {
-                    item.values.push((name, value));
+                    item.values.push((Cow::Borrowed(name), value));
                 }
             }
             let text = |r: &Option<Ref>, item: &Item| {
@@ -746,17 +762,33 @@ fn extract(spec: &'static Spec, root: &Value) -> Vec<Item> {
 
 // ---- Selecting.
 
-/// A field a person named ("p", "fold change", "y") to the kind's own field.
-fn field_of(spec: &'static Spec, name: &str) -> Option<&'static str> {
+/// An open type's fields: its marks' own keys, each once, in the order they first appear.
+fn own_fields(items: &[Item]) -> Vec<&str> {
+    let mut seen = HashSet::new();
+    let keys = items
+        .iter()
+        .flat_map(|it| it.values.iter().map(|(f, _)| f.as_ref()));
+    keys.filter(|f| seen.insert(*f)).collect()
+}
+
+/// A field a person named ("p", "fold change", "y") to the kind's own field. An open type's fields are its
+/// marks' own keys, each its own name in any case.
+fn field_of<'a>(spec: &'static Spec, items: &'a [Item], name: &str) -> Option<&'a str> {
     let name = lower(name);
     let name = name.strip_prefix("the ").unwrap_or(&name);
+    let value = name == "value" || name == "v";
+    if spec.open {
+        let own = own_fields(items);
+        let found = own.iter().find(|f| lower(f) == name).copied();
+        return found.or_else(|| (value && own.contains(&"value")).then_some("value"));
+    }
     let found = spec
         .fields
         .iter()
         .find(|(f, d)| f == name || d.words.iter().any(|w| lower(w) == name));
     match found {
         Some((f, _)) => Some(f),
-        None if name == "value" || name == "v" => get(&spec.fields, "value").map(|_| "value"),
+        None if value => get(&spec.fields, "value").map(|_| "value"),
         None => None,
     }
 }
@@ -790,7 +822,8 @@ fn own_text(field: &str) -> Option<&'static str> {
     }
 }
 
-fn holds(t: &Test, spec: &'static Spec, item: &Item) -> bool {
+/// Whether a mark passes one test, whose field (`field`, from `field_of`) is resolved once for all marks.
+fn holds(t: &Test, field: Option<&str>, item: &Item) -> bool {
     if let Some(own) = own_text(&t.field) {
         let text = if own == "group" {
             &item.group
@@ -800,7 +833,7 @@ fn holds(t: &Test, spec: &'static Spec, item: &Item) -> bool {
         let same = wild(&t.value(), text.as_deref().unwrap_or(""));
         return same != (t.op == "!=");
     }
-    let Some(field) = field_of(spec, &t.field) else {
+    let Some(field) = field else {
         return false;
     };
     let value = item.cell(field);
@@ -886,24 +919,28 @@ impl Hit {
 }
 
 /// Every field a selector names that this mark type lacks.
-fn unknown_fields(sel: &Marks, spec: &'static Spec) -> Vec<String> {
+fn unknown_fields(sel: &Marks, spec: &'static Spec, items: &[Item]) -> Vec<String> {
+    let lacks = |field: &str| field_of(spec, items, field).is_none();
     let mut out: Vec<String> = sel
         .tests
         .iter()
         .flatten()
-        .filter(|t| own_text(&t.field).is_none() && field_of(spec, &t.field).is_none())
+        .filter(|t| own_text(&t.field).is_none() && lacks(&t.field))
         .map(|t| t.field.clone())
         .collect();
-    if let Some(by) = sel.by.as_ref().filter(|by| field_of(spec, by).is_none()) {
+    if let Some(by) = sel.by.as_ref().filter(|by| lacks(by)) {
         out.push(by.clone());
     }
     for part in sel.or.iter().chain(sel.not.as_deref()) {
-        out.extend(unknown_fields(part, spec));
+        out.extend(unknown_fields(part, spec, items));
     }
     out
 }
 
-fn field_words(spec: &Spec) -> String {
+fn field_words(spec: &Spec, items: &[Item]) -> String {
+    if spec.open {
+        return own_fields(items).join(", ");
+    }
     let words: Vec<String> = spec
         .fields
         .iter()
@@ -1005,7 +1042,7 @@ fn describe(sel: &Marks, spec: Option<&'static Spec>, count: usize) -> String {
     }
     if !sel.tests.is_empty() {
         let label = |field: &str| {
-            spec.and_then(|spec| get(&spec.fields, field_of(spec, field)?))
+            spec.and_then(|spec| get(&spec.fields, field_of(spec, &[], field)?))
                 .and_then(|f| f.label.clone())
                 .unwrap_or_else(|| field.to_string())
         };
@@ -1134,6 +1171,8 @@ pub struct Bind<'a> {
     lines: f64,
     pub shapes: bool,
     items: HashMap<String, Rc<Vec<Item>>>,
+    /// The open types with no marks here, which this figure does not have.
+    empty: Vec<&'static str>,
     groups: Vec<String>,
     group_set: HashSet<String>,
     clash: Vec<String>,
@@ -1222,7 +1261,7 @@ fn test_missed(
         .copied()
         .filter(|c| {
             c.text.is_some()
-                && field_of(spec, &c.field)
+                && field_of(spec, items, &c.field)
                     .is_some_and(|f| items.iter().any(|it| it.number(f).is_some()))
         })
         .collect();
@@ -1241,19 +1280,19 @@ fn test_missed(
             first.value()
         ));
     }
-    let bad = unknown_fields(sel, spec);
+    let bad = unknown_fields(sel, spec, items);
     if !bad.is_empty() {
         return Some(format!(
             "{t} marks have no field {} (fields: {})",
             quoted(&bad).join(" or "),
-            field_words(spec)
+            field_words(spec, items)
         ));
     }
     // A range the data never reaches: say where it does run, so the next try lands.
     let parts: Vec<String> = (sel.tests.iter().flatten())
         .filter(|c| c.a.is_some())
         .filter_map(|c| {
-            let field = field_of(spec, &c.field)?;
+            let field = field_of(spec, items, &c.field)?;
             let values = items.iter().filter_map(|it| it.number(field));
             let values: Vec<f64> = values.map(|x| if c.abs { x.abs() } else { x }).collect();
             let low = values.iter().copied().reduce(f64::min)?;
@@ -1275,13 +1314,51 @@ fn test_missed(
     })
 }
 
+/// Why "top" or "bottom" found no mark: the marks hold no value to rank by, so it needs `by`.
+fn unranked(sel: &Marks, (t, spec): (&str, &'static Spec), items: &[Item]) -> Option<String> {
+    let counted_once = match sel.any.as_deref() {
+        Some([one]) => counted(one),
+        _ => None,
+    };
+    let ends = counted_once.as_ref().unwrap_or(sel);
+    let (word, n) = match (ends.top, ends.bottom) {
+        (Some(n), _) => ("top", n),
+        (None, Some(n)) => ("bottom", n),
+        _ => return None,
+    };
+    let rank = spec.rank.as_deref().filter(|_| ends.by.is_none())?;
+    if items.iter().any(|it| it.number(rank).is_some()) {
+        return None;
+    }
+    let fields = field_words(spec, items);
+    let first = own_or_declared_number(spec, items);
+    let such = first.map_or_else(String::new, |f| {
+        format!(", such as {{\"{word}\": {n}, \"by\": {}}}", quote(f))
+    });
+    Some(format!(
+        "{t} marks have no {rank} to rank by; say which field{such} (fields: {fields})"
+    ))
+}
+
+/// The first field that holds a number on some mark, in the order the fields are listed.
+fn own_or_declared_number<'a>(spec: &'static Spec, items: &'a [Item]) -> Option<&'a str> {
+    let names: Vec<&'a str> = if spec.open {
+        own_fields(items)
+    } else {
+        spec.fields.iter().map(|(f, _)| f.as_str()).collect()
+    };
+    names
+        .into_iter()
+        .find(|f| items.iter().any(|it| it.number(f).is_some()))
+}
+
 impl<'a> Bind<'a> {
     pub fn new(look: &'a Look, kind: &str, payload: &'a Value, env: &'a Env) -> Self {
         let times = |of: fn(&Preset) -> Option<f64>| {
             look.presets().filter_map(of).fold(1.0, |k, by| k * by)
         };
         let redundant = look.presets().filter_map(|p| p.redundant).last();
-        Self {
+        let mut bind = Self {
             look,
             adapter: adapter(kind),
             payload,
@@ -1290,6 +1367,7 @@ impl<'a> Bind<'a> {
             lines: times(|p| p.lines),
             shapes: look.shapes.or(redundant).unwrap_or(false),
             items: HashMap::new(),
+            empty: Vec::new(),
             groups: Vec::new(),
             group_set: HashSet::new(),
             clash: Vec::new(),
@@ -1305,11 +1383,27 @@ impl<'a> Bind<'a> {
             dressed: false,
             one_color: None,
             strays: Vec::new(),
+        };
+        // An open type's fields are known once its marks are, so they are read first, as the page reads them.
+        let open = bind
+            .types()
+            .filter(|t| bind.spec(t).is_some_and(|s| s.open));
+        for t in open.collect::<Vec<_>>() {
+            if bind.items(t).is_empty() {
+                bind.empty.push(t);
+            }
         }
+        bind
     }
 
     pub fn adapter(&self) -> &'static Adapter {
         self.adapter
+    }
+
+    /// How many marks of a type the payload has.
+    #[cfg(test)]
+    pub fn found(&mut self, mark: &str) -> usize {
+        self.items(mark).len()
     }
 
     fn spec(&self, mark: &str) -> Option<&'static Spec> {
@@ -1406,8 +1500,8 @@ impl<'a> Bind<'a> {
         if let Some(any) = &sel.any {
             return self.pick_words(any, mark, spec, items);
         }
-        let adapter = self.adapter;
-        let is_type = |m: &Vec<&'static str>| m.iter().any(|m| adapter.type_in(m) == mark);
+        let (adapter, empty) = (self.adapter, &self.empty);
+        let is_type = |m: &Vec<&'static str>| m.iter().any(|m| adapter.type_in(m, empty) == mark);
         if sel.mark.as_ref().is_some_and(|m| !is_type(m)) {
             return Hit::none(items.len());
         }
@@ -1423,6 +1517,14 @@ impl<'a> Bind<'a> {
             });
             found.flatten().collect()
         });
+        let fields: Vec<Vec<Option<&str>>> = (sel.tests.iter())
+            .map(|all| {
+                let field = |t: &Test| {
+                    own_text(&t.field).map_or_else(|| field_of(spec, items, &t.field), |_| None)
+                };
+                all.iter().map(field).collect()
+            })
+            .collect();
         let matches = |names: &Option<Vec<String>>, text: &Option<String>| {
             names.as_ref().is_none_or(|names| {
                 text.as_ref()
@@ -1435,15 +1537,16 @@ impl<'a> Bind<'a> {
                 named.as_ref().is_none_or(|named| named.contains(i))
                     && matches(&sel.group, &it.group)
                     && (sel.tests.is_empty()
-                        || sel
-                            .tests
-                            .iter()
-                            .any(|all| all.iter().all(|t| holds(t, spec, it))))
+                        || (sel.tests.iter().zip(&fields)).any(|(all, fields)| {
+                            all.iter()
+                                .zip(fields)
+                                .all(|(t, field)| holds(t, *field, it))
+                        }))
             })
             .collect();
         if let Some(n) = sel.top.or(sel.bottom) {
             let by = match &sel.by {
-                Some(by) => field_of(spec, by),
+                Some(by) => field_of(spec, items, by),
                 None => spec.rank.as_deref(),
             };
             let value = |i: usize| by.and_then(|by| items[i].number(by));
@@ -1484,7 +1587,7 @@ impl<'a> Bind<'a> {
         let mut hit = Hit::none(items.len());
         for s in any {
             // A word that is both a mark word and a name in this figure is the name, and that is said once.
-            if let Some(word) = self.adapter.type_of(s) {
+            if let Some(word) = self.adapter.type_of(s, &self.empty) {
                 if !self.is_name(s) {
                     if word == mark {
                         hit = Hit::every(items.len());
@@ -1608,7 +1711,7 @@ impl<'a> Bind<'a> {
             && !self.deferred(main)
             && !typed
         {
-            let main_typed = self.adapter.names_type(&r.marks, main);
+            let main_typed = self.adapter.names_type(&r.marks, main, &self.empty);
             if !self
                 .hit_of(main, r, main_typed)
                 .is_some_and(|hit| found(&hit))
@@ -1625,7 +1728,7 @@ impl<'a> Bind<'a> {
         if (spec.is_none() && !PARTS.contains(&mark)) || self.adapter.idle(mark) {
             return;
         }
-        let typed = self.adapter.names_type(&r.marks, mark);
+        let typed = self.adapter.names_type(&r.marks, mark, &self.empty);
         if spec.is_some_and(|s| s.aside) && !typed {
             return;
         }
@@ -1736,7 +1839,7 @@ impl<'a> Bind<'a> {
             _ => types.clone(),
         };
         let aims: Vec<&str> = (aims(&r.marks).into_iter())
-            .map(|t| adapter.type_in(t))
+            .map(|t| adapter.type_in(t, &self.empty))
             .collect();
         // Parts a figure has only when its data was sent: error bars, raw points, the risk table.
         let empty: Vec<&str> = ["error", "raw", "risk"]
@@ -1785,14 +1888,15 @@ impl<'a> Bind<'a> {
         // The mark type a test was meant for: the first that has every field it names.
         let tests = r.marks.tests.iter().flatten();
         let wants: Vec<&Test> = tests.filter(|t| own_text(&t.field).is_none()).collect();
-        let meant = (!wants.is_empty())
-            .then(|| {
-                self.walked().into_iter().find(|ty| {
-                    let spec = self.spec(ty);
-                    spec.is_some_and(|s| wants.iter().all(|w| field_of(s, &w.field).is_some()))
-                })
-            })
-            .flatten();
+        let mut meant = None;
+        for ty in self.walked().into_iter().filter(|_| !wants.is_empty()) {
+            let (spec, items) = (self.spec(ty), self.items(ty));
+            let has = |w: &&Test| spec.is_some_and(|s| field_of(s, &items, &w.field).is_some());
+            if wants.iter().all(has) {
+                meant = Some(ty);
+                break;
+            }
+        }
         let t: &str = r
             .marks
             .mark
@@ -1803,7 +1907,8 @@ impl<'a> Bind<'a> {
         let spec = self.spec(t);
         if let Some(spec) = spec {
             let items = self.items(t);
-            if let Some(why) = test_missed(&r.marks, &wants, (t, spec), &items) {
+            let why = test_missed(&r.marks, &wants, (t, spec), &items);
+            if let Some(why) = why.or_else(|| unranked(&r.marks, (t, spec), &items)) {
                 return Some(format!("{what}: {why}"));
             }
         }
@@ -2663,7 +2768,9 @@ fn marks_of(adapter: &Adapter) -> String {
                 let label = get(&spec.fields, rank).and_then(|d| d.label.as_ref());
                 out.push_str(&format!(", ranked by {}", label.unwrap_or(rank)));
             }
-            if !spec.fields.is_empty() {
+            if spec.open {
+                out.push_str("; fields the columns of its data");
+            } else if !spec.fields.is_empty() {
                 let fields: Vec<String> = spec.fields.iter().map(field).collect();
                 out.push_str(&format!("; fields {}", fields.join(", ")));
             }

@@ -478,6 +478,951 @@
      }
     ]
    }
+  },
+  "plotBars": {
+   "main": "bar",
+   "marks": {
+    "bar": [
+     {
+      "name": "WT",
+      "group": "Vehicle",
+      "rank": 5,
+      "v": {
+       "layer": "bars",
+       "genotype": "WT",
+       "treatment": "Vehicle",
+       "weight": 23.7,
+       "value": 23.7
+      }
+     },
+     {
+      "name": "WT",
+      "group": "Drug",
+      "rank": 4,
+      "v": {
+       "layer": "bars",
+       "genotype": "WT",
+       "treatment": "Drug",
+       "weight": 24.316666666666666,
+       "value": 24.316666666666666
+      }
+     },
+     {
+      "name": "Het",
+      "group": "Vehicle",
+      "rank": 3,
+      "v": {
+       "layer": "bars",
+       "genotype": "Het",
+       "treatment": "Vehicle",
+       "weight": 25.783333333333335,
+       "value": 25.783333333333335
+      }
+     },
+     {
+      "name": "Het",
+      "group": "Drug",
+      "rank": 6,
+      "v": {
+       "layer": "bars",
+       "genotype": "Het",
+       "treatment": "Drug",
+       "weight": 22.733333333333334,
+       "value": 22.733333333333334
+      }
+     },
+     {
+      "name": "KO",
+      "group": "Vehicle",
+      "rank": 1,
+      "v": {
+       "layer": "bars",
+       "genotype": "KO",
+       "treatment": "Vehicle",
+       "weight": 30.75,
+       "value": 30.75
+      }
+     },
+     {
+      "name": "KO",
+      "group": "Drug",
+      "rank": 2,
+      "v": {
+       "layer": "bars",
+       "genotype": "KO",
+       "treatment": "Drug",
+       "weight": 26.300000000000008,
+       "value": 26.300000000000008
+      }
+     }
+    ],
+    "error": [
+     {
+      "name": "WT",
+      "group": "Vehicle",
+      "rank": 5,
+      "v": {
+       "layer": "errors",
+       "genotype": "WT",
+       "treatment": "Vehicle",
+       "weight": 23.7,
+       "value": 23.7
+      }
+     },
+     {
+      "name": "WT",
+      "group": "Drug",
+      "rank": 4,
+      "v": {
+       "layer": "errors",
+       "genotype": "WT",
+       "treatment": "Drug",
+       "weight": 24.316666666666666,
+       "value": 24.316666666666666
+      }
+     },
+     {
+      "name": "Het",
+      "group": "Vehicle",
+      "rank": 3,
+      "v": {
+       "layer": "errors",
+       "genotype": "Het",
+       "treatment": "Vehicle",
+       "weight": 25.783333333333335,
+       "value": 25.783333333333335
+      }
+     },
+     {
+      "name": "Het",
+      "group": "Drug",
+      "rank": 6,
+      "v": {
+       "layer": "errors",
+       "genotype": "Het",
+       "treatment": "Drug",
+       "weight": 22.733333333333334,
+       "value": 22.733333333333334
+      }
+     },
+     {
+      "name": "KO",
+      "group": "Vehicle",
+      "rank": 1,
+      "v": {
+       "layer": "errors",
+       "genotype": "KO",
+       "treatment": "Vehicle",
+       "weight": 30.75,
+       "value": 30.75
+      }
+     },
+     {
+      "name": "KO",
+      "group": "Drug",
+      "rank": 2,
+      "v": {
+       "layer": "errors",
+       "genotype": "KO",
+       "treatment": "Drug",
+       "weight": 26.300000000000008,
+       "value": 26.300000000000008
+      }
+     }
+    ],
+    "raw": [
+     {
+      "name": "WT",
+      "group": "Vehicle",
+      "rank": 26,
+      "v": {
+       "layer": "points",
+       "genotype": "WT",
+       "treatment": "Vehicle",
+       "weight": 23.7,
+       "value": 23.7
+      }
+     },
+     {
+      "name": "WT",
+      "group": "Vehicle",
+      "rank": 18,
+      "v": {
+       "layer": "points",
+       "genotype": "WT",
+       "treatment": "Vehicle",
+       "weight": 24.7,
+       "value": 24.7
+      }
+     },
+     {
+      "name": "WT",
+      "group": "Vehicle",
+      "rank": 27,
+      "v": {
+       "layer": "points",
+       "genotype": "WT",
+       "treatment": "Vehicle",
+       "weight": 23.7,
+       "value": 23.7
+      }
+     },
+     {
+      "name": "WT",
+      "group": "Vehicle",
+      "rank": 30,
+      "v": {
+       "layer": "points",
+       "genotype": "WT",
+       "treatment": "Vehicle",
+       "weight": 23.6,
+       "value": 23.6
+      }
+     },
+     {
+      "name": "WT",
+      "group": "Vehicle",
+      "rank": 33,
+      "v": {
+       "layer": "points",
+       "genotype": "WT",
+       "treatment": "Vehicle",
+       "weight": 22.8,
+       "value": 22.8
+      }
+     },
+     {
+      "name": "WT",
+      "group": "Vehicle",
+      "rank": 28,
+      "v": {
+       "layer": "points",
+       "genotype": "WT",
+       "treatment": "Vehicle",
+       "weight": 23.7,
+       "value": 23.7
+      }
+     },
+     {
+      "name": "WT",
+      "group": "Drug",
+      "rank": 16,
+      "v": {
+       "layer": "points",
+       "genotype": "WT",
+       "treatment": "Drug",
+       "weight": 25,
+       "value": 25
+      }
+     },
+     {
+      "name": "WT",
+      "group": "Drug",
+      "rank": 21,
+      "v": {
+       "layer": "points",
+       "genotype": "WT",
+       "treatment": "Drug",
+       "weight": 24.2,
+       "value": 24.2
+      }
+     },
+     {
+      "name": "WT",
+      "group": "Drug",
+      "rank": 17,
+      "v": {
+       "layer": "points",
+       "genotype": "WT",
+       "treatment": "Drug",
+       "weight": 24.9,
+       "value": 24.9
+      }
+     },
+     {
+      "name": "WT",
+      "group": "Drug",
+      "rank": 24,
+      "v": {
+       "layer": "points",
+       "genotype": "WT",
+       "treatment": "Drug",
+       "weight": 23.9,
+       "value": 23.9
+      }
+     },
+     {
+      "name": "WT",
+      "group": "Drug",
+      "rank": 23,
+      "v": {
+       "layer": "points",
+       "genotype": "WT",
+       "treatment": "Drug",
+       "weight": 24.1,
+       "value": 24.1
+      }
+     },
+     {
+      "name": "WT",
+      "group": "Drug",
+      "rank": 25,
+      "v": {
+       "layer": "points",
+       "genotype": "WT",
+       "treatment": "Drug",
+       "weight": 23.8,
+       "value": 23.8
+      }
+     },
+     {
+      "name": "Het",
+      "group": "Vehicle",
+      "rank": 19,
+      "v": {
+       "layer": "points",
+       "genotype": "Het",
+       "treatment": "Vehicle",
+       "weight": 24.3,
+       "value": 24.3
+      }
+     },
+     {
+      "name": "Het",
+      "group": "Vehicle",
+      "rank": 7,
+      "v": {
+       "layer": "points",
+       "genotype": "Het",
+       "treatment": "Vehicle",
+       "weight": 27.6,
+       "value": 27.6
+      }
+     },
+     {
+      "name": "Het",
+      "group": "Vehicle",
+      "rank": 9,
+      "v": {
+       "layer": "points",
+       "genotype": "Het",
+       "treatment": "Vehicle",
+       "weight": 27.2,
+       "value": 27.2
+      }
+     },
+     {
+      "name": "Het",
+      "group": "Vehicle",
+      "rank": 10,
+      "v": {
+       "layer": "points",
+       "genotype": "Het",
+       "treatment": "Vehicle",
+       "weight": 27.1,
+       "value": 27.1
+      }
+     },
+     {
+      "name": "Het",
+      "group": "Vehicle",
+      "rank": 20,
+      "v": {
+       "layer": "points",
+       "genotype": "Het",
+       "treatment": "Vehicle",
+       "weight": 24.3,
+       "value": 24.3
+      }
+     },
+     {
+      "name": "Het",
+      "group": "Vehicle",
+      "rank": 22,
+      "v": {
+       "layer": "points",
+       "genotype": "Het",
+       "treatment": "Vehicle",
+       "weight": 24.2,
+       "value": 24.2
+      }
+     },
+     {
+      "name": "Het",
+      "group": "Drug",
+      "rank": 36,
+      "v": {
+       "layer": "points",
+       "genotype": "Het",
+       "treatment": "Drug",
+       "weight": 21.8,
+       "value": 21.8
+      }
+     },
+     {
+      "name": "Het",
+      "group": "Drug",
+      "rank": 34,
+      "v": {
+       "layer": "points",
+       "genotype": "Het",
+       "treatment": "Drug",
+       "weight": 22.4,
+       "value": 22.4
+      }
+     },
+     {
+      "name": "Het",
+      "group": "Drug",
+      "rank": 31,
+      "v": {
+       "layer": "points",
+       "genotype": "Het",
+       "treatment": "Drug",
+       "weight": 23.4,
+       "value": 23.4
+      }
+     },
+     {
+      "name": "Het",
+      "group": "Drug",
+      "rank": 32,
+      "v": {
+       "layer": "points",
+       "genotype": "Het",
+       "treatment": "Drug",
+       "weight": 22.9,
+       "value": 22.9
+      }
+     },
+     {
+      "name": "Het",
+      "group": "Drug",
+      "rank": 29,
+      "v": {
+       "layer": "points",
+       "genotype": "Het",
+       "treatment": "Drug",
+       "weight": 23.7,
+       "value": 23.7
+      }
+     },
+     {
+      "name": "Het",
+      "group": "Drug",
+      "rank": 35,
+      "v": {
+       "layer": "points",
+       "genotype": "Het",
+       "treatment": "Drug",
+       "weight": 22.2,
+       "value": 22.2
+      }
+     },
+     {
+      "name": "KO",
+      "group": "Vehicle",
+      "rank": 5,
+      "v": {
+       "layer": "points",
+       "genotype": "KO",
+       "treatment": "Vehicle",
+       "weight": 30.4,
+       "value": 30.4
+      }
+     },
+     {
+      "name": "KO",
+      "group": "Vehicle",
+      "rank": 4,
+      "v": {
+       "layer": "points",
+       "genotype": "KO",
+       "treatment": "Vehicle",
+       "weight": 30.5,
+       "value": 30.5
+      }
+     },
+     {
+      "name": "KO",
+      "group": "Vehicle",
+      "rank": 6,
+      "v": {
+       "layer": "points",
+       "genotype": "KO",
+       "treatment": "Vehicle",
+       "weight": 29.1,
+       "value": 29.1
+      }
+     },
+     {
+      "name": "KO",
+      "group": "Vehicle",
+      "rank": 1,
+      "v": {
+       "layer": "points",
+       "genotype": "KO",
+       "treatment": "Vehicle",
+       "weight": 32.2,
+       "value": 32.2
+      }
+     },
+     {
+      "name": "KO",
+      "group": "Vehicle",
+      "rank": 3,
+      "v": {
+       "layer": "points",
+       "genotype": "KO",
+       "treatment": "Vehicle",
+       "weight": 30.7,
+       "value": 30.7
+      }
+     },
+     {
+      "name": "KO",
+      "group": "Vehicle",
+      "rank": 2,
+      "v": {
+       "layer": "points",
+       "genotype": "KO",
+       "treatment": "Vehicle",
+       "weight": 31.6,
+       "value": 31.6
+      }
+     },
+     {
+      "name": "KO",
+      "group": "Drug",
+      "rank": 14,
+      "v": {
+       "layer": "points",
+       "genotype": "KO",
+       "treatment": "Drug",
+       "weight": 25.7,
+       "value": 25.7
+      }
+     },
+     {
+      "name": "KO",
+      "group": "Drug",
+      "rank": 15,
+      "v": {
+       "layer": "points",
+       "genotype": "KO",
+       "treatment": "Drug",
+       "weight": 25.5,
+       "value": 25.5
+      }
+     },
+     {
+      "name": "KO",
+      "group": "Drug",
+      "rank": 13,
+      "v": {
+       "layer": "points",
+       "genotype": "KO",
+       "treatment": "Drug",
+       "weight": 26.1,
+       "value": 26.1
+      }
+     },
+     {
+      "name": "KO",
+      "group": "Drug",
+      "rank": 12,
+      "v": {
+       "layer": "points",
+       "genotype": "KO",
+       "treatment": "Drug",
+       "weight": 26.4,
+       "value": 26.4
+      }
+     },
+     {
+      "name": "KO",
+      "group": "Drug",
+      "rank": 8,
+      "v": {
+       "layer": "points",
+       "genotype": "KO",
+       "treatment": "Drug",
+       "weight": 27.3,
+       "value": 27.3
+      }
+     },
+     {
+      "name": "KO",
+      "group": "Drug",
+      "rank": 11,
+      "v": {
+       "layer": "points",
+       "genotype": "KO",
+       "treatment": "Drug",
+       "weight": 26.8,
+       "value": 26.8
+      }
+     }
+    ]
+   }
+  },
+  "plotScatter": {
+   "main": "point",
+   "marks": {
+    "point": [
+     {
+      "name": null,
+      "group": "CD4 T",
+      "rank": 1,
+      "v": {
+       "layer": "points",
+       "CD4": 3.01,
+       "CD8": 0.5,
+       "population": "CD4 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD4 T",
+      "rank": 2,
+      "v": {
+       "layer": "points",
+       "CD4": 2.98,
+       "CD8": 1.41,
+       "population": "CD4 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD4 T",
+      "rank": 3,
+      "v": {
+       "layer": "points",
+       "CD4": 2.86,
+       "CD8": 1,
+       "population": "CD4 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD4 T",
+      "rank": 41,
+      "v": {
+       "layer": "points",
+       "CD4": 3.79,
+       "CD8": 0.47,
+       "population": "CD4 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD4 T",
+      "rank": 42,
+      "v": {
+       "layer": "points",
+       "CD4": 3.73,
+       "CD8": 0.37,
+       "population": "CD4 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD4 T",
+      "rank": 43,
+      "v": {
+       "layer": "points",
+       "CD4": 2.87,
+       "CD8": 1.17,
+       "population": "CD4 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD4 T",
+      "rank": 81,
+      "v": {
+       "layer": "points",
+       "CD4": 3.46,
+       "CD8": 0.5,
+       "population": "CD4 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD4 T",
+      "rank": 82,
+      "v": {
+       "layer": "points",
+       "CD4": 2.77,
+       "CD8": 0.28,
+       "population": "CD4 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD4 T",
+      "rank": 83,
+      "v": {
+       "layer": "points",
+       "CD4": 3.73,
+       "CD8": 1.21,
+       "population": "CD4 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD4 T",
+      "rank": 121,
+      "v": {
+       "layer": "points",
+       "CD4": 2.82,
+       "CD8": 0.58,
+       "population": "CD4 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD4 T",
+      "rank": 122,
+      "v": {
+       "layer": "points",
+       "CD4": 2.56,
+       "CD8": 0.85,
+       "population": "CD4 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD4 T",
+      "rank": 123,
+      "v": {
+       "layer": "points",
+       "CD4": 2.7,
+       "CD8": 1.05,
+       "population": "CD4 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD8 T",
+      "rank": 161,
+      "v": {
+       "layer": "points",
+       "CD4": 0.53,
+       "CD8": 3.11,
+       "population": "CD8 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD8 T",
+      "rank": 162,
+      "v": {
+       "layer": "points",
+       "CD4": -0.01,
+       "CD8": 2.69,
+       "population": "CD8 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD8 T",
+      "rank": 163,
+      "v": {
+       "layer": "points",
+       "CD4": 0.88,
+       "CD8": 3.22,
+       "population": "CD8 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD8 T",
+      "rank": 201,
+      "v": {
+       "layer": "points",
+       "CD4": 0.46,
+       "CD8": 2.74,
+       "population": "CD8 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD8 T",
+      "rank": 202,
+      "v": {
+       "layer": "points",
+       "CD4": 0.9,
+       "CD8": 2.39,
+       "population": "CD8 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD8 T",
+      "rank": 203,
+      "v": {
+       "layer": "points",
+       "CD4": 0.72,
+       "CD8": 2.16,
+       "population": "CD8 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD8 T",
+      "rank": 241,
+      "v": {
+       "layer": "points",
+       "CD4": 1.88,
+       "CD8": 2.86,
+       "population": "CD8 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD8 T",
+      "rank": 242,
+      "v": {
+       "layer": "points",
+       "CD4": 1.36,
+       "CD8": 3.05,
+       "population": "CD8 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD8 T",
+      "rank": 243,
+      "v": {
+       "layer": "points",
+       "CD4": 1.37,
+       "CD8": 2,
+       "population": "CD8 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "Double negative",
+      "rank": 281,
+      "v": {
+       "layer": "points",
+       "CD4": 0.6,
+       "CD8": 0.4,
+       "population": "Double negative"
+      }
+     },
+     {
+      "name": null,
+      "group": "Double negative",
+      "rank": 282,
+      "v": {
+       "layer": "points",
+       "CD4": 0.41,
+       "CD8": 0.55,
+       "population": "Double negative"
+      }
+     },
+     {
+      "name": null,
+      "group": "Double negative",
+      "rank": 283,
+      "v": {
+       "layer": "points",
+       "CD4": 0.92,
+       "CD8": 0.92,
+       "population": "Double negative"
+      }
+     }
+    ],
+    "bar": [
+     {
+      "name": null,
+      "group": "CD8 T",
+      "rank": 1,
+      "v": {
+       "layer": "hist",
+       "CD4": 0.08,
+       "CD8": 3.43,
+       "population": "CD8 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "Double negative",
+      "rank": 2,
+      "v": {
+       "layer": "hist",
+       "CD4": 0.07,
+       "CD8": 1.45,
+       "population": "Double negative"
+      }
+     },
+     {
+      "name": null,
+      "group": "CD8 T",
+      "rank": 3,
+      "v": {
+       "layer": "hist",
+       "CD4": 0.27,
+       "CD8": 3.08,
+       "population": "CD8 T"
+      }
+     },
+     {
+      "name": null,
+      "group": "Double negative",
+      "rank": 4,
+      "v": {
+       "layer": "hist",
+       "CD4": 0.17,
+       "CD8": 0.02,
+       "population": "Double negative"
+      }
+     }
+    ]
+   }
+  },
+  "plotLinks": {
+   "main": "point",
+   "marks": {
+    "point": [
+     {
+      "name": "IL6",
+      "group": "Cytokine",
+      "rank": 1,
+      "v": {
+       "layer": "points",
+       "gene": "IL6",
+       "score": 2.4,
+       "value": 2.4
+      }
+     },
+     {
+      "name": "STAT3",
+      "group": "Factor",
+      "rank": 2,
+      "v": {
+       "layer": "points",
+       "gene": "STAT3",
+       "score": 1.1,
+       "value": 1.1
+      }
+     }
+    ],
+    "link": [
+     {
+      "name": null,
+      "group": null,
+      "rank": 1,
+      "v": {
+       "layer": "links",
+       "from": "IL6",
+       "to": "STAT3"
+      }
+     }
+    ]
+   }
   }
  },
  "cases": [
@@ -8247,6 +9192,589 @@
     ]
    },
    "say": "Look: Done as asked, but #FFE08A would be hard to see on the light ground, so light mode draws it #AE9039 (give {\"light\": ..., \"dark\": ...} to choose)."
+  },
+  {
+   "name": "plot only the top three bars",
+   "kind": "plot.bar",
+   "payload": "plotBars",
+   "look": {
+    "only": {
+     "top": 3
+    }
+   },
+   "canonical": {
+    "only": {
+     "top": 3
+    }
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "bar",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#8B8B88",
+      "size": 8,
+      "width": 1.5
+     }
+    },
+    {
+     "type": "bar",
+     "i": 1,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#8B8B88",
+      "size": 8,
+      "width": 1.5
+     }
+    },
+    {
+     "type": "bar",
+     "i": 2,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5,
+      "lift": true
+     }
+    },
+    {
+     "type": "bar",
+     "i": 3,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#8B8B88",
+      "size": 8,
+      "width": 1.5
+     }
+    },
+    {
+     "type": "bar",
+     "i": 4,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5,
+      "lift": true
+     }
+    },
+    {
+     "type": "bar",
+     "i": 5,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5,
+      "lift": true
+     }
+    },
+    {
+     "type": "bar",
+     "i": 3,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "dark",
+     "out": {
+      "color": "#85857F",
+      "size": 8,
+      "width": 1.5
+     }
+    },
+    {
+     "type": "error",
+     "i": 3,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     }
+    },
+    {
+     "type": "raw",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     }
+    }
+   ]
+  },
+  {
+   "name": "plot a test on a column of the data, in any case",
+   "kind": "plot.bar",
+   "payload": "plotBars",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "where": "Weight > 25"
+      },
+      "color": "navy"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "where": "Weight > 25"
+      },
+      "color": "navy"
+     }
+    ]
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "bar",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     }
+    },
+    {
+     "type": "bar",
+     "i": 2,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#03266D",
+      "size": 8,
+      "width": 1.5,
+      "lift": true
+     }
+    },
+    {
+     "type": "bar",
+     "i": 4,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#03266D",
+      "size": 8,
+      "width": 1.5,
+      "lift": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "plot dots on a bar plot are its raw points",
+   "kind": "plot.bar",
+   "payload": "plotBars",
+   "look": {
+    "rules": [
+     {
+      "marks": "dots",
+      "size": "larger"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "dots",
+      "size": "x1.5"
+     }
+    ]
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "raw",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 12,
+      "width": 1.5
+     }
+    },
+    {
+     "type": "bar",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     }
+    }
+   ]
+  },
+  {
+   "name": "plot points with no value need a field to rank by",
+   "kind": "plot.point",
+   "payload": "plotScatter",
+   "look": {
+    "only": {
+     "top": 3
+    }
+   },
+   "canonical": {
+    "only": {
+     "top": 3
+    }
+   },
+   "say": "Look: Not applied as asked: only: point marks have no value to rank by; say which field, such as {\"top\": 3, \"by\": \"CD4\"} (fields: layer, CD4, CD8, population).",
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     }
+    }
+   ]
+  },
+  {
+   "name": "plot top by a column of the data",
+   "kind": "plot.point",
+   "payload": "plotScatter",
+   "look": {
+    "only": {
+     "top": 2,
+     "by": "cd8"
+    }
+   },
+   "canonical": {
+    "only": {
+     "top": 2,
+     "by": "cd8"
+    }
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#8B8B88",
+      "size": 8,
+      "width": 1.5
+     }
+    },
+    {
+     "type": "point",
+     "i": 14,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5,
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 12,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5,
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 19,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#8B8B88",
+      "size": 8,
+      "width": 1.5
+     }
+    }
+   ]
+  },
+  {
+   "name": "plot a group by its name",
+   "kind": "plot.point",
+   "payload": "plotScatter",
+   "look": {
+    "rules": [
+     {
+      "marks": "Double negative",
+      "color": "gold"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "Double negative",
+      "color": "gold"
+     }
+    ]
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     }
+    },
+    {
+     "type": "point",
+     "i": 22,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#B18E15",
+      "size": 8,
+      "width": 1.5
+     }
+    },
+    {
+     "type": "bar",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     }
+    },
+    {
+     "type": "bar",
+     "i": 1,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#B18E15",
+      "size": 8,
+      "width": 1.5
+     }
+    }
+   ]
+  },
+  {
+   "name": "plot a column the marks do not have",
+   "kind": "plot.point",
+   "payload": "plotScatter",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "where": "cd9 > 3"
+      },
+      "color": "navy"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "where": "cd9 > 3"
+      },
+      "color": "navy"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: rule 1: point marks have no field \"cd9\" (fields: layer, CD4, CD8, population).",
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     }
+    }
+   ]
+  },
+  {
+   "name": "plot links are its edges",
+   "kind": "plot.point",
+   "payload": "plotLinks",
+   "look": {
+    "rules": [
+     {
+      "marks": "links",
+      "size": "larger",
+      "color": "gray"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "links",
+      "size": "x1.5",
+      "color": "gray"
+     }
+    ]
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "link",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#8B8B88",
+      "size": 8,
+      "width": 2.25
+     }
+    },
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     }
+    }
+   ]
   }
  ],
  "merges": [

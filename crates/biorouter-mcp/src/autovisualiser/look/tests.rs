@@ -454,6 +454,145 @@ fn a_look_past_any_use_is_cut_or_refused_and_never_slow() {
     assert!(took.as_secs() < 20, "{took:?}");
 }
 
+/// The marks the plot kit lists for `01` (bars of means, their error bars and the points behind them) and
+/// `02` (a scatter with a histogram on each side), which `plotKit.test.ts` holds equal to the kit.
+static PLOT_MARKS: LazyLock<[Value; 2]> = LazyLock::new(|| {
+    [
+        include_str!("../../../tests/fixtures/figure-marks/plot-marks-01.json"),
+        include_str!("../../../tests/fixtures/figure-marks/plot-marks-02.json"),
+    ]
+    .map(|text| serde_json::from_str(text).expect("the plot kit's marks"))
+});
+
+/// A plot's look is judged as its page binds it: the entry of its main mark, against the marks it drew.
+fn plot_seen(fixture: &Value) -> (String, Value) {
+    let main = fixture["main"].as_str().unwrap();
+    let seen = json!({"main": main, "marks": fixture["marks"]});
+    (format!("plot.{main}"), seen)
+}
+
+/// One entry per main mark, each with every mark type the kit makes, walked from `marks` (generic-plot.md 6.1).
+#[test]
+fn a_plot_has_one_entry_per_main_mark_and_each_takes_every_kit_mark() {
+    const TYPES: [&str; 10] = [
+        "point", "bar", "line", "area", "cell", "box", "error", "link", "name", "raw",
+    ];
+    let all: Value = serde_json::from_str(ADAPTERS_JSON).unwrap();
+    let plots: Vec<&String> = (all.as_object().unwrap().keys())
+        .filter(|kind| kind.starts_with("plot."))
+        .collect();
+    assert_eq!(plots.len(), 6, "{plots:?}");
+    for kind in plots {
+        let entry = &all[kind];
+        let main = kind.strip_prefix("plot.").unwrap();
+        assert_eq!(entry["main"], main, "{kind}");
+        assert!(
+            entry.get("deferred").is_none(),
+            "{kind} is judged, not deferred"
+        );
+        for axis in ["x", "y"] {
+            assert_eq!(
+                entry["axes"][axis],
+                json!({"mark": main, "field": axis}),
+                "{kind}"
+            );
+        }
+        let marks = entry["marks"].as_object().unwrap();
+        assert_eq!(marks.keys().collect::<Vec<_>>(), TYPES, "{kind}");
+        for (mark, spec) in marks {
+            assert_eq!(spec["each"], json!([".marks", mark]), "{kind} {mark}");
+            assert_eq!(spec["open"], true, "{kind} {mark}");
+            // An open type's fields are its marks' own, so it names none of its own.
+            assert!(spec.get("fields").is_none(), "{kind} {mark}");
+            let aside = ["error", "raw"].contains(&mark.as_str());
+            assert_eq!(
+                spec.get("aside").is_some_and(|a| a == true),
+                aside,
+                "{kind} {mark}"
+            );
+        }
+    }
+    // Every mark type the kit listed is one of them.
+    for fixture in PLOT_MARKS.iter() {
+        for mark in fixture["marks"].as_object().unwrap().keys() {
+            assert!(TYPES.contains(&mark.as_str()), "{mark}");
+        }
+    }
+}
+
+/// Every entry finds every mark the kit listed: six bars in `01` through `plot.bar`, every point of `02`
+/// through `plot.point`, and none of a type the kit did not draw.
+#[test]
+fn every_plot_entry_finds_each_mark_the_kit_lists() {
+    let look = Look::default();
+    let env = &Env::both()[0];
+    for fixture in PLOT_MARKS.iter() {
+        let (_, seen) = plot_seen(fixture);
+        for kind in kinds().filter(|kind| kind.starts_with("plot.")) {
+            let mut b = Bind::new(&look, kind, &seen, env);
+            for (mark, _) in &marks::adapter(kind).marks {
+                let listed = fixture["marks"][mark].as_array().map_or(0, Vec::len);
+                assert_eq!(
+                    b.found(mark),
+                    listed,
+                    "{kind} {mark} of {}",
+                    fixture["case"]
+                );
+            }
+        }
+    }
+    let found = |fixture: &Value, mark: &str| {
+        let (kind, seen) = plot_seen(fixture);
+        Bind::new(&look, &kind, &seen, env).found(mark)
+    };
+    assert_eq!(found(&PLOT_MARKS[0], "bar"), 6);
+    let points = PLOT_MARKS[1]["marks"]["point"].as_array().unwrap().len();
+    assert_eq!(points, 320);
+    assert_eq!(found(&PLOT_MARKS[1], "point"), points);
+}
+
+/// `only: {"top": 3}` on the bars of `01`: nothing is said, and the three smallest means turn gray while
+/// their error bars and points keep their color.
+#[test]
+fn only_the_top_three_bars_of_a_plot_keep_their_color() {
+    let (kind, seen) = plot_seen(&PLOT_MARKS[0]);
+    let raw = json!({"only": {"top": 3}});
+    let checked = check(Some(&raw), None, &kind, &seen);
+    assert!(
+        checked.lines.is_empty() && checked.done.is_empty(),
+        "{}",
+        checked.say()
+    );
+    let look = normalize(&raw, &mut Issues::default()).unwrap();
+    let base = Map::from_iter([("color".to_string(), json!("#5083B2"))]);
+    for (mode, env) in ["light", "dark"].into_iter().zip(Env::both()) {
+        let mut b = Bind::new(&look, &kind, &seen, env);
+        let groups = b.groups();
+        b.colors(groups);
+        let mut gray = Vec::new();
+        for (i, bar) in PLOT_MARKS[0]["marks"]["bar"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            if b.style("bar", Some(i), &base)["color"] != base["color"] {
+                gray.push(format!(
+                    "{} {}",
+                    bar["name"].as_str().unwrap(),
+                    bar["group"].as_str().unwrap()
+                ));
+            }
+        }
+        assert_eq!(gray, ["WT Vehicle", "WT Drug", "Het Drug"], "{mode}");
+        for mark in ["error", "raw"] {
+            for i in 0..b.found(mark) {
+                assert_eq!(b.style(mark, Some(i), &base), base, "{mark} {i}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_reference_for_a_kind_lists_every_mark_type_it_has() {
     for kind in kinds() {

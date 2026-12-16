@@ -173,11 +173,12 @@ export const lookLayer = (words, S, A = {}) => {
     title: ['color', 'size', 'hidden', 'label'], axis: ['color', 'size', 'hidden'], tick: ['color', 'size', 'hidden'], key: ['size', 'hidden'], caption: ['size', 'hidden'],
   };
   // Strokes and text, which have no fill to carry an edge, and the filled marks drawn a step nearer the ground than their color.
-  const THIN = ['line', 'rule', 'edge', 'name', 'title', 'axis', 'tick', 'error', 'raw', 'risk'], BODY = { bar: 'area', box: 'region', area: 'region', slice: 'region' };
-  // The mark type a word names in this kind: a bar chart's points are its raw ones, and its whiskers are error bars.
-  const typeIn = (types, s) => { const t = markTypeOf(s), other = { raw: 'point', point: 'raw', box: 'error' }[t]; return other && !types[t] && types[other] ? other : t; };
+  const THIN = ['line', 'rule', 'edge', 'link', 'name', 'title', 'axis', 'tick', 'error', 'raw', 'risk'], BODY = { bar: 'area', box: 'region', area: 'region', slice: 'region' };
+  // The mark type a word names in this kind: a bar chart's points are its raw ones, its whiskers are error bars, and a
+  // plot's edges are its links. `has` says whether the figure has a type.
+  const typeIn = (has, s) => { const t = markTypeOf(s), other = { raw: 'point', point: 'raw', box: 'error', edge: 'link' }[t]; return other && !has(t) && has(other) ? other : t; };
   // A word that means the same thing for a mark that has no such property: "bigger lines" are thicker.
-  const SAME = { error: { size: 'width' }, line: { size: 'width' }, rule: { size: 'width' }, edge: { size: 'width' }, box: { size: 'width' }, title: { width: 'size' }, axis: { width: 'size' }, tick: { width: 'size' }, name: { width: 'size' }, risk: { width: 'size' } };
+  const SAME = { error: { size: 'width' }, line: { size: 'width' }, rule: { size: 'width' }, edge: { size: 'width' }, link: { size: 'width' }, box: { size: 'width' }, title: { width: 'size' }, axis: { width: 'size' }, tick: { width: 'size' }, name: { width: 'size' }, risk: { width: 'size' } };
 
   // ---- normalize: a raw look (object, JSON text, or a bare list of rules) to its canonical form plus issues.
   // A look the model or a stored record sends may be anything: a cycle, a getter that throws, nesting past any use.
@@ -499,11 +500,17 @@ export const lookLayer = (words, S, A = {}) => {
     // The native VolcanoPlot gives P itself: up, down or not significant by its thresholds.
     volcanoSideP: (it, root) => { const fc = root.foldChangeThreshold ?? 1, p = root.pThreshold ?? 0.05; return it.v.p < p && it.v.x >= fc ? 'Up' : it.v.p < p && it.v.x <= -fc ? 'Down' : 'Not significant'; },
   };
+  // A value of the payload as a mark's field: a number where it reads as one, nothing for a list or an object.
+  const asField = (x) => { const n = typeof x === 'number' ? x : x != null && x !== '' && typeof x !== 'object' && !isNaN(+x) ? +x : x; return n != null && typeof n !== 'object' ? n : undefined; };
+  // An open type's fields are its marks' own keys, as a plot's marks carry them: each takes its own name in any case.
+  const ownFields = (items) => Object.fromEntries([...new Set(items.flatMap((it) => Object.keys(it.v)))].map((f) => [f, { words: [f] }]));
   const extract = (spec, root) => {
     const items = [];
     const emit = (stack, idx) => {
       const it = { i: items.length, path: idx, v: {}, raw: stack.at(-1) };
-      for (const [f, d] of Object.entries(spec.fields || {})) { if (d.from || d.fn) continue; const x = ref(d.at, stack, idx, root); const n = typeof x === 'number' ? x : x != null && x !== '' && typeof x !== 'object' && !isNaN(+x) ? +x : x; if (n != null && typeof n !== 'object') it.v[f] = n; }
+      for (const [f, d] of Object.entries(spec.fields || {})) { if (d.from || d.fn) continue; const n = asField(ref(d.at, stack, idx, root)); if (n !== undefined) it.v[f] = n; }
+      const own = spec.open ? stack.at(-1)?.v : null;
+      if (own && typeof own === 'object' && !Array.isArray(own)) for (const [f, x] of Object.entries(own)) { const n = asField(x); if (n !== undefined && f !== '__proto__' && !Object.hasOwn(it.v, f)) it.v[f] = n; }
       for (const [f, d] of Object.entries(spec.fields || {})) if (d.fn && COMPUTED[d.fn]) { const v = COMPUTED[d.fn](it, root, d); if (v != null) it.v[f] = v; }
       const nm = spec.name?.startsWith?.('@') ? COMPUTED[spec.name.slice(1)]?.(it, root) : ref(spec.name, stack, idx, root); if (nm != null && typeof nm !== 'object') it.name = String(nm);
       it.group = spec.group?.startsWith?.('@') ? COMPUTED[spec.group.slice(1)](it, root) : spec.group != null ? ref(spec.group, stack, idx, root) : undefined;
@@ -606,7 +613,7 @@ export const lookLayer = (words, S, A = {}) => {
     const legend = look?.legend ?? preset.legend ?? 'auto';
     const labels = look?.labels ?? preset.labels ?? 'auto';
     const grid = look?.grid ?? preset.grid;
-    const types = { ...(adapter.marks || {}) }, info = { main: adapter.main || 'point', groups: [], types, clash: new Set(), typeOf: (s) => typeIn(types, s) };
+    const types = { ...(adapter.marks || {}) }, info = { main: adapter.main || 'point', groups: [], types, clash: new Set() };
     const cache = {}, usedGiven = {};
     // Marks only the page knows (a histogram's bins, everything in a custom figure) cannot be judged before drawing.
     const deferred = (type) => !usedGiven[type] && (adapter.deferred || (adapter.computed || []).includes(type));
@@ -619,14 +626,20 @@ export const lookLayer = (words, S, A = {}) => {
       if (given) {
         items = given.map((g, k) => ({ ...(items[g.i ?? k] || { v: {} }), ...g, v: { ...(items[g.i ?? k]?.v || {}), ...(g.v || {}) }, i: k }));
         // A custom figure says its marks as it draws them; their value fields become the type's fields.
-        if (!spec?.each) types[type] = spec = { ...(spec || {}), fields: Object.fromEntries([...new Set(items.flatMap((it) => Object.keys(it.v)))].map((f) => [f, { words: [] }])), rank: spec?.rank ?? Object.keys(items[0]?.v || {})[0] };
+        if (!spec?.each) types[type] = spec = { ...(spec || {}), fields: ownFields(items), rank: spec?.rank ?? Object.keys(items[0]?.v || {})[0] };
         delete done[type];
       }
+      if (spec?.open) types[type] = { ...spec, fields: ownFields(items) };
       for (const it of items) if (it.group != null && !info.groups.includes(it.group)) info.groups.push(it.group);
       return (cache[type] = items);
     };
     const done = {};
     info.itemsOf = itemsOf;
+    // An open type with no marks is one this figure does not have: a bar plot's dots are its raw points.
+    const has = (t) => !!types[t] && !(types[t].open && !itemsOf(t).length);
+    info.typeOf = (s) => typeIn(has, s);
+    // An open type's fields are known once its marks are, so they are read before any rule asks for one.
+    for (const t of Object.keys(types)) if (types[t]?.open) itemsOf(t);
 
 
     // Colours: a word to the palette's tuned version in this mode; an exact colour kept; {light, dark} per mode.
@@ -865,6 +878,12 @@ export const lookLayer = (words, S, A = {}) => {
       if (r.marks.where && spec) {
         const parts = r.marks.where.flat().filter((c) => typeof c.a === 'number').map((c) => { const f = fieldOf(spec, c.field), v = itemsOf(t).map((it) => it.v[f]).filter((x) => typeof x === 'number').map((x) => (c.abs ? Math.abs(x) : x)); return v.length ? `${c.abs ? '|' + c.field + '|' : c.field} here runs from ${num(Math.min(...v))} to ${num(Math.max(...v))}` : null; }).filter(Boolean);
         if (parts.length) return `${what}: no ${t} matches ${describe(r.marks, spec, 0)}; ${parts.join(', ')}`;
+      }
+      // Top and bottom rank by the marks' own value: marks that hold none need "by".
+      const ends = (r.marks.any?.length === 1 && counted(r.marks.any[0])) || r.marks, count = ends.top ?? ends.bottom;
+      if (spec && count != null && ends.by == null && spec.rank && !itemsOf(t).some((it) => typeof it.v[spec.rank] === 'number')) {
+        const first = Object.keys(spec.fields || {}).find((f) => itemsOf(t).some((it) => typeof it.v[f] === 'number'));
+        return `${what}: ${t} marks have no ${spec.rank} to rank by; say which field${first ? `, such as {"${ends.top != null ? 'top' : 'bottom'}": ${count}, "by": ${quote(first)}}` : ''} (fields: ${fieldWords(spec)})`;
       }
       if (!Object.keys(types).some((ty) => sets.some((k) => takes(ty, k))) || (r.marks.mark && !r.marks.mark.some((m) => types[m] || ['title', 'axis', 'tick', 'key', 'caption'].includes(m)))) return cannot(t);
       return `${what}: no mark matches it`;

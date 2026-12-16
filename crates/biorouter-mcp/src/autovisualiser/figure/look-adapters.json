@@ -630,6 +630,756 @@
    }
   }
  },
+ "plot.point": {
+  "main": "point",
+  "axes": {
+   "x": {
+    "mark": "point",
+    "field": "x"
+   },
+   "y": {
+    "mark": "point",
+    "field": "y"
+   }
+  },
+  "marks": {
+   "point": {
+    "each": [
+     ".marks",
+     "point"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "bar": {
+    "each": [
+     ".marks",
+     "bar"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "line": {
+    "each": [
+     ".marks",
+     "line"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "area": {
+    "each": [
+     ".marks",
+     "area"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "cell": {
+    "each": [
+     ".marks",
+     "cell"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "box": {
+    "each": [
+     ".marks",
+     "box"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "error": {
+    "each": [
+     ".marks",
+     "error"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "aside": true
+   },
+   "link": {
+    "each": [
+     ".marks",
+     "link"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "can": [
+     "color",
+     "width",
+     "dash",
+     "opacity",
+     "label",
+     "hidden"
+    ]
+   },
+   "name": {
+    "each": [
+     ".marks",
+     "name"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "raw": {
+    "each": [
+     ".marks",
+     "raw"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "aside": true
+   }
+  }
+ },
+ "plot.bar": {
+  "main": "bar",
+  "axes": {
+   "x": {
+    "mark": "bar",
+    "field": "x"
+   },
+   "y": {
+    "mark": "bar",
+    "field": "y"
+   }
+  },
+  "marks": {
+   "point": {
+    "each": [
+     ".marks",
+     "point"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "bar": {
+    "each": [
+     ".marks",
+     "bar"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "line": {
+    "each": [
+     ".marks",
+     "line"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "area": {
+    "each": [
+     ".marks",
+     "area"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "cell": {
+    "each": [
+     ".marks",
+     "cell"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "box": {
+    "each": [
+     ".marks",
+     "box"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "error": {
+    "each": [
+     ".marks",
+     "error"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "aside": true
+   },
+   "link": {
+    "each": [
+     ".marks",
+     "link"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "can": [
+     "color",
+     "width",
+     "dash",
+     "opacity",
+     "label",
+     "hidden"
+    ]
+   },
+   "name": {
+    "each": [
+     ".marks",
+     "name"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "raw": {
+    "each": [
+     ".marks",
+     "raw"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "aside": true
+   }
+  }
+ },
+ "plot.line": {
+  "main": "line",
+  "axes": {
+   "x": {
+    "mark": "line",
+    "field": "x"
+   },
+   "y": {
+    "mark": "line",
+    "field": "y"
+   }
+  },
+  "marks": {
+   "point": {
+    "each": [
+     ".marks",
+     "point"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "bar": {
+    "each": [
+     ".marks",
+     "bar"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "line": {
+    "each": [
+     ".marks",
+     "line"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "area": {
+    "each": [
+     ".marks",
+     "area"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "cell": {
+    "each": [
+     ".marks",
+     "cell"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "box": {
+    "each": [
+     ".marks",
+     "box"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "error": {
+    "each": [
+     ".marks",
+     "error"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "aside": true
+   },
+   "link": {
+    "each": [
+     ".marks",
+     "link"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "can": [
+     "color",
+     "width",
+     "dash",
+     "opacity",
+     "label",
+     "hidden"
+    ]
+   },
+   "name": {
+    "each": [
+     ".marks",
+     "name"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "raw": {
+    "each": [
+     ".marks",
+     "raw"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "aside": true
+   }
+  }
+ },
+ "plot.area": {
+  "main": "area",
+  "axes": {
+   "x": {
+    "mark": "area",
+    "field": "x"
+   },
+   "y": {
+    "mark": "area",
+    "field": "y"
+   }
+  },
+  "marks": {
+   "point": {
+    "each": [
+     ".marks",
+     "point"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "bar": {
+    "each": [
+     ".marks",
+     "bar"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "line": {
+    "each": [
+     ".marks",
+     "line"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "area": {
+    "each": [
+     ".marks",
+     "area"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "cell": {
+    "each": [
+     ".marks",
+     "cell"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "box": {
+    "each": [
+     ".marks",
+     "box"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "error": {
+    "each": [
+     ".marks",
+     "error"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "aside": true
+   },
+   "link": {
+    "each": [
+     ".marks",
+     "link"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "can": [
+     "color",
+     "width",
+     "dash",
+     "opacity",
+     "label",
+     "hidden"
+    ]
+   },
+   "name": {
+    "each": [
+     ".marks",
+     "name"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "raw": {
+    "each": [
+     ".marks",
+     "raw"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "aside": true
+   }
+  }
+ },
+ "plot.cell": {
+  "main": "cell",
+  "axes": {
+   "x": {
+    "mark": "cell",
+    "field": "x"
+   },
+   "y": {
+    "mark": "cell",
+    "field": "y"
+   }
+  },
+  "marks": {
+   "point": {
+    "each": [
+     ".marks",
+     "point"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "bar": {
+    "each": [
+     ".marks",
+     "bar"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "line": {
+    "each": [
+     ".marks",
+     "line"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "area": {
+    "each": [
+     ".marks",
+     "area"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "cell": {
+    "each": [
+     ".marks",
+     "cell"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "box": {
+    "each": [
+     ".marks",
+     "box"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "error": {
+    "each": [
+     ".marks",
+     "error"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "aside": true
+   },
+   "link": {
+    "each": [
+     ".marks",
+     "link"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "can": [
+     "color",
+     "width",
+     "dash",
+     "opacity",
+     "label",
+     "hidden"
+    ]
+   },
+   "name": {
+    "each": [
+     ".marks",
+     "name"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "raw": {
+    "each": [
+     ".marks",
+     "raw"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "aside": true
+   }
+  }
+ },
+ "plot.box": {
+  "main": "box",
+  "axes": {
+   "x": {
+    "mark": "box",
+    "field": "x"
+   },
+   "y": {
+    "mark": "box",
+    "field": "y"
+   }
+  },
+  "marks": {
+   "point": {
+    "each": [
+     ".marks",
+     "point"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "bar": {
+    "each": [
+     ".marks",
+     "bar"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "line": {
+    "each": [
+     ".marks",
+     "line"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "area": {
+    "each": [
+     ".marks",
+     "area"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "cell": {
+    "each": [
+     ".marks",
+     "cell"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "box": {
+    "each": [
+     ".marks",
+     "box"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "error": {
+    "each": [
+     ".marks",
+     "error"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "aside": true
+   },
+   "link": {
+    "each": [
+     ".marks",
+     "link"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "can": [
+     "color",
+     "width",
+     "dash",
+     "opacity",
+     "label",
+     "hidden"
+    ]
+   },
+   "name": {
+    "each": [
+     ".marks",
+     "name"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true
+   },
+   "raw": {
+    "each": [
+     ".marks",
+     "raw"
+    ],
+    "name": "name",
+    "group": "group",
+    "rank": "value",
+    "open": true,
+    "aside": true
+   }
+  }
+ },
  "histogram": {
   "main": "bar",
   "zero": "y",
