@@ -1042,6 +1042,133 @@ async fn a_pre_existing_copy_with_extra_files_is_held_and_one_kept_is_never_adop
 }
 
 // ---------------------------------------------------------------------------
+// A bundle's top icon, dropped by a Biorouter before the icon reader.
+// ---------------------------------------------------------------------------
+
+const TOP_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25">
+  <rect x="3" y="3" width="10" height="10" rx="2"/>
+</svg>
+"##;
+
+/// A bundle release with an `icon.svg` at its top, as the icon releases ship.
+fn bundle_with_top_icon(id: &str, version: &str, components: &[(&str, &str)]) -> Vec<u8> {
+    let mut files: Vec<(String, String)> = components
+        .iter()
+        .map(|(name, body)| {
+            (
+                format!("{id}/{name}/SKILL.md"),
+                marked_skill(name, version, body),
+            )
+        })
+        .collect();
+    files.push((
+        format!("{id}/{}", crate::icons::ICON_FILE),
+        TOP_ICON.to_owned(),
+    ));
+    zip_of(&files)
+}
+
+/// Publish and install `pack` 1.0.0 with a top icon, then take the icon away
+/// as Biorouter 1.96.0 and older never wrote it.
+fn pack_without_its_top_icon(world: &World) -> SkillRelease {
+    let v1 = bundle_with_top_icon("pack", "1.0.0", &[("alpha", "a1"), ("beta", "b1")]);
+    let mut r1 = row("pack", "1.0.0", &v1, SkillReleaseKind::Bundle);
+    r1.components = strings(&["alpha", "beta"]);
+    world.publish(r1.clone(), &v1);
+    world.install("pack", &v1, &r1);
+    let icon = world.folder("pack").join(crate::icons::ICON_FILE);
+    assert_eq!(read(&icon), TOP_ICON, "this tree installs the top icon");
+    std::fs::remove_file(icon).unwrap();
+    r1
+}
+
+/// Publish `pack` 1.1.0, with its top icon.
+fn publish_pack_1_1(world: &World) {
+    let v2 = bundle_with_top_icon("pack", "1.1.0", &[("alpha", "a2"), ("beta", "b2")]);
+    let mut r2 = row("pack", "1.1.0", &v2, SkillReleaseKind::Bundle);
+    r2.components = strings(&["alpha", "beta"]);
+    world.publish(r2, &v2);
+}
+
+#[tokio::test]
+async fn a_bundle_copy_without_a_receipt_missing_only_its_top_icon_is_adopted() {
+    let world = World::new();
+    pack_without_its_top_icon(&world);
+    std::fs::remove_file(world.folder("pack").join(receipt::RECEIPT_FILE)).unwrap();
+    let before = tree(&world.folder("pack"));
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "pack").state, UpdateState::Adopted);
+    assert_eq!(
+        tree(&world.folder("pack")),
+        before,
+        "adopting rewrote files"
+    );
+    let receipt = receipt::read(&world.folder("pack")).valid().unwrap();
+    assert_eq!(receipt.door, Door::Adopted);
+    assert!(
+        !receipt.files.contains_key(crate::icons::ICON_FILE),
+        "the receipt lists an icon the folder does not have"
+    );
+    assert!(FolderScan::of(&world.folder("pack"))
+        .unwrap()
+        .edits(&receipt.files)
+        .is_empty());
+    assert!(backup::list(&world.env.backup_root(), "pack").is_empty());
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "pack").state, UpdateState::UpToDate);
+
+    // The next release is an ordinary update, never held, and brings the icon.
+    publish_pack_1_1(&world);
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "pack").state, UpdateState::Updated);
+    assert_eq!(
+        read(&world.folder("pack").join(crate::icons::ICON_FILE)),
+        TOP_ICON
+    );
+    assert!(read(&world.folder("pack").join("alpha").join("SKILL.md")).contains("a2"));
+}
+
+#[tokio::test]
+async fn a_bundle_copy_whose_receipt_never_listed_its_top_icon_is_up_to_date() {
+    let world = World::new();
+    pack_without_its_top_icon(&world);
+    // The receipt 1.96.0 writes: the files it wrote, without the top icon.
+    let folder = world.folder("pack");
+    let mut written = receipt::read(&folder).valid().unwrap();
+    assert!(written.files.remove(crate::icons::ICON_FILE).is_some());
+    receipt::replace(&folder, &written).unwrap();
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "pack").state, UpdateState::UpToDate);
+    assert!(!folder.join(crate::icons::ICON_FILE).exists());
+
+    publish_pack_1_1(&world);
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "pack").state, UpdateState::Updated);
+    assert_eq!(read(&folder.join(crate::icons::ICON_FILE)), TOP_ICON);
+    let receipt = receipt::read(&folder).valid().unwrap();
+    assert!(receipt.files.contains_key(crate::icons::ICON_FILE));
+}
+
+#[tokio::test]
+async fn a_bundle_copy_whose_receipt_lists_its_top_icon_is_held_when_the_icon_is_gone() {
+    let world = World::new();
+    pack_without_its_top_icon(&world);
+    let folder = world.folder("pack");
+    let receipt = receipt::read(&folder).valid().unwrap();
+    assert!(receipt.files.contains_key(crate::icons::ICON_FILE));
+    let before = tree(&folder);
+
+    publish_pack_1_1(&world);
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "pack").state, UpdateState::ChangedLocally);
+    assert_eq!(tree(&folder), before, "a held copy was changed");
+    assert!(read(&folder.join("alpha").join("SKILL.md")).contains("a1"));
+}
+
+// ---------------------------------------------------------------------------
 // Restore and switch.
 // ---------------------------------------------------------------------------
 

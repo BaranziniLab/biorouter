@@ -2316,14 +2316,26 @@ impl Engine<'_> {
         if plan.id != id {
             return;
         }
-        let digests = receipt::plan_digests(&plan.files);
+        let mut digests = receipt::plan_digests(&plan.files);
+        // A Biorouter from before the icon reader (1.96.0 and older) dropped
+        // a bundle's top-level icon.svg when it installed. Such a copy is
+        // otherwise the release, so the missing icon is not an edit here.
+        let icon_dropped = top_icon_dropped(&plan, &scan);
+        if icon_dropped {
+            digests.remove(crate::icons::ICON_FILE);
+        }
         if digests == scan.files && scan.symlinks.is_empty() {
             // Same files: a receipt, nothing else.
             let Some(origin) = plan.baam.clone() else {
                 return;
             };
             let versions = receipt::skill_versions_on_disk(&dir);
-            let fresh = baam::receipt_for(&plan, &origin, versions);
+            let mut fresh = baam::receipt_for(&plan, &origin, versions);
+            if icon_dropped {
+                // The receipt lists the folder as it is, or the next run
+                // would read the missing icon as the person's edit.
+                fresh.files.remove(crate::icons::ICON_FILE);
+            }
             match self
                 .write_receipt(fresh, Expect::Unmanaged(scan), ctx.mode)
                 .await
@@ -3855,6 +3867,19 @@ fn adoption_tests(
         return Some(Adoption::Candidate(release, Evidence::Legacy));
     }
     Some(Adoption::NoEvidence(release))
+}
+
+/// Whether a bundle plan carries a top-level `icon.svg` that the folder
+/// without a receipt lacks: a copy written by a Biorouter that dropped it.
+/// Only the bundle's own top icon counts. A single skill kept its icon in
+/// every version, and a member's icon sits in its component's folder.
+fn top_icon_dropped(plan: &ImportPlan, scan: &FolderScan) -> bool {
+    plan.kind == ImportKind::Bundle
+        && plan
+            .files
+            .iter()
+            .any(|(path, _)| path == crate::icons::ICON_FILE)
+        && !scan.files.contains_key(crate::icons::ICON_FILE)
 }
 
 /// Whether a folder without a receipt has the shape its release would give
