@@ -567,8 +567,9 @@ test('sync-icons writes what passes, keeps what fails, removes what is gone, and
   s.put('skill', gone, CELLS);
   s.put('skill', broken, CELLS);
   s.put('skill', 'retired-long-ago', CELLS);
-  // The workflow's YAML carries its icon.
-  writeFileSync(s.workflowFile, `${readFileSync(s.workflowFile, 'utf8').trimEnd()}\nicon: |\n${TWO_ACCENTS.trimEnd().split('\n').map((l) => `  ${l}`).join('\n')}\n`);
+  // The workflow's YAML carries this icon, in place of the site's own (its last key).
+  const plain = readFileSync(s.workflowFile, 'utf8').split('\nicon: |\n')[0].trimEnd();
+  writeFileSync(s.workflowFile, `${plain}\nicon: |\n${TWO_ACCENTS.trimEnd().split('\n').map((l) => `  ${l}`).join('\n')}\n`);
   const served = {
     [skillUrl(SKILLS[0])]: () => new Response(CELLS),
     [skillUrl(SKILLS[1])]: () => new Response(CELLS.replace('viewBox="0 0 16 16"', 'viewBox="0 0 24 24"')),
@@ -661,5 +662,6 @@ test('sync-icons and write-icons together: the mirror they leave writes and chec
   assert.equal(res.lines.at(-1), 'then run: node landing/scripts/write-icons.mjs');
   assert.equal(run({ landing: s.dir, own: [] }).code, 0);
   assert.equal(run({ landing: s.dir, own: [], check: true }).code, 0);
-  assert.deepEqual(Object.keys(JSON.parse(s.read('icons.json')).icons), [`skill:${SKILLS[0].id}`]);
+  // The workflow's icon is the `icon: |` block of the site's own file, read with no fetch.
+  assert.deepEqual(Object.keys(JSON.parse(s.read('icons.json')).icons), [`skill:${SKILLS[0].id}`, 'workflow:ehr-diabetes-dashboard']);
 });
