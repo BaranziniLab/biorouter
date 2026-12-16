@@ -89,10 +89,10 @@ fn why_element(element: &str) -> Option<&'static str> {
         "defs" => "Remove <defs>: no gradients, masks, filters or symbols.",
         "clipPath" => "Remove <clipPath>: draw only what shows.",
         "mask" => "Remove <mask>: draw only what shows.",
-        "pattern" => "Remove <pattern>: use one flat colour.",
+        "pattern" => "Remove <pattern>: use one flat color.",
         "marker" => "Remove <marker>: draw the arrow head as a line.",
         "filter" => "Remove the filter: an icon is flat lines.",
-        "linearGradient" | "radialGradient" | "stop" => "Remove the gradient: use one flat colour.",
+        "linearGradient" | "radialGradient" | "stop" => "Remove the gradient: use one flat color.",
         "animate" | "animateTransform" | "animateMotion" | "set" => {
             "Remove the animation: an icon stands still."
         }
@@ -111,8 +111,8 @@ fn why_attribute(key: &str) -> Option<&'static str> {
         "clip-rule" => "Remove clip-rule: Biorouter does not use it.",
         "transform" => "Remove transform: write the shape with its final numbers.",
         "opacity" => "Remove opacity: a line is either there or not.",
-        "fill-opacity" => "Remove fill-opacity: use a solid colour.",
-        "stroke-opacity" => "Remove stroke-opacity: use a solid colour.",
+        "fill-opacity" => "Remove fill-opacity: use a solid color.",
+        "stroke-opacity" => "Remove stroke-opacity: use a solid color.",
         "style" => "Remove style: use fill and stroke.",
         "class" => "Remove class: nothing uses it.",
         "id" => "Remove id: nothing uses it.",
@@ -260,7 +260,7 @@ impl Cursor<'_> {
             };
             let value = &self.t[self.at..self.at + len];
             if value.iter().any(|&b| b == b'<' || b == b'&') {
-                return refuse("Write plain numbers and colours in the attributes: no & and no <.");
+                return refuse("Write plain numbers and colors in the attributes: no & and no <.");
             }
             if found.has(&key) {
                 return refuse("Write each attribute once.");
@@ -915,11 +915,11 @@ pub fn read_icon(source: &[u8], options: &ReadOptions<'_>) -> Result<Read, Refus
     let color = chosen.and_then(hex);
     match (chosen, &color) {
         (None, _) => problems.push(
-            "Choose the tile colour: write color=\"#2a7d75\", or any hex colour, on <svg>."
+            "Choose the tile color: write color=\"#2a7d75\", or any hex color, on <svg>."
                 .to_string(),
         ),
         (Some(_), None) => {
-            problems.push("Write color as a hex colour, such as #2a7d75.".to_string())
+            problems.push("Write color as a hex color, such as #2a7d75.".to_string())
         }
         _ => {}
     }
@@ -935,7 +935,7 @@ pub fn read_icon(source: &[u8], options: &ReadOptions<'_>) -> Result<Read, Refus
         }
         let Some(own) = hex(text) else {
             return refuse(format!(
-                "Write {what} as none, currentColor or a hex colour."
+                "Write {what} as none, currentColor or a hex color."
             ));
         };
         if !accents.contains(&own) {
@@ -969,7 +969,7 @@ pub fn read_icon(source: &[u8], options: &ReadOptions<'_>) -> Result<Read, Refus
                 ));
             }
             if stroke.is_some_and(|s| s > 0) {
-                return refuse("Give an accent colour to a small filled part, not to a line: a thin coloured line disappears at 16px.");
+                return refuse("Give an accent color to a small filled part, not to a line: a thin colored line disappears at 16px.");
             }
             let parts = flatten(&path)?;
             Ok(Marked {
@@ -988,7 +988,7 @@ pub fn read_icon(source: &[u8], options: &ReadOptions<'_>) -> Result<Read, Refus
     }
     if accents.len() > limits::ACCENTS {
         problems.push(format!(
-            "The icon uses {} colours of its own. Keep it to {} besides the tile colour.",
+            "The icon uses {} colors of its own. Keep it to {} besides the tile color.",
             accents.len(),
             limits::ACCENTS
         ));
@@ -1040,12 +1040,12 @@ pub fn read_icon(source: &[u8], options: &ReadOptions<'_>) -> Result<Read, Refus
     let span = jmax(bounds[2] - bounds[0], bounds[3] - bounds[1]);
     if span < limits::SPAN {
         problems.push(format!(
-            "The drawing is only {} units across. Make it 11 to 13, as wide or tall as its neighbours.",
+            "The drawing is only {} units across. Make it 11 to 13, as wide or tall as its neighbors.",
             tidy(span)
         ));
     } else if span < limits::FILL {
         notes.push(format!(
-            "It is {} units across, a little small beside its neighbours, which are 11 to 13.",
+            "It is {} units across, a little small beside its neighbors, which are 11 to 13.",
             tidy(span)
         ));
     }
@@ -1085,7 +1085,7 @@ pub fn read_icon(source: &[u8], options: &ReadOptions<'_>) -> Result<Read, Refus
     }
     for (i, m) in drawn.iter().enumerate() {
         if m.fill.is_some_and(|f| f > 0) && weight.own[i] < limits::ACCENT_AREA {
-            problems.push("Make each coloured part bigger, at least a dot of radius 1: smaller ones disappear at 16px.".to_string());
+            problems.push("Make each colored part bigger, at least a dot of radius 1: smaller ones disappear at 16px.".to_string());
         }
     }
     // Likeness costs the most, so it is asked only of a drawing that is otherwise good.
@@ -1114,10 +1114,10 @@ pub fn read_icon(source: &[u8], options: &ReadOptions<'_>) -> Result<Read, Refus
     let (line_contrast, accent_contrast) = measure_contrast(&held_color, &held);
     // The bands make both true for every hue; this is the guard if a theme moves.
     if line_contrast < 4.5 {
-        problems.push("Choose another tile colour: the lines are hard to see on it.".to_string());
+        problems.push("Choose another tile color: the lines are hard to see on it.".to_string());
     }
     if accent_contrast.iter().any(|v| *v < 3.0) {
-        problems.push("Choose another accent colour: it is hard to see on the tile.".to_string());
+        problems.push("Choose another accent color: it is hard to see on the tile.".to_string());
     }
     if !problems.is_empty() {
         return Err(refused(problems, notes));
@@ -1129,13 +1129,13 @@ pub fn read_icon(source: &[u8], options: &ReadOptions<'_>) -> Result<Read, Refus
     };
     if moved(&held_color, &color) {
         notes.push(format!(
-            "The tile colour {color} is drawn as {held_color}, to sit with the others."
+            "The tile color {color} is drawn as {held_color}, to sit with the others."
         ));
     }
     for (i, a) in accents.iter().enumerate() {
         if moved(&held[i], a) {
             notes.push(format!(
-                "The colour {a} is drawn as {}, so it shows on light and dark.",
+                "The color {a} is drawn as {}, so it shows on light and dark.",
                 held[i]
             ));
         }
@@ -1265,7 +1265,7 @@ pub fn read_wire_icon(
     }
     let color = match object.get("color") {
         Some(Value::String(c)) if is_wire_color(c) => c.clone(),
-        _ => return Err(no("An icon colour is a lower case hex colour.")),
+        _ => return Err(no("An icon color is a lower case hex color.")),
     };
     let accents: Vec<String> = match object.get("accents") {
         None => Vec::new(),
@@ -1277,7 +1277,7 @@ pub fn read_wire_icon(
                 .filter_map(|a| a.as_str().map(str::to_string))
                 .collect()
         }
-        _ => return Err(no("Accents are up to two lower case hex colours.")),
+        _ => return Err(no("Accents are up to two lower case hex colors.")),
     };
     let marks = match object.get("marks") {
         Some(Value::Array(list)) if !list.is_empty() && list.len() <= limits::SHAPES => list,
@@ -1307,7 +1307,7 @@ pub fn read_wire_icon(
         let stroke = match fields.get("stroke") {
             None => None,
             Some(v) if v.as_f64() == Some(0.0) => Some(0u8),
-            Some(_) => return Err(no("A mark is stroked in the line colour or not at all.")),
+            Some(_) => return Err(no("A mark is stroked in the line color or not at all.")),
         };
         let fill = match fields.get("fill") {
             None => None,
@@ -1316,7 +1316,7 @@ pub fn read_wire_icon(
                 Some(f) if f.fract() == 0.0 && f >= 1.0 && f <= accents.len() as f64 => {
                     Some(f as u8)
                 }
-                _ => return Err(no("A mark is filled with the line colour or an accent.")),
+                _ => return Err(no("A mark is filled with the line color or an accent.")),
             },
         };
         if stroke.is_none() && fill.is_none() {
@@ -1341,7 +1341,7 @@ pub fn read_wire_icon(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" color=\"{color}\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\">{shapes}</svg>"
     );
     let mut result = read_icon(text.as_bytes(), options)?;
-    // Colours already held may move by one step of 8 bits when held again; anything more is not the
+    // Colors already held may move by one step of 8 bits when held again; anything more is not the
     // reader's output.
     let step = |a: &str, b: &str| {
         let (p, q) = (colour::rgb(a), colour::rgb(b));

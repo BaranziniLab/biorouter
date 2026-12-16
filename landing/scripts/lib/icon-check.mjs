@@ -9,7 +9,7 @@
 //        [--self <kind:id>]       the item being checked, so its own listed icon is not its twin
 //
 // No dependencies. It reads text and numbers only: nothing in the file is ever run, fetched or handed
-// to an SVG engine, and nothing but the numbers and colours it understood leaves `readIcon`.
+// to an SVG engine, and nothing but the numbers and colors it understood leaves `readIcon`.
 //
 // This is the website's copy of the icon reader. The app's reader is Rust, in crates/biorouter/src/icons/;
 // both are held to one answer by the shared table crates/biorouter/src/icons/icon_cases.json, which
@@ -26,8 +26,8 @@ export const LIMITS = {
   bytes: 4096, // the whole file
   shapes: 10,
   segments: 120, // path commands after clean up, all shapes together
-  accents: 2, // colours of its own besides the tile's
-  accentArea: 1.5, // square units each coloured part covers at least
+  accents: 2, // colors of its own besides the tile's
+  accentArea: 1.5, // square units each colored part covers at least
   number: 100, // every number lies between -100 and 100
   edge: [1.5, 14.5], // where the middle of a line may go, on the 16 unit grid
   span: 10, // the longer side of the drawing; under `fill` it is noted as small
@@ -93,12 +93,12 @@ const WHY = {
   defs: 'Remove <defs>: no gradients, masks, filters or symbols.',
   clipPath: 'Remove <clipPath>: draw only what shows.',
   mask: 'Remove <mask>: draw only what shows.',
-  pattern: 'Remove <pattern>: use one flat colour.',
+  pattern: 'Remove <pattern>: use one flat color.',
   marker: 'Remove <marker>: draw the arrow head as a line.',
   filter: 'Remove the filter: an icon is flat lines.',
-  linearGradient: 'Remove the gradient: use one flat colour.',
-  radialGradient: 'Remove the gradient: use one flat colour.',
-  stop: 'Remove the gradient: use one flat colour.',
+  linearGradient: 'Remove the gradient: use one flat color.',
+  radialGradient: 'Remove the gradient: use one flat color.',
+  stop: 'Remove the gradient: use one flat color.',
   animate: 'Remove the animation: an icon stands still.',
   animateTransform: 'Remove the animation: an icon stands still.',
   animateMotion: 'Remove the animation: an icon stands still.',
@@ -114,8 +114,8 @@ const WHY_ATTRIBUTE = {
   'clip-rule': 'Remove clip-rule: Biorouter does not use it.',
   transform: 'Remove transform: write the shape with its final numbers.',
   opacity: 'Remove opacity: a line is either there or not.',
-  'fill-opacity': 'Remove fill-opacity: use a solid colour.',
-  'stroke-opacity': 'Remove stroke-opacity: use a solid colour.',
+  'fill-opacity': 'Remove fill-opacity: use a solid color.',
+  'stroke-opacity': 'Remove stroke-opacity: use a solid color.',
   style: 'Remove style: use fill and stroke.',
   class: 'Remove class: nothing uses it.',
   id: 'Remove id: nothing uses it.',
@@ -192,7 +192,7 @@ function readMarkup(text) {
       const end = text.indexOf(quote, at);
       if (end < 0) refuse('Close the quotes after every value.');
       const value = text.slice(at, end);
-      if (/[<&]/.test(value)) refuse('Write plain numbers and colours in the attributes: no & and no <.');
+      if (/[<&]/.test(value)) refuse('Write plain numbers and colors in the attributes: no & and no <.');
       if (found.has(key)) refuse('Write each attribute once.');
       found.set(key, value);
       at = end + 1;
@@ -425,7 +425,7 @@ function flatten(path) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 3. Colour. The maker picks a hue; Biorouter holds its lightness and strength to the family's.
+// 3. Color. The maker picks a hue; Biorouter holds its lightness and strength to the family's.
 // ---------------------------------------------------------------------------------------------
 
 const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -459,7 +459,7 @@ export const contrast = (a, b) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-/** Lightness and strength (OKLCH) the two kinds of colour are held to. */
+/** Lightness and strength (OKLCH) the two kinds of color are held to. */
 export const BANDS = {
   tile: { light: [0.48, 0.56], strength: [0.028, 0.117] },
   accent: { light: [0.5, 0.6], strength: [0.028, 0.13] },
@@ -467,7 +467,7 @@ export const BANDS = {
 export function hold(hex, { light, strength }) {
   const [L, a, b] = oklab(hex);
   const C = Math.hypot(a, b);
-  const hue = C < 0.008 ? (255 * Math.PI) / 180 : Math.atan2(b, a); // a grey becomes slate
+  const hue = C < 0.008 ? (255 * Math.PI) / 180 : Math.atan2(b, a); // a gray becomes slate
   const l = Math.min(light[1], Math.max(light[0], L));
   let c = Math.min(strength[1], Math.max(strength[0], C));
   if (l === L && c === C) return hex;
@@ -686,7 +686,7 @@ function bucket(points) {
   }
   return grid;
 }
-/** Exactly `one(from, to) < near` of `unlike`: at least nine in ten points have a neighbour nearer than `near`. */
+/** Exactly `one(from, to) < near` of `unlike`: at least nine in ten points have a neighbor nearer than `near`. */
 function closeTo(from, grid, near, keep = 0.9) {
   const allowed = from.length - Math.floor(from.length * keep) - 1;
   const reach = Math.ceil(near / CELL);
@@ -781,7 +781,7 @@ export const outlineOf = (marks) => outline(marks.flatMap((m) => m.parts ?? flat
  * @param options.listed references of listed icons; a near twin is a note, not a refusal
  * @returns {{ok: boolean, problems: string[], notes: string[], icon?: object, clean?: string, measured?: object}}
  * `icon` is what travels to the page: `{color, accents?, marks: [{d, stroke?, fill?}]}`, where stroke is
- * 0 (the line colour) and fill is 0 for the line colour or 1 and 2 for an accent.
+ * 0 (the line color) and fill is 0 for the line color or 1 and 2 for an accent.
  */
 export function readIcon(source, options = {}) {
   try {
@@ -819,8 +819,8 @@ function check(source, { own = [], self, listed = [] }) {
   };
   const chosen = markup.root.get('color');
   const color = chosen === undefined ? null : hex(chosen);
-  if (chosen === undefined) problems.push('Choose the tile colour: write color="#2a7d75", or any hex colour, on <svg>.');
-  else if (!color) problems.push('Write color as a hex colour, such as #2a7d75.');
+  if (chosen === undefined) problems.push('Choose the tile color: write color="#2a7d75", or any hex color, on <svg>.');
+  else if (!color) problems.push('Write color as a hex color, such as #2a7d75.');
 
   const accents = [];
   const paint = (value, what) => {
@@ -828,7 +828,7 @@ function check(source, { own = [], self, listed = [] }) {
     if (text === 'none') return undefined;
     if (/^currentcolor$/i.test(text)) return 0;
     const ownColor = hex(text);
-    if (!ownColor) refuse(`Write ${what} as none, currentColor or a hex colour.`);
+    if (!ownColor) refuse(`Write ${what} as none, currentColor or a hex color.`);
     if (!accents.includes(ownColor)) accents.push(ownColor);
     return accents.indexOf(ownColor) + 1;
   };
@@ -842,14 +842,14 @@ function check(source, { own = [], self, listed = [] }) {
       const fill = paint(shape.at.get('fill') ?? 'none', 'fill');
       const stroke = paint(shape.at.get('stroke') ?? 'currentColor', 'stroke');
       if (fill === undefined && stroke === undefined) refuse(`Remove the <${shape.element}> with no fill and no stroke: nobody can see it.`);
-      if (stroke > 0) refuse('Give an accent colour to a small filled part, not to a line: a thin coloured line disappears at 16px.');
+      if (stroke > 0) refuse('Give an accent color to a small filled part, not to a line: a thin colored line disappears at 16px.');
       marks.push({ path, parts: flatten(path), ...(stroke === undefined ? {} : { stroke }), ...(fill === undefined ? {} : { fill }) });
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
       problems.push(error.message);
     }
   }
-  if (accents.length > LIMITS.accents) problems.push(`The icon uses ${accents.length} colours of its own. Keep it to ${LIMITS.accents} besides the tile colour.`);
+  if (accents.length > LIMITS.accents) problems.push(`The icon uses ${accents.length} colors of its own. Keep it to ${LIMITS.accents} besides the tile color.`);
   const count = marks.reduce((sum, m) => sum + m.path.length, 0);
   if (count > LIMITS.segments) problems.push(`The lines have ${count} points. Keep it under ${LIMITS.segments}: draw simpler curves.`);
   // Nothing below can help a file with a problem above, and the numbers below are bounded by it.
@@ -863,8 +863,8 @@ function check(source, { own = [], self, listed = [] }) {
     return done();
   }
   const span = Math.max(bounds[2] - bounds[0], bounds[3] - bounds[1]);
-  if (span < LIMITS.span) problems.push(`The drawing is only ${tidy(span)} units across. Make it 11 to 13, as wide or tall as its neighbours.`);
-  else if (span < LIMITS.fill) notes.push(`It is ${tidy(span)} units across, a little small beside its neighbours, which are 11 to 13.`);
+  if (span < LIMITS.span) problems.push(`The drawing is only ${tidy(span)} units across. Make it 11 to 13, as wide or tall as its neighbors.`);
+  else if (span < LIMITS.fill) notes.push(`It is ${tidy(span)} units across, a little small beside its neighbors, which are 11 to 13.`);
 
   // The page receives every mark as one absolute path; it has to fit the page's own gate.
   const wire = marks.map((m) => writePath(m.path));
@@ -878,7 +878,7 @@ function check(source, { own = [], self, listed = [] }) {
   const thin = Math.min(bounds[2] - bounds[0], bounds[3] - bounds[1]) < 4;
   if (weight.closed > LIMITS.closed || (share > LIMITS.share && !thin && weight.solid <= LIMITS.solid && span >= LIMITS.span)) problems.push('At 16px the lines run together. Leave at least 2 units between lines, or take a shape out.');
   if (weight.solid > LIMITS.solid) problems.push('Too much of it is solid. Draw the outline, and fill only a small part.');
-  marks.forEach((m, i) => m.fill > 0 && weight.own[i] < LIMITS.accentArea && problems.push('Make each coloured part bigger, at least a dot of radius 1: smaller ones disappear at 16px.'));
+  marks.forEach((m, i) => m.fill > 0 && weight.own[i] < LIMITS.accentArea && problems.push('Make each colored part bigger, at least a dot of radius 1: smaller ones disappear at 16px.'));
   // Likeness costs the most, so it is asked only of a drawing that is otherwise good.
   const like = problems.length ? null : lookalike(marks, [...SIGN_REFERENCES, ...own], self);
   if (like) problems.push(like.self === undefined ? `This looks like ${like.name}. Draw a thing from the work instead.` : `This looks like ${like.name}, one of Biorouter's own. Draw a thing from your own work instead.`);
@@ -888,12 +888,12 @@ function check(source, { own = [], self, listed = [] }) {
   const held = accents.map((a) => hold(a, BANDS.accent));
   const measured = measureContrast(drawn, held);
   // The bands make both true for every hue; this is the guard if a theme moves.
-  if (measured.line < 4.5) problems.push('Choose another tile colour: the lines are hard to see on it.');
-  if (measured.accents.some((v) => v < 3)) problems.push('Choose another accent colour: it is hard to see on the tile.');
+  if (measured.line < 4.5) problems.push('Choose another tile color: the lines are hard to see on it.');
+  if (measured.accents.some((v) => v < 3)) problems.push('Choose another accent color: it is hard to see on the tile.');
   if (problems.length) return done();
   const moved = (a, b) => Math.hypot(...oklab(a).map((v, i) => v - oklab(b)[i])) > 0.02; // a difference one can see
-  if (moved(drawn, color)) notes.push(`The tile colour ${color} is drawn as ${drawn}, to sit with the others.`);
-  accents.forEach((a, i) => moved(held[i], a) && notes.push(`The colour ${a} is drawn as ${held[i]}, so it shows on light and dark.`));
+  if (moved(drawn, color)) notes.push(`The tile color ${color} is drawn as ${drawn}, to sit with the others.`);
+  accents.forEach((a, i) => moved(held[i], a) && notes.push(`The color ${a} is drawn as ${held[i]}, so it shows on light and dark.`));
   if (marks.length > 6) notes.push(`It has ${marks.length} shapes. Most icons here have 2 to 5.`);
   if (listed.length) {
     const twin = lookalike(marks, listed.map((l) => ({ ...l, self: undefined })), undefined);
@@ -920,22 +920,22 @@ export function readWireIcon(value, options = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return no('An icon is an object.');
   if (Object.keys(value).some((k) => !['color', 'accents', 'marks'].includes(k))) return no('An icon holds color, accents and marks only.');
   const { color, accents = [], marks } = value;
-  if (typeof color !== 'string' || !WIRE_COLOR.test(color)) return no('An icon colour is a lower case hex colour.');
-  if (!Array.isArray(accents) || accents.length > LIMITS.accents || accents.some((a) => typeof a !== 'string' || !WIRE_COLOR.test(a))) return no('Accents are up to two lower case hex colours.');
+  if (typeof color !== 'string' || !WIRE_COLOR.test(color)) return no('An icon color is a lower case hex color.');
+  if (!Array.isArray(accents) || accents.length > LIMITS.accents || accents.some((a) => typeof a !== 'string' || !WIRE_COLOR.test(a))) return no('Accents are up to two lower case hex colors.');
   if (!Array.isArray(marks) || !marks.length || marks.length > LIMITS.shapes) return no(`An icon has 1 to ${LIMITS.shapes} marks.`);
   const shapes = [];
   for (const m of marks) {
     if (!m || typeof m !== 'object' || Object.keys(m).some((k) => !['d', 'stroke', 'fill'].includes(k))) return no('A mark holds d, stroke and fill only.');
     if (typeof m.d !== 'string' || !WIRE_PATH.test(m.d)) return no('A mark is a plain absolute path.');
-    if (m.stroke !== undefined && m.stroke !== 0) return no('A mark is stroked in the line colour or not at all.');
-    if (m.fill !== undefined && !(m.fill === 0 || (Number.isInteger(m.fill) && m.fill >= 1 && m.fill <= accents.length))) return no('A mark is filled with the line colour or an accent.');
+    if (m.stroke !== undefined && m.stroke !== 0) return no('A mark is stroked in the line color or not at all.');
+    if (m.fill !== undefined && !(m.fill === 0 || (Number.isInteger(m.fill) && m.fill >= 1 && m.fill <= accents.length))) return no('A mark is filled with the line color or an accent.');
     if (m.stroke === undefined && m.fill === undefined) return no('A mark has a stroke or a fill.');
     shapes.push(`<path d="${m.d}"${m.fill === undefined ? '' : ` fill="${m.fill ? accents[m.fill - 1] : 'currentColor'}"`}${m.stroke === undefined ? ' stroke="none"' : ''}/>`);
   }
   const text = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" color="${color}" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">${shapes.join('')}</svg>`;
   const result = readIcon(text, options);
   if (!result.ok) return result;
-  // Colours already held may move by one step of 8 bits when held again; anything more is not the reader's output.
+  // Colors already held may move by one step of 8 bits when held again; anything more is not the reader's output.
   const step = (a, b) => rgb(a).every((v, i) => Math.abs(v - rgb(b)[i]) <= 1.5 / 255);
   const same = step(result.icon.color, color) && (result.icon.accents ?? []).length === accents.length && (result.icon.accents ?? []).every((a, i) => step(a, accents[i])) && result.icon.marks.every((m, i) => m.d === marks[i].d);
   return same ? { ...result, icon: value } : no('The icon is not in the form Biorouter writes.');
@@ -957,14 +957,14 @@ export function sheet(icons, zoom = 3) {
       const top = (r * 2 + half) * 80;
       const spots = row.all.flatMap((icon, k) => {
         const { tile, ink, accents } = tileFor(icon.color, icon.accents ?? [], 'Parchment', mode);
-        const colours = { tile, ink, accents, text };
+        const colors = { tile, ink, accents, text };
         return k === 0
           ? [
-              { x: 20, box: 0, size: 16, line: 1.25, plain: true, icon, ...colours },
-              { x: 56, box: 36, size: 20, line: 1.25, icon, ...colours },
-              { x: 112, box: 56, size: 28, line: 1.5, icon, ...colours },
+              { x: 20, box: 0, size: 16, line: 1.25, plain: true, icon, ...colors },
+              { x: 56, box: 36, size: 20, line: 1.25, icon, ...colors },
+              { x: 112, box: 56, size: 28, line: 1.5, icon, ...colors },
             ]
-          : [{ x: 196 + (k - 1) * 52, box: 36, size: 20, line: 1.25, icon, ...colours }];
+          : [{ x: 196 + (k - 1) * 52, box: 36, size: 20, line: 1.25, icon, ...colors }];
       });
       for (let py = top * zoom; py < (top + 80) * zoom; py++)
         for (let px = 0; px < width; px++) {

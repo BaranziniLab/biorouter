@@ -90,7 +90,7 @@
     }
   },
   {
-    "name": "two colours of its own",
+    "name": "two colors of its own",
     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" color=\"#2a7d75\" fill=\"none\" stroke=\"currentColor\"><path d=\"M2.5 13.5h11M4 11V6M8 11V3M12 11V8\"/><circle cx=\"4\" cy=\"4\" r=\"1\" fill=\"#c5645f\" stroke=\"none\"/><circle cx=\"12\" cy=\"5\" r=\"1\" fill=\"#5A7EB4\" stroke=\"none\"/></svg>",
     "ok": true,
     "icon": {
@@ -116,7 +116,7 @@
     }
   },
   {
-    "name": "a loud colour is calmed, not refused",
+    "name": "a loud color is calmed, not refused",
     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" color=\"#f00\" fill=\"none\" stroke=\"currentColor\"><path d=\"M2.5 13.5h11M4 11V6M8 11V3M12 11V8\"/></svg>",
     "ok": true,
     "icon": {
@@ -230,19 +230,19 @@
     "problem": "Draw on a 16 by 16 grid"
   },
   {
-    "name": "no tile colour",
+    "name": "no tile color",
     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\"><path d=\"M2.5 13.5h11M4 11V6M8 11V3M12 11V8\"/></svg>",
-    "problem": "Choose the tile colour"
+    "problem": "Choose the tile color"
   },
   {
-    "name": "a named colour",
+    "name": "a named color",
     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" color=\"teal\" fill=\"none\" stroke=\"currentColor\"><path d=\"M2.5 13.5h11M4 11V6M8 11V3M12 11V8\"/></svg>",
-    "problem": "Write color as a hex colour"
+    "problem": "Write color as a hex color"
   },
   {
-    "name": "three colours of its own",
+    "name": "three colors of its own",
     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" color=\"#2a7d75\" fill=\"none\" stroke=\"currentColor\"><path d=\"M2.5 13.5h11M4 11V6M8 11V3M12 11V8\"/><circle cx=\"4\" cy=\"4\" r=\"1\" fill=\"#c00\"/><circle cx=\"8\" cy=\"4\" r=\"1\" fill=\"#0c0\"/><circle cx=\"12\" cy=\"4\" r=\"1\" fill=\"#00c\"/></svg>",
-    "problem": "uses 3 colours of its own"
+    "problem": "uses 3 colors of its own"
   },
   {
     "name": "outside the frame",
@@ -365,14 +365,14 @@
     "problem": "Save the file as plain text"
   },
   {
-    "name": "a line in an accent colour",
+    "name": "a line in an accent color",
     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" color=\"#2a7d75\" fill=\"none\" stroke=\"currentColor\"><path d=\"M2.5 13.5h11M4 11V6M8 11V3\"/><path d=\"M12 11V8\" stroke=\"#c0392b\"/></svg>",
-    "problem": "Give an accent colour to a small filled part"
+    "problem": "Give an accent color to a small filled part"
   },
   {
     "name": "an accent too small to see",
     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" color=\"#2a7d75\" fill=\"none\" stroke=\"currentColor\"><path d=\"M2.5 13.5h11M4 11V6M8 11V3M12 11V8\"/><circle cx=\"12\" cy=\"5\" r=\".4\" fill=\"#ad7208\" stroke=\"none\"/></svg>",
-    "problem": "Make each coloured part bigger"
+    "problem": "Make each colored part bigger"
   },
   {
     "name": "a filled accent",
@@ -446,7 +446,7 @@
     "problem": "looks like a code sign"
   },
   {
-    "name": "the Biorouter mark in one colour",
+    "name": "the Biorouter mark in one color",
     "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" color=\"#2a7d75\" fill=\"none\" stroke=\"currentColor\"><path d=\"M4.5 2.5v9M4.5 2.5h3.75a2.25 2.25 0 0 1 0 4.5H4.5M4.5 7h4.25a2.25 2.25 0 0 1 0 4.5H4.5M3.5 13.5h5M9.5 13.5h3.5\"/></svg>",
     "problem": "looks like the Biorouter mark"
   },

@@ -86,7 +86,7 @@ const wireOf = (text) => {
   return got.icon;
 };
 
-/** Two icons are the same when their marks are and each colour is within one step of 8 bits. */
+/** Two icons are the same when their marks are and each color is within one step of 8 bits. */
 function sameIcon(a, b) {
   const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   const near = (x, y) => typeof x === 'string' && typeof y === 'string' && rgb(x).every((v, i) => Math.abs(v - rgb(y)[i]) <= 1);
@@ -128,6 +128,37 @@ test('the shared case table: the site\'s reader gives the app\'s answer on every
   assert.deepEqual(wrong, []);
 });
 
+// British forms the reader never writes: the product's copy is American
+// (ui/desktop/src/test/uiCopySpelling.test.ts). Whole words, in any case. The Rust reader's tests
+// hold the same list.
+const BRITISH = new Set([
+  'colour', 'colours', 'coloured', 'colouring', 'colourful', 'neighbour', 'neighbours', 'neighbouring',
+  'grey', 'greyed', 'centre', 'centres', 'centred', 'behaviour', 'favour', 'favourite', 'honour',
+  'labour', 'licence', 'defence', 'fibre', 'catalogue', 'dialogue', 'judgement', 'programme',
+  'artefact', 'ageing', 'cancelled', 'labelled', 'modelled', 'travelled', 'analyse', 'analysed',
+  'normalise', 'normalised', 'organise', 'recognise', 'recognised', 'summarise',
+]);
+const britishWords = (text) => (text.match(/[A-Za-z]+/g) ?? []).filter((w) => BRITISH.has(w.toLowerCase()));
+
+test('the case table and the site\'s reader use American spelling', { skip: casesSkip }, () => {
+  const strings = [];
+  const walk = (value) => {
+    if (typeof value === 'string') strings.push(value);
+    else if (value && typeof value === 'object')
+      for (const [key, v] of Object.entries(value)) {
+        if (key === 'bytes') continue; // base64, not words
+        strings.push(key);
+        walk(v);
+      }
+  };
+  walk(JSON.parse(readFileSync(casesPath, 'utf8')));
+  const found = strings.flatMap((s) => britishWords(s).map((w) => `icon_cases.json: ${w} in ${JSON.stringify(s)}`));
+  readFileSync(join(SCRIPTS, 'lib', 'icon-check.mjs'), 'utf8')
+    .split('\n')
+    .forEach((line, i) => britishWords(line).forEach((w) => found.push(`lib/icon-check.mjs:${i + 1}: ${w}`)));
+  assert.deepEqual(found, []);
+});
+
 test('Biorouter\'s own icons are read from the app\'s built-in folder, and a missing folder gives none', (t) => {
   assert.equal(OWN_ICONS, join(RUST_ICONS, 'builtin'));
   assert.deepEqual(ownReferences(join(tmpdir(), 'no-such-folder-for-icon-check')), []);
@@ -161,9 +192,9 @@ test('every fixture reads, and its wire form reads back as itself', () => {
 function structuralRefusals(icon) {
   const marks = icon.marks;
   return {
-    'a colour in capitals': { ...icon, color: icon.color.toUpperCase() },
-    'a short colour': { ...icon, color: '#abc' },
-    'a named colour': { ...icon, color: 'red' },
+    'a color in capitals': { ...icon, color: icon.color.toUpperCase() },
+    'a short color': { ...icon, color: '#abc' },
+    'a named color': { ...icon, color: 'red' },
     'three accents': { ...icon, accents: ['#ad7208', '#ad7208', '#ad7208'] },
     'an accent in capitals': { ...icon, accents: ['#AD7208'] },
     'no marks': { ...icon, marks: [] },
@@ -189,7 +220,7 @@ test('the reader refuses a wire icon that is not exactly its own output', () => 
   const moved = { ...icon, marks: icon.marks.map((m, i) => (i === 0 ? { ...m, d: m.d.replace('M4.75 3', 'M4.750 3') } : m)) };
   assert.equal(readWireIcon(moved).ok, false);
   const far = { ...icon, color: '#ff0000' };
-  assert.equal(readWireIcon(far).ok, false, 'a colour outside the band is not the reader\'s output');
+  assert.equal(readWireIcon(far).ok, false, 'a color outside the band is not the reader\'s output');
   const offGrid = { ...icon, marks: [{ d: 'M0 0L16 16', stroke: 0 }] };
   assert.equal(readWireIcon(offGrid).ok, false, 'a drawing past the edge');
 });
@@ -330,7 +361,7 @@ test('write-icons writes icons.json and the static tiles, then --check passes an
   assert.ok(stale.lines.some((l) => /icons\.json is stale/.test(l)));
 });
 
-test('a static tile is plain markup from the checked numbers, with its colours as data attributes', () => {
+test('a static tile is plain markup from the checked numbers, with its colors as data attributes', () => {
   const icon = wireOf(TWO_ACCENTS);
   const markup = tileMarkup('<div class="icon-tile pi">', icon);
   assert.equal(
@@ -339,7 +370,7 @@ test('a static tile is plain markup from the checked numbers, with its colours a
       icon.marks.map((m) => `<path${m.fill === undefined ? '' : ` class="pi-f${m.fill}${m.stroke === undefined ? ' pi-n' : ''}"`} d="${m.d}"/>`).join('') +
       '</svg></div>',
   );
-  // No colour is written as an attribute the look rules forbid.
+  // No color is written as an attribute the look rules forbid.
   assert.doesNotMatch(markup, /\s(fill|stroke|color|style)=/);
 });
 

@@ -69,8 +69,8 @@ fn strings(value: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Whether an icon is the website's, every colour and mark exactly. The math is Node's, so the
-/// colours agree to the bit (the wire form still allows one step, for a reader elsewhere).
+/// Whether an icon is the website's, every color and mark exactly. The math is Node's, so the
+/// colors agree to the bit (the wire form still allows one step, for a reader elsewhere).
 fn same_icon(got: &Icon, want: &Value) -> Result<(), String> {
     let wire = serde_json::to_value(got).expect("an icon serializes");
     if &wire != want {
@@ -215,6 +215,106 @@ fn the_shared_case_table_gives_the_websites_answers() {
         wrong.join("\n")
     );
     assert!(good > 0 && bad > 0, "the table holds good and bad rows");
+}
+
+/// British forms the reader never writes: the product's copy is American
+/// (`ui/desktop/src/test/uiCopySpelling.test.ts`). Whole words, in any case.
+const BRITISH: &[&str] = &[
+    "colour",
+    "colours",
+    "coloured",
+    "colouring",
+    "colourful",
+    "neighbour",
+    "neighbours",
+    "neighbouring",
+    "grey",
+    "greyed",
+    "centre",
+    "centres",
+    "centred",
+    "behaviour",
+    "favour",
+    "favourite",
+    "honour",
+    "labour",
+    "licence",
+    "defence",
+    "fibre",
+    "catalogue",
+    "dialogue",
+    "judgement",
+    "programme",
+    "artefact",
+    "ageing",
+    "cancelled",
+    "labelled",
+    "modelled",
+    "travelled",
+    "analyse",
+    "analysed",
+    "normalise",
+    "normalised",
+    "organise",
+    "recognise",
+    "recognised",
+    "summarise",
+];
+
+fn british_words(text: &str) -> Vec<&str> {
+    text.split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|w| BRITISH.contains(&w.to_ascii_lowercase().as_str()))
+        .collect()
+}
+
+/// Both readers check a file against this table, so its sentences are the ones a maker reads.
+#[test]
+fn the_case_table_and_both_readers_use_american_spelling() {
+    fn all_strings(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::String(s) => out.push(s.clone()),
+            Value::Array(items) => items.iter().for_each(|v| all_strings(v, out)),
+            Value::Object(map) => {
+                // `bytes` is base64, not words.
+                for (key, v) in map.iter().filter(|(key, _)| key.as_str() != "bytes") {
+                    out.push(key.clone());
+                    all_strings(v, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let cases: Value = serde_json::from_str(CASES).expect("icon_cases.json is JSON");
+    let mut table = Vec::new();
+    all_strings(&cases, &mut table);
+    let mut found: Vec<String> = table
+        .iter()
+        .flat_map(|s| {
+            british_words(s)
+                .into_iter()
+                .map(move |w| format!("icon_cases.json: {w} in {s:?}"))
+        })
+        .collect();
+    // The readers' sentences and comments. `colour::` is this reader's module, a name, not a word.
+    let readers = [
+        ("read.rs", include_str!("read.rs").replace("colour::", "")),
+        (
+            "icon-check.mjs",
+            include_str!("../../../../landing/scripts/lib/icon-check.mjs").to_string(),
+        ),
+    ];
+    for (file, text) in &readers {
+        for (i, line) in text.lines().enumerate() {
+            for w in british_words(line) {
+                found.push(format!("{file}:{}: {w}", i + 1));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "British spelling in the reader's sentences:\n{}",
+        found.join("\n")
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -683,34 +783,34 @@ fn the_wire_form_is_refused_unless_it_is_exactly_the_readers_output() {
     let d = first["d"].as_str().expect("a path").to_string();
     let refusals: Vec<(&str, Value, &str)> = vec![
         (
-            "a colour in capitals",
+            "a color in capitals",
             with("color", json!(read.icon.color.to_uppercase())),
-            "An icon colour is a lower case hex colour.",
+            "An icon color is a lower case hex color.",
         ),
         (
-            "a short colour",
+            "a short color",
             with("color", json!("#abc")),
-            "An icon colour is a lower case hex colour.",
+            "An icon color is a lower case hex color.",
         ),
         (
-            "a named colour",
+            "a named color",
             with("color", json!("red")),
-            "An icon colour is a lower case hex colour.",
+            "An icon color is a lower case hex color.",
         ),
         (
             "three accents",
             with("accents", json!(["#ad7208", "#ad7208", "#ad7208"])),
-            "Accents are up to two lower case hex colours.",
+            "Accents are up to two lower case hex colors.",
         ),
         (
             "an accent in capitals",
             with("accents", json!(["#AD7208"])),
-            "Accents are up to two lower case hex colours.",
+            "Accents are up to two lower case hex colors.",
         ),
         (
             "accents not a list",
             with("accents", json!(null)),
-            "Accents are up to two lower case hex colours.",
+            "Accents are up to two lower case hex colors.",
         ),
         (
             "no marks",
@@ -751,17 +851,17 @@ fn the_wire_form_is_refused_unless_it_is_exactly_the_readers_output() {
         (
             "a stroke in an accent",
             with("marks", json!([mark(json!({"stroke": 1}))])),
-            "A mark is stroked in the line colour or not at all.",
+            "A mark is stroked in the line color or not at all.",
         ),
         (
             "a fill with no such accent",
             with("marks", json!([mark(json!({"fill": 2}))])),
-            "A mark is filled with the line colour or an accent.",
+            "A mark is filled with the line color or an accent.",
         ),
         (
             "a fill of one and a half",
             with("marks", json!([mark(json!({"fill": 1.5}))])),
-            "A mark is filled with the line colour or an accent.",
+            "A mark is filled with the line color or an accent.",
         ),
         (
             "a mark with neither stroke nor fill",
@@ -808,7 +908,7 @@ fn the_wire_form_is_refused_unless_it_is_exactly_the_readers_output() {
             "The icon is not in the form Biorouter writes.",
         ),
         (
-            "a colour outside the band",
+            "a color outside the band",
             with("color", json!("#ff0000")),
             "The icon is not in the form Biorouter writes.",
         ),
@@ -1339,7 +1439,7 @@ fn the_picture_shows_each_size_light_above_dark() {
         pixel(112.0 + 14.0 + 8.0 * 1.75, 120.0 - 14.0 + 7.0 * 1.75),
         dark.accents[0]
     );
-    // The near icon sits to the right, on a tile of its own colour.
+    // The near icon sits to the right, on a tile of its own color.
     let beside = colour::tile_for(&near.icon.color, &near.icon.accents, 0, colour::Mode::Light);
     assert_eq!(pixel(198.0, 40.0), beside.tile);
     if let Some(folder) = std::env::var_os("BIOROUTER_ICON_PREVIEW_DIR") {
