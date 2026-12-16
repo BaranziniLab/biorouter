@@ -141,6 +141,7 @@
     }
     const v = svg.view, warped = Object.keys(post).length > 0;
     if (v && !warped) spec = { ...spec, x: inView(spec.x, v.x), y: inView(spec.y, v.y) };
+    if (svg.room > (spec.right ?? 0)) spec = { ...spec, right: svg.room }; // room the figure found its words beside the plot need (`paint`)
     const a = C.layout(LK.on ? { ...spec, size: Math.max(tick.size, head.size) } : spec), { plot, line, xTicks, yTicks } = a, { size, height } = spec, A = S.axis, g = el(svg, 'g', { 'aria-hidden': 'true' });
     // Ticks come back in the axis's own space (log10 for a log axis); `at` places them, `a.x` and `a.y` place raw data.
     const flip = (k, p) => (post[k + 'Reverse'] ? (k === 'x' ? plot.left + plot.right : plot.top + plot.bottom) - p : p), raw = { x: a.x, y: a.y };
@@ -273,6 +274,43 @@
       const tx = x + (moved ? 16 : 8), t = write(svg, it.name, { x: tx, y: it.at + size * 0.35, 'font-size': it.st?.size ?? size, 'data-s': it.s, ...(it.st && it.st.color !== L.ink && { fill: it.st.color }) });
       if (it.s != null) (svg.names ??= []).push({ s: it.s, name: it.name, el: t, x: tx, y: it.at, w: C.widthOf(it.name, it.st?.size ?? size), h: size * 1.3 });
     }
+  };
+  // A word the frame cuts reads as another word ("T" for "Treatment"). `pastEdges` finds each word that runs past the
+  // drawing's edge by its letters: across a word its box is its letters, up and down it is its line, a fifth of the size
+  // taller at each edge than the letters (the other way round for a turned word). A word wholly outside is a mark out of
+  // place, which the page that checks marks says.
+  const pastEdges = (svg) => {
+    const f = svg.getBoundingClientRect(), k = (svg.viewBox?.baseVal?.width || f.width) / f.width;
+    if (!f.width || !f.height) return [];
+    return [...svg.querySelectorAll('text')]
+      .filter((t) => t.textContent.trim() && !t.closest('defs, clipPath, mask, marker, pattern, symbol, [clip-path]'))
+      .map((t) => {
+        const r = t.getBoundingClientRect(), m = t.getCTM(), pad = (0.2 * parseFloat(getComputedStyle(t).fontSize)) / k, turned = !!m && Math.abs(m.b) > 1e-3;
+        const ax = turned ? pad : 0, ay = turned ? 0 : pad;
+        return { t, r, f, k, ax, ay, right: r.right - f.right - ax, left: f.left - ax - r.left, bottom: r.bottom - f.bottom - ay, top: f.top - ay - r.top };
+      })
+      .filter(({ r, f }) => r.width && r.right > f.left && r.left < f.right && r.bottom > f.top && r.top < f.bottom)
+      .filter((w) => Math.max(w.right, w.left, w.bottom, w.top) > 1.5);
+  };
+  // Each word past an edge is moved just inside it, with a halo of the ground where it now lies over the plot, and listed
+  // with the edge it ran past and by how much (in the drawing's units), for the page to say. A word longer than the drawing
+  // stays where it is and is listed as cut.
+  const keepIn = (svg) => {
+    const out = [];
+    if (svg.view) return out;
+    for (const w of pastEdges(svg)) {
+      const { t, r, f, k } = w, edge = ['right', 'left', 'bottom', 'top'].find((e) => w[e] > 1.5), by = w[edge] * k;
+      if (r.width - 2 * w.ax > f.width - 2 || r.height - 2 * w.ay > f.height - 2) { out.push({ text: t.textContent, edge, by, cut: true }); continue; }
+      const dx = w.right > 1.5 ? -w.right - 1 : w.left > 1.5 ? w.left + 1 : 0, dy = w.bottom > 1.5 ? -w.bottom - 1 : w.top > 1.5 ? w.top + 1 : 0;
+      const m = (t.parentNode.getScreenCTM?.() ?? svg.getScreenCTM())?.inverse();
+      if (!m) continue;
+      const ux = Math.round((m.a * dx + m.c * dy) * 10) / 10, uy = Math.round((m.b * dx + m.d * dy) * 10) / 10;
+      t.setAttribute('transform', `translate(${ux} ${uy}) ${t.getAttribute('transform') ?? ''}`.trim());
+      if (!t.hasAttribute('stroke')) for (const [name, value] of Object.entries({ stroke: L.ground, 'stroke-width': 3, 'stroke-linejoin': 'round', 'paint-order': 'stroke' })) t.setAttribute(name, value);
+      for (const n of svg.names ?? []) if (n.el === t) { n.x += ux; n.y += uy; }
+      out.push({ text: t.textContent, edge, by });
+    }
+    return out;
   };
   // Names beside a few marks, never on another mark, a threshold, a link or each other. `rules` and `links` are
   // segments [{x, y}, {x, y}]; what finds no free place is left to the reading. `of` is where a mark keeps the place of
@@ -597,10 +635,19 @@
       const fill = (tall) => {
         box.replaceChildren(); needs = 0;
         svg = el(box, 'svg', { width, height: tall, viewBox: `0 0 ${width} ${tall}`, role: 'img', tabindex: 0, 'aria-label': label || title, 'aria-description': 'Arrow keys read the marks. Enter keeps one.' + (select ? ' Shift and an arrow selects a range.' : '') + (select || zoom ? ' Plus and minus zoom, zero goes back.' : '') });
-        svg.view = view; marks = draw(svg, { width, height: tall, size }) || [];
+        svg.view = view; svg.room = room; marks = draw(svg, { width, height: tall, size }) || [];
       };
+      let room = 0;
       fill(natural);
       if (needs > natural) fill(LK.on ? Math.min(needs, 2400) : needs);
+      // Words beside the plot that run past the right edge (names at the line ends) get the room they need: axes drawn by
+      // `axes` are drawn again that much narrower, while the plot keeps three fifths of the width.
+      const a = svg.axes, beside = a?.drawn && !view ? pastEdges(svg).filter((w) => w.right > 1.5 && (w.r.left - w.f.left) * w.k >= a.plot.left) : [];
+      if (beside.length) { const want = Math.ceil(width - a.plot.right + Math.max(...beside.map((w) => w.right * w.k)) + 2); if (want <= width * 0.4) { room = want; fill(svg.height.baseVal.value); } }
+      // A word below the drawing makes it taller, unless a look set the height; one still past an edge is moved inside.
+      const drawn = svg.height.baseVal.value, lowest = Math.max(0, ...pastEdges(svg).filter((w) => w.bottom > 1.5).map((w) => w.r.bottom - w.ay - w.f.top));
+      if (lowest && drawn < 2400 && !(LK.on && LK.look.height)) fill(Math.min(Math.ceil(lowest + 2), 2400));
+      svg.moved = keepIn(svg);
       if (svg.axes && !svg.axes.names && select) svg.dataset.select = select;
       ranked = marks.map((_, i) => i); const by = order ?? ((a, b) => a.x - b.x); if (!svg.axes?.names && (order || svg.axes)) ranked.sort((i, j) => by(marks[i], marks[j]));
       box.append(wash, line, ring, foot, read, live);
@@ -647,10 +694,11 @@
     // Leaving the frame lets go of what was pointed at or held by the pointer. A held series and a closer look stay.
     addEventListener('blur', () => { if (svg) { if (range) drop(); show(-1); } });
     host.redraw = () => { last = 0; guard(paint); }; // a control moved: the same figure, drawn again at the same width
-    document.fonts.load(`600 16px ${font}`).catch(() => {}).then(() => guard(() => { paint(); tell(); new ResizeObserver(() => guard(paint)).observe(box); }));
+    // Both faces, so italic words (names on an axis) are measured in their own face, not a stand-in that is wider.
+    Promise.all([`600 16px ${font}`, `italic 400 16px ${font}`].map((f) => document.fonts.load(f).catch(() => {}))).then(() => guard(() => { paint(); tell(); new ResizeObserver(() => guard(paint)).observe(box); }));
   };
   window.BioRouterViz = {
-    ends: () => !endsOff, style: { ...L, mode, family, scale, place, look: chosen }, marks: S.marks, text: given, guard, fail, flaw, ask, zoomable, el, write, note, axes, points, region, bar, endNames, endLabels, calledNow, nameMarks, rule, table, figure, useLook, shapePath,
+    ends: () => !endsOff, style: { ...L, mode, family, scale, place, look: chosen }, marks: S.marks, text: given, guard, fail, flaw, ask, zoomable, el, write, note, axes, points, region, bar, endNames, endLabels, keepIn, calledNow, nameMarks, rule, table, figure, useLook, shapePath,
     colors: (names, roles) => LK.colors(names, roles), ramp: (t) => LK.ramp(L.ramp)(t), diverge: (t) => LK.diverge(L.diverge)(t), inkOn: L.inkOn, onFill, body: L.body, edgeOf: L.edgeOf, lineOf: L.lineOf, wordOf: L.wordOf,
     format: C.format, domain: C.domain, wrap: C.wrap, namesFit: C.namesFit, namesStand: C.namesStand, turnOf: C.turnOf, printedEvery: C.printedEvery, runOf: C.runOf, measure: C.widthOf, box: C.box, swarm: C.swarm, spread: C.spread, crosses: C.crosses, placeNames: C.placeNames,
   };

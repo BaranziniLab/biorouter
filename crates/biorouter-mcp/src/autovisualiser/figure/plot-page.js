@@ -438,7 +438,6 @@ export const plotPage = (host, data) => {
     order: (a, b) => a.q - b.q,
     draw(svg, { width, size }) {
       const sc = sceneAt(width, size, svg.view, V.ends());
-      sc.size = size;
       window.__scene = sc;
       window.__fig = fig;
       window.__kit = kit;

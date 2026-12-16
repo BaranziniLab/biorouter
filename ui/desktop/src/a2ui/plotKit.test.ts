@@ -181,7 +181,8 @@ describe('the receipt at the page text sizes', () => {
   it.each([
     ['01-bars-sem', [], []],
     ['C2a', ['0.88 (0.70 to 1.11)'], ['"No effect"']],
-    ['09-volcano-slider', ['"163 up"'], []],
+    // Names on points are placed at the scene's size: at 20 px two more of the volcano's have no room at 360.
+    ['09-volcano-slider', ['"163 up"', 'ISG15, CXCL10, CCNB1'], ['At 360px 1 name']],
   ] as const)('%s', (name, onlyAt20, goneAbove15) => {
     const at = Object.fromEntries([15, 18, 20].map((size) => [size, sentences(name, size)]));
     const counts = [15, 18, 20].map((size) => dry(name, () => size).counts);
@@ -192,6 +193,16 @@ describe('the receipt at the page text sizes', () => {
     for (const word of goneAbove15) expect(gone(20)).toContain(word);
     if (!onlyAt20.length) expect(added(20)).toBe('');
     if (!goneAbove15.length) expect(gone(20)).toBe('');
+  });
+
+  it('places the names on marks at the size the scene was drawn at, as the page does', () => {
+    // C6a's names fit at 15 px and not at 18: at 760 px the page draws 18 px, so one reads on hover.
+    const { fig, sc } = sceneOf('C6a', 760);
+    expect(sc).toMatchObject({ size: 18 });
+    expect(kit.check(fig, sc).said).toEqual([
+      'At 760px 1 name had no free place and reads on hover: Scan: stable.',
+    ]);
+    expect(dry('C6a', () => 15).problems.join(' ')).not.toContain('At 760px');
   });
 });
 
@@ -463,11 +474,31 @@ describe('a table with nothing in it', () => {
 });
 
 describe('words written on a heatmap', () => {
-  it('are said when they run over the edge of a cell', () => {
+  it('are said when they sit on cells they do not label', () => {
+    // R41e writes its gene names from another table over the last sample's cells.
     for (const width of [760, 360])
       expect(dry('R41e-numeric').receipt).toContain(
-        `At ${width}px 10 words of text run over the edge of a cell: "GENE1", "GENE2", "GENE3" and 7 more. Keep each word inside one cell, or put them in a plot beside it, as .right(plot(table, {y}).text({...}), {size: 0.3}).`
+        `At ${width}px 10 words of text sit on cells they do not label: "GENE1", "GENE2", "GENE3" and 7 more. Put them in a plot beside the cells, as .right(plot(table, {y}).text({...}), {size: 0.3}).`
       );
+    // Each of these names fits inside the one cell it sits on, so no edge is crossed to see.
+    const { sc } = sceneOf('names-on-cells-they-do-not-label', 360);
+    const cells = sc.ops.filter((o) => o.op === 'tile') as unknown as { box: Box }[];
+    const inside = (a: Box, b: Box) =>
+      a[0] >= b[0] - 1 && a[2] <= b[2] + 1 && a[1] >= b[1] - 1 && a[3] <= b[3] + 1;
+    const names = sc.words.filter((w) => ['TP53', 'MYC', 'EGFR'].includes(textOf(w)));
+    expect(names.map((w) => cells.some((c) => inside(w.box, c.box)))).toEqual([true, true, true]);
+    expect(dry('names-on-cells-they-do-not-label').problems).toEqual(
+      [760, 360].map(
+        (width) =>
+          `At ${width}px 3 words of text sit on cells they do not label: "TP53", "MYC", "EGFR". Put them in a plot beside the cells, as .right(plot(table, {y}).text({...}), {size: 0.3}).`
+      )
+    );
+  });
+
+  it("are said when a cell's own word runs over its edge", () => {
+    expect(dry('a-cells-own-word-over-its-edge').problems).toEqual([
+      'At 360px 3 words of text run over the edge of a cell: "highest in EGFR", "highest in TP53", "highest in MYC". Keep each word inside one cell, or put them in a plot beside it, as .right(plot(table, {y}).text({...}), {size: 0.3}).',
+    ]);
   });
 
   it('are not said when each sits inside its own cell', () => {

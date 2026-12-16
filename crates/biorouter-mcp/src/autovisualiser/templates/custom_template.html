@@ -89,18 +89,37 @@
             const meets = (a, b, by = 0) => a.right >= b.left - by && a.left <= b.right + by && a.bottom >= b.top - by && a.top <= b.bottom + by;
             // Drawn where the page shows it: not hidden, not empty, and not cut by the script itself.
             const drawn = (node) => node.getClientRects().length && node.getAttribute('d') !== '' && !node.closest('[clip-path]');
+            // Words the frame would cut: `figure()` moves them inside (`svg.moved`), and so does this check in a drawing of the
+            // script's own. Said once, with the room to leave beside the plot, so the next drawing has them where they belong.
+            const listOf = (items) => {
+                const n = [...new Set(items.map((m) => `"${m.text.trim()}"`))];
+                return n.length > 3 ? `${n.slice(0, 3).join(', ')} and ${n.length - 3} more` : n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n.at(-1)}` : n[0];
+            };
+            const wordsSaid = (moved) => {
+                const inside = moved.filter((m) => !m.cut), cut = moved.filter((m) => m.cut), room = Math.max(0, ...inside.map((m) => m.room)), one = (list) => list.length === 1;
+                const parts = [
+                    inside.length && `${listOf(inside)} ran past the ${[...new Set(inside.map((m) => m.edge))].join(' and ')} edge of the drawing and ${one(inside) ? 'was' : 'were'} moved inside it; leave ${one(inside) ? 'it' : 'them'} room${room ? `, as V.axes(svg, {...s, right: ${room}, x, y})` : ''}`,
+                    cut.length && `${listOf(cut)} ${one(cut) ? 'is' : 'are'} wider than the drawing and cut; shorten ${one(cut) ? 'it' : 'them'}`,
+                ].filter(Boolean);
+                return `At ${moved[0].width}px ${parts.join(', and ')}.`;
+            };
             const check = () => {
+                const moved = [];
                 for (const svg of view.querySelectorAll('svg')) {
                     const frame = svg.getBoundingClientRect(), all = marksOf(svg), a = svg.axes;
                     if (!frame.width || svg.view) continue;
+                    const wide = svg.viewBox?.baseVal?.width || frame.width;
+                    for (const m of svg.moved ?? V.keepIn(svg))
+                        moved.push({ ...m, width: Math.round(frame.width), room: a && m.edge === 'right' && !m.cut ? Math.ceil(wide - a.plot.right + m.by + 4) : 0 });
                     const lost = all.filter(placeless), away = a?.cut ? [] : all.filter((node) => !lost.includes(node) && drawn(node) && !meets(node.getBoundingClientRect(), frame));
                     const said = [lost.length && `${lost.length} of ${all.length} marks have no place: a coordinate is not a number`, away.length && `${away.length} of ${all.length} marks are outside the drawing`].filter(Boolean).join(', and ');
                     const plot = a && { left: frame.left + a.plot.left, right: frame.left + a.plot.right, top: frame.top + a.plot.top, bottom: frame.top + a.plot.bottom };
                     const bare = a && !a.cut && !view.querySelector('canvas') && !all.some((node) => node.localName !== 'text' && !lost.includes(node) && meets(node.getBoundingClientRect(), plot, 1));
                     const how = a ? 'a.x and a.y take a number, or a name or its index on a names axis. Draw inside a.plot.' : 'Every place must be a number inside the svg.';
                     if (bare) return V.fail('The axes hold no mark.', `${said ? said + '. ' : ''}${how}`);
-                    if (said) return V.flaw(`${said}.`, how);
+                    if (said) return V.flaw(`${said}.${moved.length ? ' ' + wordsSaid(moved) : ''}`, how);
                 }
+                if (moved.length) V.flaw(wordsSaid(moved), 'A word the frame cuts reads as another word. Keep every word inside the svg.');
             };
             // A window with no width is hidden, not empty.
             setTimeout(() => {

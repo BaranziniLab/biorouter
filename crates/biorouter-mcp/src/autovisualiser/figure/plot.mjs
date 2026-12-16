@@ -1977,9 +1977,10 @@ export const plotKit = (C, S, LW) => {
         }
         if (titled(X) && !hideX) m.b += A.titleGap + C.wrap(titled(X), W + m.l, size).lines.length * line;
       }
+      // The names at the line ends need their width and the 16 px a name moved off its line's end starts at (V.endLabels).
       const ends = namedAt(p);
       if (ends?.length)
-        m.r = Math.max(m.r, 12 + Math.max(...ends.map((g) => Math.min(width * 0.4, C.widthOf(look.called(g), size)))));
+        m.r = Math.max(m.r, 16 + Math.max(...ends.map((g) => Math.min(width * 0.4, C.widthOf(look.called(g), size)))));
       if (p.title || letter)
         m.t +=
           line *
@@ -3349,6 +3350,9 @@ export const plotKit = (C, S, LW) => {
               quiet,
               flat: it.warm != null,
               opacity: st.opacity,
+              // The row and the place a word needs to share to be this cell's own (check: words on cells).
+              row: it.row,
+              key: [it.x, it.y],
             });
             const label =
               l.label?.rule === true ? (it.warm != null ? say(it.warm) : it.g) : l.label?.get?.(it.row, it.i);
@@ -3661,6 +3665,8 @@ export const plotKit = (C, S, LW) => {
                 s: sOf(e.it.g),
                 role: 'name',
                 layered: 1,
+                row: e.it.row,
+                key: [e.it.x, e.it.y],
               });
             }
             const dropped = best.dropped.map((e) => e.t);
@@ -4202,6 +4208,8 @@ export const plotKit = (C, S, LW) => {
     if (low > height - 1) height = Math.ceil(low + 2);
     return {
       width,
+      // The text size the scene was placed at, which the checks measure with too (18 px at 760, not 15).
+      size,
       height,
       ops,
       drawnBy,
@@ -4278,9 +4286,29 @@ export const plotKit = (C, S, LW) => {
       over = (a, b) =>
         Math.min(a[2], b[2]) - Math.max(a[0], b[0]) >= 2 && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) >= 2,
       within = (a, b) => a[0] >= b[0] - 1 && a[2] <= b[2] + 1 && a[1] >= b[1] - 1 && a[3] <= b[3] + 1;
+    // A word on a cell reads as that cell's own. It is, when it comes from the cell's row or names the cell's place; names
+    // written from another table over a column of cells (genes over the last sample) cover cells they do not label.
+    const same = (a, b) => String(a) === String(b),
+      labels = (o, c) =>
+        (o.row != null && o.row === c.row) || (!!o.key && same(o.key[0], c.key[0]) && same(o.key[1], c.key[1])),
+      covered = (o) => cells.filter((c) => over(o.box, c.box));
+    const foreign = cells.length
+      ? sc.words.filter((o) => o.layered && covered(o).length && !covered(o).some((c) => labels(o, c)))
+      : [];
+    if (foreign.length)
+      out.push(
+        `At ${sc.width}px ${count(foreign.length, 'word')} of text ${foreign.length === 1 ? 'sits' : 'sit'} on cells ${foreign.length === 1 ? 'it does' : 'they do'} not label: ${listed(
+          foreign.map((o) => `"${[o.text].flat().join(' ')}"`),
+          3
+        )}. Put ${foreign.length === 1 ? 'it' : 'them'} in a plot beside the cells, as .right(plot(table, {y}).text({...}), {size: 0.3}).`
+      );
     const astride = cells.length
       ? sc.words.filter(
-          (o) => o.layered && cells.some((c) => over(o.box, c.box)) && !cells.some((c) => within(o.box, c.box))
+          (o) =>
+            o.layered &&
+            !foreign.includes(o) &&
+            cells.some((c) => over(o.box, c.box)) &&
+            !cells.some((c) => within(o.box, c.box))
         )
       : [];
     if (astride.length)
@@ -4319,7 +4347,7 @@ export const plotKit = (C, S, LW) => {
       );
     for (const n of sc.ops.filter((o) => o.op === 'names')) {
       const got = new Set(
-          C.placeNames(n.picks, n.marks, sc.size ?? 15, n.plot, {
+          C.placeNames(n.picks, n.marks, sc.size, n.plot, {
             lines: n.segments,
             boxes: n.boxes,
             most: n.most,

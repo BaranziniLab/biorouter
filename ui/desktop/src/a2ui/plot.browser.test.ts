@@ -88,14 +88,18 @@ const FACES = ['normal', 'italic']
       `src:url(data:font/woff2;base64,${font(`schibsted-grotesk-latin-wght-${style}`)}) format("woff2")}`
   )
   .join('');
-/** The figure page with the plot kit and its page side after it, as the plot template has them. */
-const RUNTIME = [
+/** The figure page every figure runs: the style, the look words, the core, the look layer, the page side and its css. */
+const FIGURE_RUNTIME = [
   `window.__BR_VIZ_STYLE__=${json(S)};`,
   `window.__BR_VIZ_LOOK_WORDS__=${json(JSON.parse(lib('look-words.json')))};`,
   plain(lib('figure-core.mjs'), 'figureCore'),
   plain(lib('look.mjs'), 'lookLayer'),
   lib('figure.js'),
   `document.head.append(Object.assign(document.createElement('style'),{textContent:${json(lib('figure.css'))}}));`,
+].join('\n');
+/** The figure page with the plot kit and its page side after it, as the plot template has them. */
+const RUNTIME = [
+  FIGURE_RUNTIME,
   plain(lib('plot.mjs'), 'plotKit'),
   plain(lib('plot-page.js'), 'plotPage'),
 ].join('\n');
@@ -125,6 +129,27 @@ const documentOf = (data: Case['data'], mode: 'light' | 'dark', look?: unknown) 
   `<body><main class="fig"><div id="figure"></div></main>` +
   `<script>BioRouterViz.guard(()=>plotPage(document.getElementById('figure'),${json(data)}));</script>` +
   `</body></html>`;
+
+/** A custom figure's document, as Rust fills `custom_template.html`: in a chat, where every width draws at 15 px. */
+const customDocumentOf = (
+  data: { title?: string; caption?: string; html: string; script: string },
+  mode: 'light' | 'dark'
+) =>
+  readFileSync(resolve(FIGURE, '../templates/custom_template.html'), 'utf8')
+    .replace(
+      '{{ASSETS}}',
+      () =>
+        `<meta http-equiv="Content-Security-Policy" content="${POLICY}"><style>${FACES}</style>` +
+        `<script>window.__BR_VIZ_HOST_THEME__='${mode}';window.__BR_VIZ_HOST_FAMILY__='parchment';` +
+        `window.__BR_VIZ_HOST_PLACE__='chat';</script>`
+    )
+    .replace(
+      '{{FIGURE}}',
+      () =>
+        `window.__BR_VIZ_TEXT__=${json({ title: data.title, caption: data.caption })};` +
+        `window.__BR_VIZ_LOOK_ADAPTERS__={};\n${FIGURE_RUNTIME}`
+    )
+    .replace('{{CUSTOM_DATA}}', () => json({ html: data.html, script: data.script }));
 
 const launchChromium = async (): Promise<Browser | null> => {
   for (const options of [{}, { channel: 'chromium' }, { channel: 'chrome' }] as const) {
@@ -166,6 +191,10 @@ const reading = (page: Page) =>
     const svg = document.querySelector('.fig-plot > svg');
     const note = document.querySelector('.fig-note');
     const view = window as unknown as { __told?: string; __said?: string[] };
+    // The words `figure()` moved inside the frame because they ran past its edge.
+    const movedIn = (
+      (svg as (SVGSVGElement & { moved?: { text: string }[] }) | null)?.moved ?? []
+    ).map((m) => m.text);
     if (svg) {
       const edge = svg.getBoundingClientRect();
       const words = [...svg.querySelectorAll('text')]
@@ -182,8 +211,10 @@ const reading = (page: Page) =>
           // A turned word's box is its whole em box on its side; only flat words are compared.
           flat: !/rotate/.test(t.getAttribute('transform') ?? ''),
         }));
-      for (const { text, box } of words)
-        if (box.left < edge.left - 4 || box.right > edge.right + 4) faults.push(`cut: ${text}`);
+      // A flat word's box is its letters across: past the frame by more than a pixel and a half, a letter is cut.
+      for (const { text, box, flat } of words)
+        if (box.left < edge.left - (flat ? 1.5 : 4) || box.right > edge.right + (flat ? 1.5 : 4))
+          faults.push(`cut: ${text}`);
       words.forEach((a, i) =>
         words.slice(0, i).forEach((b) => {
           if (!a.flat || !b.flat) return;
@@ -202,6 +233,7 @@ const reading = (page: Page) =>
     }
     return {
       faults,
+      movedIn,
       told: view.__told ?? null,
       said: view.__said ?? [],
       note: note
@@ -223,6 +255,8 @@ const head = (text: string, said: string[]) =>
  * table, at 18 px). A name on the edge of room can then have a place in one and not the other.
  * Such a sentence is allowed when the receipt says the same of the same items at its other width:
  * the model was told those names may read on hover. Anything else the page finds must be in it.
+ * No case needs it now: C6a's name at 760 px, once put down to this, came from the dry run placing
+ * names at 15 px where the panel draws 18 (the scene now carries its size).
  */
 const namedElsewhere = (said: string, problems: string[]) => {
   const parts = (sentence: string) => {
@@ -300,6 +334,9 @@ describe.skipIf(!browser)('plots drawn by the page', () => {
               return !pair || !(c.receipt.includes(pair[1]) && c.receipt.includes(pair[2]));
             });
             expect(faults, at).toEqual([]);
+            // A word moved inside the frame is one the receipt said runs past an edge.
+            for (const text of seen.movedIn)
+              expect(c.receipt, `${at}: ${text}`).toContain(`"${text}" runs past`);
           }
         } finally {
           await page.close();
@@ -391,5 +428,138 @@ describe.skipIf(!browser)('plots drawn by the page', () => {
       expect(seen, at).toContain('30.8');
     for (const { at, seen } of await drawn('look-labels-none-on-bars', true, values))
       expect(seen, at).not.toContain('30.8');
+  });
+
+  /** Each word of the plot's drawing that runs past its frame, and the words `figure()` moved inside it. */
+  const pastTheFrame = () => {
+    const svg = document.querySelector('.fig-plot > svg') as SVGSVGElement & {
+      moved?: { text: string }[];
+    };
+    const edge = svg.getBoundingClientRect();
+    return {
+      past: [...svg.querySelectorAll('text')]
+        .filter((t) => {
+          // A turned word's box is its em box on its side, wider than its letters; only flat words are compared.
+          const box = t.getBoundingClientRect(),
+            flat = Math.abs(t.getCTM()?.b ?? 0) < 1e-3;
+          return flat && box.width && (box.right > edge.right + 0.5 || box.left < edge.left - 0.5);
+        })
+        .map((t) => t.textContent),
+      moved: (svg.moved ?? []).map((m) => m.text),
+    };
+  };
+
+  it('names lines that end together whole at their ends, at every width', async () => {
+    // Moved apart, the names start 16 px past the plot: the kit keeps that room beside it.
+    for (const { at, seen } of await drawn('names-at-ends-that-meet', false, pastTheFrame))
+      expect(seen, at).toEqual({ past: [], moved: [] });
+  });
+
+  it('says at each width what the receipt says of the names that read on hover', async () => {
+    // At 760 px the panel draws 18 px, and one of C6a's names has no free place at that size.
+    const want = kit.dry(CASES.find((one) => one.name === 'C6a')!.data, run, { L });
+    const said = await drawn('C6a', false, () => (window as { __said?: string[] }).__said ?? []);
+    for (const { at, seen } of said)
+      expect(seen, at).toEqual(want.widths!.find((w) => at.endsWith(` ${w.width}px`))!.said);
+    expect(said.find(({ at }) => at === 'light 760px')!.seen).toEqual([
+      'At 760px 1 name had no free place and reads on hover: Scan: stable.',
+    ]);
+  });
+});
+
+describe.skipIf(!browser)('a custom figure drawn by the page', () => {
+  /** A survival plot that writes each arm's name 6 px past the plot's right edge, where `axes` left no room. */
+  const ends = (names: [string, string]) => ({
+    title: 'Treatment keeps more patients event free',
+    caption: 'Kaplan-Meier estimate, 120 patients a group.',
+    html: '<div id="plot"></div>',
+    script: `const V = BioRouterViz, plot = document.getElementById('plot');
+const months = [0, 6, 12, 18, 24], arms = [[${json(names[0])}, [1, 0.86, 0.74, 0.66, 0.6]], [${json(names[1])}, [1, 0.78, 0.58, 0.46, 0.38]]];
+V.figure(plot, {
+  height: 300,
+  draw(svg, size) {
+    const a = V.axes(svg, { ...size, x: { domain: [0, 24], title: 'Time (Months)' }, y: { domain: [0, 1], title: 'Event free (Share)' } });
+    const color = V.colors(arms.map(([n]) => n));
+    arms.forEach(([name, s], i) => V.el(svg, 'path', { d: months.map((m, j) => (j ? 'L' : 'M') + a.x(m) + ' ' + a.y(s[j])).join(''), stroke: V.lineOf(color[i]), 'stroke-width': 2, fill: 'none', 'data-s': i }));
+    arms.forEach(([name, s], i) => V.write(svg, name, { x: a.plot.right + 6, y: a.y(s.at(-1)) + size.size * 0.35, 'font-size': size.size, fill: V.lineOf(color[i]) }));
+    return arms.flatMap(([name, s], i) => months.map((m, j) => ({ x: a.x(m), y: a.y(s[j]), r: 3, s: i, value: Math.round(s[j] * 100) + '%', name: name + ', month ' + m })));
+  },
+});`,
+  });
+  /** The figure at a width: the words past its frame, the words moved inside, and what the page told the chat. */
+  const shown = async (data: ReturnType<typeof ends>, mode: 'light' | 'dark', width: number) => {
+    const page = await browser!.newPage({ viewport: { width: width + 16, height: 600 } });
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    try {
+      const html = customDocumentOf(data, mode);
+      await page.route(HOST, (route) => route.fulfill({ contentType: 'text/html', body: html }));
+      await page.goto(HOST);
+      // The page's own check runs 1.5 s after it draws; what it would send the chat is kept here.
+      await page.evaluate(() => {
+        const told: string[] = [];
+        const viz = (window as unknown as { BioRouterViz: { flaw: (...said: string[]) => void } })
+          .BioRouterViz;
+        viz.flaw = (...said) => told.push(said.filter(Boolean).join(' | '));
+        (window as unknown as { __flaws: string[] }).__flaws = told;
+      });
+      await page.waitForTimeout(1800);
+      const seen = await page.evaluate(() => {
+        const svg = document.querySelector('#figure svg') as SVGSVGElement & {
+          moved?: { text: string }[];
+        };
+        const edge = svg.getBoundingClientRect();
+        return {
+          past: [...svg.querySelectorAll('text')]
+            .filter((t) => {
+              const box = t.getBoundingClientRect(),
+                flat = Math.abs(t.getCTM()?.b ?? 0) < 1e-3;
+              return (
+                flat && box.width && (box.right > edge.right + 0.5 || box.left < edge.left - 0.5)
+              );
+            })
+            .map((t) => t.textContent),
+          moved: (svg.moved ?? []).map((m) => m.text),
+          flaws: (window as unknown as { __flaws: string[] }).__flaws,
+        };
+      });
+      return { ...seen, errors };
+    } finally {
+      await page.close();
+    }
+  };
+
+  it('gives names written past the plot the room they need, at every width', async () => {
+    for (const mode of ['light', 'dark'] as const)
+      for (const width of [760, 360])
+        expect(
+          await shown(ends(['Treatment', 'Control']), mode, width),
+          `${mode} ${width}px`
+        ).toEqual({
+          past: [],
+          moved: [],
+          flaws: [],
+          errors: [],
+        });
+  });
+
+  it('moves names too long for that room inside the drawing, and says which', async () => {
+    const long = ends(['Treatment at the high dose', 'Control at the usual dose']);
+    for (const mode of ['light', 'dark'] as const) {
+      const seen = await shown(long, mode, 360);
+      expect(seen.past, mode).toEqual([]);
+      expect(seen.moved, mode).toEqual(['Treatment at the high dose', 'Control at the usual dose']);
+      expect(seen.flaws, mode).toHaveLength(1);
+      expect(seen.flaws[0], mode).toMatch(
+        /^At 360px "Treatment at the high dose" and "Control at the usual dose" ran past the right edge of the drawing and were moved inside it; leave them room, as V\.axes\(svg, \{\.\.\.s, right: \d+, x, y\}\)\./
+      );
+      expect(seen.errors, mode).toEqual([]);
+      // Wide enough, the same names have their room.
+      expect(await shown(long, mode, 760), `${mode} 760px`).toMatchObject({
+        past: [],
+        moved: [],
+        flaws: [],
+      });
+    }
   });
 });
