@@ -1627,7 +1627,7 @@
    "payload": "volcano",
    "look": "{\"color\": \"green\"",
    "canonical": null,
-   "say": "Look: Not applied as asked: look is not JSON, so the default look stays; it takes settings, such as {\"text\": \"larger\", \"only\": {\"top\": 2}, \"rules\": [{\"marks\": \"TP53\", \"color\": \"navy\"}]}.",
+   "say": "Look: Not applied as asked: look is not JSON, so the default look stays; it takes settings, such as {\"text\": \"larger\", \"only\": {\"top\": 2}, \"rules\": [{\"marks\": \"TP53\", \"color\": \"navy\"}]} (describe_figure with look: true lists every word).",
    "styles": []
   },
   {
@@ -4246,7 +4246,7 @@
     ]
    },
    "canonical": null,
-   "say": "Look: Not applied as asked: \"sizee\" is not something a rule can set (color, size, shape, hollow, opacity, width, dash, label, hidden, order, ring, edge, key), such as {\"marks\": \"TP53\", \"color\": \"navy\"}; rule 1 sets nothing, so it was skipped; \"sparkle\" is not a look setting; use text, only, palette or rules, such as {\"text\": \"larger\", \"only\": {\"top\": 2}, \"rules\": [{\"marks\": \"TP53\", \"color\": \"navy\"}]}; color \"grean\" is not a color (green, light blue, #1b9e77, a CSS name, {light, dark} or \"default\").",
+   "say": "Look: Not applied as asked: \"sizee\" is not something a rule can set (color, size, shape, hollow, opacity, width, dash, label, hidden, order, ring, edge, key), such as {\"marks\": \"TP53\", \"color\": \"navy\"}; rule 1 sets nothing, so it was skipped; \"sparkle\" is not a look setting; use text, only, palette or rules, such as {\"text\": \"larger\", \"only\": {\"top\": 2}, \"rules\": [{\"marks\": \"TP53\", \"color\": \"navy\"}]} (describe_figure with look: true lists every word); color \"grean\" is not a color (green, light blue, #1b9e77, a CSS name, {light, dark} or \"default\").",
    "styles": []
   },
   {
@@ -6519,7 +6519,7 @@
     "valueOf": 1
    },
    "canonical": null,
-   "say": "Look: Not applied as asked: palette \"toString\" is not known (palettes: default, other, okabe-ito, tol-muted, tol-bright, grey, viridis, cividis, a list of colors, or {\"group\": \"color\"}); \"valueOf\" is not a look setting; use text, only, palette or rules, such as {\"text\": \"larger\", \"only\": {\"top\": 2}, \"rules\": [{\"marks\": \"TP53\", \"color\": \"navy\"}]}; color \"constructor\" is not a color (green, light blue, #1b9e77, a CSS name, {light, dark} or \"default\").",
+   "say": "Look: Not applied as asked: palette \"toString\" is not known (palettes: default, other, okabe-ito, tol-muted, tol-bright, grey, viridis, cividis, a list of colors, or {\"group\": \"color\"}); \"valueOf\" is not a look setting; use text, only, palette or rules, such as {\"text\": \"larger\", \"only\": {\"top\": 2}, \"rules\": [{\"marks\": \"TP53\", \"color\": \"navy\"}]} (describe_figure with look: true lists every word); color \"constructor\" is not a color (green, light blue, #1b9e77, a CSS name, {light, dark} or \"default\").",
    "styles": []
   },
   {
@@ -9144,7 +9144,7 @@
    },
    "styles": [],
    "canonical": null,
-   "say": "Look: Not applied as asked: \"sparkle\" and \"glow\" are not look settings; use text, only, palette or rules, such as {\"text\": \"larger\", \"only\": {\"top\": 2}, \"rules\": [{\"marks\": \"TP53\", \"color\": \"navy\"}]}."
+   "say": "Look: Not applied as asked: \"sparkle\" and \"glow\" are not look settings; use text, only, palette or rules, such as {\"text\": \"larger\", \"only\": {\"top\": 2}, \"rules\": [{\"marks\": \"TP53\", \"color\": \"navy\"}]} (describe_figure with look: true lists every word)."
   },
   {
    "name": "a size that is a word or a small number is times the default",
@@ -9946,7 +9946,7 @@
    "payload": "longBars",
    "look": "make the text larger and the bars vertical",
    "canonical": null,
-   "say": "Look: Not applied as asked: look is not JSON, so the default look stays; it takes settings, such as {\"text\": \"larger\", \"only\": {\"top\": 2}, \"rules\": [{\"marks\": \"TP53\", \"color\": \"navy\"}]}.",
+   "say": "Look: Not applied as asked: look is not JSON, so the default look stays; it takes settings, such as {\"text\": \"larger\", \"only\": {\"top\": 2}, \"rules\": [{\"marks\": \"TP53\", \"color\": \"navy\"}]} (describe_figure with look: true lists every word).",
    "styles": []
   },
   {
@@ -10011,6 +10011,351 @@
    },
    "canonical": null,
    "say": "Look: Done as asked, but the bars may run sideways so their names fit, unless the look says {\"bars\": \"upright\"}.",
+   "styles": []
+  },
+  {
+   "name": "a setting named for marks is the rule it names",
+   "kind": "chart.bar",
+   "payload": "spread",
+   "look": {
+    "error_bars": false,
+    "raw points": "larger",
+    "errorBarWidth": 2
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "error bars",
+      "hidden": true
+     },
+     {
+      "marks": "raw points",
+      "size": "x1.5"
+     },
+     {
+      "marks": "error bar",
+      "width": 2
+     }
+    ]
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "error",
+     "i": 0,
+     "base": {
+      "color": "#2a2520",
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#2a2520",
+      "width": 2,
+      "hidden": true
+     }
+    },
+    {
+     "type": "error",
+     "i": 0,
+     "base": {
+      "color": "#2a2520",
+      "width": 1.5
+     },
+     "mode": "dark",
+     "out": {
+      "color": "#2a2520",
+      "width": 2,
+      "hidden": true
+     }
+    },
+    {
+     "type": "raw",
+     "i": 4,
+     "base": {
+      "color": "#2a2520",
+      "size": 6
+     },
+     "mode": "light",
+     "out": {
+      "color": "#2a2520",
+      "size": 9
+     }
+    },
+    {
+     "type": "raw",
+     "i": 4,
+     "base": {
+      "color": "#2a2520",
+      "size": 6
+     },
+     "mode": "dark",
+     "out": {
+      "color": "#2a2520",
+      "size": 9
+     }
+    },
+    {
+     "type": "bar",
+     "i": 0,
+     "base": {
+      "color": "#5083B2"
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2"
+     }
+    },
+    {
+     "type": "bar",
+     "i": 0,
+     "base": {
+      "color": "#5083B2"
+     },
+     "mode": "dark",
+     "out": {
+      "color": "#5083B2"
+     }
+    }
+   ]
+  },
+  {
+   "name": "a mark word takes a color, a size word or false",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "points": "terracotta",
+    "caption": false,
+    "title": "larger"
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "points",
+      "color": "terracotta"
+     },
+     {
+      "marks": "caption",
+      "hidden": true
+     },
+     {
+      "marks": "title",
+      "size": "x1.5"
+     }
+    ]
+   },
+   "say": "Look: Done as asked, but every group now has one color, so color no longer tells them apart; a shape per group (shapes: true) would.",
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 7
+     },
+     "mode": "light",
+     "out": {
+      "color": "#C57849",
+      "size": 7
+     }
+    },
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 7
+     },
+     "mode": "dark",
+     "out": {
+      "color": "#DA8C62",
+      "size": 7
+     }
+    },
+    {
+     "type": "title",
+     "i": 0,
+     "base": {
+      "color": "#2a2520",
+      "size": 18
+     },
+     "mode": "light",
+     "out": {
+      "color": "#2a2520",
+      "size": 27
+     }
+    },
+    {
+     "type": "title",
+     "i": 0,
+     "base": {
+      "color": "#2a2520",
+      "size": 18
+     },
+     "mode": "dark",
+     "out": {
+      "color": "#2a2520",
+      "size": 27
+     }
+    },
+    {
+     "type": "caption",
+     "i": 0,
+     "base": {
+      "color": "#2a2520",
+      "size": 13
+     },
+     "mode": "light",
+     "out": {
+      "color": "#2a2520",
+      "size": 13,
+      "hidden": true
+     }
+    },
+    {
+     "type": "caption",
+     "i": 0,
+     "base": {
+      "color": "#2a2520",
+      "size": 13
+     },
+     "mode": "dark",
+     "out": {
+      "color": "#2a2520",
+      "size": 13,
+      "hidden": true
+     }
+    }
+   ]
+  },
+  {
+   "name": "a mark word with an object of changes is that rule",
+   "kind": "chart.bar",
+   "payload": "spread",
+   "look": {
+    "error bars": {
+     "color": "navy",
+     "opacity": 0.5
+    }
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "error bars",
+      "color": "navy",
+      "opacity": 0.5
+     }
+    ]
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "error",
+     "i": 0,
+     "base": {
+      "color": "#2a2520",
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#03266D",
+      "width": 1.5,
+      "opacity": 0.5
+     }
+    },
+    {
+     "type": "error",
+     "i": 0,
+     "base": {
+      "color": "#2a2520",
+      "width": 1.5
+     },
+     "mode": "dark",
+     "out": {
+      "color": "#72A8DA",
+      "width": 1.5,
+      "opacity": 0.5
+     }
+    }
+   ]
+  },
+  {
+   "name": "a mark word whose value is not plain says the rule to write",
+   "kind": "chart.bar",
+   "payload": "spread",
+   "look": {
+    "error_bars": "sparkly",
+    "raw_points": {
+     "top": 3,
+     "color": "red"
+    }
+   },
+   "canonical": null,
+   "say": "Look: Not applied as asked: \"error_bars\": \"sparkly\" was not read; to change the error bars, write a rule, such as {\"rules\": [{\"marks\": \"error bars\", \"hidden\": true}]}; \"raw_points\" was not read; to change some of the raw points, write a rule, such as {\"rules\": [{\"marks\": {\"mark\": \"raw points\", \"top\": 3}, \"color\": \"navy\"}]}.",
+   "styles": []
+  },
+  {
+   "name": "bars with a color are the bars, a way is still the way",
+   "kind": "chart.bar",
+   "payload": "bar",
+   "look": {
+    "bars": "terracotta"
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "bars",
+      "color": "terracotta"
+     }
+    ]
+   },
+   "say": "Look: Done as asked, but every group now has one color, so color no longer tells them apart.",
+   "styles": [
+    {
+     "type": "bar",
+     "i": 0,
+     "base": {
+      "color": "#5083B2"
+     },
+     "mode": "light",
+     "out": {
+      "color": "#C57849"
+     }
+    },
+    {
+     "type": "bar",
+     "i": 0,
+     "base": {
+      "color": "#5083B2"
+     },
+     "mode": "dark",
+     "out": {
+      "color": "#DA8C62"
+     }
+    }
+   ]
+  },
+  {
+   "name": "a look that is no object says what a look is",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": 42,
+   "canonical": null,
+   "say": "Look: Not applied as asked: look must be an object of settings, such as {\"text\": \"larger\", \"only\": {\"top\": 2}, \"rules\": [{\"marks\": \"TP53\", \"color\": \"navy\"}]}.",
+   "styles": []
+  },
+  {
+   "name": "a rule with no change shows one",
+   "kind": "volcano",
+   "payload": "volcano",
+   "look": {
+    "rules": [
+     {
+      "marks": "TP53"
+     }
+    ]
+   },
+   "canonical": null,
+   "say": "Look: Not applied as asked: rule 1 sets nothing, so it was skipped; give it a change, such as {\"marks\": \"TP53\", \"color\": \"navy\"}.",
    "styles": []
   }
  ],

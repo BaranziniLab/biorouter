@@ -14,7 +14,7 @@ mod color;
 mod js;
 mod marks;
 
-pub use marks::reference;
+pub use marks::{reference, reference_any};
 use marks::{Bind, Env};
 use serde::{Deserialize, Deserializer};
 use serde_json::{json, Map, Value};
@@ -1100,6 +1100,8 @@ fn plain_data(v: &Value) -> Option<Value> {
 /// One look that works, given with whatever could not be read, so the next call lands.
 const EXAMPLE: &str =
     r#"{"text": "larger", "only": {"top": 2}, "rules": [{"marks": "TP53", "color": "navy"}]}"#;
+/// Where the model finds every word a look takes.
+const EVERY_WORD: &str = "describe_figure with look: true lists every word";
 
 /// Names of settings nobody has, with the ones to use.
 fn say_strange(strange: &[String], issues: &mut Issues) {
@@ -1110,7 +1112,7 @@ fn say_strange(strange: &[String], issues: &mut Issues) {
             "is not a look setting"
         };
         issues.say(format!(
-            "{} {are}; use text, only, palette or rules, such as {EXAMPLE}",
+            "{} {are}; use text, only, palette or rules, such as {EXAMPLE} ({EVERY_WORD})",
             strange[..strange.len().min(4)].join(" and ")
         ));
     }
@@ -1211,6 +1213,122 @@ fn longest_bar_name(names: &str, payload: &Value) -> usize {
         .unwrap_or(0)
 }
 
+/// A key that names marks the way a model writes one ("error_bars", "errorBars", "error-bars"), with the change
+/// after it where one is written ("error_bar_width"): the mark word and the change's name. look.mjs has the same.
+fn mark_key(given: &str) -> Option<(String, Option<String>)> {
+    let mut spaced = String::with_capacity(given.len() + 4);
+    let mut after_small = false;
+    for c in given.chars() {
+        if c.is_ascii_uppercase() && after_small {
+            spaced.push(' ');
+        }
+        after_small = c.is_ascii_lowercase() || c.is_ascii_digit();
+        spaced.push(if c == '-' { ' ' } else { c });
+    }
+    let folded = lower(&spaced);
+    let words: Vec<&str> = folded.split(' ').filter(|w| !w.is_empty()).collect();
+    let whole = words.join(" ");
+    if marks::mark_type_of(&whole).is_some() {
+        return Some((whole, None));
+    }
+    let changes = |name: &str| key_of(name, &W.keys.set, &W.keys.set_aliases).is_some();
+    (1..words.len()).rev().find_map(|cut| {
+        let head = words[..cut].join(" ");
+        marks::mark_type_of(&head)?;
+        let tail = [words[cut..].join(" "), words[cut..].concat()];
+        let change = tail.into_iter().find(|name| changes(name))?;
+        Some((head, Some(change)))
+    })
+}
+
+/// What a bare value given to a mark word changes, where that is plain: false hides the marks, a size word or a
+/// number sizes them, a color word colors them, a dash or a shape word draws them so. None where it is not plain,
+/// or the marks take no such change.
+fn mark_change(mark: &str, v: &Value) -> Option<(&'static str, Value)> {
+    const HIDE: [&str; 7] = ["hide", "hidden", "none", "off", "no", "remove", "invisible"];
+    const SHOW: [&str; 5] = ["show", "shown", "on", "yes", "visible"];
+    let can = marks::can(mark)?;
+    let sized = ["size", "width"].into_iter().find(|key| can.contains(key));
+    let (key, value) = match v {
+        Value::Bool(on) => ("hidden", Value::Bool(!on)),
+        Value::Number(_) => (sized?, v.clone()),
+        Value::String(s) => {
+            let word = lower(s);
+            if HIDE.contains(&word.as_str()) {
+                ("hidden", Value::Bool(true))
+            } else if SHOW.contains(&word.as_str()) {
+                ("hidden", Value::Bool(false))
+            } else if is_default_word(v) {
+                return None;
+            } else if amount(v, &W.steps, &SCREEN_UNITS).is_some() {
+                (sized?, v.clone())
+            } else if color(v).is_some_and(|c| c.ink != Ink::Nothing) {
+                ("color", v.clone())
+            } else if can.contains(&"dash") && dash(v).is_some() {
+                ("dash", v.clone())
+            } else if can.contains(&"shape") && shape(v).is_some() {
+                ("shape", v.clone())
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    can.contains(&key).then_some((key, value))
+}
+
+/// A setting named for marks, where its meaning is plain: {"error_bars": false}, {"points": "terracotta"},
+/// {"error_bar_width": 2} or {"caption": {"size": "smaller"}}. It is the rule a model would have written.
+fn mark_rule(given: &str, v: &Value) -> Option<Value> {
+    let (word, change) = mark_key(given)?;
+    let mark = marks::mark_type_of(&word)?;
+    let mut rule = Map::from_iter([("marks".to_string(), Value::from(word))]);
+    match (change, v) {
+        (Some(change), _) => {
+            rule.insert(change, v.clone());
+        }
+        // An object of changes; one that also says which of the marks ({"top": 3}) is a rule to write out.
+        (None, Value::Object(map)) => {
+            let selects = |k: &String| {
+                SELECTORS.contains(&k.as_str())
+                    || (key_of(k, &W.keys.marks, &W.keys.marks_aliases).is_some()
+                        && !W.keys.set.contains(k))
+            };
+            if map.is_empty() || map.keys().any(selects) {
+                return None;
+            }
+            rule.extend(map.clone());
+        }
+        (None, _) => {
+            let (key, value) = mark_change(mark, v)?;
+            rule.insert(key.into(), value);
+        }
+    }
+    Some(Value::Object(rule))
+}
+
+/// Why a setting named for marks was not read, with the rule that would be.
+fn unread_mark_rule(given: &str, v: &Value) -> Option<String> {
+    let (word, _) = mark_key(given)?;
+    let mark = marks::mark_type_of(&word)?;
+    if v.is_object() {
+        return Some(format!(
+            "{} was not read; to change some of the {word}, write a rule, such as {{\"rules\": [{{\"marks\": {{\"mark\": \"{word}\", \"top\": 3}}, \"color\": \"navy\"}}]}}",
+            quote(given)
+        ));
+    }
+    let change = if marks::can(mark).is_some_and(|can| can.contains(&"hidden")) {
+        r#""hidden": true"#
+    } else {
+        r#""color": "navy""#
+    };
+    Some(format!(
+        "{}: {} was not read; to change the {word}, write a rule, such as {{\"rules\": [{{\"marks\": \"{word}\", {change}}}]}}",
+        quote(given),
+        shown(v)
+    ))
+}
+
 /// A look (an object, its JSON text, or a bare list of rules) in the form the rest of this file reads.
 fn normalize(raw: &Value, issues: &mut Issues) -> Option<Look> {
     let parsed;
@@ -1231,7 +1349,7 @@ fn normalize(raw: &Value, issues: &mut Issues) -> Option<Look> {
                 }
                 None => {
                     issues.say(format!(
-                        "look is not JSON, so the default look stays; it takes settings, such as {EXAMPLE}"
+                        "look is not JSON, so the default look stays; it takes settings, such as {EXAMPLE} ({EVERY_WORD})"
                     ));
                     return None;
                 }
@@ -1240,16 +1358,18 @@ fn normalize(raw: &Value, issues: &mut Issues) -> Option<Look> {
         _ => {}
     }
     let Some(copied) = plain_data(given) else {
-        issues.say(
-            "look is not usable (nested too deeply or not plain data), so the default look stays",
-        );
+        issues.say(format!(
+            "look is not usable (nested too deeply or not plain data), so the default look stays; send plain settings, such as {EXAMPLE}"
+        ));
         return None;
     };
     let mut map = match copied {
         Value::Array(rules) => Map::from_iter([("rules".to_string(), Value::Array(rules))]),
         Value::Object(map) => map,
         _ => {
-            issues.say("look must be an object");
+            issues.say(format!(
+                "look must be an object of settings, such as {EXAMPLE}"
+            ));
             return None;
         }
     };
@@ -1262,6 +1382,12 @@ fn normalize(raw: &Value, issues: &mut Issues) -> Option<Look> {
     let mut reset: Vec<&'static str> = Vec::new();
     let mut strange: Vec<String> = Vec::new();
     let mut only = None;
+    // Settings named for marks ({"error_bars": false}) are rules, each with a number of its own below the others'.
+    let mut marked: Vec<Rule> = Vec::new();
+    fn by_marks(r: &Value, marked: &mut Vec<Rule>, issues: &mut Issues) {
+        let i = -3 - marked.len() as i32;
+        marked.extend(rule(r, i, issues));
+    }
     for (given, v) in &map {
         let key = match key_of(given, &W.keys.look, &W.keys.look_aliases) {
             Some("only") if lists_rules(v) => Some("rules"),
@@ -1278,11 +1404,16 @@ fn normalize(raw: &Value, issues: &mut Issues) -> Option<Look> {
                 loose.insert(given.clone(), v.clone());
                 continue;
             }
-            match instead(given) {
-                Some(other) => {
+            if let Some(r) = mark_rule(given, v) {
+                by_marks(&r, &mut marked, issues);
+                continue;
+            }
+            match (instead(given), unread_mark_rule(given, v)) {
+                (Some(other), _) => {
                     issues.say(format!("{} is not a look setting: {other}", quote(given)))
                 }
-                None => strange.push(quote(given)),
+                (None, Some(unread)) => issues.say(unread),
+                (None, None) => strange.push(quote(given)),
             }
             continue;
         };
@@ -1291,6 +1422,16 @@ fn normalize(raw: &Value, issues: &mut Issues) -> Option<Look> {
             && v.as_str().map_or(v.is_null(), |s| lower(s) == "auto");
         if key != "rules" && key != "reset" && is_default_word(v) && !auto {
             reset.push(key);
+            continue;
+        }
+        // "bars": "terracotta" is about the bars themselves, not which way they run. A bare number or true is
+        // neither, so it is refused as before.
+        let no_way = (v.is_string() || v.is_object()) && v.as_str().and_then(bars_of).is_none();
+        if let Some(r) = (key == "bars" && no_way)
+            .then(|| mark_rule("bars", v))
+            .flatten()
+        {
+            by_marks(&r, &mut marked, issues);
             continue;
         }
         match key {
@@ -1308,6 +1449,12 @@ fn normalize(raw: &Value, issues: &mut Issues) -> Option<Look> {
         }
     }
     hold_sizes(&mut out, issues);
+    // They come before the rules written as rules, so those win.
+    if !marked.is_empty() {
+        out.rules.splice(..0, marked);
+        let over = out.rules.len().saturating_sub(W.limits.rules);
+        out.rules.drain(..over);
+    }
     // {"color": "green"} with no rule is a rule for the kind's main marks.
     if !loose.is_empty() {
         let mut whole = Map::from_iter([("marks".to_string(), json!("main"))]);
@@ -1375,7 +1522,7 @@ fn fit(map: &mut Map<String, Value>, issues: &mut Issues) -> bool {
     let kib = most / 1024;
     if used > most {
         issues.say(format!(
-            "look is over {kib} KiB even without rules, so the default look stays"
+            "look is over {kib} KiB even without rules, so the default look stays; send only what differs, such as {EXAMPLE}"
         ));
         return false;
     }
@@ -2220,6 +2367,7 @@ fn rule(r: &Value, i: i32, issues: &mut Issues) -> Option<Rule> {
     }
     let mut set: Set = Vec::new();
     let mut bits = Map::new();
+    let said = issues.0.len();
     for (given, v) in &flat {
         if Some(given.as_str()) == marks_key || ["why", "note", "comment"].contains(&given.as_str())
         {
@@ -2247,6 +2395,8 @@ fn rule(r: &Value, i: i32, issues: &mut Issues) -> Option<Rule> {
             )),
         }
     }
+    // A rule with no change at all is shown one; a change it could not read has already been said.
+    let quiet = issues.0.len() == said;
     let from = issues.0.len();
     let chosen = match marks_key.map(|k| (k, &given[k])) {
         Some(("mark", v)) if mark_word(v).is_some() => Some(json!({ "mark": v })),
@@ -2268,7 +2418,15 @@ fn rule(r: &Value, i: i32, issues: &mut Issues) -> Option<Rule> {
     }
     if set.is_empty() {
         if i >= 0 {
-            issues.say(format!("rule {} sets nothing, so it was skipped", i + 1));
+            let example = if quiet {
+                r#"; give it a change, such as {"marks": "TP53", "color": "navy"}"#
+            } else {
+                ""
+            };
+            issues.say(format!(
+                "rule {} sets nothing, so it was skipped{example}",
+                i + 1
+            ));
         }
         return None;
     }

@@ -394,7 +394,7 @@ fn body_share(mark: &str, mode: &str) -> f64 {
     share.flatten().unwrap_or(1.0)
 }
 
-fn can(mark: &str) -> Option<&'static [&'static str]> {
+pub(super) fn can(mark: &str) -> Option<&'static [&'static str]> {
     CAN.iter()
         .chain(&CAN_PARTS)
         .find(|(t, _)| *t == mark)
@@ -2826,14 +2826,13 @@ pub fn reference(kind: &str) -> String {
     } else {
         format!(" Only some of these: {}.", less.join("; "))
     };
-    let rules = W.limits.rules;
     let on_lines = if adapter.direct_key == Some(true) {
         ""
     } else {
         " (marks only where lines end in names)"
     };
     let axes = if adapter.axes.is_some() {
-        "x, y: {title, min, max, log, reverse, ticks}."
+        AXES
     } else {
         "This kind has no x or y axis."
     };
@@ -2842,40 +2841,117 @@ pub fn reference(kind: &str) -> String {
     } else {
         "value > 2"
     };
-    let gap = if adapter.main == "bar" {
-        " gap: the space between bars (\"larger\", \"none\")."
-    } else {
-        ""
-    };
-    let bars = if adapter.turns.is_some() {
-        " bars: upright or sideways."
-    } else {
-        ""
-    };
+    let gap = if adapter.main == "bar" { GAP } else { "" };
+    let bars = if adapter.turns.is_some() { BARS } else { "" };
     [
         format!("Look for {kind}. Send only what differs; the rest stays the default."),
         format!("Marks: {marks}, title, axis, tick, key, caption."),
-        "text, width, height: 12, \"8pt\", \"85mm\", \"x1.2\" or \"120%\" of the default, \"+2\", \"larger\" or \"a bit smaller\" than now; width also \"half\"; height also \"4:3\", \"square\".".into(),
+        SIZES.into(),
+        palette_line(on_lines, &without),
+        axes.into(),
+        rules_line(),
+        ONLY.into(),
+        marks_line(test, r#""points", "lines", "names", "title""#),
+        rule_line(&format!("{gap}{bars}{less}")),
+        COLORS.into(),
+        NOT_LOOK.into(),
+        custom_line(
+            "this kind lacks",
+            "describe_figure with source: true gives this drawing",
+        ),
+    ]
+    .join("\n")
+}
+
+/// The mark words the answer for any kind names; each reads as a mark type (a test holds it).
+pub(super) const ANY_MARK_WORDS: [&str; 11] = [
+    "points",
+    "lines",
+    "bars",
+    "boxes",
+    "names",
+    "error bars",
+    "raw points",
+    "title",
+    "axis",
+    "key",
+    "caption",
+];
+
+/// The answer `describe_figure` gives for a look with no kind: every setting a look takes and what it does, its
+/// values read from look-words.json.
+pub fn reference_any() -> String {
+    let words: Vec<String> = ANY_MARK_WORDS.iter().map(|w| format!("\"{w}\"")).collect();
+    [
+        "A look, for any kind. Send only what differs. Ask again with a `kind` for its marks and fields.".into(),
+        SIZES.into(),
         format!(
-            "palette: {}; or a list [\"navy\", \"gold\"]; or {{\"Treated\": \"#18A0FB\"}}. legend: {}{on_lines}. grid: true or false. labels: {} or a number. shapes: true (a shape per group, a dash per line). font: {} and more. preset: {}.{without}",
+            "palette: {}; a list [\"navy\", \"gold\"]; or {{\"Treated\": \"#18A0FB\"}}. legend: {}. grid: true or false. labels: {} or a number. shapes: true (a shape per group). font: {} and more. preset: {}.",
             super::names(&W.palettes),
             W.legend.join(", "),
             W.labels.join(", "),
             [0, 3].map(|k| W.fonts[k].as_str()).join(", "),
             super::names(&W.presets)
         ),
-        axes.into(),
-        format!("rules, flat: [{{\"marks\": \"TP53\", \"size\": \"larger\", \"label\": true}}], later wins, at most {rules}."),
-        "only: what keeps its color, the rest turn gray: \"TP53\", a list or {\"top\": 2}.".into(),
-        format!("marks: a name, a group, a mark word (\"points\", \"lines\", \"names\", \"title\"), \"TP*\", a list, or {{\"where\": \"{test}\", \"top\": 10, \"bottom\": 3, \"group\": [...], \"not\": ...}}."),
+        format!("Where a kind has them: {AXES}{GAP}{BARS}"),
+        rules_line(),
+        ONLY.into(),
+        "reset: true takes a stored look back to the default; a list [\"palette\"] takes back only those.".into(),
+        format!("marks: a name, a group, a mark word ({}), a list, or {{\"top\": 10, \"group\": [...], \"where\": \"value > 2\"}}.", words.join(", ")),
+        r#"A mark word is also a setting: {"error bars": false}, {"points": "terracotta"}, {"caption": {"size": "smaller"}}."#.into(),
         format!(
-            "In a rule: color, size, shape ({}), hollow, opacity, width, dash ({}), label (true, false or text), ring, edge, hidden, order (front, back), key (this rule's name in the key, or false). \"default\" takes any setting or change back.{gap}{bars}{less}",
+            "In a rule: {}. shape: {}. dash: {}. order: front or back. label: true, false or text. \"default\" takes a setting back.",
+            W.keys.set.join(", "),
             W.shapes.join(", "),
             super::names(&W.dashes)
         ),
-        "Colors: a word (green, light blue, navy, \"slightly lighter\") takes the palette's own color; #18A0FB, a CSS name or \"UCSF navy\" is kept, and moved only where it would be hard to see; {\"light\": ..., \"dark\": ...} is always kept; \"other\" is the quiet gray.".into(),
-        "Not look: a cut-off or overlapping figure is a fault, say so; dropped points, another kind or new groups change the data; a file or dpi is an export.".into(),
-        format!("When the request needs marks or layers this kind lacks, another geometry, or more than {rules} rules, use kind custom: describe_figure with source: true gives this drawing to start from."),
+        "Colors: a word (green, navy, \"slightly lighter\") takes the palette's own color; #18A0FB or a CSS name is kept; \"other\" is the quiet gray.".into(),
     ]
     .join("\n")
+}
+
+const SIZES: &str = "text, width, height: 12, \"8pt\", \"85mm\", \"x1.2\" or \"120%\" of the default, \"+2\", \"larger\" or \"a bit smaller\" than now; width also \"half\"; height also \"4:3\", \"square\".";
+const AXES: &str = "x, y: {title, min, max, log, reverse, ticks}.";
+const GAP: &str = " gap: the space between bars (\"larger\", \"none\").";
+const BARS: &str = " bars: upright or sideways.";
+const ONLY: &str =
+    "only: what keeps its color, the rest turn gray: \"TP53\", a list or {\"top\": 2}.";
+const COLORS: &str = "Colors: a word (green, light blue, navy, \"slightly lighter\") takes the palette's own color; #18A0FB, a CSS name or \"UCSF navy\" is kept, and moved only where it would be hard to see; {\"light\": ..., \"dark\": ...} is always kept; \"other\" is the quiet gray.";
+const NOT_LOOK: &str = "Not look: a cut-off or overlapping figure is a fault, say so; dropped points, another kind or new groups change the data; a file or dpi is an export.";
+
+fn palette_line(on_lines: &str, without: &str) -> String {
+    format!(
+        "palette: {}; or a list [\"navy\", \"gold\"]; or {{\"Treated\": \"#18A0FB\"}}. legend: {}{on_lines}. grid: true or false. labels: {} or a number. shapes: true (a shape per group, a dash per line). font: {} and more. preset: {}.{without}",
+        super::names(&W.palettes),
+        W.legend.join(", "),
+        W.labels.join(", "),
+        [0, 3].map(|k| W.fonts[k].as_str()).join(", "),
+        super::names(&W.presets)
+    )
+}
+
+fn rules_line() -> String {
+    format!(
+        "rules, flat: [{{\"marks\": \"TP53\", \"size\": \"larger\", \"label\": true}}], later wins, at most {}.",
+        W.limits.rules
+    )
+}
+
+fn marks_line(test: &str, words: &str) -> String {
+    format!("marks: a name, a group, a mark word ({words}), \"TP*\", a list, or {{\"where\": \"{test}\", \"top\": 10, \"bottom\": 3, \"group\": [...], \"not\": ...}}.")
+}
+
+fn rule_line(extra: &str) -> String {
+    format!(
+        "In a rule: color, size, shape ({}), hollow, opacity, width, dash ({}), label (true, false or text), ring, edge, hidden, order (front, back), key (this rule's name in the key, or false). \"default\" takes any setting or change back.{extra}",
+        W.shapes.join(", "),
+        super::names(&W.dashes)
+    )
+}
+
+fn custom_line(lacks: &str, how: &str) -> String {
+    format!(
+        "When the request needs marks or layers {lacks}, another geometry, or more than {} rules, use kind custom: {how} to start from.",
+        W.limits.rules
+    )
 }

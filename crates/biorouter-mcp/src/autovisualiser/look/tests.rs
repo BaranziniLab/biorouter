@@ -648,3 +648,183 @@ fn random_looks_read_as_the_page_reads_them() {
     }
     assert_eq!(wrong, 0, "of {}", all.len() + merges.len());
 }
+
+/// Every `{...}` written in a line of text, as JSON.
+fn objects_in(line: &str) -> Vec<Value> {
+    let (mut out, mut depth, mut start) = (Vec::new(), 0, 0);
+    for (at, c) in line.char_indices() {
+        match c {
+            '{' => {
+                if depth == 0 {
+                    start = at;
+                }
+                depth += 1;
+            }
+            '}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    out.extend(
+                        line.get(start..=at)
+                            .and_then(|text| serde_json::from_str::<Value>(text).ok()),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// What `describe_figure` gives for a look with no kind names every setting look-words.json has, each with
+/// what it takes; its mark words are mark words, and the settings named for marks it shows are read as rules.
+#[test]
+fn the_words_for_any_kind_name_every_setting_a_look_takes() {
+    let text = reference_any();
+    for key in &W.keys.look {
+        let named = regex::Regex::new(&format!(r"(?m)(^|[\s(]){key}[:,]")).unwrap();
+        assert!(named.is_match(&text), "{key} is not named: {text}");
+    }
+    let in_a_rule = text
+        .lines()
+        .find(|line| line.starts_with("In a rule:"))
+        .unwrap();
+    for key in &W.keys.set {
+        assert!(in_a_rule.contains(key.as_str()), "{key}: {in_a_rule}");
+    }
+    for word in marks::ANY_MARK_WORDS {
+        assert!(
+            marks::mark_type_of(word).is_some(),
+            "{word} is no mark word"
+        );
+    }
+    let shown = text
+        .lines()
+        .find(|line| line.starts_with("A mark word is also a setting"))
+        .unwrap();
+    let examples = objects_in(shown);
+    assert_eq!(examples.len(), 3, "{shown}");
+    for example in examples {
+        let mut issues = Issues::default();
+        let look = normalize(&example, &mut issues).expect("a look");
+        assert!(issues.lines().is_empty(), "{example}: {:?}", issues.lines());
+        assert_eq!(look.rules.len(), 1, "{example}");
+    }
+}
+
+/// A setting named for marks, as a model writes it, is the rule it would have written, in either spelling
+/// and with the change in its name; one whose meaning is not plain is said with the rule to write instead.
+#[test]
+fn a_setting_named_for_marks_is_read_as_its_rule() {
+    let rule_of = |look: Value| {
+        let mut issues = Issues::default();
+        let read =
+            normalize(&look, &mut issues).map(|look| canonical(&look).unwrap_or(Value::Null));
+        (read.unwrap_or(Value::Null), issues.lines())
+    };
+    for (look, rule) in [
+        (
+            json!({"error_bars": false}),
+            json!({"marks": "error bars", "hidden": true}),
+        ),
+        (
+            json!({"errorBars": "thicker"}),
+            json!({"marks": "error bars", "width": "x1.5"}),
+        ),
+        (
+            json!({"error-bars": "hide"}),
+            json!({"marks": "error bars", "hidden": true}),
+        ),
+        (
+            json!({"error_bar_width": 2}),
+            json!({"marks": "error bar", "width": 2}),
+        ),
+        (
+            json!({"points": "terracotta"}),
+            json!({"marks": "points", "color": "terracotta"}),
+        ),
+        (
+            json!({"caption": false}),
+            json!({"marks": "caption", "hidden": true}),
+        ),
+        (
+            json!({"title": "larger"}),
+            json!({"marks": "title", "size": "x1.5"}),
+        ),
+        (
+            json!({"lines": "dashed"}),
+            json!({"marks": "lines", "dash": "6 4"}),
+        ),
+        (
+            json!({"points": "triangle"}),
+            json!({"marks": "points", "shape": "triangle"}),
+        ),
+        (
+            json!({"bars": "terracotta"}),
+            json!({"marks": "bars", "color": "terracotta"}),
+        ),
+        (
+            json!({"raw points": {"size": "smaller", "opacity": 0.5}}),
+            json!({"marks": "raw points", "size": "x0.7", "opacity": 0.5}),
+        ),
+    ] {
+        let (read, said) = rule_of(look.clone());
+        assert_eq!(read, json!({"rules": [rule]}), "{look}");
+        assert!(said.is_empty(), "{look}: {said:?}");
+    }
+    // Still the setting it always was.
+    assert_eq!(
+        rule_of(json!({"bars": "sideways"})).0,
+        json!({"bars": "sideways"})
+    );
+    // A rule written as one wins over a setting named for the same marks.
+    let (read, _) =
+        rule_of(json!({"points": "navy", "rules": [{"marks": "points", "color": "gold"}]}));
+    assert_eq!(
+        read["rules"],
+        json!([{"marks": "points", "color": "navy"}, {"marks": "points", "color": "gold"}])
+    );
+    for (look, said) in [
+        (
+            json!({"error_bars": "sparkly"}),
+            r#""error_bars": "sparkly" was not read; to change the error bars, write a rule, such as {"rules": [{"marks": "error bars", "hidden": true}]}"#,
+        ),
+        (
+            json!({"points": {"top": 3, "color": "red"}}),
+            r#""points" was not read; to change some of the points, write a rule, such as {"rules": [{"marks": {"mark": "points", "top": 3}, "color": "navy"}]}"#,
+        ),
+        (
+            json!({"title": "Response by dose"}),
+            r#""title" is not a look setting: the title is the figure's own text (the title argument); its look is a rule such as {"marks": "title", "size": "larger"}"#,
+        ),
+    ] {
+        let (read, lines) = rule_of(look.clone());
+        assert_eq!(read, Value::Null, "{look}");
+        assert_eq!(lines, [said], "{look}");
+    }
+    // Every example these sentences give is a look that is read whole.
+    for line in [
+        rule_of(json!({"error_bars": "sparkly"})).1,
+        rule_of(json!({"points": {"top": 3}})).1,
+        rule_of(json!(42)).1,
+        rule_of(json!({"sparkle": true})).1,
+        rule_of(json!("make it nicer")).1,
+        rule_of(json!({"rules": [{"marks": "TP53"}]})).1,
+    ]
+    .concat()
+    {
+        let examples = objects_in(&line);
+        assert!(!examples.is_empty(), "{line}");
+        for example in examples {
+            let whole = if example.get("marks").is_some() {
+                json!({ "rules": [example] })
+            } else {
+                example
+            };
+            let (read, said) = rule_of(whole.clone());
+            assert!(
+                read.is_object() && said.is_empty(),
+                "{line}: {whole} gives {said:?}"
+            );
+        }
+    }
+}

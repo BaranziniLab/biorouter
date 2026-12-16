@@ -1848,12 +1848,7 @@ fn look_words(kind: Option<FigureKind>) -> String {
         // A plot's marks are the kit's ten types, the same under every main mark (`plot.point`, `plot.bar` ...).
         Some(FigureKind::Plot) => look::reference("plot.point").replacen("plot.point", "plot", 1),
         Some(kind) => look::reference(kind.slug()),
-        None => {
-            let words = look::reference("custom");
-            words
-                .replacen("Look for custom.", "A look, for any kind.", 1)
-                .replacen(&marks(&words), "Marks: ask again with a `kind` for its marks and fields.", 1)
-        }
+        None => look::reference_any(),
     }
 }
 
@@ -1940,7 +1935,7 @@ fn drawing(kind: FigureKind) -> Value {
 }
 
 /// Parameters for `describe_figure`.
-#[derive(Debug, Default, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
+#[derive(Debug, Default, Serialize, rmcp::schemars::JsonSchema)]
 pub struct DescribeFigureParams {
     /// A single kind to describe in full. Omit for the one-line catalog of
     /// every kind.
@@ -1952,6 +1947,43 @@ pub struct DescribeFigureParams {
     /// true: this kind's drawing script, to start a custom figure from.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub source: bool,
+}
+
+/// `kind` named as a look ("look", "looks", "style") asks for the words of a look, as `look: true` does, rather
+/// than failing as an unknown kind: a model that wants the look grammar reaches for it there first.
+fn names_a_look(kind: &str) -> bool {
+    matches!(
+        kind.trim().to_ascii_lowercase().as_str(),
+        "look" | "looks" | "style" | "styles" | "look words"
+    )
+}
+
+impl<'de> Deserialize<'de> for DescribeFigureParams {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error as DeError;
+        #[derive(Deserialize)]
+        struct Raw {
+            #[serde(default)]
+            kind: Option<Value>,
+            #[serde(default)]
+            look: bool,
+            #[serde(default)]
+            source: bool,
+        }
+        let raw = Raw::deserialize(d)?;
+        let asks_look = raw.kind.as_ref().and_then(Value::as_str).is_some_and(names_a_look);
+        let kind = match raw.kind {
+            Some(given) if !asks_look && !given.is_null() => {
+                Some(FigureKind::deserialize(given).map_err(DeError::custom)?)
+            }
+            _ => None,
+        };
+        Ok(Self {
+            kind,
+            look: raw.look || asks_look,
+            source: raw.source,
+        })
+    }
 }
 
 #[tool_router(router = entry_router)]

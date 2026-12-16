@@ -785,3 +785,46 @@ async fn the_receipt_names_what_is_in_force_as_it_is_drawn() {
         assert_eq!(said(json!({"palette": word})).await, "Look: now palette grey.", "{word}");
     }
 }
+
+/// A model that wants the words of a look asks for the kind "look" first; it gets them, as look: true gives
+/// them, and a kind that is no kind is still refused.
+#[tokio::test]
+async fn describe_figure_answers_a_look_asked_for_as_a_kind() {
+    let router = A2uiRouter::new();
+    let ask = |args: Value| {
+        let params: DescribeFigureParams = serde_json::from_value(args).unwrap();
+        router.describe_figure(Parameters(params))
+    };
+    let words = look_words(None);
+    // It names every setting look-words.json has, so the list cannot drift from what a look reads.
+    let table: Value = serde_json::from_str(look::WORDS_JSON).unwrap();
+    for key in table["keys"]["look"].as_array().unwrap() {
+        let key = key.as_str().unwrap();
+        let named = regex::Regex::new(&format!(r"(?m)(^|[\s(]){key}[:,]")).unwrap();
+        assert!(named.is_match(&words), "{key} is not named: {words}");
+    }
+    assert!(!words.contains("This kind has no x or y axis"), "{words}");
+    for args in [
+        json!({"kind": "look"}),
+        json!({"kind": "Looks"}),
+        json!({"kind": "style"}),
+        json!({"kind": "look", "look": true}),
+        json!({"look": true}),
+    ] {
+        assert_eq!(
+            result_text(&ask(args.clone()).await.unwrap()),
+            words,
+            "{args}"
+        );
+    }
+    let volcano = result_text(&ask(json!({"kind": "volcano", "look": true})).await.unwrap());
+    assert_eq!(volcano, look_words(Some(FigureKind::Volcano)));
+    let refused = serde_json::from_value::<DescribeFigureParams>(json!({"kind": "sparkle"}));
+    assert!(
+        refused
+            .unwrap_err()
+            .to_string()
+            .contains("unknown figure kind \"sparkle\""),
+        "a kind that is no kind is still refused"
+    );
+}

@@ -213,24 +213,86 @@ export const lookLayer = (words, S, A = {}) => {
   };
   // One look that works, given with whatever could not be read, so the next call lands.
   const EXAMPLE = '{"text": "larger", "only": {"top": 2}, "rules": [{"marks": "TP53", "color": "navy"}]}';
+  // Where the model finds every word a look takes.
+  const EVERY_WORD = 'describe_figure with look: true lists every word';
+  // Names a model gives the marks of a rule.
+  const SELECTORS = ['marks', 'mark', 'select', 'selector', 'target', 'targets', 'match', 'which', 'for', 'on', 'apply_to', 'applyTo', 'where_marks'];
+  // A key that names marks the way a model writes one ("error_bars", "errorBars", "error-bars"), with the change after it
+  // where one is written ("error_bar_width"): the mark word and the change's name. Rust has the same.
+  const markKey = (k) => {
+    const words = lower(String(k).replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/-/g, ' ')).split(' ').filter(Boolean), whole = words.join(' ');
+    if (markTypeOf(whole)) return { word: whole };
+    for (let cut = words.length - 1; cut >= 1; cut--) {
+      const head = words.slice(0, cut).join(' ');
+      if (!markTypeOf(head)) continue;
+      const change = [words.slice(cut).join(' '), words.slice(cut).join('')].find((n) => keyOf(n, W.keys.set, W.keys.setAliases));
+      if (change) return { word: head, change };
+    }
+    return null;
+  };
+  // What a bare value given to a mark word changes, where that is plain: false hides the marks, a size word or a number
+  // sizes them, a color word colors them, a dash or a shape word draws them so. Null where it is not plain, or the marks
+  // take no such change.
+  const HIDE = ['hide', 'hidden', 'none', 'off', 'no', 'remove', 'invisible'], SHOW = ['show', 'shown', 'on', 'yes', 'visible'];
+  const markChange = (mark, v) => {
+    const can = CAN[mark];
+    if (!can) return null;
+    const sized = ['size', 'width'].find((k) => can.includes(k));
+    let key = null, value = v;
+    if (typeof v === 'boolean') { key = 'hidden'; value = !v; }
+    else if (typeof v === 'number' && Number.isFinite(v)) key = sized;
+    else if (typeof v === 'string') {
+      const w = lower(v), c = color(v);
+      if (HIDE.includes(w)) { key = 'hidden'; value = true; }
+      else if (SHOW.includes(w)) { key = 'hidden'; value = false; }
+      else if (isDefaultWord(v)) return null;
+      else if (amount(v)) key = sized;
+      else if (c && !c.none) key = 'color';
+      else if (can.includes('dash') && dash(v) != null) key = 'dash';
+      else if (can.includes('shape') && shape(v)) key = 'shape';
+    }
+    return key && can.includes(key) ? [key, value] : null;
+  };
+  // A setting named for marks, where its meaning is plain: {"error_bars": false}, {"points": "terracotta"},
+  // {"error_bar_width": 2} or {"caption": {"size": "smaller"}}. It is the rule a model would have written.
+  const markRule = (k, v) => {
+    const m = markKey(k), mark = m && markTypeOf(m.word);
+    if (!mark) return null;
+    if (m.change) return { marks: m.word, [m.change]: v };
+    // An object of changes; one that also says which of the marks ({"top": 3}) is a rule to write out.
+    const selects = (n) => SELECTORS.includes(n) || (keyOf(n, W.keys.marks, W.keys.marksAliases) && !W.keys.set.includes(n));
+    if (v && typeof v === 'object' && !Array.isArray(v)) return !Object.keys(v).length || Object.keys(v).some(selects) ? null : { marks: m.word, ...v };
+    const c = markChange(mark, v);
+    return c ? { marks: m.word, [c[0]]: c[1] } : null;
+  };
+  // Why a setting named for marks was not read, with the rule that would be.
+  const unreadMarkRule = (k, v) => {
+    const m = markKey(k), mark = m && markTypeOf(m.word);
+    if (!mark) return null;
+    if (v && typeof v === 'object' && !Array.isArray(v)) return `${quote(k)} was not read; to change some of the ${m.word}, write a rule, such as {"rules": [{"marks": {"mark": "${m.word}", "top": 3}, "color": "navy"}]}`;
+    const change = CAN[mark]?.includes('hidden') ? '"hidden": true' : '"color": "navy"';
+    return `${quote(k)}: ${quote(typeof v === 'object' ? JSON.stringify(v) : v)} was not read; to change the ${m.word}, write a rule, such as {"rules": [{"marks": "${m.word}", ${change}}]}`;
+  };
   const normalize = (raw, issues = []) => {
     let o = raw;
     if (o == null || o === '') return { look: null, issues };
     // A look that is only a request about the bars ("make the bars vertical") is that setting.
-    if (typeof o === 'string') { try { o = JSON.parse(o); } catch { const way = barsOf(o); if (!way) { issues.push({ at: 'look', say: `look is not JSON, so the default look stays; it takes settings, such as ${EXAMPLE}` }); return { look: null, issues }; } o = { bars: way }; } }
-    try { o = plainData(o); } catch { issues.push({ at: 'look', say: 'look is not usable (nested too deeply or not plain data), so the default look stays' }); return { look: null, issues }; }
+    if (typeof o === 'string') { try { o = JSON.parse(o); } catch { const way = barsOf(o); if (!way) { issues.push({ at: 'look', say: `look is not JSON, so the default look stays; it takes settings, such as ${EXAMPLE} (${EVERY_WORD})` }); return { look: null, issues }; } o = { bars: way }; } }
+    try { o = plainData(o); } catch { issues.push({ at: 'look', say: `look is not usable (nested too deeply or not plain data), so the default look stays; send plain settings, such as ${EXAMPLE}` }); return { look: null, issues }; }
     if (Array.isArray(o)) o = { rules: o };
-    if (!o || typeof o !== 'object') { issues.push({ at: 'look', say: 'look must be an object' }); return { look: null, issues }; }
+    if (!o || typeof o !== 'object') { issues.push({ at: 'look', say: `look must be an object of settings, such as ${EXAMPLE}` }); return { look: null, issues }; }
     // Over the size limit, later rules are kept and the earliest dropped until it fits; settings are never dropped.
     if (JSON.stringify(o).length > LIM.bytes) {
       const rs = Array.isArray(o.rules) ? [...o.rules] : [];
       let cut = 0;
       while (rs.length && JSON.stringify({ ...o, rules: rs }).length > LIM.bytes) { rs.shift(); cut++; }
-      if (JSON.stringify({ ...o, rules: rs }).length > LIM.bytes) { issues.push({ at: 'look', say: `look is over ${LIM.bytes / 1024} KiB even without rules, so the default look stays` }); return { look: null, issues }; }
+      if (JSON.stringify({ ...o, rules: rs }).length > LIM.bytes) { issues.push({ at: 'look', say: `look is over ${LIM.bytes / 1024} KiB even without rules, so the default look stays; send only what differs, such as ${EXAMPLE}` }); return { look: null, issues }; }
       o = { ...o, rules: rs };
       issues.push({ at: 'rules', say: `look was over ${LIM.bytes / 1024} KiB, so the first ${cut} rule${cut > 1 ? 's were' : ' was'} dropped` });
     }
     const out = {}, loose = {}, reset = [], strange = [];
+    // Settings named for marks ({"error_bars": false}) are rules, each with a number of its own below the others'.
+    const marked = [], byMarks = (r) => { const x = rule(r, -3 - marked.length, issues); if (x) marked.push(x); };
     let only = null;
     for (const [k0, v] of Object.entries(o)) {
       let k = keyOf(k0, W.keys.look, W.keys.lookAliases);
@@ -239,14 +301,21 @@ export const lookLayer = (words, S, A = {}) => {
       if (!k) {
         const s = W.keys.markShortcuts[k0] ?? keyOf(k0, W.keys.set, W.keys.setAliases);
         if (s) { loose[k0] = v; continue; }
+        const byName = markRule(k0, v);
+        if (byName) { byMarks(byName); continue; }
         // A word that is not look at all gets its own answer: what does that job instead.
-        const not = W.keys.notLook?.[lower(k0)] ?? W.keys.notLook?.[lower(k0).replace(/s$/, '')];
+        const not = W.keys.notLook?.[lower(k0)] ?? W.keys.notLook?.[lower(k0).replace(/s$/, '')], unread = not ? null : unreadMarkRule(k0, v);
         if (not) issues.push({ at: k0, say: `${quote(k0)} is not a look setting: ${not}` });
+        else if (unread) issues.push({ at: k0, say: unread });
         else strange.push(k0);
         continue;
       }
       // "auto" is a place and an amount of its own for these two, so there it is kept; the other words take the setting back.
       if (k !== 'rules' && k !== 'reset' && isDefaultWord(v) && !((k === 'legend' || k === 'labels') && (v === null || lower(v) === 'auto'))) { reset.push(k); continue; }
+      // "bars": "terracotta" is about the bars themselves, not which way they run. A bare number or true is
+      // neither, so it is refused as before.
+      const barsRule = k === 'bars' && (typeof v === 'string' || (v && typeof v === 'object' && !Array.isArray(v))) && !barsOf(v) ? markRule('bars', v) : null;
+      if (barsRule) { byMarks(barsRule); continue; }
       const bad = (what) => issues.push({ at: k, say: `${k} ${quote(typeof v === 'object' ? JSON.stringify(v) : v)} is not ${what}` });
       if (k === 'text') { const a = times(amount(v, W.textSteps), LIM.multiplier[1]); a ? (out.text = a) : bad('a text size (a number of px, "8pt", "larger", "x1.2")'); }
       else if (k === 'only') { if (v === false) reset.push(k); else only = onlyRule(v, issues); }
@@ -269,9 +338,11 @@ export const lookLayer = (words, S, A = {}) => {
       else if (k === 'rules') { const list = listOf(v); const rs = list.slice(-LIM.rules).map((r, i) => rule(r, i + Math.max(0, list.length - LIM.rules), issues)).filter(Boolean); if (list.length > LIM.rules) issues.push({ at: 'rules', say: `only the last ${LIM.rules} rules are used` }); if (rs.length) out.rules = rs; }
       else if (k === 'reset') { if (v === true) out.reset = true; else reset.push(...listOf(v).map((x) => keyOf(x, W.keys.look, W.keys.lookAliases)).filter(Boolean)); }
     }
-    if (strange.length) issues.push({ at: strange[0], say: `${strange.slice(0, 4).map(quote).join(' and ')} ${strange.length > 1 ? 'are not look settings' : 'is not a look setting'}; use text, only, palette or rules, such as ${EXAMPLE}` });
+    if (strange.length) issues.push({ at: strange[0], say: `${strange.slice(0, 4).map(quote).join(' and ')} ${strange.length > 1 ? 'are not look settings' : 'is not a look setting'}; use text, only, palette or rules, such as ${EXAMPLE} (${EVERY_WORD})` });
     if (reset.length && out.reset !== true) out.reset = [...new Set(reset)];
     hold(out, issues);
+    // They come before the rules written as rules, so those win.
+    if (marked.length) out.rules = [...marked, ...(out.rules || [])].slice(-LIM.rules);
     // {"color": "green"} with no rule is a rule for the kind's main marks.
     if (Object.keys(loose).length) { const r = rule({ marks: 'main', ...loose }, -1, issues); if (r) out.rules = [r, ...(out.rules || [])].slice(-LIM.rules); }
     // `only` is drawn as a rule: everything it does not name turns gray. It comes first, so the other rules of the same look win.
@@ -380,12 +451,13 @@ export const lookLayer = (words, S, A = {}) => {
     // The changes may sit beside "marks" or inside one object under it ({"marks": "TP53", "changes": {"size": "larger"}}):
     // both are read the same, so a model that nests them is not refused.
     const NEST = ['changes', 'change', 'set', 'style', 'styles', 'with', 'apply', 'properties', 'props', 'look', 'do', 'make'];
-    const SEL = ['marks', 'mark', 'select', 'selector', 'target', 'targets', 'match', 'which', 'for', 'on', 'apply_to', 'applyTo', 'where_marks'];
+    const SEL = SELECTORS;
     const selKey = SEL.find((k) => k in r && (k !== 'mark' || typeof r[k] !== 'string' || !markTypeOf(r[k]) || !('marks' in r)));
     let sel = selKey ? r[selKey] : undefined;
     const bits = {}, flat = { ...r };
     for (const n of NEST) if (flat[n] && typeof flat[n] === 'object' && !Array.isArray(flat[n])) { const inner = flat[n]; delete flat[n]; Object.assign(flat, inner); }
     if (selKey === 'mark' && typeof sel === 'string' && markTypeOf(sel)) sel = { mark: sel };
+    const said = issues.length;
     for (const [k0, v] of Object.entries(flat)) {
       if (k0 === selKey || k0 === 'why' || k0 === 'note' || k0 === 'comment') continue;
       const sk = keyOf(k0, W.keys.marks, W.keys.marksAliases);
@@ -408,13 +480,15 @@ export const lookLayer = (words, S, A = {}) => {
       else if (k === 'order') { const s = lower(val), to = /^(front|top|above|first|raise)$/.test(s) ? 'front' : /^(back|bottom|below|behind|last|lower)$/.test(s) ? 'back' : null; to ? (set.order = to) : bad('front or back (to put the groups in another order, send the data in that order)'); }
       else if (k === 'key') set.key = val === false ? false : plain(val, 60);
     }
+    // A rule with no change at all is shown one; a change it could not read has already been said.
+    const quiet = issues.length === said;
     if (sel === undefined && Object.keys(bits).length) sel = bits;
     // A rule that names no marks is for the kind's main marks (points in a volcano, bars in a bar chart).
     const from = issues.length;
     out.marks = sel === 'main' || sel === undefined ? { main: true } : selector(sel, issues, at) ?? { all: true };
     if (issues.slice(from).some((x) => x.unread)) { issues.push({ at, say: `rule ${i + 1} was skipped, since its marks could not be read` }); return null; }
     out.set = set;
-    if (!Object.keys(set).length) { if (i >= 0) issues.push({ at, say: `rule ${i + 1} sets nothing, so it was skipped` }); return null; }
+    if (!Object.keys(set).length) { if (i >= 0) issues.push({ at, say: `rule ${i + 1} sets nothing, so it was skipped${quiet ? '; give it a change, such as {"marks": "TP53", "color": "navy"}' : ''}` }); return null; }
     return out;
   };
 
