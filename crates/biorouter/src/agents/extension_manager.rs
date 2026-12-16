@@ -218,6 +218,12 @@ struct Extension {
     /// `add_client` or `add_inprocess_server` is never trusted by the coding
     /// agent bridge, even if it uses the same name and config variant.
     trusted_bundled: bool,
+    /// The Rust type of the server an in-process entry serves, recorded by
+    /// `add_inprocess_server` from its type parameter. Only a value of that
+    /// type gives it, so it says whose code answers this entry's calls, which a
+    /// name, a config or a client handed to `add_client` cannot. `None` for
+    /// every other entry. Read only by [`FreeTextFields::of`].
+    served_by: Option<std::any::TypeId>,
     /// Keeps a shared (pooled) process alive while this extension references it
     /// (BR-54). When the last extension across all sessions drops this `Arc`, the
     /// pool's `Weak` dies and the child process is reaped. `None` for unpooled and
@@ -1370,12 +1376,17 @@ fn configured_tool_name(
 ///   dispatched back through [`ExtensionManager::dispatch_tool_call`] and
 ///   judged there with its evaluated arguments, which is also the only place a
 ///   path the script assembles at run time can be seen.
-/// - The built-in a2ui server's custom figure, whose `script` is not left out
-///   but read as text, like the `html` and `css` beside it: a protected path, a
-///   `file:` URL or a private reviewer link written in it is still refused. The
-///   server only puts this JavaScript in a sandboxed page with no file access
-///   and no network. Read as the shell command its key suggests, each object
-///   literal is a brace expansion, and an ordinary figure was too complex.
+/// - The `script` of a custom figure drawn by Biorouter's own figure code: the
+///   built-in a2ui server's `render_figure` and `render_dashboard`, and the
+///   Application Drafter's `ui_figure`. It is not left out but read as text,
+///   like the `html` and `css` beside it: a protected path, a `file:` URL or a
+///   private reviewer link written in it is still refused. That code only puts
+///   the script in a sandboxed page with no file access and no network. Read as
+///   the shell command its key suggests, each object literal is a brace
+///   expansion, and an ordinary figure was too complex. Which strings those are
+///   is decided by the figure code's own readers of the call
+///   ([`figure_scripts`]), so only a script of a figure of kind `custom` is
+///   read so, wherever that code finds it, and nothing else.
 ///
 /// Every other field of these calls, a field of the wrong JSON type, and every
 /// call to any other extension is scanned as before. The tool itself still
@@ -1394,34 +1405,49 @@ enum FreeTextFields {
     /// `execute_code`'s `code`, and the `description` of each `tool_graph`
     /// node, which only labels the flow for the interface.
     ExecuteCode,
-    /// `render_figure`'s `data.script`, read as text.
+    /// `render_figure`: the script of the custom figure it draws, read as text.
     FigureScript,
-    /// `render_dashboard`: the same of each panel's `figure`, read as text.
+    /// `render_dashboard`: the script of each custom figure in the report.
     ReportScripts,
+    /// `ui_figure`: the script of each custom figure in what it draws.
+    AppFigureScripts,
 }
 
 impl FreeTextFields {
     /// The free text of the tool `prefixed_name` names, when the extension it
-    /// resolved to under `key` is the shipped Todo, Code Execution or a2ui.
+    /// resolved to under `key` is the shipped Todo, Code Execution or a2ui, or
+    /// the Application Drafter's own `appcontrol`.
     ///
     /// `trusted_bundled` is the entry's own record that it was built by the
     /// shipped registry (see [`Extension::trusted_bundled`]); a client
     /// injected under the same name and config by `add_client` or
-    /// `add_inprocess_server` has no free text. The key, the config's name and
-    /// the tool must all agree, so a nested key (`todo__x`) or another
-    /// extension's tool with the same name gets nothing either. Read from the
-    /// same snapshot as the client the call is dispatched to.
+    /// `add_inprocess_server` has no free text. `appcontrol` is never in that
+    /// registry: it is injected per app by `add_inprocess_server`, so it is
+    /// known by `served_by` instead, the type of the server the entry serves
+    /// ([`Extension::served_by`]). Any other type, and any client handed in
+    /// ready-made, has none. The key, the config's name and the tool must all
+    /// agree, so a nested key (`todo__x`) or another extension's tool with the
+    /// same name gets nothing either. Read from the same snapshot as the
+    /// client the call is dispatched to.
     fn of(
         trusted_bundled: bool,
+        served_by: Option<std::any::TypeId>,
         key: &str,
         config: &ExtensionConfig,
         prefixed_name: &str,
     ) -> Option<Self> {
         if let ExtensionConfig::Builtin { name, .. } = config {
             let renderer = trusted_bundled && name == "a2ui" && key == "a2ui";
+            let app_control = served_by
+                == Some(std::any::TypeId::of::<
+                    biorouter_mcp::agent_drafter::control::AppControlServer,
+                >())
+                && name == "appcontrol"
+                && key == "appcontrol";
             return match prefixed_name {
                 "a2ui__render_figure" if renderer => Some(Self::FigureScript),
                 "a2ui__render_dashboard" if renderer => Some(Self::ReportScripts),
+                "appcontrol__ui_figure" if app_control => Some(Self::AppFigureScripts),
                 _ => None,
             };
         }
@@ -1462,19 +1488,14 @@ impl FreeTextFields {
                 }
             }
         }
-        /// The scan goes by the nearest key, and `text` is not one it reads as a
-        /// command. In place, so no other field can be written over.
-        fn script_as_text(data: Option<&mut Value>) {
-            if let Some(script @ Value::String(_)) = data.and_then(|data| data.get_mut("script")) {
-                *script = serde_json::json!({ "text": script.take() });
-            }
-        }
-        fn panel_scripts_as_text(panels: Option<&mut Value>) {
-            for panel in panels.and_then(Value::as_array_mut).into_iter().flatten() {
-                for data in ["/figure/params/data", "/figure/data"] {
-                    script_as_text(panel.pointer_mut(data));
-                }
-            }
+        let door = match self {
+            Self::FigureScript => Some(figure_scripts::Door::Figure),
+            Self::ReportScripts => Some(figure_scripts::Door::Report),
+            Self::AppFigureScripts => Some(figure_scripts::Door::AppFigure),
+            _ => None,
+        };
+        if let Some(door) = door {
+            return figure_scripts::as_text(door, arguments);
         }
         let mut scanned = arguments.clone();
         match self {
@@ -1503,16 +1524,236 @@ impl FreeTextFields {
                 empty(scanned.get_mut("code"));
                 empty_in_each(scanned.get_mut("tool_graph"), &["description"]);
             }
-            Self::FigureScript => script_as_text(scanned.get_mut("data")),
-            Self::ReportScripts => {
-                panel_scripts_as_text(scanned.get_mut("panels"));
-                let sections = scanned.get_mut("sections").and_then(Value::as_array_mut);
-                for section in sections.into_iter().flatten() {
-                    panel_scripts_as_text(section.get_mut("panels"));
+            // Returned above, before the copy.
+            Self::FigureScript | Self::ReportScripts | Self::AppFigureScripts => {}
+        }
+        scanned
+    }
+}
+
+/// Which strings of a figure call Biorouter's own figure code will run as a
+/// custom figure's script ([`FreeTextFields::FigureScript`] and its siblings).
+///
+/// Decided by that code's own readers of the call, not by a copy of their
+/// rules: `render_figure` reads its arguments as [`RenderFigureParams`], which
+/// also finds a figure sent one level down in `data`, `params`, `arguments` or
+/// `args`; `render_dashboard` reads them as [`RenderDashboardParams`], which
+/// also unwraps a report sent inside `data`, `dashboard` or `report`; and
+/// `ui_figure` as [`FigureParams`], whose `tool` sends `args` to one of those.
+/// A custom figure's payload is then read as [`RenderCustomParams`], as
+/// `render_custom` reads it, so a payload it would not draw gives nothing.
+/// A report's panel and `ui_figure` name the figure tool as a model wrote it,
+/// which the server reads with a function it keeps private; that one function
+/// is copied here as [`normalize_tool_name`], letter for letter, and a test
+/// fails when the two differ.
+///
+/// To learn where a script sits, every string under a `script` key in the copy
+/// the scan reads is first swapped for a marker no model can write (a random
+/// id is in it), that copy is read, and a marker the reader returns as the
+/// `script` of a figure of kind `custom` is such a script. Each marker then
+/// goes back: under `{"text": …}` when it is one, as it was when it is not. So
+/// a call the readers refuse, a figure of any other kind, the alias
+/// `javascript`, and a `script` anywhere the figure code does not take one are
+/// all scanned exactly as before.
+///
+/// [`RenderFigureParams`]: biorouter_mcp::autovisualiser::RenderFigureParams
+/// [`RenderDashboardParams`]: biorouter_mcp::autovisualiser::RenderDashboardParams
+/// [`RenderCustomParams`]: biorouter_mcp::autovisualiser::RenderCustomParams
+/// [`FigureParams`]: biorouter_mcp::agent_drafter::control::FigureParams
+mod figure_scripts {
+    use std::collections::HashSet;
+
+    use biorouter_mcp::agent_drafter::control::FigureParams;
+    use biorouter_mcp::autovisualiser::{
+        FigureKind, RenderCustomParams, RenderDashboardParams, RenderFigureParams, FIGURE_SOURCE,
+    };
+    use rmcp::model::JsonObject;
+    use serde_json::Value;
+
+    /// The key a custom figure's script is under.
+    const SCRIPT: &str = "script";
+
+    /// Which reader a call goes to.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Door {
+        /// a2ui's `render_figure`.
+        Figure,
+        /// a2ui's `render_dashboard`.
+        Report,
+        /// The Application Drafter's `ui_figure`.
+        AppFigure,
+    }
+
+    /// `arguments` with each custom figure's script moved under `{"text": …}`,
+    /// where the scan reads text, and everything else as it was.
+    pub(super) fn as_text(door: Door, arguments: &JsonObject) -> JsonObject {
+        let mut marks = Marks {
+            prefix: format!("\u{0}figure-script:{}:", uuid::Uuid::new_v4()),
+            texts: Vec::new(),
+        };
+        let mut scanned = arguments.clone();
+        marks.put(&mut scanned);
+        let mut read = scanned.clone();
+        if door != Door::AppFigure {
+            // As `FigureCall::prepare` does before a2ui reads the call: what a
+            // figure already is comes from the chat, never from the model.
+            // `ui_figure` has no such step: the server reads a `stored` in its
+            // `args`, and so does `app_figure` below.
+            read.shift_remove(FIGURE_SOURCE);
+        }
+        let read = Value::Object(read);
+        let run: HashSet<usize> = match door {
+            Door::Figure => figure(read).into_iter().collect(),
+            Door::Report => report(read),
+            Door::AppFigure => app_figure(read),
+        }
+        .iter()
+        .filter_map(|script| marks.index(script))
+        .collect();
+        marks.take(&mut scanned, &run);
+        scanned
+    }
+
+    /// The texts under `script` keys while the call is read, and the marker
+    /// that stands for each: `prefix` and its place in `texts`.
+    struct Marks {
+        prefix: String,
+        texts: Vec<String>,
+    }
+
+    impl Marks {
+        fn put(&mut self, map: &mut JsonObject) {
+            for (key, value) in map.iter_mut() {
+                match value {
+                    Value::String(text) if key == SCRIPT => {
+                        let marker = format!("{}{}", self.prefix, self.texts.len());
+                        self.texts.push(std::mem::replace(text, marker));
+                    }
+                    _ => self.put_in(value),
                 }
             }
         }
-        scanned
+
+        fn put_in(&mut self, value: &mut Value) {
+            match value {
+                Value::Object(map) => self.put(map),
+                Value::Array(items) => items.iter_mut().for_each(|item| self.put_in(item)),
+                _ => {}
+            }
+        }
+
+        fn index(&self, text: &str) -> Option<usize> {
+            text.strip_prefix(&self.prefix)?.parse().ok()
+        }
+
+        /// Each text back in its place: under `{"text": …}` if its marker is
+        /// in `run`, as it was otherwise.
+        fn take(&mut self, map: &mut JsonObject, run: &HashSet<usize>) {
+            for (key, value) in map.iter_mut() {
+                let at = match &*value {
+                    Value::String(text) if key == SCRIPT => self.index(text),
+                    _ => None,
+                };
+                match at.filter(|at| *at < self.texts.len()) {
+                    Some(at) => {
+                        let text = std::mem::take(&mut self.texts[at]);
+                        *value = if run.contains(&at) {
+                            serde_json::json!({ "text": text })
+                        } else {
+                            Value::String(text)
+                        };
+                    }
+                    None => self.take_in(value, run),
+                }
+            }
+        }
+
+        fn take_in(&mut self, value: &mut Value, run: &HashSet<usize>) {
+            match value {
+                Value::Object(map) => self.take(map, run),
+                Value::Array(items) => items.iter_mut().for_each(|item| self.take_in(item, run)),
+                _ => {}
+            }
+        }
+    }
+
+    /// `render_figure`: the script of the figure, when its kind is `custom`.
+    /// The server hands a figure's payload on as `{"data": payload}`
+    /// (`figure_arguments`), to the tool of its kind.
+    fn figure(call: Value) -> Option<String> {
+        let call: RenderFigureParams = serde_json::from_value(call).ok()?;
+        if call.kind? != FigureKind::Custom {
+            return None;
+        }
+        custom(serde_json::json!({ "data": call.data? }))
+    }
+
+    /// `render_custom`: the script, read the way `render_custom` reads it. A
+    /// payload it cannot read (no `title`, a script that is not a string, a
+    /// field given twice) draws nothing, and so gives nothing.
+    fn custom(arguments: Value) -> Option<String> {
+        serde_json::from_value::<RenderCustomParams>(arguments)
+            .ok()?
+            .data
+            .script
+    }
+
+    /// `render_dashboard`: the script of each custom figure among its panels.
+    fn report(call: Value) -> Vec<String> {
+        let Ok(report) = serde_json::from_value::<RenderDashboardParams>(call) else {
+            return Vec::new();
+        };
+        let in_sections = report
+            .sections
+            .into_iter()
+            .flatten()
+            .flat_map(|section| section.panels);
+        in_sections
+            .chain(report.panels.into_iter().flatten())
+            .filter_map(|panel| drawn_by(&panel.figure.tool, panel.figure.params))
+            .collect()
+    }
+
+    /// The script a figure tool, named as a panel or `ui_figure` names it, runs
+    /// with these arguments: `render_figure` that of a custom figure, and
+    /// `render_custom` its own.
+    fn drawn_by(tool: &str, arguments: Value) -> Option<String> {
+        match normalize_tool_name(tool).as_str() {
+            "render_figure" => figure(arguments),
+            "render_custom" => custom(arguments),
+            _ => None,
+        }
+    }
+
+    /// `ui_figure`: what the tool it names draws. `args` given as a string is
+    /// parsed by `ui_figure` and needs nothing here: inside a string the scan
+    /// reads text already.
+    fn app_figure(call: Value) -> Vec<String> {
+        let Ok(FigureParams { tool, args, .. }) = serde_json::from_value(call) else {
+            return Vec::new();
+        };
+        match normalize_tool_name(&tool).as_str() {
+            "render_dashboard" => report(args),
+            _ => drawn_by(&tool, args).into_iter().collect(),
+        }
+    }
+
+    /// The a2ui server's own `normalize_tool_name`, copied letter for letter
+    /// because it is private there (`autovisualiser/tools_dashboard.rs`).
+    /// `figure_script_the_guard_reads_a_figure_tools_name_as_the_server_does`
+    /// fails when the two differ.
+    pub(super) fn normalize_tool_name(raw: &str) -> String {
+        let base = raw
+            .trim()
+            .to_lowercase()
+            .replace([' ', '-', '.'], "_")
+            .replace("__", "_");
+        match base.as_str() {
+            // The one tool that isn't `render_*`.
+            "chart" | "show_chart" | "render_chart" => "show_chart".to_string(),
+            other if other.starts_with("render_") => other.to_string(),
+            other => format!("render_{other}"),
+        }
     }
 }
 
@@ -3193,6 +3434,7 @@ impl ExtensionManager {
                 _temp_dir: None,
                 inprocess: false,
                 trusted_bundled,
+                served_by: None,
                 _pooled: Some(entry),
                 origin,
                 as_given,
@@ -3398,6 +3640,7 @@ impl ExtensionManager {
                 _temp_dir: temp_dir,
                 inprocess: false,
                 trusted_bundled: false,
+                served_by: None,
                 _pooled: None,
                 origin: ExtensionOrigin::Explicit,
                 as_given: None,
@@ -3482,6 +3725,8 @@ impl ExtensionManager {
                 _temp_dir: None,
                 inprocess: true,
                 trusted_bundled: false,
+                // The type of `server`, which `client` was just connected to.
+                served_by: Some(std::any::TypeId::of::<S>()),
                 _pooled: None,
                 as_given: None,
                 // An in-process server is injected by `configure_agent` at the
@@ -4570,6 +4815,7 @@ impl ExtensionManager {
             // leaves out belongs to the client the call is dispatched to.
             FreeTextFields::of(
                 extension.trusted_bundled,
+                extension.served_by,
                 name,
                 &extension.config,
                 prefixed_name,

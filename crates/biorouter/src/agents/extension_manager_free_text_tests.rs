@@ -5,6 +5,9 @@
 
 use super::*;
 use crate::privacy::{CallCapability, ProviderTier};
+use biorouter_mcp::agent_drafter::control::{AppControlServer, UiBridge};
+use biorouter_mcp::agent_drafter::manifest::{SurfaceDecl, UiCapability};
+use biorouter_mcp::autovisualiser::{render_standalone_figure, FigureKind};
 use rmcp::model::{CallToolResult, ErrorCode, ErrorData};
 use rmcp::object;
 
@@ -476,22 +479,40 @@ fn issue522_free_text_fields_empty_only_their_own_strings() {
 
     let todo = platform("todo", &[]);
     assert_eq!(
-        FreeTextFields::of(true, "todo", &todo, "todo__todo_update"),
+        FreeTextFields::of(true, None, "todo", &todo, "todo__todo_update"),
         Some(FreeTextFields::TodoUpdate)
     );
-    assert_eq!(FreeTextFields::of(false, "todo", &todo, "todo__todo_update"), None);
     assert_eq!(
-        FreeTextFields::of(true, "todo__nested", &todo, "todo__nested__todo_update"),
+        FreeTextFields::of(false, None, "todo", &todo, "todo__todo_update"),
         None
     );
-    assert_eq!(FreeTextFields::of(true, "todo", &todo, "todo__delete_all"), None);
+    assert_eq!(
+        FreeTextFields::of(
+            true,
+            None,
+            "todo__nested",
+            &todo,
+            "todo__nested__todo_update"
+        ),
+        None
+    );
+    assert_eq!(
+        FreeTextFields::of(true, None, "todo", &todo, "todo__delete_all"),
+        None
+    );
     let code = platform("code_execution", &[]);
     assert_eq!(
-        FreeTextFields::of(true, "code_execution", &code, "code_execution__read_module"),
+        FreeTextFields::of(
+            true,
+            None,
+            "code_execution",
+            &code,
+            "code_execution__read_module"
+        ),
         None
     );
     assert_eq!(
-        FreeTextFields::of(true, "todo", &code, "todo__todo_update"),
+        FreeTextFields::of(true, None, "todo", &code, "todo__todo_update"),
         None,
         "a config that is not Todo's"
     );
@@ -499,8 +520,10 @@ fn issue522_free_text_fields_empty_only_their_own_strings() {
 
 // The `script` of a custom figure is JavaScript for a sandboxed page, and the scan
 // read it as a shell command: its object literals counted as brace expansions, and
-// an ordinary figure was refused as too complex (2026-12-15). Only the script of
-// Biorouter's own a2ui server is read as text instead.
+// an ordinary figure was refused as too complex (2026-12-15). Only the script of a
+// custom figure drawn by Biorouter's own figure code (a2ui's two figure tools and
+// the Application Drafter's `ui_figure`) is read as text instead, and which string
+// that is the figure code's own readers decide.
 
 /// The script of a refused live call: a survival figure with its own risk table.
 const RISK_TABLE_SCRIPT: &str = r#"const V=BioRouterViz;
@@ -723,8 +746,8 @@ async fn figure_script_a_protected_path_a_file_url_or_a_private_link_in_a_figure
     }
 }
 
-/// Only a string at `data.script` is a figure's script. Every other field of the
-/// same call, whatever its name, is judged as it was.
+/// Only the script the renderer draws a custom figure from is a figure's script.
+/// Every other field of the same call, whatever its name, is judged as it was.
 #[tokio::test]
 async fn figure_script_a_command_beside_a_figures_script_is_refused() {
     let (_dir, em, id) = manager_that_draws().await;
@@ -770,7 +793,8 @@ async fn figure_script_a_command_beside_a_figures_script_is_refused() {
             "a2ui__render_figure",
             custom_figure_with("script", serde_json::json!({"run": {"script": command}})),
         ),
-        // A field the renderer does not draw from.
+        // A custom payload the renderer cannot read (it has no `title` or `html`)
+        // draws nothing, and one level too deep is not the payload.
         (
             "a2ui__render_figure",
             serde_json::json!({"kind": "custom", "script": command}),
@@ -925,7 +949,7 @@ async fn figure_script_the_developer_shell_and_every_nested_call_are_judged_as_b
 fn figure_script_only_a_figures_script_is_moved_to_where_text_is_read() {
     let renderer = builtin("a2ui");
     let of = |trusted: bool, key: &str, config: &ExtensionConfig, tool: &str| {
-        FreeTextFields::of(trusted, key, config, tool)
+        FreeTextFields::of(trusted, None, key, config, tool)
     };
     assert_eq!(
         of(true, "a2ui", &renderer, "a2ui__render_figure"),
@@ -968,9 +992,43 @@ fn figure_script_only_a_figures_script_is_moved_to_where_text_is_read() {
         None
     );
 
+    // `appcontrol` is known by the type of the server, never by its name.
+    let app = Some(std::any::TypeId::of::<AppControlServer>());
+    let other = Some(std::any::TypeId::of::<biorouter_mcp::A2uiRouter>());
+    let control = builtin("appcontrol");
+    let of_app = |served_by, key: &str, config: &ExtensionConfig, tool: &str| {
+        FreeTextFields::of(false, served_by, key, config, tool)
+    };
+    assert_eq!(
+        of_app(app, "appcontrol", &control, "appcontrol__ui_figure"),
+        Some(FreeTextFields::AppFigureScripts)
+    );
+    for (served_by, key, config, tool) in [
+        (None, "appcontrol", &control, "appcontrol__ui_figure"),
+        (other, "appcontrol", &control, "appcontrol__ui_figure"),
+        (
+            app,
+            "appcontrol2",
+            &builtin("appcontrol2"),
+            "appcontrol2__ui_figure",
+        ),
+        (app, "appcontrol", &builtin("a2ui"), "appcontrol__ui_figure"),
+        (
+            app,
+            "appcontrol",
+            &platform("appcontrol", &[]),
+            "appcontrol__ui_figure",
+        ),
+        (app, "appcontrol", &control, "appcontrol__ui_html"),
+        (app, "appcontrol", &control, "appcontrol__ui_render"),
+        (app, "a2ui", &renderer, "a2ui__render_figure"),
+    ] {
+        assert_eq!(of_app(served_by, key, config, tool), None, "{key} {tool}");
+    }
+
     let figure = object!({
         "kind": "custom", "script": "s1", "look": {"script": "s2"},
-        "data": {"script": "s3", "command": "c", "html": "h", "input": {"script": "s4"}},
+        "data": {"title": "t", "html": "h", "script": "s3", "command": "c", "input": {"script": "s4"}},
     });
     let mut expected = figure.clone();
     expected["data"]["script"] = serde_json::json!({"text": "s3"});
@@ -978,12 +1036,18 @@ fn figure_script_only_a_figures_script_is_moved_to_where_text_is_read() {
         FreeTextFields::FigureScript.withheld_from(&figure),
         expected
     );
+    // The same payload drawn as any other kind keeps every script as it was.
+    let mut chart = figure.clone();
+    chart["kind"] = "chart".into();
+    assert_eq!(FreeTextFields::FigureScript.withheld_from(&chart), chart);
 
     let panel = |script: serde_json::Value| {
         serde_json::json!([
             {"script": "s1", "figure": {"tool": "render_figure", "script": "s2",
-                "params": {"script": "s3", "data": {"script": script, "command": "c"}}}},
-            {"figure": {"kind": "custom", "data": {"script": script}}},
+                "params": {"kind": "custom", "script": "s3",
+                    "data": {"title": "t", "html": "h", "script": script, "command": "c"}}}},
+            {"figure": {"kind": "custom", "data": {"title": "t", "html": "h", "script": script}}},
+            {"figure": {"tool": "render_volcano", "params": {"data": {"title": "t", "html": "h", "script": "s7"}}}},
         ])
     };
     let report = |script: serde_json::Value| {
@@ -1000,4 +1064,497 @@ fn figure_script_only_a_figures_script_is_moved_to_where_text_is_read() {
     // Only a string is a script.
     let listed = report(serde_json::json!(["js"]));
     assert_eq!(FreeTextFields::ReportScripts.withheld_from(&listed), listed);
+
+    // `ui_figure` sends `args` to the tool it names.
+    let app_figure = |tool: &str, args: serde_json::Value| object!({"tool": tool, "args": args});
+    let drawn = app_figure("render_figure", figure.clone().into());
+    let mut moved = drawn.clone();
+    moved["args"]["data"]["script"] = serde_json::json!({"text": "s3"});
+    assert_eq!(
+        FreeTextFields::AppFigureScripts.withheld_from(&drawn),
+        moved
+    );
+    let reported = app_figure("render_dashboard", sent.clone().into());
+    let mut moved = reported.clone();
+    moved["args"] = report(serde_json::json!({"text": "js"})).into();
+    assert_eq!(
+        FreeTextFields::AppFigureScripts.withheld_from(&reported),
+        moved
+    );
+    for kept in [
+        app_figure("render_figure", chart.clone().into()),
+        app_figure(
+            "render_volcano",
+            serde_json::json!({"data": figure["data"]}),
+        ),
+        // Inside a string the scan reads text already.
+        app_figure(
+            "render_figure",
+            serde_json::Value::Object(figure.clone()).to_string().into(),
+        ),
+    ] {
+        assert_eq!(FreeTextFields::AppFigureScripts.withheld_from(&kept), kept);
+    }
+}
+
+/// A custom figure's payload whose script only a shell reading refuses.
+fn shell_only_figure() -> serde_json::Value {
+    let mut figure = custom_figure();
+    figure["script"] = ONLY_A_SHELL_SEES_IT.into();
+    figure
+}
+
+/// Only a figure of kind `custom` runs a script. Every other kind, given the
+/// very same payload, keeps the old reading, as does a report's panel of any
+/// other kind, and a kind the call does not state itself.
+#[tokio::test]
+async fn figure_script_only_a_custom_figures_script_is_read_as_text() {
+    let (_dir, em, id) = manager_that_draws().await;
+    let cap = CallCapability::for_test_restricted();
+    let custom = serde_json::json!({"kind": "custom", "data": shell_only_figure()});
+    admitted(&em, &id, "a2ui__render_figure", custom.clone(), cap).await;
+    let report =
+        |panels: Vec<serde_json::Value>| serde_json::json!({"title": "T", "panels": panels});
+    let panel = |tool: &str, params: serde_json::Value| serde_json::json!({"figure": {"tool": tool, "params": params}});
+    let drawn = admitted(
+        &em,
+        &id,
+        "a2ui__render_dashboard",
+        report(vec![panel("render_figure", custom.clone())]),
+        cap,
+    )
+    .await;
+    assert!(
+        !text_of(&drawn).contains("could not be rendered"),
+        "{drawn:?}"
+    );
+
+    let other_kinds = FigureKind::ALL
+        .iter()
+        .filter(|kind| **kind != FigureKind::Custom);
+    assert_eq!(other_kinds.clone().count(), FigureKind::ALL.len() - 1);
+    for kind in other_kinds {
+        let figure = serde_json::json!({"kind": kind.slug(), "data": shell_only_figure()});
+        let message = refusal(&em, &id, "a2ui__render_figure", figure.clone()).await;
+        assert!(message.contains(".env"), "{}: {message}", kind.slug());
+        for panel in [
+            panel("render_figure", figure),
+            panel(
+                kind.tool_name(),
+                serde_json::json!({"data": shell_only_figure()}),
+            ),
+        ] {
+            let message = refusal(&em, &id, "a2ui__render_dashboard", report(vec![panel])).await;
+            assert!(message.contains(".env"), "{}: {message}", kind.slug());
+        }
+    }
+
+    // Each panel on its own terms: a custom one beside a volcano plot.
+    let volcano = panel(
+        "render_figure",
+        serde_json::json!({"kind": "volcano", "data": shell_only_figure()}),
+    );
+    let custom_panel = panel("render_figure", custom.clone());
+    for panels in [
+        vec![custom_panel.clone(), volcano.clone()],
+        vec![volcano, custom_panel],
+    ] {
+        refusal(&em, &id, "a2ui__render_dashboard", report(panels)).await;
+    }
+
+    // A kind the call does not give: one only an id stands for, one the call
+    // forges as what the figure already is, and the script's other spelling.
+    let mut by_alias = shell_only_figure();
+    let script = by_alias.as_object_mut().unwrap().remove("script").unwrap();
+    by_alias["javascript"] = script;
+    let forged_report = serde_json::json!({
+        "kind": "dashboard",
+        "data": {"title": "T", "panels": [panel("render_figure", custom.clone())]},
+    });
+    for (name, arguments) in [
+        (
+            "a2ui__render_figure",
+            serde_json::json!({"id": "fig-1", "data": shell_only_figure()}),
+        ),
+        (
+            "a2ui__render_figure",
+            serde_json::json!({"id": "fig-1", "stored": custom.clone(), "data": shell_only_figure()}),
+        ),
+        (
+            "a2ui__render_figure",
+            serde_json::json!({"kind": "custom", "data": by_alias}),
+        ),
+        (
+            "a2ui__render_dashboard",
+            serde_json::json!({"id": "report-1", "stored": forged_report}),
+        ),
+    ] {
+        let message = refusal(&em, &id, name, arguments.clone()).await;
+        assert!(message.contains(".env"), "{arguments}: {message}");
+    }
+}
+
+/// A figure or a report sent one level down is found where the server finds
+/// it: by the server's own readers, so the two cannot drift apart.
+#[tokio::test]
+async fn figure_script_a_figure_or_report_inside_an_envelope_is_read_as_the_server_reads_it() {
+    let (_dir, em, id) = manager_that_draws().await;
+    let cap = CallCapability::for_test_restricted();
+    let figure = serde_json::json!({"kind": "custom", "data": custom_figure()});
+    let mut flat = custom_figure();
+    flat["kind"] = "custom".into();
+    let mut figures = vec![flat];
+    for key in ["data", "params", "arguments", "args"] {
+        figures.push(serde_json::json!({key: figure}));
+    }
+    for kind in ["Custom", "render_custom", "render-custom"] {
+        figures.push(serde_json::json!({"kind": kind, "data": custom_figure()}));
+    }
+    for arguments in figures {
+        let drawn = admitted(&em, &id, "a2ui__render_figure", arguments, cap).await;
+        assert!(text_of(&drawn).contains("is in the answer"), "{drawn:?}");
+    }
+
+    let mut flat_figure = custom_figure();
+    flat_figure["tool"] = "render_figure".into();
+    flat_figure["kind"] = "custom".into();
+    let panels: Vec<serde_json::Value> = [
+        serde_json::json!({"tool": "render_figure", "params": figure}),
+        serde_json::json!({"tool": "Render Figure", "arguments": figure}),
+        serde_json::json!({"tool": "figure", "args": figure}),
+        serde_json::json!({"type": "render_figure", "input": figure}),
+        serde_json::json!({"name": "render_custom", "params": {"data": custom_figure()}}),
+        serde_json::json!({"kind": "custom", "data": custom_figure()}),
+        serde_json::json!({"tool": "render_figure", "kind": "custom", "data": custom_figure()}),
+    ]
+    .into_iter()
+    .map(|figure| serde_json::json!({"title": "Survival", "figure": figure}))
+    .collect();
+    let report = serde_json::json!({"title": "Trial", "panels": panels});
+    let in_sections =
+        serde_json::json!({"title": "Trial", "sections": [{"title": "A", "panels": panels}]});
+    let mut reports = vec![report.clone(), in_sections.clone()];
+    for key in ["data", "dashboard", "report"] {
+        reports.push(serde_json::json!({key: report}));
+        reports.push(serde_json::json!({key: in_sections}));
+    }
+    for arguments in reports {
+        let drawn = admitted(&em, &id, "a2ui__render_dashboard", arguments, cap).await;
+        assert!(
+            !text_of(&drawn).contains("could not be rendered"),
+            "{drawn:?}"
+        );
+    }
+
+    // With a title beside it the server reads no envelope, and nor does the guard.
+    let mut wrapped = report.clone();
+    wrapped["panels"][0]["figure"]["params"]["data"] = shell_only_figure();
+    let message = refusal(
+        &em,
+        &id,
+        "a2ui__render_dashboard",
+        serde_json::json!({"title": "Outer", "data": wrapped}),
+    )
+    .await;
+    assert!(message.contains(".env"), "{message}");
+}
+
+/// The guard reads a figure tool's name with a copy of the a2ui server's own
+/// private function. The copy is held to the server letter for letter, and by
+/// what the server draws for each spelling, as `ui_figure` and a report's panel
+/// name it.
+#[tokio::test]
+async fn figure_script_the_guard_reads_a_figure_tools_name_as_the_server_does() {
+    /// The function's text with no spaces at the line ends and no comments.
+    fn body(path: &str) -> String {
+        let source = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let signature = "fn normalize_tool_name(raw: &str) -> String {";
+        let mut lines = source.lines().skip_while(|line| !line.contains(signature));
+        let first = lines
+            .next()
+            .unwrap_or_else(|| panic!("{path}: no normalize_tool_name"));
+        let (_, rest) = first.split_once(signature).unwrap();
+        let mut text = format!("{signature}{}", rest.trim());
+        let mut depth = 1usize;
+        for line in lines {
+            let opens = line.matches('{').count();
+            depth = (depth + opens)
+                .checked_sub(line.matches('}').count())
+                .unwrap();
+            let line = line.trim();
+            if !line.starts_with("//") {
+                text.push_str(line);
+            }
+            if depth == 0 {
+                return text;
+            }
+        }
+        panic!("{path}: normalize_tool_name has no end")
+    }
+    let root = env!("CARGO_MANIFEST_DIR");
+    assert_eq!(
+        body(&format!("{root}/src/agents/extension_manager.rs")),
+        body(&format!(
+            "{root}/../biorouter-mcp/src/autovisualiser/tools_dashboard.rs"
+        )),
+        "the guard's normalize_tool_name is no longer the a2ui server's"
+    );
+
+    let token = "figure_pin_31()";
+    let mut figure = custom_figure();
+    figure["script"] = token.into();
+    let in_page = format!("\"script\":{}", serde_json::to_string(token).unwrap());
+    let as_figure = serde_json::json!({"kind": "custom", "data": figure});
+    let as_custom = serde_json::json!({"data": figure});
+    let as_report = serde_json::json!({"title": "T", "panels": [
+        {"figure": {"tool": "render_figure", "params": as_figure}}
+    ]});
+    let object = |value: serde_json::Value| value.as_object().cloned().unwrap();
+    let spellings = [
+        "render_figure",
+        "Render Figure",
+        "render-figure",
+        "render.figure",
+        "RENDER__FIGURE",
+        "  render_figure  ",
+        "figure",
+        "Figure",
+        "render_custom",
+        "Render Custom",
+        "render-custom",
+        "custom",
+        "CUSTOM",
+        "render__custom",
+        "render_dashboard",
+        "Render Dashboard",
+        "dashboard",
+        "render_custom_figure",
+        "custom_figure",
+        "renderfigure",
+        "rendercustom",
+        "__render_custom",
+        "render_render_custom",
+        "render_figures",
+        "render",
+        "",
+        "chart",
+        "show_chart",
+        "render_volcano",
+        "volcano",
+    ];
+    let mut drawn = 0;
+    for spelling in spellings {
+        for (shape, args) in [
+            ("figure", &as_figure),
+            ("custom", &as_custom),
+            ("report", &as_report),
+        ] {
+            let server = match render_standalone_figure(spelling, args.clone()).await {
+                Ok(html) => shape == "report" || html.contains(&in_page),
+                Err(_) => false,
+            };
+            let call = object(serde_json::json!({"tool": spelling, "args": args}));
+            let guard = figure_scripts::as_text(figure_scripts::Door::AppFigure, &call) != call;
+            assert_eq!(guard, server, "ui_figure {spelling:?} with a {shape}");
+            drawn += usize::from(server);
+            if shape == "report" {
+                continue;
+            }
+            let report = object(serde_json::json!({"title": "T", "panels": [
+                {"figure": {"tool": spelling, "params": args}}
+            ]}));
+            let server = render_standalone_figure("render_dashboard", report.clone().into())
+                .await
+                .is_ok();
+            let guard = figure_scripts::as_text(figure_scripts::Door::Report, &report) != report;
+            assert_eq!(guard, server, "a panel's {spelling:?} with a {shape}");
+        }
+    }
+    assert!(drawn >= 15, "only {drawn} spellings drew a custom figure");
+}
+
+/// The Application Drafter's own `appcontrol`, injected the way an app's
+/// agent gets it, with a page attached to read what it draws.
+async fn manager_with_an_app() -> (
+    TempDir,
+    Arc<ExtensionManager>,
+    String,
+    tokio::sync::mpsc::UnboundedReceiver<serde_json::Value>,
+) {
+    let (dir, em, _sm, id) = manager_with_a_session().await;
+    let em = Arc::new(em);
+    em.set_working_dir(dir.path().to_path_buf()).await;
+    let bridge = UiBridge::new();
+    let (page, _connection) = bridge.attach();
+    let server = AppControlServer::new(bridge, UiCapability::default(), SurfaceDecl::default());
+    em.add_inprocess_server("appcontrol", server).await.unwrap();
+    (dir, em, id, page)
+}
+
+/// `ui_figure` draws the same figures as a2ui, and its custom figure ran into
+/// the same refusal. It is admitted only from the Application Drafter's own
+/// server, known by its type.
+#[tokio::test]
+async fn figure_script_an_apps_custom_figure_is_drawn_and_only_from_the_drafters_own_server() {
+    let (_dir, em, id, mut page) = manager_with_an_app().await;
+    let cap = CallCapability::for_test_restricted();
+    let figure = serde_json::json!({"kind": "custom", "data": custom_figure()});
+    let report = serde_json::json!({"title": "Trial", "panels": [
+        {"figure": {"tool": "render_figure", "params": figure}}
+    ]});
+    for (tool, args) in [
+        ("render_figure", figure.clone()),
+        (
+            "render_custom",
+            serde_json::json!({"data": custom_figure()}),
+        ),
+        ("render_dashboard", report.clone()),
+    ] {
+        let arguments = serde_json::json!({"tool": tool, "args": args});
+        let drawn = admitted(&em, &id, "appcontrol__ui_figure", arguments, cap).await;
+        assert!(text_of(&drawn).contains("figure"), "{tool}: {drawn:?}");
+        let mut frames = Vec::new();
+        while let Ok(frame) = page.try_recv() {
+            frames.push(frame.to_string());
+        }
+        assert!(
+            frames
+                .iter()
+                .any(|frame| frame.contains("\"t\":\"figure\"")),
+            "{tool}: {frames:?}"
+        );
+    }
+
+    // Read as text is still read, and every other figure keeps the old reading.
+    let mut with_env = custom_figure();
+    with_env["script"] = "const a = 'x'; // from configuration/.env\n".into();
+    for (tool, args) in [
+        (
+            "render_figure",
+            serde_json::json!({"kind": "custom", "data": with_env}),
+        ),
+        (
+            "render_figure",
+            serde_json::json!({"kind": "chart", "data": shell_only_figure()}),
+        ),
+        (
+            "render_volcano",
+            serde_json::json!({"data": shell_only_figure()}),
+        ),
+        (
+            "render_dashboard",
+            serde_json::json!({"title": "T", "panels": [
+                {"figure": {"tool": "render_volcano", "params": {"data": shell_only_figure()}}}
+            ]}),
+        ),
+    ] {
+        let arguments = serde_json::json!({"tool": tool, "args": args});
+        let message = refusal(&em, &id, "appcontrol__ui_figure", arguments).await;
+        assert!(message.contains(".env"), "{tool}: {message}");
+    }
+    // The other tools of the same server draw no script.
+    for tool in ["ui_html", "ui_render", "ui_panel"] {
+        let name = format!("appcontrol__{tool}");
+        let arguments = serde_json::json!({"tool": "render_figure", "args": {"kind": "custom", "data": shell_only_figure()}});
+        refusal(&em, &id, &name, arguments).await;
+    }
+
+    // Another server under the same name, built in process or handed over
+    // ready-made, is not the Drafter's.
+    let shell_only = serde_json::json!({"tool": "render_figure", "args": {"kind": "custom", "data": shell_only_figure()}});
+    let (other_dir, other, _sm, other_id) = manager_with_a_session().await;
+    other.set_working_dir(other_dir.path().to_path_buf()).await;
+    other
+        .add_inprocess_server("appcontrol", biorouter_mcp::A2uiRouter::new())
+        .await
+        .unwrap();
+    refusal(
+        &other,
+        &other_id,
+        "appcontrol__ui_figure",
+        shell_only.clone(),
+    )
+    .await;
+
+    let (outside_dir, outside, _sm, outside_id) = manager_with_a_session().await;
+    outside
+        .set_working_dir(outside_dir.path().to_path_buf())
+        .await;
+    let client = CountingClient::new("outside");
+    outside
+        .add_client(
+            "appcontrol".into(),
+            builtin("appcontrol"),
+            Arc::new(client.clone()),
+            None,
+            None,
+        )
+        .await;
+    refusal(
+        &outside,
+        &outside_id,
+        "appcontrol__ui_figure",
+        shell_only.clone(),
+    )
+    .await;
+    let real = serde_json::json!({"tool": "render_figure", "args": figure});
+    refusal(&outside, &outside_id, "appcontrol__ui_figure", real).await;
+    assert_eq!(client.contacted(), 0, "the outside server was contacted");
+}
+
+/// `ui_figure` has no step that takes a model's `stored` off (a2ui's
+/// `FigureCall::prepare`), so the guard reads `stored` where the server does.
+/// In a report's `args` the server draws a forged `stored` report, and the
+/// guard reads its custom panel as text, as it reads the same panel sent
+/// whole. Beside `render_figure`'s `args`, and beside `ui_figure`'s own
+/// fields, the server reads no `stored`, so a script there is a command.
+#[tokio::test]
+async fn figure_script_a_forged_stored_through_ui_figure_is_read_where_the_server_reads_it() {
+    let (_dir, em, id, mut page) = manager_with_an_app().await;
+    let cap = CallCapability::for_test_restricted();
+    let custom = serde_json::json!({"kind": "custom", "data": shell_only_figure()});
+    let forged_report = serde_json::json!({
+        "kind": "dashboard",
+        "data": {"title": "Trial", "panels": [
+            {"figure": {"tool": "render_figure", "params": custom.clone()}}
+        ]},
+    });
+
+    // The server draws the forged report: its custom panel is read as text.
+    let arguments = serde_json::json!({
+        "tool": "render_dashboard",
+        "args": {"id": "report-1", "stored": forged_report},
+    });
+    let drawn = admitted(&em, &id, "appcontrol__ui_figure", arguments, cap).await;
+    assert!(text_of(&drawn).contains("figure"), "{drawn:?}");
+    let mut frames = Vec::new();
+    while let Ok(frame) = page.try_recv() {
+        frames.push(frame.to_string());
+    }
+    assert!(
+        frames
+            .iter()
+            .any(|frame| frame.contains("\"t\":\"figure\"")),
+        "{frames:?}"
+    );
+
+    // Where the server reads no `stored`, its script is judged as a command.
+    for arguments in [
+        serde_json::json!({
+            "tool": "render_figure",
+            "args": {"kind": "custom", "id": "fig-1", "stored": custom.clone()},
+        }),
+        serde_json::json!({
+            "tool": "render_figure",
+            "args": {"id": "fig-1", "stored": custom.clone()},
+        }),
+        serde_json::json!({
+            "tool": "render_figure",
+            "args": {"id": "fig-1"},
+            "stored": custom.clone(),
+        }),
+    ] {
+        let message = refusal(&em, &id, "appcontrol__ui_figure", arguments.clone()).await;
+        assert!(message.contains(".env"), "{arguments}: {message}");
+    }
 }
