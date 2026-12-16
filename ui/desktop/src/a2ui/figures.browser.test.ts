@@ -1287,6 +1287,98 @@ describe.skipIf(!browser)('the spread of a value and the number at risk', () => 
     await page.setViewportSize({ width: 760, height: 560 });
   });
 
+  it('prints in the wider side panel every time at risk the chat prints, the numbers stepped down before one is left out', async () => {
+    // The live check's figure. In the chat its words are 15 px, in the panel 18 px, so the panel, though wider,
+    // had less room for its counts and left 3 months out. Drawn in the app's own type: the fit is a matter of pixels.
+    const example = exampleOf('kaplan_meier_at_risk');
+    const own = example.page as { groups: { label: string }[] };
+    const groups = own.groups
+      .slice(0, 2)
+      .map((group, k) => ({ ...group, label: ['Control', 'Treated'][k] }));
+    const times = [0, 3, 10, 30, 48];
+    const rows = [
+      { label: 'Control', values: [120, 102, 71, 17, 2] },
+      { label: 'Treated', values: [120, 108, 83, 26, 9] },
+    ];
+    const km = {
+      ...example,
+      page: { ...own, groups, xAxisLabel: 'Time (months)', at_risk: { times, rows } },
+    };
+    const [typed, showTyped] = await stage();
+    await typed.route(HOST + 'fonts/**', (route) => {
+      const file = resolve(
+        MCP,
+        '../../ui/desktop/public',
+        new URL(route.request().url()).pathname.slice(1)
+      );
+      return route.fulfill({
+        body: readFileSync(file),
+        contentType: file.endsWith('.css') ? 'text/css' : 'font/woff2',
+      });
+    });
+    const draw = async (place: 'chat' | 'panel', width: number, scale: number, look?: unknown) => {
+      await typed.setViewportSize({ width, height: 900 });
+      const html = documentOf(km, { place, scale }, look);
+      await showTyped(
+        html.replace('<head>', `<head><link rel="stylesheet" href="${HOST}fonts/Field.css">`)
+      );
+      await typed.evaluate(() => document.fonts.load('400 16px "Schibsted Grotesk"'));
+      await settle(typed);
+      expect(await faults(typed), `${place} ${width}px at ${scale}`).toEqual([]);
+      return typed.evaluate(() => {
+        const svg = document.querySelector('.fig-plot > svg')!;
+        const size = (node: Element | null | undefined) => Number(node?.getAttribute('font-size'));
+        const counts = [...svg.querySelectorAll('text[data-s]')].filter((node) =>
+          /^\d+$/.test(node.textContent ?? '')
+        );
+        return {
+          ticks: [...svg.querySelectorAll('text[data-tick="x"]')].map((node) => node.textContent),
+          tick: size(svg.querySelector('text[data-tick="x"]')),
+          counts: [...new Set(counts.map(size))],
+          note:
+            document.querySelector<HTMLElement>('.fig-left-out:not([hidden])')?.textContent ?? '',
+        };
+      });
+    };
+    try {
+      // The chat column at 760 px and the panel at about 870 px, as in the live check (Standard text is 1.07),
+      // and the panel at both sides of its own step from 18 to 20 px.
+      for (const scale of [1, 1.07, 1.15]) {
+        const chat = await draw('chat', 776, scale);
+        for (const width of [886, 960]) {
+          const panel = await draw('panel', width, scale);
+          const at = `${width}px at ${scale}`;
+          expect(panel.ticks, at).toEqual(expect.arrayContaining(chat.ticks));
+          expect(panel.ticks, at).toEqual(times.map(String));
+          expect(panel.note, at).toBe('');
+          // Stepped down through the style's own sizes, never below its smallest, while the axis keeps its size.
+          expect(panel.counts, at).toHaveLength(1);
+          expect(panel.counts[0], at).toBeGreaterThanOrEqual(Math.round(15 * scale * 100) / 100);
+          expect(panel.counts[0], at).toBeLessThanOrEqual(panel.tick);
+        }
+      }
+      const live = await draw('panel', 886, 1.07);
+      expect(live.counts, 'the chat size').toEqual([16.05]);
+      expect(live.tick).toBe(19.26);
+      // Where the plot's own size fits, it keeps it.
+      expect((await draw('panel', 1180, 1.07)).counts).toEqual([21.4]);
+      // Too close even at the smallest size: the time is left out and named, and the numbers keep their size,
+      // since a smaller size would save nothing.
+      const tight = await draw('panel', 700, 1.07);
+      expect(tight.ticks).toEqual(['0', '10', '30', '48']);
+      expect(tight.note).toMatch(/^Numbers at risk at 3 months are left out for room/);
+      expect(tight.counts).toEqual([tight.tick]);
+      // A size asked for in words is kept, and then 3 months is left out and said.
+      const asked = await draw('panel', 886, 1.07, {
+        rules: [{ marks: 'number at risk', size: 19 }],
+      });
+      expect(asked.counts).toEqual([19]);
+      expect(asked.note).toMatch(/^Numbers at risk at 3 months are left out for room/);
+    } finally {
+      await typed.close();
+    }
+  });
+
   it('keeps the time axis going where the curves run past the last count', async () => {
     const example = exampleOf('kaplan_meier_at_risk');
     const rows = [

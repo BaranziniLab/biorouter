@@ -53,9 +53,10 @@
             // The numbers at risk under the plot: a row for each arm, its columns under the numbers of the time axis, all at their size.
             // The names stand beside their numbers while the plot keeps its room, else above them.
             const RISK = DATA.at_risk, keys = many ? names.map((name, k) => ({ name, group: name, color: color[k], mark: 'line' })) : null;
-            const riskOf = (width, size, right = 0) => {
+            // `base` is the size of the table's words: the plot's numbers, unless the fit below steps it down.
+            const riskOf = (width, size, right = 0, base) => {
                 const tick = look.style('tick', null, { size, color: S.ink });
-                const rows = (RISK?.rows ?? []).map((row, k) => ({ k, st: look.style('risk', k, { size: tick.size, color: color[k] }), name: V.calledNow(names, k), text: row.values.map((v) => (v == null ? '' : V.format(v, 1))) })).filter(({ k, st }) => !st.hidden && !look.style('line', k, {}).hidden);
+                const rows = (RISK?.rows ?? []).map((row, k) => ({ k, st: look.style('risk', k, { size: base ?? tick.size, color: color[k] }), name: V.calledNow(names, k), text: row.values.map((v) => (v == null ? '' : V.format(v, 1))) })).filter(({ k, st }) => !st.hidden && !look.style('line', k, {}).hidden);
                 if (!rows.length) return null;
                 const big = Math.max(...rows.map((r) => r.st.size)), line = big * 1.4, wide = RISK.times.map((t, j) => Math.max(V.measure(V.format(t), tick.size), ...rows.map((r) => V.measure(r.text[j], r.st.size))));
                 const left = (many ? Math.max(...rows.map((r) => V.measure(r.name, r.st.size))) + big * 0.9 : 0) + wide[0] / 2, stacked = many && (left > width * 0.34 || left + right > width * 0.5);
@@ -84,6 +85,22 @@
             };
             const and = (words) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0]);
             const last = Math.max(end, ...(RISK?.times ?? []));
+            // The table and the columns it keeps. Its words take the plot's size. Where a time has no room at that size, they step
+            // down through the style's own smaller sizes before any time is left out (the panel's 18 px words left 3 months out where
+            // the chat's 15 px kept it), and the largest size that keeps as many times as the smallest is used. A text, tick or risk
+            // size the look asks for is kept.
+            const same = (size) => [16, 19].every((px) => size(px) === px);
+            const free = same(look.text) && same((px) => look.style('tick', null, { size: px }).size) && (RISK?.rows ?? []).every((_, k) => same((px) => look.style('risk', k, { size: px }).size));
+            const sizes = [...new Set([__BR_VIZ_STYLE__.type.text].flat().map((t) => t?.size ?? t))].filter(Number.isFinite).map((px) => Math.round(px * S.scale * 100) / 100);
+            const fit = (width, size, named = 0) => {
+                const tried = [];
+                for (const base of [look.style('tick', null, { size }).size, ...(free ? sizes : [])].filter((px, i, all) => !i || px < all[0]).sort((p, q) => q - p)) {
+                    const risk = riskOf(width, size, named, base);
+                    if (!risk) return null;
+                    tried.push({ ...risk, under: columns(risk, width - Math.max(risk.left, size * 4) - Math.max(named, risk.wide.at(-1) / 2 + 2)) });
+                }
+                return tried.find((risk) => risk.under.length >= tried.at(-1).under.length);
+            };
             // What "Show data" lists for an arm: where its curve changes, and where it is counted.
             const listed = (arm, k) => {
                 const counts = new Map(RISK?.times.map((t, j) => [t, RISK.rows[k]?.values[j]])), more = [...counts.keys()].filter((t) => !arm.some((p) => p.t === t)).map((t) => ({ ...(t <= arm.at(-1).t ? at(arm, t) : {}), t, censor: null }));
@@ -93,12 +110,12 @@
                 cursor: true,
                 select: 'x',
                 direct,
-                height: RISK && ((width, size) => about.core.height(width) + (riskOf(width, size, V.endNames(names, direct && V.ends(), width, size).right)?.tall ?? 0)),
+                height: RISK && ((width, size) => about.core.height(width) + (fit(width, size, V.endNames(names, direct && V.ends(), width, size).right)?.tall ?? 0)),
                 key: keys,
                 data: { columns: ['Group', xTitle, yTitle, ...(banded.some(Boolean) ? ['Lower 95%', 'Upper 95%'] : []), 'Censored', ...(RISK ? ['At risk'] : [])], rows: arms.flatMap(listed) },
                 draw(svg, { width, height, size }) {
-                    const ends = direct && V.ends(), { printed, right: named } = V.endNames(names, ends, width, size), risk = RISK && riskOf(width, size, named), right = Math.max(named, risk ? risk.wide.at(-1) / 2 + 2 : 0), tall = height - (risk?.tall ?? 0);
-                    const under = risk && columns(risk, width - Math.max(risk.left, size * 4) - right), range = svg.view?.x, counted = under?.map((j) => RISK.times[j]).filter((t) => !range || (t >= range[0] && t <= range[1]));
+                    const ends = direct && V.ends(), { printed, right: named } = V.endNames(names, ends, width, size), risk = RISK && fit(width, size, named), right = Math.max(named, risk ? risk.wide.at(-1) / 2 + 2 : 0), tall = height - (risk?.tall ?? 0);
+                    const under = risk?.under, range = svg.view?.x, counted = under?.map((j) => RISK.times[j]).filter((t) => !range || (t >= range[0] && t <= range[1]));
                     // Curves that run past the last count keep their axis: evenly spaced counts go on at the same step.
                     const T = RISK?.times ?? [], gap = T.length > 1 ? T[1] - T[0] : 0, even = gap > 0 && T.every((t, j) => !j || Math.abs(t - T[j - 1] - gap) < gap * 1e-6);
                     const past = even && counted?.length > 1 && counted.at(-1) === T.at(-1) ? Array.from({ length: Math.floor((end - T.at(-1)) / gap + 1e-6) }, (_, k) => T.at(-1) + (k + 1) * gap).filter((t) => !range || t <= range[1]) : [];
