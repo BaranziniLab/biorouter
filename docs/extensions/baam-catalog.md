@@ -1,7 +1,7 @@
 # The BAAM catalog
 
-> **What this is.** How the tracking system behind BAAM (the Biorouter AI Agent Marketplace) works: the catalog files in `landing/catalog/`, the files generated from them (the declarations channel among them), the checks that hold them to the page, and how to add, update, merge, retire or rename an extension or a skill.
-> **Status:** Current. Added 2026-11-22 with the BAAM refresh; provenance records added 2026-11-28; the declarations channel added 2026-12-03; the released floor check added 2026-12-04; several pinned skill additions added 2026-12-05; the mirror leaves out cross-kind baseline entries since 2026-12-06. 66 extension rows (28 active) and 200 skill rows (187 active), both catalogs in format 2.
+> **What this is.** How the tracking system behind BAAM (the Biorouter AI Agent Marketplace) works: the catalog files in `landing/catalog/`, the files generated from them (the declarations channel and the icon map among them), the checks that hold them to the page, and how to add, update, merge, retire or rename an extension or a skill.
+> **Status:** Current. Added 2026-11-22 with the BAAM refresh; provenance records added 2026-11-28; the declarations channel added 2026-12-03; the released floor check added 2026-12-04; several pinned skill additions added 2026-12-05; the mirror leaves out cross-kind baseline entries since 2026-12-06; the icon mirror and `icons.json` added 2026-12-16. 66 extension rows (28 active) and 200 skill rows (187 active), both catalogs in format 2.
 > **Audience:** anyone who changes a BAAM card, releases an extension or a skill, or reviews such a change.
 
 ## Why there is a catalog
@@ -16,6 +16,7 @@
 | `landing/catalog/skills.json` | A mirror of `catalog.json` in BaranziniLab/biorouter-skills at `source_commit`, with app holds and any approved additions applied and without its cross-kind baseline entries (see below). Each row carries the same provenance record. Skills are tracked where their content lives, so a pull request there changes a skill and its row together. |
 | `landing/catalog/credentials.json` | The credential rows of `declarations.json`: each names a credential store or token command a command line tool keeps, and the catalog items that use it. See [Declarations](#declarations). |
 | `landing/catalog/credentials-sources.json` | Where each credential row comes from: per row id, the upstream project, the commit read, the files or pages, the date, what they show (naming, after "Not in the row", any place or command a source shows that the row does not list yet), and an `unverified` list for anything no source shows. No script reads it; a reviewer checks a row against it. |
+| `landing/catalog/icons/<kind>/<id>.svg` | The icon mirror: one file per listed skill, extension and workflow, equal to the `icon.svg` in its package at the released version. A person fetches it with `sync-icons.mjs` and commits it. See [Icons](#icons). |
 | `landing/catalog/jobs.json` | The job vocabulary, the jobs Biorouter itself owns (built-in extensions and skills), the required jobs with their owner or the round that plans one (the gap list), and the look-alike screen settings. |
 
 A row's `status` is `active`, `retired`, or `superseded_by:<id>` (for a skill, also `superseded_by:builtin:<name>`). An id never moves: a merged or retired item keeps its row, and its id stays reserved. One exception, on the owner's decision of 2026-12-06: the superseded `gptragent` row was removed with its BAAM listing, while the compiled rename `gptragent` to `gptr` stays so existing installs keep working, and the `gptr` row keeps `gptragent` in `aliases` so the id stays reserved ([Extension id renames](extension-renames.md#the-gptragent-listing-was-removed)).
@@ -36,6 +37,8 @@ A row's `status` is `active`, `retired`, or `superseded_by:<id>` (for a skill, a
 | `landing/declarations.json` | The declarations channel, from `extensions.json` and `credentials.json`. The app's crates embed it at build time and fetch the published copy. See [Declarations](#declarations). |
 
 `node landing/scripts/write-credits.mjs` writes the credit text into `landing/baam.html`: the line under every card's description, the curator line of each shelf and of the footer, and each skill card's `data-version` and `data-license` from its row.
+
+`node landing/scripts/write-icons.mjs` writes `landing/icons.json` and the static card tiles in `landing/baam.html` from the icon mirror. See [Icons](#icons).
 
 ## The rules
 
@@ -77,12 +80,15 @@ biorouter-skills marks an entry `cross_kind` when the failure it accepts lies be
 | `node landing/scripts/check-catalog.mjs --skills-repo <biorouter-skills checkout>` | Compares the mirror with that checkout's `catalog.json` at `source_commit`, and `landing/scripts/lib/catalog-rules.mjs` with that checkout's `scripts/lib/catalog-rules.mjs` at the same commit. |
 | `node landing/scripts/check-catalog.mjs --remote` | The same two comparisons against the copies on GitHub at `source_commit`, and the released floor check below. The landing deploy runs this. |
 | `node landing/scripts/check-catalog.mjs --released-private` | Checks that every active private extension row is covered by the published app release pinned in `RELEASED_PRIVATE`: that release compiled the row's key into `registry_private.rs`, or it is at or above `RECORDS_TIER_AT_INSTALL_SINCE` (see [Add an extension or a skill](#add-an-extension-or-a-skill)). It also runs the released floor check: every extension row's `min_biorouter`, retired rows included, must name a published, non-draft, non-prerelease Biorouter release (tag `v<min_biorouter>`) at or below the latest one (rule `released-floor`), because the app refuses an install on any version below the floor. With both flags it runs once; with no row carrying a floor it makes no request. It reads the release and its tag, and the floor check reads the app's releases, through GitHub's API with `GITHUB_TOKEN` (else `GH_TOKEN`) when one is set, sent to `https://api.github.com` only and never on a redirect; the Frontend workflow and the landing deploy pass the job's read-only `github.token`, because unauthenticated reads from a hosted runner share 60 requests an hour and fail with HTTP 403 at random. |
-| `node landing/scripts/check-catalog.mjs --remote-repos` | PV16: each active extension repository's `README.md`, `NOTICE` and `manifest.json` on its default branch, against its row ([Provenance and credits](provenance.md#pv16-the-extension-repositories)). Opt-in, and not part of the deploy's run. |
+| `node landing/scripts/check-catalog.mjs --remote-repos` | PV16: each active extension repository's `README.md`, `NOTICE` and `manifest.json` on its default branch, against its row ([Provenance and credits](provenance.md#pv16-the-extension-repositories)), and its `icon.svg` at the release tag, which must pass the icon check and equal the mirror's copy byte for byte. Opt-in, and not part of the deploy's run. |
 | `node --test landing/scripts/check-catalog.test.mjs` | The calibration of D3 against the baseline catalog, and one mutant per rule, PV14, PV15 and PV16 included. |
 | `node landing/scripts/write-credits.mjs` | Writes the credit lines, the curator lines and the skill cards' `data-version` and `data-license` into `landing/baam.html`. |
 | `node landing/scripts/write-credits.mjs --check` | Writes nothing; fails and names the first sites that differ. |
 | `node landing/scripts/build-registry.mjs --check` | Writes nothing; fails when any of the six generated files differs from what the page and the catalogs give. |
 | `node --test landing/scripts/declarations.test.mjs` | The declarations floors against the shared case table, the document parser, and the committed `declarations.json` against the catalogs. |
+| `node landing/scripts/sync-icons.mjs [--only <kind:id>,...]` | Fetches each listed item's released `icon.svg` into the icon mirror. A person runs it, never CI. |
+| `node landing/scripts/write-icons.mjs` | Writes `landing/icons.json` and the static card tiles from the mirror. With `--check`, writes nothing and fails when either is stale. |
+| `node --test landing/scripts/icon-check.test.mjs` | The website's icon reader against the app's case table, `sync-icons.mjs` and `write-icons.mjs`, and the rule that a card's picture is its own icon or its kind's plain mark. |
 
 The Frontend workflow and `just check-registry` run the check and its tests, `node --test landing/scripts/declarations.test.mjs`, and `node --test landing/scripts/credits.test.mjs`, which also holds the committed page to what `write-credits.mjs` writes; the landing deploy runs them with `--remote` before it publishes. The Frontend workflow, `just check-shelf` and the landing deploy also run `node --test landing/scripts/baam-credits.browser.test.mjs`, which reads every card's credit line, the curator lines and an opened Provenance and credits row in Chromium.
 
@@ -146,6 +152,16 @@ The loaded document is the live one when it parses, else the last good copy (`st
 
 **Declare something.** Add the row to `landing/catalog/credentials.json`, with its sources in `landing/catalog/credentials-sources.json` (read the tool's own code or documentation at a pinned commit; never guess a path), or `min_biorouter` (only a Biorouter version already released) to the extension's row in `landing/catalog/extensions.json`, then run `node landing/scripts/build-registry.mjs` and commit the regenerated `landing/declarations.json` with it. A new field joins the document without a format change, because older apps ignore it. Each credentials row makes the secret guard refuse a read of every store it lists, so `credentials.json` carries only the rows whose stores the guard's compiled floor already refused before they moved to data. Adding a row for any other store adds a refusal, and removing or weakening a row lowers one: each is an owner decision, not a catalog edit. `check-catalog.mjs`'s `credentials-approved` rule refuses any other set of rows until the owner decides and the row's digest, which the check prints, is added to `APPROVED_CREDENTIAL_ROWS` in `landing/scripts/check-catalog.mjs`; it refuses an approved digest that no row matches the same way, until the owner agrees and the digest is taken out, so a changed store or token command fails both ways. The digest is a SHA-256 over the row's `stores` and `token_commands` as `declarations.json` publishes them: the stores are the row's refusals, and the app keeps its token commands for refusals to come. The row's `id` and `used_by` refuse nothing, and `used_by`, which only says which catalog items need the row, changes whenever one of them is added or removed, so renaming a row, changing its `used_by`, adding or removing `id_is_ordinary_word` and reordering the row's keys change no digest and need no decision. `build-registry.mjs` runs the same rule and writes nothing while it fails.
 
+## Icons
+
+Every listed item carries its own icon in its package ([Package icons](package-icons.md)). BAAM keeps a copy, so the page and the app can draw a listed item before anyone installs it.
+
+- **The mirror** is `landing/catalog/icons/<kind>/<id>.svg`, kind `skill`, `extension` or `workflow`, named by registry id. `sync-icons.mjs` fills it from each item's released version, never a default branch: a skill from BaranziniLab/biorouter-skills at the commit `skills.json` was synced from (its `source_commit`, or a pinned addition's own commit), an extension at its release tag in the folder its `.brxt` is built from, and the listed workflow from the `icon: |` block of its YAML in `landing/assets/`. Each file passes the icon check (`landing/scripts/lib/icon-check.mjs`, the website's copy of the app's reader) before it is written. A refused or unreadable file leaves the mirror's copy as it is and fails the run. An item with no icon at its release loses its mirror file.
+- **`landing/icons.json`** is written by `write-icons.mjs` from the mirror and published at `https://biorouter.ucsf.edu/icons.json` by `build-pages-artifact.mjs`. It holds numbers and colors only, never SVG: format `version` 1, and under `icons` one entry per `<kind>:<id>` with a `color`, an optional `accents` list and the drawing's `marks`, at most 600 entries and 1 MB. The app reads it as its market map (the live copy, then the last good copy on disk, then the copy compiled into it). An installed item's own file wins over it.
+- **The static tiles** in `landing/baam.html` are drawn by `write-icons.mjs` from the checked numbers, with the colors in `data-pi` and `data-pi-accents`. A tile whose listing has no icon goes back to its kind's plain mark, never a picture chosen by its name. The script warns when two listings' drawings are near twins.
+
+The Frontend workflow runs `write-icons.mjs --check` and `icon-check.test.mjs`. It and the landing deploy also run `node --test landing/scripts/baam-icons.browser.test.mjs`, which reads every card's picture in Chromium.
+
 ## Common changes
 
 ### Release a new version of an extension
@@ -156,6 +172,7 @@ The loaded document is the live one when it parses, else the last good copy (`st
 4. Bring the row's provenance up to date: in `source.upstreams`, the version or commit of every program it bundles, launches or depends on, with its licence and copyright line; every service or dataset it now reaches in `source.data_and_services`; and for an adapter, `source.built_with`.
 5. Update the row's tool list in `landing/baam-details.js`.
 6. Run `node landing/scripts/write-credits.mjs`, then `node landing/scripts/build-registry.mjs`, then both with `--check`, and the check above.
+7. Run `node landing/scripts/sync-icons.mjs --only extension:<id>`, then `node landing/scripts/write-icons.mjs`, so the mirror holds the icon at the new tag.
 
 ### Release a new version of a skill
 
@@ -165,13 +182,13 @@ Release it in biorouter-skills, which updates `catalog.json` and the item's prov
 node landing/scripts/sync-skill-catalog.mjs --skills-repo <checkout> --commit <sha>
 ```
 
-It copies `catalog.json` and `scripts/lib/catalog-rules.mjs` at that commit (the checkout's `origin/main` when `--commit` is left out; the commit must already be on GitHub, or the deploy cannot check the mirror), then runs `write-credits.mjs` and `build-registry.mjs`, so the card lines, each skill card's `data-version` and `data-license`, the registry and the credits files all follow, and it stops at the first failure. Change the card's description by hand if it changed, then run the checks.
+It copies `catalog.json` and `scripts/lib/catalog-rules.mjs` at that commit (the checkout's `origin/main` when `--commit` is left out; the commit must already be on GitHub, or the deploy cannot check the mirror), then runs `write-credits.mjs` and `build-registry.mjs`, so the card lines, each skill card's `data-version` and `data-license`, the registry and the credits files all follow, and it stops at the first failure. Change the card's description by hand if it changed, then run the checks. It does not fetch icons: run `node landing/scripts/sync-icons.mjs --only skill:<id>`, which reads the skill's icon at the commit `skills.json` was just synced from, then `node landing/scripts/write-icons.mjs`.
 
 The registry build also writes the release's version and SHA-256 into the `skills` map of `declarations.json`. Once the landing deploy publishes it, every running Biorouter that installed the skill from BAAM updates it at its next check, at most a day later, unless the person changed their copy or stopped its updates ([Automatic updates for BAAM skills](skill-updates.md)). Never re-tag or replace a published asset in place: a digest that stops matching is held as waiting, and after seven days it is reported to every person who has the skill as a failure.
 
 ### Add an extension or a skill
 
-Add the card, then the row (for a skill, in biorouter-skills, then sync). Write its provenance record in the same change: for an extension, `source` and `contributors` in its row; for a skill, the same in biorouter-skills, with a `LICENSE-UPSTREAM` for any copied material. [Provenance and credits](provenance.md) has the steps. Then run `node landing/scripts/write-credits.mjs` (for a skill, the sync runs it), which gives the new card its credit line. Give it a job that no active item owns. If the check reports a look-alike, either merge the two or write a `distinct_from` boundary that says what each one does that the other does not. A private extension also needs an entry in `EXPECTED_PRIVATE_EXTENSIONS` in `landing/scripts/build-registry.mjs`, which is security code and needs a person's review.
+Add the card, then the row (for a skill, in biorouter-skills, then sync). The package carries its own icon ([Package icons](package-icons.md)); fetch it into the mirror as in the release steps above. Write its provenance record in the same change: for an extension, `source` and `contributors` in its row; for a skill, the same in biorouter-skills, with a `LICENSE-UPSTREAM` for any copied material. [Provenance and credits](provenance.md) has the steps. Then run `node landing/scripts/write-credits.mjs` (for a skill, the sync runs it), which gives the new card its credit line. Give it a job that no active item owns. If the check reports a look-alike, either merge the two or write a `distinct_from` boundary that says what each one does that the other does not. A private extension also needs an entry in `EXPECTED_PRIVATE_EXTENSIONS` in `landing/scripts/build-registry.mjs`, which is security code and needs a person's review.
 
 A new private row is a reviewed landing change, and its `EXPECTED_PRIVATE_EXTENSIONS` entry stays a reviewed entry. Whether it also waits for an app release is what `--released-private` decides:
 
@@ -232,6 +249,7 @@ An extension's id is the prefix of its tools, its config key and its install fol
 ## Related documentation
 
 - [Provenance and credits](provenance.md)
+- [Package icons](package-icons.md)
 - [The BRXT adapter kit](brxt-adapter-kit.md)
 - [Installing an extension, and where its credentials go](installing-an-extension.md)
 - [Extension id renames](extension-renames.md)

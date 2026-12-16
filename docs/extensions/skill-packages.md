@@ -196,11 +196,12 @@ through it (`package_component_skill_files`). A folder inferred from structure
 alone is the package folder itself, so a plain `pack/alpha/SKILL.md` bundle
 installs as `pack/alpha/SKILL.md`, not `pack/pack/alpha`.
 
-A bundle also keeps the `PROVENANCE.md`, `README.md` and `LICENSE` at its root,
-byte for byte, beside its record, so the credits its components share and its
-licence text travel with it; they are read last, from what the skill files leave
-of the 256 MB limit, and one that does not fit, or whose name a component folder
-also holds, is left out rather than refusing the import.
+A bundle also keeps the `PROVENANCE.md`, `README.md`, `LICENSE` and `icon.svg`
+at its root, byte for byte, beside its record, so the credits its components
+share, its license text and the icon its members fall back to travel with it
+(`ROOT_DOCUMENTS` in `archive.rs`). They are read last, from what the skill files
+leave of the 256 MB limit, and one that does not fit, or whose name a component
+folder also holds, is left out rather than refusing the import.
 
 A **single** skill installs at `~/.config/biorouter/skills/<slug>/SKILL.md` with
 no record. One skill in one folder is not a package of one, and installing it as
@@ -212,6 +213,21 @@ groups and the component list. `skill_catalog` reads it into
 `CatalogBundle.package`, which is what lets the picker show one expandable row
 named "HyperFrames" over one line, "5 skills · 0.8.12", which opens to show the
 entry point and each component with its group.
+
+### The icon
+
+A skill's own icon is the `icon.svg` beside its `SKILL.md`, and a bundle's is
+the one at its top. A member with no icon of its own shows its bundle's. The
+model never reads a skill's `icon.svg` as part of the skill.
+
+When an item the import adds will show the plain mark, the report carries one
+sentence as `iconNote` (`ImportPlan::icon_note`). With no file it says "This
+skill has no icon yet, so it shows a plain one." With a file that was refused,
+or named almost but not exactly `icon.svg`, it says "Its icon was not used. Run
+biorouter icon check to see why." A BAAM release the marketplace has an icon
+for gets no note about a missing file. The install toast and
+`biorouter skill install` show the sentence once. Where the file goes and the
+rules it must pass are in [Package icons](package-icons.md).
 
 ## Atomicity
 
@@ -316,5 +332,6 @@ the size limit with files no skill uses (see "How large a source may be").
 
 - [The skill catalog](skill-catalog.md) — what happens after an install: discovery, enablement, and per-chat state
 - [Automatic updates for BAAM skills](skill-updates.md) — the receipt a BAAM install writes, the lease every write holds, backups, and how those skills stay current
+- [Package icons](package-icons.md): where a skill's or a bundle's `icon.svg` goes and the rules it must pass
 - [Skills capability](built-in/skills.md) — the user-facing guide to skills
 - [Extensions, skills, and MCP agents](extensions-and-skills-guide.md) — the other things that can be installed

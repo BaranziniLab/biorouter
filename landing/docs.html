@@ -1648,6 +1648,7 @@ prompt: Summarize this week's enrollments.</code></pre>
     <tr><td><code>decision_settings</code></td><td>A default decision model and up to 8 monitors for the chat the workflow starts. A monitor needs a decision model.</td></tr>
     <tr><td><code>orchestration_plan</code></td><td>A plan of up to 12 phases whose gates the agent must work within. Only you pass, skip or retry a gate. A plan runs only in Autonomous mode, and a gate that names no model is judged by the chat's own model when no decision model can be used.</td></tr>
     <tr><td><code>author</code></td><td><code>contact</code> and <code>metadata</code> about who wrote it.</td></tr>
+    <tr><td><code>icon</code></td><td>The workflow's own icon: the text of an <code>icon.svg</code>, written as a block under <code>icon: |</code>. A JSON workflow has none, and a workflow with no icon or a refused one shows a plain mark. See <a href="https://github.com/BaranziniLab/biorouter/blob/main/docs/extensions/package-icons.md#a-workflows-icon">Package icons</a>.</td></tr>
     <tr><td><code>version</code></td><td>The file format version. Defaults to <code>"1.0.0"</code>.</td></tr>
   </tbody>
 </table></div>

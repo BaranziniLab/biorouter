@@ -37,7 +37,7 @@ Pick one thing you could put on a table, taken from the work: the tube, the slid
 ## Draw it
 
 - The grid is 16 by 16. Keep the middle of every line between 1.5 and 14.5, and make the drawing 11 to 13 units across its longer side.
-- Outline it. Every line is 1.25 pixels wide with round ends, at every size.
+- Outline it, with round ends. Biorouter draws every line 1.25 pixels wide, and 1.5 pixels in its largest tile.
 - Use 2 to 5 shapes, never more than 10. Leave 2 units between two lines, or they close up at 16 pixels. When it is crowded, take out repeats first, then decoration, then any frame.
 - Corners of a box: `rx="1.25"`. A dot: `M5 9h.01`.
 - Fill only small parts.

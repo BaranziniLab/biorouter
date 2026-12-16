@@ -308,6 +308,9 @@ test('a card\'s picture is its listing\'s own icon or its kind\'s plain mark, ne
   const css = readFileSync(join(LANDING, 'baam.css'), 'utf8');
   assert.doesNotMatch(css, /\[data-(privacy|registry-id|tags|org)[^\]]*\][^{]*\.icon-tile/, 'baam.css styles a tile by a listing attribute');
   assert.doesNotMatch(css, /\.icon-tile\s+\.gptr-/);
+  // Nor does the site keep colors for one listing's old drawing.
+  const siteCss = readFileSync(join(LANDING, 'site.css'), 'utf8');
+  assert.ok(!/--gptr-/.test(siteCss), 'site.css still defines colors for the old gptr drawing');
 });
 
 // ── 4. write-icons.mjs ───────────────────────────────────────────────────────

@@ -2177,8 +2177,16 @@ opens on focus only after a Tab.
   is a shape on every kind: the lock badge, in the family accent (`.br-icon-lock-badge`), over a body that is
   muted at rest and default ink on the active row, always in a 16px slot.
 - Tool rows (`utils/toolGlyph.ts`) use a seven-rung ladder. Specific glyphs exist only for Biorouter's own
-  extensions; every external extension draws the Puzzle; the wrench is for an unknown tool.
+  extensions; an installed extension's tools draw that extension's own icon, or the Puzzle when it has none;
+  the wrench is for an unknown tool.
 - Use 16px by default, including InfoTip, and 20px in a 40px empty tile.
+- The registry is for Biorouter's own interface. A skill, bundle, extension, workflow or application wears
+  the icon its maker shipped (an `icon.svg`, or a workflow's `icon:` block), drawn by `PackageIcon`
+  (`components/icons/PackageIcon.tsx`) from `GET /icons`: a 16px mark in the row's ink, or a 36px or
+  56px tile tinted with the icon's color. Lines are 1.25px, and 1.5px in the 56px tile. An item with no
+  usable icon wears its kind's plain mark from `ENTITY_ICONS`. Nothing picks a drawing by an item's name,
+  keyword or category, and no approval card or permission prompt draws a maker's icon. The maker's rules
+  are in [Package icons](docs/extensions/package-icons.md).
 
 ### 9.9 · Where this part supersedes earlier passages
 

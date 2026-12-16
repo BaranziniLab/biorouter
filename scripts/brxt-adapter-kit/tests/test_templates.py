@@ -696,6 +696,23 @@ class TombstoneBuild(Rendered):
         self.edit_manifest(lambda m: m["env_vars"].append({"key": "RETIRED_LOG_LEVEL", "secret": False}))
         self.assertRefused("declares no env_vars")
 
+    def test_a_tombstone_keeps_its_icon_and_says_where(self):
+        readme = (self.root / "README.md").read_text(encoding="utf-8")
+        self.assertIn("`icon.svg` beside `manifest.json`", readme)
+        (self.root / "icon.svg").write_text(BuildRules.ICON, encoding="utf-8")
+        manifest, files = self.check()
+        stable, _, _ = self.build.build(self.root, self.tmp / "dist", files, manifest)
+        with zipfile.ZipFile(stable) as archive:
+            self.assertEqual(archive.read("icon.svg"), BuildRules.ICON.encode("utf-8"))
+
+
+class EveryReadmeSaysWhereTheIconGoes(unittest.TestCase):
+    def test_every_kind_of_adapter_names_its_icon_file(self):
+        for fixture in ("sample-adapter.json", "single-adapter.json", "sunset-adapter.json", "tombstone-adapter.json"):
+            with self.subTest(fixture=fixture):
+                _, files = new_adapter.plan(release_source(fixture))
+                self.assertIn("`icon.svg` beside `manifest.json`", files["README.md"])
+
 
 class ProvenanceBuild(Rendered):
     """PV17: a bundle's README section and NOTICE are what its provenance.json renders."""
