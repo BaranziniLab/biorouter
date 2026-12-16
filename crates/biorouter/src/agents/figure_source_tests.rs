@@ -447,26 +447,43 @@ async fn a_plot_draws_from_another_figures_table() {
     weights["id"] = json!("weights");
     chats.draw(FIGURE, weights).await;
     let chart = json!({"id": "costs", "kind": "chart", "data": bars("Costs", [1, 2, 3])});
-    let chart_data = source(&chats.draw(FIGURE, chart).await)["data"].clone();
+    chats.draw(FIGURE, chart).await;
+    let rows = json!([{"genotype": "WT", "weight": 24.1}, {"genotype": "KO", "weight": 30.2}]);
+    chats
+        .draw(
+            FIGURE,
+            json!({"id": "rows", "kind": "custom", "data": custom(rows.clone())}),
+        )
+        .await;
 
     let drawn = chats
         .call(FIGURE, plot(json!({"from": "weights"})))
         .await
         .unwrap();
     assert_eq!(source(&drawn)["data"]["table"], json!(WEIGHTS));
+    // A custom figure's input is a table, and only that: not its page.
     let drawn = chats
-        .call(FIGURE, plot(json!({"from": "costs"})))
+        .call(FIGURE, plot(json!({"from": "rows"})))
         .await
         .unwrap();
-    assert_eq!(source(&drawn)["data"]["table"], chart_data);
+    assert_eq!(source(&drawn)["data"]["table"], rows);
+    // A chart's data is no table, by itself or as one member of several.
+    let one_of_two = json!({"mice": {"from": "weights"}, "costs": {"from": "costs"}});
+    for table in [json!({"from": "costs"}), one_of_two] {
+        let refused = chats.call(FIGURE, plot(table)).await.unwrap_err();
+        assert!(
+            refused.contains("Figure costs holds no table; put the data itself in `table`."),
+            "{refused}"
+        );
+    }
     // One member of several, beside a table of its own.
     let several =
-        json!({"mice": {"from": "weights"}, "doses": [{"dose": 1}], "costs": {"from": "costs"}});
+        json!({"mice": {"from": "weights"}, "doses": [{"dose": 1}], "rows": {"from": "rows"}});
     let drawn = chats.call(FIGURE, plot(several)).await.unwrap();
     let table = &source(&drawn)["data"]["table"];
     assert_eq!(
         table,
-        &json!({"mice": WEIGHTS, "doses": [{"dose": 1}], "costs": chart_data})
+        &json!({"mice": WEIGHTS, "doses": [{"dose": 1}], "rows": rows})
     );
     // The older spelling, a call sent as text, a report's panel and a custom figure borrowing a plot.
     let mut by_input = plot(json!({"from": "weights"}));

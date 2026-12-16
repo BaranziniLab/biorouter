@@ -11,7 +11,7 @@
 //!
 //! A custom figure can draw from another figure's data in the same way: `"input": {"from": "fig-7k2m9q"}` is
 //! replaced with that figure's stored data. So can a plot, in `table` or in one member of a `table` of several,
-//! and what it gets from another plot is that plot's table.
+//! but only from a table: another plot's table or a custom figure's input. Any other figure holds no table.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -120,17 +120,23 @@ impl FigureCall {
 
         // The server's 512 KiB check on what a figure keeps reads the call after this, with the data put in.
         for Borrow { id, into, field } in inputs {
-            let data = figures
-                .get(&id)
-                .map(|figure| match figure["kind"].as_str() {
+            let data = figures.get(&id).map(|figure| {
+                let data = figure.pointer("/source/data");
+                let held = |names: &[&str]| {
+                    data.map(|data| {
+                        let mut found = names.iter().filter_map(|name| data.get(*name));
+                        found.next().unwrap_or(&Value::Null)
+                    })
+                };
+                match (figure["kind"].as_str(), field) {
                     // As the plot was sent: `input` is the older spelling of `table`.
-                    Some("plot") => figure.pointer("/source/data").map(|data| {
-                        data.get("table")
-                            .or(data.get("input"))
-                            .unwrap_or(&Value::Null)
-                    }),
-                    _ => figure.pointer("/source/data"),
-                });
+                    (Some("plot"), _) => held(&["table", "input"]),
+                    // A plot draws from a table: a custom figure's input, never the whole data of a chart.
+                    (Some("custom"), "table") => held(&["input"]),
+                    (_, "table") => Some(&Value::Null),
+                    _ => data,
+                }
+            });
             let problem = match data {
                 Some(Some(table @ (Value::String(_) | Value::Array(_) | Value::Object(_)))) => {
                     *into = table.clone();

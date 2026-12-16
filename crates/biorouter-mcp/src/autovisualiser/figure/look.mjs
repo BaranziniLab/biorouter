@@ -674,6 +674,8 @@ export const lookLayer = (words, S, A = {}) => {
     if (sel.name) { const named = new Set(sel.name.flatMap((n) => first(() => by(n, (it) => it.name), () => bySaid(n), () => by(n, (it) => it.group)))); list = list.filter((it) => named.has(it)); }
     if (sel.group) list = list.filter((it) => it.group != null && sel.group.some((n) => wild(n, it.group)));
     if (sel.where) list = list.filter((it) => sel.where.some((alt) => alt.every((t) => { const f = ['group', 'name'].includes(lower(t.field)) ? lower(t.field) : fieldOf(spec, t.field); return f != null && test({ ...t, f }, it); })));
+    // A plot's layers all hold the data's columns, so "top 10 by CD8" ranks the plot's own marks, not the histogram beside them.
+    if ((sel.top || sel.bottom) && spec?.open && type !== info.main && !sel.mark) return { hit: new Set(), typed: false };
     if (sel.top || sel.bottom) { const by = sel.by ? fieldOf(spec, sel.by) : spec.rank; const n = sel.top ?? sel.bottom; list = list.filter((it) => typeof it.v[by] === 'number').sort((p, q) => (sel.top ? q.v[by] - p.v[by] : p.v[by] - q.v[by])).slice(0, n); }
     const hit = new Set(list.map((it) => it.i));
     if (sel.not) { const no = pick(sel.not, type, spec, items, info).hit; for (const i of no) hit.delete(i); if (!sel.name && !sel.group && !sel.where && !sel.top && !sel.bottom) { for (const it of items) if (!no.has(it.i)) hit.add(it.i); } }
@@ -935,6 +937,10 @@ export const lookLayer = (words, S, A = {}) => {
     }
     function notApplied(r, n) {
       const what = r.only ? 'only' : r.at < 0 ? 'the look' : `rule ${r.at + 1}`;
+      const plural = (t) => ({ box: 'boxes', error: 'error bars', raw: 'raw points', risk: 'numbers at risk' })[t] ?? `${t}s`;
+      const andList = (w, and = 'and') => (w.length > 1 ? `${w.slice(0, -1).join(', ')} ${and} ${w.at(-1)}` : w[0] ?? '');
+      const drawn = () => Object.keys(types).filter((t) => types[t]?.open && itemsOf(t).length).map(plural);
+      const drawnWords = () => (drawn().length ? ` (it draws ${andList(drawn())})` : '');
       const reach = r.marks.mark?.length ? r.marks.mark : r.marks.main ? [info.main] : Object.keys(types);
       if (adapter.deferred && !Object.keys(usedGiven).length) return null;
       if (partsOnly[n]) return `${what}: this picks ${partsOnly[n]} marks, not whole ${info.main}s; name the ${info.main}s to keep in color, such as {"only": [${info.groups.slice(0, 2).map(quote).join(', ')}]}`;
@@ -942,6 +948,9 @@ export const lookLayer = (words, S, A = {}) => {
       const cannot = (t) => `${what}: ${sets.join(', ')} does not apply to ${r.marks.mark?.join(' or ') ?? t} marks here (${canOf(t) ? `they take ${canOf(t).filter((k) => k !== 'key').join(', ')}` : `marks here: ${Object.keys(types).join(', ')}`})`;
       const aims = [...(r.marks.mark || []), ...(r.marks.any || []).map(markTypeOf)].map((t) => (t ? info.typeOf(t) : t));
       const missing = (t) => idleHere(adapter, t) || (['error', 'raw', 'risk'].includes(t) && !adapter.deferred && !itemsOf(t).length);
+      // A plot draws some kinds of marks and not others: a rule for one it lacks says what it draws.
+      const undrawn = (t) => !!types[t]?.open && !idleHere(adapter, t) && !itemsOf(t).length;
+      if (aims.length && aims.every(undrawn)) return `${what}: this figure draws no ${andList([...new Set(aims)].map(plural), 'or')}${drawnWords()}`;
       if (aims.length && aims.every(missing)) return `${what}: ${W.idle[aims[0]]}`;
       if (aims.length && aims.every((t) => types[t]) && !aims.some((t) => sets.some((k) => takes(t, k)))) return cannot(aims[0]);
       if (reach.length && reach.every((t) => deferred(t) || types[t]?.of && deferred(types[t].of))) return reach.some((t) => sets.some((k) => takes(t, k))) ? null : cannot(reach[0]);
@@ -972,6 +981,11 @@ export const lookLayer = (words, S, A = {}) => {
       }
       // Top and bottom rank by the marks' own value: marks that hold none need "by".
       const ends = (r.marks.any?.length === 1 && counted(r.marks.any[0])) || r.marks, count = ends.top ?? ends.bottom;
+      const byField = spec && count != null && ends.by != null ? fieldOf(spec, ends.by) : null;
+      if (byField && !itemsOf(t).some((it) => typeof it.v[byField] === 'number')) {
+        const first = Object.keys(spec.fields || {}).find((f) => itemsOf(t).some((it) => typeof it.v[f] === 'number'));
+        return `${what}: ${t} marks have no numbers in ${quote(ends.by)} to rank by; say a field with numbers${first ? `, such as {"${ends.top != null ? 'top' : 'bottom'}": ${count}, "by": ${quote(first)}}` : ''} (fields: ${fieldWords(spec)})`;
+      }
       if (spec && count != null && ends.by == null && spec.rank && !itemsOf(t).some((it) => typeof it.v[spec.rank] === 'number')) {
         const first = Object.keys(spec.fields || {}).find((f) => itemsOf(t).some((it) => typeof it.v[f] === 'number'));
         return `${what}: ${t} marks have no ${spec.rank} to rank by; say which field${first ? `, such as {"${ends.top != null ? 'top' : 'bottom'}": ${count}, "by": ${quote(first)}}` : ''} (fields: ${fieldWords(spec)})`;

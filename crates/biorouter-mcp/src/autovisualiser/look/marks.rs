@@ -964,10 +964,9 @@ fn short_number(x: f64) -> String {
     }
 }
 
-/// The marks a rule is for, as they are named back to whoever asked: "TP53", "error bars", or
-/// "top 2 (10 mg, 20 mg)" where the figure's own marks are at hand.
-pub fn called(sel: &Marks, bind: Option<&mut Bind>) -> String {
-    let type_word = |mark: &str| match mark {
+/// A mark type as a reader names it: "boxes", "error bars".
+fn type_word(mark: &str) -> String {
+    match mark {
         "box" => "boxes".to_string(),
         "error" => "error bars".into(),
         "raw" => "raw points".into(),
@@ -976,7 +975,21 @@ pub fn called(sel: &Marks, bind: Option<&mut Bind>) -> String {
         "tick" => "tick numbers".into(),
         "title" | "key" | "caption" => mark.into(),
         mark => format!("{mark}s"),
-    };
+    }
+}
+
+/// "a, b and c" (or "a, b or c").
+fn and_list(words: &[String], and: &str) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} {and} {last}", rest.join(", ")),
+    }
+}
+
+/// The marks a rule is for, as they are named back to whoever asked: "TP53", "error bars", or
+/// "top 2 (10 mg, 20 mg)" where the figure's own marks are at hand.
+pub fn called(sel: &Marks, bind: Option<&mut Bind>) -> String {
     let main = bind.as_ref().map(|bind| bind.adapter.main.as_str());
     if sel.main || sel.all {
         let main = main.filter(|_| sel.main).map(type_word);
@@ -1330,15 +1343,29 @@ fn unranked(sel: &Marks, (t, spec): (&str, &'static Spec), items: &[Item]) -> Op
         (None, Some(n)) => ("bottom", n),
         _ => return None,
     };
-    let rank = spec.rank.as_deref().filter(|_| ends.by.is_none())?;
+    let such = |first: Option<&str>| {
+        first.map_or_else(String::new, |f| {
+            format!(", such as {{\"{word}\": {n}, \"by\": {}}}", quote(f))
+        })
+    };
+    if let Some(by) = &ends.by {
+        let field = field_of(spec, items, by)?;
+        if items.iter().any(|it| it.number(field).is_some()) {
+            return None;
+        }
+        return Some(format!(
+            "{t} marks have no numbers in {} to rank by; say a field with numbers{} (fields: {})",
+            quote(by),
+            such(own_or_declared_number(spec, items)),
+            field_words(spec, items)
+        ));
+    }
+    let rank = spec.rank.as_deref()?;
     if items.iter().any(|it| it.number(rank).is_some()) {
         return None;
     }
     let fields = field_words(spec, items);
-    let first = own_or_declared_number(spec, items);
-    let such = first.map_or_else(String::new, |f| {
-        format!(", such as {{\"{word}\": {n}, \"by\": {}}}", quote(f))
-    });
+    let such = such(own_or_declared_number(spec, items));
     Some(format!(
         "{t} marks have no {rank} to rank by; say which field{such} (fields: {fields})"
     ))
@@ -1507,6 +1534,12 @@ impl<'a> Bind<'a> {
         let (adapter, empty) = (self.adapter, &self.empty);
         let is_type = |m: &Vec<&'static str>| m.iter().any(|m| adapter.type_in(m, empty) == mark);
         if sel.mark.as_ref().is_some_and(|m| !is_type(m)) {
+            return Hit::none(items.len());
+        }
+        // A plot's layers all hold the data's columns, so "top 10 by CD8" ranks the plot's own marks, not the
+        // histogram beside them. look.mjs has the same.
+        let ranks = sel.top.is_some() || sel.bottom.is_some();
+        if ranks && spec.open && sel.mark.is_none() && mark != adapter.main {
             return Hit::none(items.len());
         }
         // A `name` is a mark's own name first, then any of its words, then its group.
@@ -1850,6 +1883,33 @@ impl<'a> Bind<'a> {
             .into_iter()
             .filter(|t| aims.contains(t) && self.items(t).is_empty())
             .collect();
+        // A plot draws some kinds of marks and not others: a rule for one it lacks says what it draws.
+        let open: Vec<&str> = (types.iter().copied())
+            .filter(|t| self.spec(t).is_some_and(|s| s.open))
+            .collect();
+        let undrawn: Vec<&str> = (aims.iter().copied())
+            .filter(|t| open.contains(t) && !adapter.idle(t) && self.items(t).is_empty())
+            .collect();
+        if !aims.is_empty() && undrawn.len() == aims.len() {
+            let mut missing: Vec<String> = Vec::new();
+            for t in undrawn.iter().map(|t| type_word(t)) {
+                if !missing.contains(&t) {
+                    missing.push(t);
+                }
+            }
+            let drawn: Vec<String> = (open.iter().copied())
+                .filter(|t| !self.items(t).is_empty())
+                .map(type_word)
+                .collect();
+            let drawn = match drawn.is_empty() {
+                true => String::new(),
+                false => format!(" (it draws {})", and_list(&drawn, "and")),
+            };
+            return Some(format!(
+                "{what}: this figure draws no {}{drawn}",
+                and_list(&missing, "or")
+            ));
+        }
         let unknown = |t: &&str| {
             self.deferred(t)
                 || self

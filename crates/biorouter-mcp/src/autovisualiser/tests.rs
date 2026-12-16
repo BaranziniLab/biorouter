@@ -448,6 +448,7 @@ async fn test_show_chart() {
             x_axis_label: None,
             y_axis_label: None,
             error_is: None,
+            bars: None,
             worked_out: None,
         },
     });

@@ -689,6 +689,137 @@ async fn a_chart_says_what_its_error_bars_show() {
     );
 }
 
+/// A bar chart of `labels`, with `more` laid over its data.
+fn long_bar_chart(labels: &[String], more: Value) -> Value {
+    let values: Vec<usize> = (1..=labels.len()).collect();
+    let mut data = json!({"type": "bar", "title": "Cohorts", "labels": labels,
+        "datasets": [{"label": "Mice", "data": values}]});
+    data.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    json!({"kind": "chart", "data": data})
+}
+
+/// Twelve names too long to stand turned under their bars.
+fn long_bar_names() -> Vec<String> {
+    (1..=12)
+        .map(|i| format!("Group {i} high-dose untreated cohort"))
+        .collect()
+}
+
+const SIDEWAYS: &str =
+    "The bars may run sideways so their names fit, unless the look says {\"bars\": \"upright\"}.";
+
+/// A bar chart with names too long to stand under their bars lays the bars on their side by itself. With no look,
+/// it says so and how to keep them standing, as the app's own bar chart does, alone and in a report.
+#[tokio::test]
+async fn a_bar_chart_says_its_bars_may_run_sideways_with_no_look() {
+    let long = long_bar_names();
+    let plain = figure(long_bar_chart(&long, json!({}))).await;
+    assert!(receipt(&plain).ends_with(&format!("\n{SIDEWAYS}")), "{}", receipt(&plain));
+    assert_eq!(result_look(&plain).as_deref(), Some(SIDEWAYS), "a script reads it too");
+    // Told which way, by the data or by a look, it has nothing to say.
+    let upright = figure(long_bar_chart(&long, json!({"bars": "upright"}))).await;
+    assert!(!receipt(&upright).contains("sideways"), "{}", receipt(&upright));
+    let mut looked = long_bar_chart(&long, json!({}));
+    looked["look"] = json!({"bars": "vertical"});
+    assert!(!receipt(&figure(looked).await).contains("sideways"));
+    // Short names stand under their bars, and nothing is said.
+    let short = figure(long_bar_chart(&["A".into(), "B".into()], json!({}))).await;
+    assert!(!receipt(&short).contains("sideways"), "{}", receipt(&short));
+
+    // In a report, each figure no look was asked of says it with its number, once for all of them.
+    let panel = |labels: &[String]| json!({"figure": long_bar_chart(labels, json!({}))});
+    let short = ["A".to_owned(), "B".to_owned()];
+    let drawn = report(json!({"title": "Cohorts", "panels": [panel(&long), panel(&short), panel(&long)]})).await;
+    let said = format!("Figures 1 and 3: {SIDEWAYS}");
+    assert!(receipt(&drawn).contains(&format!("\n{said}")), "{}", receipt(&drawn));
+    assert_eq!(result_look(&drawn).as_deref(), Some(said.as_str()));
+    let drawn = report(json!({"title": "Cohorts", "panels": [panel(&short), panel(&long)]})).await;
+    assert_eq!(result_look(&drawn), Some(format!("Figure 2: {SIDEWAYS}")));
+    // A report's look reaches every figure, so what it does not say is said as any look's is.
+    let looked = json!({"title": "Cohorts", "look": {"text": "larger"}, "panels": [panel(&long)]});
+    let said = result_look(&report(looked).await).unwrap();
+    assert!(!said.contains("Figure 1:") && said.contains("the bars may run sideways"), "{said}");
+}
+
+/// A chart's data may say which way its bars run, with the words a look takes for it, and its page draws that way
+/// as it would for the look's `bars`. A look that says otherwise wins, and a chart with no bars to turn says so.
+#[tokio::test]
+async fn a_chart_says_in_its_data_which_way_its_bars_run() {
+    let long = long_bar_names();
+    let page_look = |drawn: &CallToolResult| given(&decode_html(drawn), "__BR_VIZ_LOOK__");
+    for (more, way) in [
+        (json!({"bars": "upright"}), "upright"),
+        (json!({"bars": "horizontal"}), "sideways"),
+        (json!({"bars": "Vertical"}), "upright"),
+        (json!({"orientation": "vertical"}), "upright"),
+        (json!({"direction": "sideways"}), "sideways"),
+        (json!({"bars": "make the bars stand up"}), "upright"),
+    ] {
+        let drawn = figure(long_bar_chart(&long, more.clone())).await;
+        assert_eq!(page_look(&drawn), Some(json!({"bars": way})), "{more}");
+        assert!(kept(&drawn).get("look").is_none(), "{more}: it stays the data's, not a look");
+        assert!(!receipt(&drawn).contains("sideways") || way == "sideways", "{more}");
+        assert!(!receipt(&drawn).contains("Look:"), "{more}: {}", receipt(&drawn));
+    }
+    // Without it the page is told no look.
+    for more in [json!({}), json!({"bars": null})] {
+        let drawn = figure(long_bar_chart(&long, more.clone())).await;
+        assert_eq!(page_look(&drawn), None, "{more}");
+    }
+    // A look is laid over it, and its own `bars` wins.
+    let mut looked = long_bar_chart(&long, json!({"bars": "upright"}));
+    looked["look"] = json!({"text": "larger"});
+    let look = page_look(&figure(looked.clone()).await).unwrap();
+    assert_eq!((look["bars"].as_str(), look["text"].is_null()), (Some("upright"), false), "{look}");
+    looked["look"] = json!({"bars": "sideways"});
+    assert_eq!(page_look(&figure(looked).await).unwrap()["bars"], "sideways");
+    // A figure of a report draws it too.
+    let panel = json!({"figure": long_bar_chart(&long, json!({"bars": "upright"}))});
+    let drawn = report(json!({"title": "Cohorts", "panels": [panel]})).await;
+    let pages = panel_documents(&decode_html(&drawn));
+    assert_eq!(given(&pages[0], "__BR_VIZ_LOOK__"), Some(json!({"bars": "upright"})));
+    assert_eq!(result_look(&drawn), None);
+
+    // A line chart has no bars to turn: it is drawn, and that is said once.
+    let mut line = long_bar_chart(&["Jan".into(), "Feb".into()], json!({"bars": "upright"}));
+    line["data"]["type"] = json!("line");
+    let drawn = figure(line.clone()).await;
+    assert_eq!(page_look(&drawn), None);
+    assert_eq!(
+        look_line(&drawn).as_deref(),
+        Some("Look: Not applied as asked: bars: only a bar chart of named groups can turn its bars.")
+    );
+    line["look"] = json!({"bars": "upright"});
+    let said = look_line(&figure(line).await).unwrap();
+    assert_eq!(said.matches("bars: only a bar chart").count(), 1, "{said}");
+
+    // A word that is no way is refused with the words that are.
+    for (more, said) in [
+        (json!({"bars": "diagonal"}), r#"bars "diagonal" is not upright or sideways"#),
+        (json!({"orientation": 90}), "orientation 90 is not upright or sideways"),
+    ] {
+        let params = serde_json::from_value(long_bar_chart(&long, more)).unwrap();
+        let refused = A2uiRouter::new()
+            .render_figure(Parameters(params))
+            .await
+            .unwrap_err();
+        let message = refused.message;
+        assert!(message.contains(said), "{message}");
+        assert!(
+            message.contains(r#"say "bars": "upright" or "bars": "sideways""#),
+            "{message}"
+        );
+    }
+}
+
+/// The look line a structured client and a script get.
+fn result_look(result: &CallToolResult) -> Option<String> {
+    let look = &result.structured_content.as_ref()?["look"];
+    look.as_str().map(str::to_owned)
+}
+
 /// A chart with more raw values than it draws says so, and a look that hides every raw point takes the
 /// sentence out, alone and in a report's panel.
 #[tokio::test]

@@ -1124,6 +1124,24 @@ fn instead(given: &str) -> Option<&'static String> {
     (words.get(&word)).or_else(|| words.get(word.strip_suffix('s').unwrap_or(&word)))
 }
 
+/// Which way a chart's own data says its bars run, read as a look reads `bars`: the key or a word the look takes
+/// for it (`orientation`, `direction`), and the same words for each way. A word that is no way is said.
+pub(super) fn bars_said(chart: &Map<String, Value>) -> Result<Option<&'static str>, String> {
+    let is_bars = |key: &String| key_of(key, &W.keys.look, &W.keys.look_aliases) == Some("bars");
+    let Some((key, given)) = chart
+        .iter()
+        .find(|(key, given)| is_bars(key) && !given.is_null())
+    else {
+        return Ok(None);
+    };
+    match given.as_str().and_then(bars_of) {
+        Some(way) => Ok(Some(way)),
+        None => Err(format!(
+            r#"{key} {given} is not upright or sideways; say "bars": "upright" or "bars": "sideways""#
+        )),
+    }
+}
+
 /// Which way bars run, from a word or a short request ("vertical", "make the bars horizontal", "turn the chart
 /// sideways"): one way, and every other word one that only says what is turned. Anything else reads as no way at
 /// all. look.mjs has the same.
@@ -1186,6 +1204,21 @@ const SIDEWAYS: &str =
 /// Whether the figure's own data says which way its bars run (a chart's `bars`).
 fn told_bars(payload: &Value) -> bool {
     payload["bars"].as_str().and_then(bars_of).is_some()
+}
+
+/// Which way a chart's own data says its bars run, for its page to draw as a look's `bars` would (None where it
+/// says nothing). A kind whose bars do not turn, such as a line chart, cannot: that is said as a look's `bars` is.
+pub fn data_bars(kind: &str, payload: &Value) -> Result<Option<&'static str>, String> {
+    let Some(way) = payload["bars"].as_str().and_then(bars_of) else {
+        return Ok(None);
+    };
+    match marks::adapter(kind).turns {
+        Some(_) => Ok(Some(way)),
+        None => Err(format!(
+            "bars: {}",
+            W.idle.get("bars").map_or("", String::as_str)
+        )),
+    }
 }
 
 /// What a figure drawn with no look chooses by itself, and how to change it, in one sentence for the model: a bar
@@ -2719,12 +2752,31 @@ pub struct Checked {
     pub hides: Vec<String>,
     /// What the report's look alone says about this figure.
     shared: Findings,
+    /// With no look at all, what the figure chose by itself and how to choose otherwise ([`chosen_by_itself`]).
+    chose: Option<String>,
 }
 
 impl Checked {
+    /// A figure no look was asked of: only what it chose by itself is said.
+    pub fn chosen(kind: &str, payload: &Value) -> Self {
+        Self {
+            chose: chosen_by_itself(kind, payload),
+            ..Self::default()
+        }
+    }
+
+    /// Something the figure's own data asked of its look that it cannot do ([`data_bars`]), said with the rest.
+    pub fn not_done(&mut self, said: String) {
+        once(&mut self.lines, said);
+    }
+
     /// What was not done as asked, and what is in force now: "Look: now text 1.4 times the default."
     pub fn say(&self) -> String {
-        say(&self.lines, &self.done, &self.now)
+        let said = say(&self.lines, &self.done, &self.now);
+        match &self.chose {
+            Some(chose) if said.is_empty() => chose.clone(),
+            _ => said,
+        }
     }
 
     fn tell(&self, name: &str, lines: &mut Vec<String>, done: &mut Vec<String>) {
@@ -3509,6 +3561,7 @@ pub fn check_panel(asked: &Asked, kind: &str, payload: &Value) -> Checked {
         lines,
         done: fresh.done,
         shared,
+        chose: None,
     }
 }
 
@@ -3638,10 +3691,32 @@ impl ReportLook {
         for (number, figure) in figures.iter().filter(|(_, figure)| !figure.now.is_empty()) {
             now.push(format!("figure {number}: {}", figure.now));
         }
-        (
-            look.as_ref().and_then(canonical),
-            say_many(lines, done, now),
-        )
+        let said = say_many(lines, done, now);
+        // What the figures no look was asked of chose by themselves, each said once with the figures it is for.
+        let mut chose: Vec<(&String, Vec<String>)> = Vec::new();
+        for (number, said) in figures
+            .iter()
+            .filter_map(|(n, f)| Some((n, f.chose.as_ref()?)))
+        {
+            match chose.iter_mut().find(|(same, _)| *same == said) {
+                Some((_, numbers)) => numbers.push(number.to_string()),
+                None => chose.push((said, vec![number.to_string()])),
+            }
+        }
+        let chose = chose.into_iter().filter_map(|(said, numbers)| {
+            let which = match numbers.split_last()? {
+                (one, []) => format!("Figure {one}"),
+                (last, rest) => format!("Figures {} and {last}", rest.join(", ")),
+            };
+            Some(format!("{which}: {said}"))
+        });
+        let said = [said]
+            .into_iter()
+            .chain(chose)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        (look.as_ref().and_then(canonical), said)
     }
 
     /// Whether the figures have anything to take from it.

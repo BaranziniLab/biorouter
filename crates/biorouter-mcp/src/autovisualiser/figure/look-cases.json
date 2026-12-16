@@ -9697,6 +9697,398 @@
    ]
   },
   {
+   "name": "plot top by a column ranks the plot's own marks, not the histogram beside them",
+   "kind": "plot.point",
+   "payload": "plotScatter",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "top": 2,
+       "by": "CD8"
+      },
+      "color": "terracotta"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "top": 2,
+       "by": "CD8"
+      },
+      "color": "terracotta"
+     }
+    ]
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "point",
+     "i": 14,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#914915",
+      "size": 8,
+      "width": 1.5,
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     }
+    },
+    {
+     "type": "bar",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "width": 1
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "width": 1
+     }
+    },
+    {
+     "type": "bar",
+     "i": 2,
+     "base": {
+      "color": "#5083B2",
+      "width": 1
+     },
+     "mode": "dark",
+     "out": {
+      "color": "#5083B2",
+      "width": 1
+     }
+    }
+   ]
+  },
+  {
+   "name": "plot only the top by a column leaves the histogram as it is",
+   "kind": "plot.point",
+   "payload": "plotScatter",
+   "look": {
+    "only": {
+     "top": 2,
+     "by": "CD8"
+    }
+   },
+   "canonical": {
+    "only": {
+     "top": 2,
+     "by": "CD8"
+    }
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "point",
+     "i": 14,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5,
+      "lift": true
+     }
+    },
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#8B8B88",
+      "size": 8,
+      "width": 1.5
+     }
+    },
+    {
+     "type": "bar",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "width": 1
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "width": 1
+     }
+    },
+    {
+     "type": "bar",
+     "i": 1,
+     "base": {
+      "color": "#5083B2",
+      "width": 1
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "width": 1
+     }
+    }
+   ]
+  },
+  {
+   "name": "plot top bars of a histogram by naming them",
+   "kind": "plot.point",
+   "payload": "plotScatter",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "mark": "bar",
+       "top": 1,
+       "by": "CD8"
+      },
+      "color": "terracotta"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "mark": "bar",
+       "top": 1,
+       "by": "CD8"
+      },
+      "color": "terracotta"
+     }
+    ]
+   },
+   "say": "",
+   "styles": [
+    {
+     "type": "bar",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "width": 1
+     },
+     "mode": "light",
+     "out": {
+      "color": "#914915",
+      "width": 1,
+      "lift": true
+     }
+    },
+    {
+     "type": "bar",
+     "i": 2,
+     "base": {
+      "color": "#5083B2",
+      "width": 1
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "width": 1
+     }
+    },
+    {
+     "type": "point",
+     "i": 14,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     }
+    }
+   ]
+  },
+  {
+   "name": "plot a mark type it does not draw says what it draws",
+   "kind": "plot.bar",
+   "payload": "plotBars",
+   "look": {
+    "rules": [
+     {
+      "marks": "lines",
+      "color": "navy"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": "lines",
+      "color": "navy"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: rule 1: this figure draws no lines (it draws bars, error bars and raw points).",
+   "styles": []
+  },
+  {
+   "name": "plot several mark types it does not draw",
+   "kind": "plot.bar",
+   "payload": "plotBars",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "mark": [
+        "line",
+        "area"
+       ]
+      },
+      "size": "larger"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "mark": [
+        "line",
+        "area"
+       ]
+      },
+      "size": "x1.5"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: rule 1: this figure draws no lines or areas (it draws bars, error bars and raw points).",
+   "styles": []
+  },
+  {
+   "name": "plot ranks by a column of numbers, not of words",
+   "kind": "plot.point",
+   "payload": "plotScatter",
+   "look": {
+    "only": {
+     "top": 2,
+     "by": "population"
+    }
+   },
+   "canonical": {
+    "only": {
+     "top": 2,
+     "by": "population"
+    }
+   },
+   "say": "Look: Not applied as asked: only: point marks have no numbers in \"population\" to rank by; say a field with numbers, such as {\"top\": 2, \"by\": \"CD4\"} (fields: layer, CD4, CD8, population).",
+   "styles": []
+  },
+  {
+   "name": "plot a rule cannot rank by a column of words",
+   "kind": "plot.point",
+   "payload": "plotScatter",
+   "look": {
+    "rules": [
+     {
+      "marks": {
+       "top": 2,
+       "by": "layer"
+      },
+      "color": "navy"
+     }
+    ]
+   },
+   "canonical": {
+    "rules": [
+     {
+      "marks": {
+       "top": 2,
+       "by": "layer"
+      },
+      "color": "navy"
+     }
+    ]
+   },
+   "say": "Look: Not applied as asked: rule 1: point marks have no numbers in \"layer\" to rank by; say a field with numbers, such as {\"top\": 2, \"by\": \"CD4\"} (fields: layer, CD4, CD8, population).",
+   "styles": []
+  },
+  {
+   "name": "plot ranks only by a column the marks have",
+   "kind": "plot.point",
+   "payload": "plotScatter",
+   "look": {
+    "only": {
+     "top": 2,
+     "by": "nothing"
+    }
+   },
+   "canonical": {
+    "only": {
+     "top": 2,
+     "by": "nothing"
+    }
+   },
+   "say": "Look: Not applied as asked: only: point marks have no field \"nothing\" (fields: layer, CD4, CD8, population).",
+   "styles": [
+    {
+     "type": "point",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     }
+    },
+    {
+     "type": "bar",
+     "i": 0,
+     "base": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     },
+     "mode": "light",
+     "out": {
+      "color": "#5083B2",
+      "size": 8,
+      "width": 1.5
+     }
+    }
+   ]
+  },
+  {
    "name": "plot a group by its name",
    "kind": "plot.point",
    "payload": "plotScatter",

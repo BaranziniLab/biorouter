@@ -555,9 +555,12 @@ impl<'de> Deserialize<'de> for ChartData {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         use serde::de::Error as DeError;
         let mut chart = normalize_chart_data(Value::deserialize(d)?);
-        let worked_out = match &mut chart {
-            Value::Object(chart) => spread::settle(chart).map_err(DeError::custom)?,
-            _ => None,
+        let (worked_out, bars) = match &mut chart {
+            Value::Object(chart) => (
+                spread::settle(chart).map_err(DeError::custom)?,
+                look::bars_said(chart).map_err(DeError::custom)?,
+            ),
+            _ => (None, None),
         };
         let raw: ChartDataRaw = serde_json::from_value(chart).map_err(DeError::custom)?;
         Ok(ChartData {
@@ -569,6 +572,7 @@ impl<'de> Deserialize<'de> for ChartData {
             x_axis_label: raw.x_axis_label,
             y_axis_label: raw.y_axis_label,
             error_is: raw.error_is,
+            bars: bars.map(str::to_owned),
             worked_out,
         })
     }
@@ -602,6 +606,10 @@ pub struct ChartData {
     /// What the error bars show: "SD", "SEM", "95% CI" or your own words. The figure then says it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_is: Option<String>,
+    /// Which way a bar chart's bars run: "upright" or "sideways" (also "vertical" or "horizontal"). With neither,
+    /// bars run sideways when their names do not fit under them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bars: Option<String>,
     /// Numbers worked out here from raw values, for the model that has not seen them.
     #[serde(skip)]
     #[schemars(skip)]

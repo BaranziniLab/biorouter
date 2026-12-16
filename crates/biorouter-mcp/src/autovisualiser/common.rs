@@ -743,8 +743,10 @@ fn told_of(
     let payload = subs.iter().find(|(slot, _)| slot.ends_with("_DATA}}"));
     // A diagram's page is handed its source, so its payload is told beside it.
     let beside = payload.is_some_and(|(slot, _)| !template.contains(slot));
+    // A chart's bars may turn on their side by themselves, which is said even with no look.
+    let parse = asked || beside || matches!(figure.kind, "custom" | "chart");
     let data = payload
-        .filter(|_| asked || beside || figure.kind == "custom")
+        .filter(|_| parse)
         .and_then(|(_, json)| serde_json::from_str(json).ok())
         .unwrap_or(Value::Null);
     told.push(("LOOK_ADAPTERS", look_marks(figure.kind, &data)));
@@ -760,6 +762,31 @@ fn told_of(
         let read = look::check_panel(&asked, &kind, &data);
         told.extend(read.look.clone().map(|look| ("LOOK", look)));
         *checked.lock().unwrap_or_else(|held| held.into_inner()) = read;
+    } else if figure.kind == "chart" {
+        let (kind, data) = look_payload(figure.kind, data.clone());
+        *checked.lock().unwrap_or_else(|held| held.into_inner()) = Checked::chosen(&kind, &data);
+    }
+    // A chart's data may say which way its bars run, as a look may: its page draws that as the look's `bars`, and
+    // a look that says it wins. A chart whose bars do not turn says so, once.
+    if figure.kind == "chart" {
+        let (kind, data) = look_payload(figure.kind, data.clone());
+        match look::data_bars(&kind, &data) {
+            Ok(Some(way)) => match told.iter_mut().find(|(name, _)| *name == "LOOK") {
+                Some((_, Value::Object(look))) => {
+                    look.entry("bars").or_insert_with(|| way.into());
+                }
+                Some(_) => {}
+                None => told.push(("LOOK", json!({ "bars": way }))),
+            },
+            Ok(None) => {}
+            Err(said) if !figure.redrawn => {
+                checked
+                    .lock()
+                    .unwrap_or_else(|held| held.into_inner())
+                    .not_done(said);
+            }
+            Err(_) => {}
+        }
     }
     if beside {
         told.push(("PAYLOAD", data));
