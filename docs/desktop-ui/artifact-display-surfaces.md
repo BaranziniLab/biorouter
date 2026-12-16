@@ -11,6 +11,12 @@ An inline table, chart or form is part of the answer. A tool can also return a s
 or report. Only the HTML artifact goes to the sandboxed panel, including for older chats.
 An assistant-authored view cannot supply frame content or bypass the artifact policy.
 
+A plot, `render_figure` with kind `plot` ([Plot figures](../extensions/built-in/plot-figures.md)), is one
+of these HTML figures and is displayed as every other figure is. Its controls move on every surface.
+**Use these values**, which puts the controls' values in the composer as a draft and never sends them,
+shows only in a live chat, because only a live chat's frame is told it may ask
+(`__BR_VIZ_HOST_ASK__` in `components/artifacts/frameDocument.ts`).
+
 ## The rule for artifacts
 
 A generated artifact has **one** display surface: the right-hand artifact side panel
