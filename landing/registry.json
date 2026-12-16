@@ -9,7 +9,7 @@
       "id": "cdw",
       "name": "UCSF Clinical Data Warehouse",
       "organization": "BaranziniLab · UCSF",
-      "version": "v0.7.2",
+      "version": "v0.7.3",
       "description": "Multimodal access to the UCSF Clinical Data Warehouse through natural language. One-call cohort building across diagnoses, medications, procedures, labs, radiology/imaging, immunizations, allergies, and vitals; clinical-notes/NLP search; read-only queries, schema discovery, and structured results. 28 tools, including durable query jobs for long exports. Requires UCSF network credentials (CAMPUS\\username and password). Replaces CDWAgent.",
       "tags": [
         "UCSF",
@@ -18,7 +18,7 @@
         "Clinical"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-ucsf-cdw",
-      "download": "https://github.com/BaranziniLab/biorouter-ucsf-cdw/releases/download/v0.7.2/cdwagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-ucsf-cdw/releases/download/v0.7.3/cdwagent.brxt",
       "filename": "cdwagent.brxt",
       "license": "Apache-2.0",
       "privacy": "private",
@@ -31,7 +31,7 @@
       "id": "ucsfomop",
       "name": "UCSF OMOP",
       "organization": "BaranziniLab · UCSF",
-      "version": "v0.4.2",
+      "version": "v0.4.3",
       "description": "Natural language SQL on the UCSF OMOP de-identified clinical database. Read-only access to standardized EHR data under the OMOP Common Data Model. 11 tools: built-in OMOP/SQL-Server context, concept search, a lab finder, live schema tools, and durable query jobs for long exports. Requires UCSF credentials. Replaces UCSFOMOPAgent.",
       "tags": [
         "UCSF",
@@ -40,7 +40,7 @@
         "EHR"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-ucsf-omop",
-      "download": "https://github.com/BaranziniLab/biorouter-ucsf-omop/releases/download/v0.4.2/ucsfomopagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-ucsf-omop/releases/download/v0.4.3/ucsfomopagent.brxt",
       "filename": "ucsfomopagent.brxt",
       "license": "Apache-2.0",
       "privacy": "private",
@@ -53,7 +53,7 @@
       "id": "biorouter-playwright",
       "name": "Playwright for Biorouter",
       "organization": "BaranziniLab · UCSF",
-      "version": "v0.2.2",
+      "version": "v0.2.3",
       "description": "Browser automation via Microsoft's @playwright/mcp 0.0.86, pinned to a reviewed set of 24 tools. Navigate websites, extract data, fill forms, and run web research workflows using structured accessibility snapshots. No vision model required. Requires Node.js on the host. Replaces Playwright Agent.",
       "tags": [
         "MCP",
@@ -61,7 +61,7 @@
         "Automation"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-playwright",
-      "download": "https://github.com/BaranziniLab/biorouter-playwright/releases/download/v0.2.2/playwrightagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-playwright/releases/download/v0.2.3/playwrightagent.brxt",
       "filename": "playwrightagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -88,7 +88,7 @@
       "id": "biorouter-codegraph",
       "name": "CodeGraph for Biorouter",
       "organization": "Broccolito · UCSF",
-      "version": "v0.2.2",
+      "version": "v0.2.3",
       "description": "Code knowledge graph for a project's source: explore, symbol lookup, search and callers from a pre-built index. Runs upstream CodeGraph 1.6.4 (MIT) on about 30 languages, including Python, R, TypeScript, C and C++, Rust, Go and Java. Indexes only the project you name, never your home folder. Replaces CodeGraph Agent.",
       "tags": [
         "MCP",
@@ -97,7 +97,7 @@
         "Tree-sitter"
       ],
       "github": "https://github.com/Broccolito/biorouter-codegraph",
-      "download": "https://github.com/Broccolito/biorouter-codegraph/releases/download/v0.2.2/codegraphagent.brxt",
+      "download": "https://github.com/Broccolito/biorouter-codegraph/releases/download/v0.2.3/codegraphagent.brxt",
       "filename": "codegraphagent.brxt",
       "license": "Apache-2.0 AND MIT",
       "privacy": "public"
@@ -106,7 +106,7 @@
       "id": "bioroffice",
       "name": "BiorOffice",
       "organization": "BaranziniLab · UCSF",
-      "version": "v1.2.1",
+      "version": "v1.2.2",
       "description": "Create, read, and edit local Word (.docx), Excel (.xlsx), and PowerPoint (.pptx) files from chat. Supports headings, tables, charts, and Excel formula evaluation. Includes guides for the office suite, Word, fillable Word forms, Excel, and PowerPoint.",
       "tags": [
         "MCP",
@@ -118,7 +118,7 @@
         "PowerPoint"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-office",
-      "download": "https://github.com/BaranziniLab/biorouter-office/releases/download/v1.2.1/bioroffice.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-office/releases/download/v1.2.2/bioroffice.brxt",
       "filename": "bioroffice.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -164,7 +164,7 @@
       "id": "idc",
       "name": "Imaging Data Commons",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.1",
+      "version": "v0.2.2",
       "description": "Search NCI Imaging Data Commons through IDC's official hosted MCP server: collections, attributes, clinical tables, cohorts, download URLs, viewer links and SQL over IDC's index. Public data, no key needed. 20 tools. Replaces IDCAgent.",
       "tags": [
         "MCP",
@@ -174,7 +174,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-imaging-data-commons",
-      "download": "https://github.com/BaranziniLab/biorouter-imaging-data-commons/releases/download/v0.2.1/idcagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-imaging-data-commons/releases/download/v0.2.2/idcagent.brxt",
       "filename": "idcagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -202,7 +202,7 @@
       "id": "biorouter-biomcp",
       "name": "BioMCP for Biorouter",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.1.1",
+      "version": "v0.1.3",
       "description": "Entity-centred biomedical search with BioMCP 0.9.3 (MIT): genes, variants, drugs, diseases and trials across PubMed, Europe PMC, PubTator, ClinVar, MyVariant, MyGene, ClinicalTrials.gov, OncoKB, OpenFDA, Reactome and cBioPortal. Each data source's own terms apply, and some restrict commercial or clinical use. Replaces ClinicalVariantAgent. Replaces BioMCPAgent. 7 tools.",
       "tags": [
         "MCP",
@@ -211,7 +211,7 @@
         "Genes"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-biomcp",
-      "download": "https://github.com/BaranziniLab/biorouter-biomcp/releases/download/v0.1.1/biomcpagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-biomcp/releases/download/v0.1.3/biomcpagent.brxt",
       "filename": "biomcpagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -220,7 +220,7 @@
       "id": "chemoinformatics-tools",
       "name": "ChemoinformaticsAgent",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.2",
+      "version": "v0.2.3",
       "description": "Compute molecular descriptors, fingerprint similarity, substructure matches and standardised structures locally with RDKit, and look up compounds in PubChem and ChEMBL. No key needed. 6 tools. Replaces ChemoinformaticsAgent.",
       "tags": [
         "MCP",
@@ -230,7 +230,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-chemoinformatics",
-      "download": "https://github.com/BaranziniLab/biorouter-chemoinformatics/releases/download/v0.2.2/chemoinformaticsagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-chemoinformatics/releases/download/v0.2.3/chemoinformaticsagent.brxt",
       "filename": "chemoinformaticsagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public",
@@ -240,7 +240,7 @@
       "id": "opentrons",
       "name": "Opentrons for Biorouter",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.3.1",
+      "version": "v0.3.2",
       "description": "Simulate Opentrons Flex protocols with the opentrons 10.1.0 package and look up the labware definitions it ships, plus Opentrons shared data on GitHub. A simulation runs the protocol's Python on this computer after a static check, stops after 60 seconds, and Biorouter asks before each run. It never talks to a robot. No key needed. 5 tools. Replaces OpentronsAgent.",
       "tags": [
         "MCP",
@@ -250,7 +250,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-opentrons",
-      "download": "https://github.com/BaranziniLab/biorouter-opentrons/releases/download/v0.3.1/opentronsagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-opentrons/releases/download/v0.3.2/opentronsagent.brxt",
       "filename": "opentronsagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -259,7 +259,7 @@
       "id": "lamindb",
       "name": "LaminDB",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.3.1",
+      "version": "v0.3.2",
       "description": "Search, filter and describe a LaminDB instance's artifacts, collections, runs, features and labels, with their lineage, through the lamindb 2.12.2 library. Read only: nothing is saved, deleted or moved. Your LaminDB key goes only to Lamin. 6 tools. Replaces LaminDBAgent.",
       "tags": [
         "MCP",
@@ -269,7 +269,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-lamindb",
-      "download": "https://github.com/BaranziniLab/biorouter-lamindb/releases/download/v0.3.1/lamindbagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-lamindb/releases/download/v0.3.2/lamindbagent.brxt",
       "filename": "lamindbagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -278,7 +278,7 @@
       "id": "cellxgenecensus",
       "name": "CELLxGENE Census",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.1",
+      "version": "v0.2.2",
       "description": "Query the CELLxGENE Census of single-cell data with the cellxgene-census library: releases, datasets, cell counts, cell metadata and per-group gene expression summaries with size caps, plus the CELLxGENE Discover curation API. Replaces SingleCellOmicsAgent. Replaces CellxGeneCensusAgent. No key needed.",
       "tags": [
         "MCP",
@@ -288,7 +288,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-cellxgene-census",
-      "download": "https://github.com/BaranziniLab/biorouter-cellxgene-census/releases/download/v0.2.1/cellxgenecensusagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-cellxgene-census/releases/download/v0.2.2/cellxgenecensusagent.brxt",
       "filename": "cellxgenecensusagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -297,7 +297,7 @@
       "id": "primekg",
       "name": "PrimeKG",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.1",
+      "version": "v0.2.2",
       "description": "Download the PrimeKG precision medicine knowledge graph once from Harvard Dataverse (about 1 GB, checksums checked) and query it on this computer: node lookup, neighbours and short paths between drugs, diseases, genes and phenotypes. No key needed. Replaces PrimeKGAgent.",
       "tags": [
         "MCP",
@@ -307,7 +307,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-primekg",
-      "download": "https://github.com/BaranziniLab/biorouter-primekg/releases/download/v0.2.1/primekgagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-primekg/releases/download/v0.2.2/primekgagent.brxt",
       "filename": "primekgagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -316,8 +316,8 @@
       "id": "biorouter-markitdown",
       "name": "MarkItDown for Biorouter",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.3.3",
-      "description": "Convert files the built-in document tools do not read to Markdown with Microsoft's MarkItDown 0.1.9 (MIT): PowerPoint, EPUB, Outlook .msg, older .xls, notebooks, ZIP archives, image and audio metadata, YouTube transcripts, RSS and Wikipedia pages. One tool. Replaces MarkItDownAgent.",
+      "version": "v0.3.4",
+      "description": "Convert files the built-in document tools do not read to Markdown with Microsoft's MarkItDown 0.1.9 (MIT): PowerPoint, EPUB, Outlook .msg, older .xls, notebooks, WAV metadata, RSS and Wikipedia pages, from public URLs or local folders you approve. One tool. Replaces MarkItDownAgent.",
       "tags": [
         "MCP",
         "MarkItDown",
@@ -326,7 +326,7 @@
         "Apache-2.0 AND MIT"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-markitdown",
-      "download": "https://github.com/BaranziniLab/biorouter-markitdown/releases/download/v0.3.3/markitdownagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-markitdown/releases/download/v0.3.4/markitdownagent.brxt",
       "filename": "markitdownagent.brxt",
       "license": "Apache-2.0 AND MIT",
       "privacy": "public"
@@ -335,7 +335,7 @@
       "id": "rowanmolecularmodeling",
       "name": "Rowan Molecular Modeling",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.3.2",
+      "version": "v0.3.3",
       "description": "Submit Rowan cloud molecular modelling workflows (pKa, conformers, descriptors, solubility, docking and more) for a molecule, poll their status and read their results, through rowan-python 3.3.4. A submission spends Rowan credits, so Biorouter asks before every one. Your Rowan key goes only to api.rowansci.com. 7 tools. Needs Python 3.13 or later. Replaces RowanMolecularModelingAgent.",
       "tags": [
         "MCP",
@@ -345,7 +345,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-rowan-molecular-modeling",
-      "download": "https://github.com/BaranziniLab/biorouter-rowan-molecular-modeling/releases/download/v0.3.2/rowanmolecularmodelingagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-rowan-molecular-modeling/releases/download/v0.3.3/rowanmolecularmodelingagent.brxt",
       "filename": "rowanmolecularmodelingagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -354,7 +354,7 @@
       "id": "benchling",
       "name": "Benchling Notebook",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.2",
+      "version": "v0.2.3",
       "description": "Read Benchling projects, registry records, notebook entries and assay metadata, and make writes that Biorouter asks you to approve. Your key goes only to your own tenant. Replaces BenchlingAgent. Tools: benchling_status, benchling_get, benchling_write.",
       "tags": [
         "MCP",
@@ -364,7 +364,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-benchling",
-      "download": "https://github.com/BaranziniLab/biorouter-benchling/releases/download/v0.2.2/benchlingagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-benchling/releases/download/v0.2.3/benchlingagent.brxt",
       "filename": "benchlingagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -373,7 +373,7 @@
       "id": "dnanexus",
       "name": "DNAnexus Projects",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.1",
+      "version": "v0.2.3",
       "description": "Read DNAnexus projects, files, apps, workflows and job metadata, and make writes that Biorouter asks you to approve. Your token goes only to api.dnanexus.com. Replaces DNAnexusAgent. Tools: dnanexus_status, dnanexus_get, dnanexus_write.",
       "tags": [
         "MCP",
@@ -383,7 +383,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-dnanexus",
-      "download": "https://github.com/BaranziniLab/biorouter-dnanexus/releases/download/v0.2.1/dnanexusagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-dnanexus/releases/download/v0.2.3/dnanexusagent.brxt",
       "filename": "dnanexusagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -392,7 +392,7 @@
       "id": "protocolsio",
       "name": "protocols.io",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.2",
+      "version": "v0.2.3",
       "description": "Search and read protocols.io protocols for method discovery, citation and reproducible protocol review. Your access token goes only to www.protocols.io. Replaces ProtocolsIOAgent. Tools: protocolsio_status, protocolsio_get.",
       "tags": [
         "MCP",
@@ -402,7 +402,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-protocols-io",
-      "download": "https://github.com/BaranziniLab/biorouter-protocols-io/releases/download/v0.2.2/protocolsioagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-protocols-io/releases/download/v0.2.3/protocolsioagent.brxt",
       "filename": "protocolsioagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -411,7 +411,7 @@
       "id": "adaptyvbiofoundry",
       "name": "Adaptyv Biofoundry",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.1",
+      "version": "v0.2.2",
       "description": "Read Adaptyv Foundry targets, sequences, experiments, quotes and results, and make writes that Biorouter asks you to approve. Your token goes only to devs.adaptyvbio.com. Replaces AdaptyvBioFoundryAgent. Tools: adaptyv_status, adaptyv_get, adaptyv_write.",
       "tags": [
         "MCP",
@@ -421,7 +421,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-adaptyv-bio-foundry",
-      "download": "https://github.com/BaranziniLab/biorouter-adaptyv-bio-foundry/releases/download/v0.2.1/adaptyvbiofoundryagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-adaptyv-bio-foundry/releases/download/v0.2.2/adaptyvbiofoundryagent.brxt",
       "filename": "adaptyvbiofoundryagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -430,7 +430,7 @@
       "id": "tamarindbio",
       "name": "Tamarind Bio",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.2",
+      "version": "v0.2.3",
       "description": "Read Tamarind Bio tools, jobs, files and results, and make writes that Biorouter asks you to approve. Your key goes only to app.tamarind.bio. Replaces TamarindBioAgent. Tools: tamarind_status, tamarind_get, tamarind_write.",
       "tags": [
         "MCP",
@@ -440,7 +440,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-tamarind-bio",
-      "download": "https://github.com/BaranziniLab/biorouter-tamarind-bio/releases/download/v0.2.2/tamarindbioagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-tamarind-bio/releases/download/v0.2.3/tamarindbioagent.brxt",
       "filename": "tamarindbioagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -449,7 +449,7 @@
       "id": "proteinstructure",
       "name": "Protein Structures",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.2",
+      "version": "v0.2.3",
       "description": "Read protein structure and sequence resources from RCSB PDB, AlphaFold DB and UniProt. Read only, no key needed. Replaces ProteinStructureAgent. Tools: proteinstructure_status, proteinstructure_get.",
       "tags": [
         "MCP",
@@ -459,7 +459,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-protein-structure",
-      "download": "https://github.com/BaranziniLab/biorouter-protein-structure/releases/download/v0.2.2/proteinstructureagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-protein-structure/releases/download/v0.2.3/proteinstructureagent.brxt",
       "filename": "proteinstructureagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -468,8 +468,8 @@
       "id": "literature",
       "name": "Literature Search",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.3",
-      "description": "Search and read scholarly metadata from OpenAlex, Crossref, PubMed, Semantic Scholar, bioRxiv and medRxiv, and Unpaywall for citation checks and evidence review. Your Semantic Scholar key goes only to Semantic Scholar. Replaces StructuredPaperSearchAgent. Replaces LiteratureAgent. Tools: literature_status, literature_get.",
+      "version": "v0.3.0",
+      "description": "Search and read public scholarly metadata from OpenAlex, Crossref, PubMed, Semantic Scholar, Europe PMC, bioRxiv and medRxiv, and arXiv, look up authors by identifier and organizations in ROR, trace citations with OpenCitations and OpenAlex, and check DOI open-access status in Unpaywall. Your Semantic Scholar key goes only to Semantic Scholar. Replaces StructuredPaperSearchAgent. Replaces LiteratureAgent. 22 tools.",
       "tags": [
         "MCP",
         "Literature",
@@ -478,7 +478,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-literature",
-      "download": "https://github.com/BaranziniLab/biorouter-literature/releases/download/v0.2.3/literatureagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-literature/releases/download/v0.3.0/literatureagent.brxt",
       "filename": "literatureagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -487,7 +487,7 @@
       "id": "publicbiodatabases",
       "name": "Public Bio Databases",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.1",
+      "version": "v0.2.3",
       "description": "Look up genes, sequences, proteins, variants and drug-gene annotations in NCBI E-utilities and BLAST, UniProt, Ensembl and ClinPGx. Read only, no key needed. Replaces NCBIAgent. Replaces UnifiedPublicDatabaseLookupAgent. Tools: publicdb_status, publicdb_get.",
       "tags": [
         "MCP",
@@ -497,7 +497,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-public-bio-databases",
-      "download": "https://github.com/BaranziniLab/biorouter-public-bio-databases/releases/download/v0.2.1/unifiedpublicdatabaselookupagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-public-bio-databases/releases/download/v0.2.3/unifiedpublicdatabaselookupagent.brxt",
       "filename": "unifiedpublicdatabaselookupagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -506,8 +506,8 @@
       "id": "zotero",
       "name": "Zotero Library",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.1",
-      "description": "Read Zotero libraries, collections, items and tags through the Zotero web API, and add items or collections with approval. Your key goes only to api.zotero.org. Replaces ZoteroAgent. Tools: zotero_status, zotero_get, zotero_write.",
+      "version": "v0.2.2",
+      "description": "Read Zotero libraries, collections, items and tags through the Zotero web API, and create items or collections. Your key goes only to api.zotero.org. Replaces ZoteroAgent. Tools: zotero_status, zotero_get, zotero_write.",
       "tags": [
         "MCP",
         "Zotero",
@@ -516,7 +516,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-zotero",
-      "download": "https://github.com/BaranziniLab/biorouter-zotero/releases/download/v0.2.1/zoteroagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-zotero/releases/download/v0.2.2/zoteroagent.brxt",
       "filename": "zoteroagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"
@@ -525,7 +525,7 @@
       "id": "scientificwebresearch",
       "name": "Scientific Web Research",
       "organization": "BaranziniLab · BRXT",
-      "version": "v0.2.3",
+      "version": "v0.2.4",
       "description": "Search the web for scientific sources with Exa and Tavily, with typed search tools. Each key goes only to its own service. Replaces ScientificWebResearchAgent. Tools: webresearch_status, webresearch_get.",
       "tags": [
         "MCP",
@@ -535,7 +535,7 @@
         "Apache-2.0"
       ],
       "github": "https://github.com/BaranziniLab/biorouter-scientific-web-research",
-      "download": "https://github.com/BaranziniLab/biorouter-scientific-web-research/releases/download/v0.2.3/scientificwebresearchagent.brxt",
+      "download": "https://github.com/BaranziniLab/biorouter-scientific-web-research/releases/download/v0.2.4/scientificwebresearchagent.brxt",
       "filename": "scientificwebresearchagent.brxt",
       "license": "Apache-2.0",
       "privacy": "public"

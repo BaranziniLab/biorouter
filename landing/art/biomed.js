@@ -24,7 +24,7 @@
     { glyph: 'omop', name: 'OMOP', ucsf: true },
     { glyph: 'spoke', name: 'SPOKE', tool: 'query_spoke', what: 'Cypher query',
       result: '3 paths link metformin to multiple sclerosis.' },
-    { glyph: 'literature', name: 'Literature', tool: 'literature_get', what: 'Crossref',
+    { glyph: 'literature', name: 'Literature', tool: 'literature_crossref_work', what: 'Crossref',
       result: 'All 12 DOIs resolve.' },
     { glyph: 'ncbi', name: 'NCBI' },
     { glyph: 'variants', name: 'Clinical variants', short: 'Variants', tool: 'search', what: 'ClinVar',
