@@ -1,0 +1,12 @@
+{"about-biorouter":["Biorouter overview","What Biorouter is, what it can do and where things live","Read Biorouter overview"],
+"develop-biorouter":["Developing Biorouter","How the code is laid out, built and tested","Read Developing Biorouter"],
+"develop-biorouter-extension":["Building an extension","Makes, checks and packs a .brxt","Read Building an extension"],
+"develop-biorouter-skill":["Building a skill","Writes, tests and packs a skill","Read Building a skill"],
+"knowledge-bases":["Knowledge","Reads, writes and checks your knowledge bases","Used Knowledge"],
+"knowledge-choose-a-format":["Choose a format","Picks OKF or BioOKF for a new base","Read Choose a format"],
+"knowledge-ingest-okf":["Add to an OKF base","Turns a source into linked pages","Read Add to an OKF base"],
+"knowledge-ingest-biookf":["Add to a BioOKF base","Turns a source into typed biomedical pages","Read Add to a BioOKF base"],
+"knowledge-lint":["Check a knowledge base","Finds broken links and pages out of form","Read Check a knowledge base"],
+"update-soul":["Soul","Keeps what Biorouter knows about you up to date","Used Soul"],
+"office-excel":["Excel","Reads and writes workbooks","Used Excel"],"office-word":["Word","Reads and writes documents","Used Word"],
+"office-powerpoint":["PowerPoint","Reads and writes slides","Used PowerPoint"],"office-pdf":["PDF","Reads, fills and splits PDF files","Used PDF"]}

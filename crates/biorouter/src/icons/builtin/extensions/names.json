@@ -1,0 +1,97 @@
+{
+ "agent_drafter": [
+  "Application Drafter",
+  "Built into Biorouter",
+  "Using Application Drafter"
+ ],
+ "a2ui": [
+  "A2UI",
+  "Built into Biorouter",
+  "Using A2UI"
+ ],
+ "browser": [
+  "Browser",
+  "Built into Biorouter",
+  "Using Browser"
+ ],
+ "chatrecall": [
+  "Chat recall",
+  "Built into Biorouter",
+  "Using Chat recall"
+ ],
+ "code_execution": [
+  "Code Execution",
+  "Built into Biorouter",
+  "Using Code Execution"
+ ],
+ "computercontroller": [
+  "Biorouter Copilot",
+  "Built into Biorouter",
+  "Using Biorouter Copilot"
+ ],
+ "crew": [
+  "Crew",
+  "Built into Biorouter",
+  "Using Crew"
+ ],
+ "decisions": [
+  "Decisions",
+  "Built into Biorouter",
+  "Using Decisions"
+ ],
+ "developer": [
+  "Developer",
+  "Built into Biorouter",
+  "Using Developer"
+ ],
+ "dictionary": [
+  "Dictionary",
+  "Built into Biorouter",
+  "Using Dictionary"
+ ],
+ "extensionmanager": [
+  "Extension manager",
+  "Built into Biorouter",
+  "Using Extension manager"
+ ],
+ "knowledge": [
+  "Knowledge",
+  "Built into Biorouter",
+  "Using Knowledge"
+ ],
+ "memory": [
+  "Memory",
+  "Built into Biorouter",
+  "Using Memory"
+ ],
+ "models": [
+  "Models",
+  "Built into Biorouter",
+  "Using Models"
+ ],
+ "settings": [
+  "Settings",
+  "Built into Biorouter",
+  "Using Settings"
+ ],
+ "skills": [
+  "Skills",
+  "Built into Biorouter",
+  "Using Skills"
+ ],
+ "todo": [
+  "Todo",
+  "Built into Biorouter",
+  "Using Todo"
+ ],
+ "webdocuments": [
+  "Web & Documents",
+  "Built into Biorouter",
+  "Using Web & Documents"
+ ],
+ "workspace": [
+  "Workspace",
+  "Built into Biorouter",
+  "Using Workspace"
+ ]
+}

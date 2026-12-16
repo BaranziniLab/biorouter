@@ -37,6 +37,7 @@ pub mod fork_safety;
 pub mod guardrails;
 pub mod hints;
 pub mod hooks;
+pub mod icons;
 pub mod knowledge;
 pub mod logging;
 pub mod managed;
