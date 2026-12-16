@@ -101,6 +101,7 @@ function Pane({ state, canContinue, canAsk = true, files = [], chatState, draft 
     answerWaiting,
     steer,
     draft: (words) => editor.current?.append(words) ?? false,
+    swap: (old, words) => editor.current?.swap?.(old, words) ?? false,
   });
   return (
     <>
@@ -110,7 +111,7 @@ function Pane({ state, canContinue, canAsk = true, files = [], chatState, draft 
           state={state}
           host={pane.host}
           send={(words, { values }) =>
-            state === 'waiting' ? pane.answer('q1', values, words) : pane.send(words)
+            state === 'waiting' ? pane.answer('q1', values, words) : pane.send(words, ASK.key)
           }
           skip={() => pane.skip('q1')}
         />
@@ -246,6 +247,25 @@ describe('the answers above the card', () => {
 
     change({ state: 'closed', files: [] });
     expect(field().value).toBe('Stage II');
+  });
+
+  it('changes its answer in a draft, and never adds a second one', async () => {
+    await show({ state: 'open', draft: 'Something half written' });
+    const press = async (name: string) => {
+      later();
+      fireEvent.click(screen.getByRole('button', { name }));
+      await act(async () => {});
+    };
+    await press('Stage II');
+    expect(field().value).toBe('Something half written\n\nStage II');
+    await press('Stage II');
+    await press('Stage III');
+    expect(field().value).toBe('Something half written\n\nStage III');
+    expect(send).not.toHaveBeenCalled();
+    // Once the draft no longer holds it, the next press is a message of its own.
+    type('');
+    await press('All stages');
+    expect(send).toHaveBeenCalledWith('All stages');
   });
 
   it('leaves the answers in the transcript beside a queue, and sends none of them', async () => {

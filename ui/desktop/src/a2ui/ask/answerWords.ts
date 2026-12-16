@@ -69,6 +69,15 @@ export function fieldWords(field: AskField, value: unknown): string {
   }
 }
 
+/** One question with nothing beside it: its answer is the whole message. */
+const isAlone = (ask: Ask) => ask.kind === 'question' && ask.fields.length === 1;
+
+/** The answer to a question alone. Names with a comma of their own stand one to a line. */
+function aloneWords(field: AskField, value: unknown): string {
+  const names = choiceNames(field, value);
+  return names.join(names.some((name) => name.includes(',')) ? '\n' : ', ');
+}
+
 const isCorrected = (field: AskField) => field.type === 'table' && tableOf(field).edit.length > 0;
 
 const changeLines = (field: AskField, value: unknown) =>
@@ -85,14 +94,20 @@ function lines(field: AskField, value: unknown): string[] {
   return words ? [`${field.label}: ${words}`] : [];
 }
 
-/** The same words field by field, for a call that waits: it puts them together itself. */
+/**
+ * The same words field by field, for a call that waits: it puts them together itself, so a question
+ * alone gives what the person's own message would say.
+ */
 export function wordsByField(ask: Ask, answer: Answer): Record<string, string> {
+  const alone = isAlone(ask);
   return Object.fromEntries(
     shownFields(ask, answer).flatMap((field) => {
       const value = answer.values[field.name];
       const words = isCorrected(field)
         ? changeLines(field, value).join('\n') || 'no changes'
-        : fieldWords(field, value);
+        : alone
+          ? aloneWords(field, value)
+          : fieldWords(field, value);
       return words ? [[field.name, words]] : [];
     })
   );
@@ -101,10 +116,7 @@ export function wordsByField(ask: Ask, answer: Answer): Record<string, string> {
 export function answerWords(ask: Ask, answer: Answer): string {
   const fields = shownFields(ask, answer);
   if (ask.kind === 'question') {
-    if (ask.fields.length === 1) {
-      const names = choiceNames(fields[0], answer.values[fields[0].name]);
-      return names.join(names.some((name) => name.includes(',')) ? '\n' : ', ');
-    }
+    if (isAlone(ask)) return aloneWords(fields[0], answer.values[fields[0].name]);
     return fields
       .flatMap((field) => {
         const words = fieldWords(field, answer.values[field.name]);

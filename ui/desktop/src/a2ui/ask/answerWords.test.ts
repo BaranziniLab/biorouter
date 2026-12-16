@@ -20,6 +20,8 @@ interface Case {
   values?: Record<string, unknown>;
   moreOpened?: boolean;
   words: string;
+  /** What a waiting question sends, field by field. `answer.rs` makes `words` of it. */
+  byField: Record<string, string>;
 }
 const CORPUS: Case[] = JSON.parse(
   readFileSync(
@@ -41,6 +43,11 @@ describe('the words of an answer', () => {
   it.each(CORPUS)('$name', (entry) => {
     const { ask, answer } = build(entry);
     expect(answerWords(ask, answer)).toBe(entry.words);
+  });
+
+  it.each(CORPUS)('$name, field by field as a waiting question sends it', (entry) => {
+    const { ask, answer } = build(entry);
+    expect(wordsByField(ask, answer)).toEqual(entry.byField);
   });
 
   it('knows when the person used words of their own', () => {

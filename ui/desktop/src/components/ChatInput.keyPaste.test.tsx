@@ -143,6 +143,20 @@ describe('a message holding a provider key shape', () => {
     expect(handleSubmit).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['Hugging Face', `download it with hf_${'a'.repeat(34)}`],
+    ['GitHub', `push with ghp_${'a'.repeat(36)}`],
+    ['GitHub', `push with github_pat_${'a'.repeat(22)}_${'b'.repeat(59)}`],
+  ])('holds a typed %s token with a warning', async (provider, message) => {
+    const handleSubmit = renderComposer();
+    typeProse(message);
+    submit();
+
+    const notice = await screen.findByTestId('composer-key-paste-notice');
+    expect(notice).toHaveTextContent(`This looks like a key for ${provider}.`);
+    expect(handleSubmit).not.toHaveBeenCalled();
+  });
+
   it('leaves an ordinary message alone', async () => {
     const handleSubmit = renderComposer();
     typeProse('set up Versa for me');

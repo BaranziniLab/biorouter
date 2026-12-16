@@ -140,13 +140,13 @@ export const COMPOSER_COPY = {
 
   /** The button above the card when the last answer stopped or ended without words. It sends its name. */
   continueAnswer: 'Continue',
+  /** Beside a question whose answer did not reach the agent, before the reason. It is still there. */
+  answerNotSent: 'Biorouter did not get the answer.',
 
   /** Warnings the composer raises when something is kept or refused. */
   toasts: {
     /** An answer that came after the wait had ended. Its words are in the composer. */
     agentWentOn: { title: 'The agent went on', message: 'Send this as a message.' },
-    /** An answer to a question the agent waits for did not reach it. The question is still there. */
-    answerNotSent: { title: 'Biorouter did not get the answer', message: 'Try again.' },
     queued: {
       title: 'Message still queued',
       busy: 'Biorouter could not send it while the chat was busy. It is still in the queue, ready to send.',

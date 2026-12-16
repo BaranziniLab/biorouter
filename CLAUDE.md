@@ -1851,7 +1851,8 @@ and keep interactive controls out of draggable regions.
     (`setReasoningEffort(scope, …)`, `store/reasoningEffort.ts`); the level
     descriptions sit in an InfoTip the thumb is described by. The primitive is
     `components/ui/slider.tsx`, built in house because `@radix-ui/react-slider` is
-    not a direct dependency and nothing may be installed: discrete stops only, the
+    not a direct dependency and nothing may be installed: named stops here (its
+    `NumberSlider` takes any step or two thumbs, for a question in an answer), the
     THUMB is the `role="slider"` with `aria-valuetext` set to the stop's label,
     arrows, Home, End and Page keys (mirrored in RTL), and a press that snaps and
     drags stop to stop; its geometry and colour are authored `.br-slider*` rules in

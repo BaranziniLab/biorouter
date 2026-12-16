@@ -12,6 +12,7 @@ import type { ActionRequiredData } from '../api';
 import { describeRequestFailure } from '../utils/conversionUtils';
 import { isBrowserSurface } from '../utils/surface';
 import type { ArtifactSource } from './artifacts/artifactTypes';
+import { COMPOSER_COPY } from './composer/copy';
 import { extensionDisplayName } from './settings/extensions/extensionDisplayName';
 
 interface ElicitationRequestProps {
@@ -68,7 +69,7 @@ export default function ElicitationRequest({
     try {
       return await run();
     } catch (failure) {
-      setError(describeRequestFailure(failure));
+      setError(`${COMPOSER_COPY.answerNotSent} ${describeRequestFailure(failure)}`);
       throw failure;
     }
   };
@@ -80,7 +81,7 @@ export default function ElicitationRequest({
     skip: () => attempt(async () => pane?.skip(id)),
     send(words: string, answer: Answer, ask: Ask) {
       if (!pane) return false;
-      if (state === 'open') return pane.send(words);
+      if (state === 'open') return pane.send(words, ask.key);
       return attempt(() =>
         hasFreeWords(ask, answer)
           ? pane.say(id, words)

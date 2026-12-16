@@ -28,6 +28,11 @@ pub const SURFACE_META: &str = "org.biorouter/a2ui-surface";
 /// The `_meta` key Biorouter's MCP client names the calling chat under.
 const SESSION_ID_META_KEY: &str = "biorouter-session-id";
 
+/// Where a question names the call it comes from, by that call's progress token. One chat can have
+/// several calls open on this server at once, and only the one that asked says whether anybody can
+/// answer it.
+pub const CALL_META: &str = "biorouter-call";
+
 /// How long a question holds its call open before the host that drew it gives up. Not longer: the
 /// call itself ends after 300 seconds.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(240);
@@ -237,6 +242,9 @@ fn question(
     if let Some(session) = call.0.get(SESSION_ID_META_KEY) {
         meta.0
             .insert(SESSION_ID_META_KEY.to_owned(), session.clone());
+    }
+    if let Some(token) = call.get_progress_token() {
+        meta.0.insert(CALL_META.to_owned(), json!(token));
     }
     let request = CreateElicitationRequestParams {
         meta: None,
@@ -510,7 +518,7 @@ mod tests {
     use super::*;
     use crate::autovisualiser::{FigureKind, RenderDashboardParams, RenderFigureParams};
     use rmcp::{
-        model::{ClientInfo, NumberOrString},
+        model::{ClientInfo, NumberOrString, ProgressToken},
         service::RoleClient,
         ClientHandler, ServiceExt,
     };
@@ -791,6 +799,7 @@ mod tests {
         let (server, _client) = (server.unwrap(), _client.unwrap());
         let mut meta = Meta::default();
         meta.0.insert(SESSION_ID_META_KEY.into(), json!("chat-7"));
+        meta.set_progress_token(ProgressToken(NumberOrString::Number(12)));
         let context = RequestContext {
             ct: Default::default(),
             id: NumberOrString::Number(1),
@@ -839,6 +848,8 @@ mod tests {
         let asked = serde_json::to_value(asked).unwrap();
         assert_eq!(asked["message"], "Figure");
         assert_eq!(meta.0[SESSION_ID_META_KEY], "chat-7");
+        // The call that asked, so the host decides about it and not about another call of the chat.
+        assert_eq!(meta.0[CALL_META], 12);
         let surface = meta.0[SURFACE_META].to_string();
         assert_eq!(
             parse_messages(&surface).unwrap(),

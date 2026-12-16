@@ -1,6 +1,6 @@
 import { AnswerChips, type AnswerChipsHandle } from '../a2ui/ask/AnswerChips';
 import type { AskPane } from '../a2ui/askPane';
-import type { AnswerEditor } from '../a2ui/composerDraft';
+import { swapParagraph, type AnswerEditor } from '../a2ui/composerDraft';
 import { apiKeyShapeIn, KEY_PASTE_COPY } from '../utils/apiKeyShape';
 import { onQuotedText, quoteReference } from '../utils/quotedText';
 import React, {
@@ -3582,6 +3582,20 @@ export default function ChatInput({
             field.setSelectionRange(prefix.length, prefix.length);
           }
         });
+        return true;
+      },
+      swap: (old: string, text: string) => {
+        const field = writableField();
+        if (!field) return false;
+        const { body, refs } = splitComposerText(displayValueRef.current);
+        if (/^\s*\/[^\s/]+(?:\s|$)/.test(body)) return false;
+        const swapped = swapParagraph(body, old, text);
+        if (swapped === undefined) return false;
+        const next = joinComposerText(swapped, refs);
+        displayValueRef.current = next;
+        setHasUserTyped(true);
+        setComposerText(next);
+        field.focus();
         return true;
       },
     };

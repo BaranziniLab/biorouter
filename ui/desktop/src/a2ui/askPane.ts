@@ -8,7 +8,7 @@ import { getToolRequests, getToolResponses } from '../types/message';
 import { createAskHost, type AskHost } from './ask/askHost';
 import { continueFits } from './ask/openState';
 import type { AskState } from './ask/types';
-import { literal } from './composerDraft';
+import { ADDED_TO_DRAFT, literal } from './composerDraft';
 import { VERSION, type Prompt, type RendererAction } from './protocol';
 
 /** What the composer does for the questions of its pane. `ChatInput` fills it in. */
@@ -27,11 +27,18 @@ export interface ComposerSeat {
 export interface AskPane {
   host: AskHost;
   seat: RefObject<ComposerSeat | null>;
-  /** The turn ended: sends the words as the person's own message. `false` when they were not sent. */
-  send(words: string): boolean;
+  /**
+   * The turn ended: sends the words as the person's own message. `false` when they were not sent.
+   * Words that only went into a draft are changed there when the same question (`key`) is answered
+   * again, so the draft never holds two answers to one question.
+   */
+  send(words: string, key?: string): boolean;
   /** Puts the words in the composer, for the person to change and send. */
   edit(words: string): void;
-  /** The agent waits: answers it. `words` go to the composer if it went on in the meantime. */
+  /**
+   * The agent waits: answers it. `words` go to the composer if it went on in the meantime. A failure
+   * is thrown for the question to say beside itself, since it stays and can be answered again.
+   */
   answer(id: string, data: Record<string, unknown>, words: string): Promise<boolean>;
   /** The agent waits: words of the person's own. They join the turn, and only then does the wait end. */
   say(id: string, words: string): Promise<boolean>;
@@ -45,6 +52,8 @@ export interface AskPaneParts {
   steer(words: string): Promise<boolean>;
   /** Adds words to the composer's draft. */
   draft(words: string): boolean;
+  /** Puts words where earlier ones stand as a paragraph of the draft. */
+  swap?(old: string, words: string): boolean;
 }
 
 /** A press on one of the app's own buttons: nothing a view in an answer can make. */
@@ -70,24 +79,32 @@ export function createAskPane(parts: () => AskPaneParts): AskPane {
     return result;
   };
   const pass = (id: string) => parts().answerWaiting(id, null);
-  /** The question stays and can be answered again, so a failure only needs saying. */
-  const orSay = (failure: unknown) => {
-    const { title, message } = COMPOSER_COPY.toasts.answerNotSent;
-    toastWarning({ title, msg: message });
-    throw failure;
-  };
+  /** The words of each question that went into the draft and were not sent, by the question. */
+  const drafted = new Map<string, string>();
   return {
     host: createAskHost(() => seat.current?.isFree() ?? false),
     seat,
-    send(words) {
-      const added = parts().prompt?.(literal(words), pressed('answer'), 'submit');
+    send(words, key) {
+      const text = literal(words);
+      const earlier = key === undefined ? undefined : drafted.get(key);
+      if (key !== undefined && earlier !== undefined && parts().swap?.(earlier, text)) {
+        drafted.set(key, text);
+        toastWarning(ADDED_TO_DRAFT);
+        return false;
+      }
+      const added = parts().prompt?.(text, pressed('answer'), 'submit');
       // Added to a draft, or held by one of the composer's own questions: not sent yet.
-      return added === true && (seat.current?.isEmpty() ?? false);
+      const sent = added === true && (seat.current?.isEmpty() ?? false);
+      if (key !== undefined) {
+        if (added === true && !sent) drafted.set(key, text);
+        else drafted.delete(key);
+      }
+      return sent;
     },
     edit: (words) => void parts().prompt?.(literal(words), pressed('edit'), 'draft'),
     answer: (id, data, words) =>
       thenFocus(async () => {
-        if ((await parts().answerWaiting(id, data).catch(orSay)) === 'taken') return true;
+        if ((await parts().answerWaiting(id, data)) === 'taken') return true;
         if (parts().draft(literal(words))) {
           const { title, message } = COMPOSER_COPY.toasts.agentWentOn;
           toastWarning({ title, msg: message });
@@ -103,7 +120,7 @@ export function createAskPane(parts: () => AskPaneParts): AskPane {
       }),
     skip: (id) =>
       thenFocus(async () => {
-        await pass(id).catch(orSay);
+        await pass(id);
       }),
   };
 }

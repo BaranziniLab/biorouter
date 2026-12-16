@@ -2561,6 +2561,7 @@ function BaseChatContent({
     answerWaiting: answerWaitingQuestion,
     steer: heldSteer,
     draft: (words) => answerEditor.current?.append(words) ?? false,
+    swap: (old, words) => answerEditor.current?.swap?.(old, words) ?? false,
   });
   const canContinue = useMemo(
     () => chatState === ChatState.Idle && !turnError && offersContinue(messages),

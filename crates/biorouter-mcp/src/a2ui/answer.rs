@@ -696,6 +696,11 @@ mod tests {
                 }
             }
             assert_eq!(answer(&asks, &said), case["words"], "{}", case["name"]);
+            // What the app sends for a waiting question, put together here, is the same message.
+            said.retain(|_, words| words != "");
+            assert_eq!(Value::Object(said), case["byField"], "{}", case["name"]);
+            let sent = case["byField"].as_object().unwrap();
+            assert_eq!(answer(&asks, sent), case["words"], "{}", case["name"]);
         }
     }
 

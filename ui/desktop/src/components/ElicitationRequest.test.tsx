@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CATALOG_ID, type Component } from '../a2ui/protocol';
 import { testAskPane } from '../test/askPane';
 import { BROWSER_SURFACE_MARKER } from '../utils/surface';
+import { toastWarning } from '../toasts';
 import ElicitationRequest from './ElicitationRequest';
 
 vi.mock('../toasts', () => ({ toastWarning: vi.fn() }));
@@ -63,6 +64,7 @@ let chat = testAskPane();
 
 beforeEach(() => {
   chat = testAskPane();
+  vi.mocked(toastWarning).mockClear();
 });
 afterEach(() => {
   delete document.documentElement.dataset.biorouterSurface;
@@ -132,13 +134,27 @@ describe('a question of another extension, while its call waits', () => {
     fireEvent.change(label, { target: { value: 'Example' } });
     fireEvent.click(button('Send'));
     const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/^Biorouter did not get the answer\. /);
     expect(alert).toHaveTextContent('Verified human authority is required');
     expect(alert).not.toHaveTextContent('[object Object]');
+    // Said once, beside the form, and not again in a toast.
+    expect(toastWarning).not.toHaveBeenCalled();
     expect(label).toHaveValue('Example');
     expect(button('Send')).toBeEnabled();
     fireEvent.click(button('Send'));
     await waitFor(() => expect(chat.parts.answerWaiting).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('says once, beside the question, when a Skip did not arrive', async () => {
+    chat.parts.answerWaiting.mockRejectedValueOnce(new Error('The chat is not running'));
+    render(chat.inChat(<ElicitationRequest request={form} />, 'waiting'));
+    fireEvent.click(button('Skip'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Biorouter did not get the answer. The chat is not running'
+    );
+    expect(toastWarning).not.toHaveBeenCalled();
+    expect(button('Skip')).toBeEnabled();
   });
 
   it('closes once its call is over: nobody else can take its answer', () => {

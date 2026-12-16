@@ -151,7 +151,7 @@ function LocalSurface({
   const answers: Asking = asking ?? {
     state: pane ? standing : 'closed',
     host: pane?.host,
-    send: (words) => pane?.send(words) ?? false,
+    send: (words, _answer, ask) => pane?.send(words, ask.key) ?? false,
     draft: (words) => pane?.edit(words),
   };
   const [view, setView] = useState(() => originalView(surface));

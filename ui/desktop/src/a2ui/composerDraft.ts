@@ -8,8 +8,33 @@ export interface AnswerEditor {
   sessionId: string | null;
   sessionIncarnation?: string;
   append: (text: string) => boolean;
+  /** Puts `text` where the paragraph `old` stands in the draft. `false` when no paragraph is `old`. */
+  swap?: (old: string, text: string) => boolean;
   canSubmitAlone: (expected: string) => boolean;
   requestSubmit: (expected: string) => boolean;
+}
+
+/** What a press says when its words went into the person's draft and were not sent. */
+export const ADDED_TO_DRAFT = {
+  title: 'Added to your draft',
+  msg: 'Review the message in the composer and send it when ready.',
+} as const;
+
+/**
+ * The draft with its last paragraph that reads exactly `old` changed to `text`, so an answer pressed
+ * again takes the place of the one before it. `undefined` when no paragraph reads `old`.
+ */
+export function swapParagraph(body: string, old: string, text: string): string | undefined {
+  if (!old) return undefined;
+  for (let at = body.lastIndexOf(old); at >= 0; at = at ? body.lastIndexOf(old, at - 1) : -1) {
+    const end = at + old.length;
+    if (
+      (at === 0 || body.endsWith('\n\n', at)) &&
+      (end === body.length || body.startsWith('\n\n', end))
+    )
+      return body.slice(0, at) + text + body.slice(end);
+  }
+  return undefined;
 }
 
 // References are parsed by the composer and legacy tokens by the daemon.
@@ -288,10 +313,7 @@ export function useAnswerDraft(
         rememberAsked(sessionId, event);
       }
       if (mode === 'submit' && !(submit && editor.current?.requestSubmit(text))) {
-        toastWarning({
-          title: 'Added to your draft',
-          msg: 'Review the message in the composer and send it when ready.',
-        });
+        toastWarning(ADDED_TO_DRAFT);
       }
       return true;
     };

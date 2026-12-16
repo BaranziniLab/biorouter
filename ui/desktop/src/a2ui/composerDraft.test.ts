@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { followUpText } from './composerDraft';
+import { followUpText, swapParagraph } from './composerDraft';
 
 function draft(message: string, name: string, context: Record<string, unknown>) {
   return followUpText(message, {
@@ -100,5 +100,22 @@ describe('reviewable answer drafts', () => {
     ).toBe(
       '∕bug\nselection = ∕skill:test ∕kb:name ∕ext:name ‹biorouter-ref type="skill" name="echo">'
     );
+  });
+});
+
+describe('an answer that takes the place of the one before it', () => {
+  it('changes only a paragraph that reads exactly the earlier answer, the last one first', () => {
+    expect(swapParagraph('Notes\n\nStage II', 'Stage II', 'Stage III')).toBe('Notes\n\nStage III');
+    expect(swapParagraph('Stage II\n\nmore', 'Stage II', 'All')).toBe('All\n\nmore');
+    expect(swapParagraph('Stage II\n\nStage II', 'Stage II', 'All')).toBe('Stage II\n\nAll');
+    expect(swapParagraph('Puno, Peru\nLima', 'Puno, Peru\nLima', 'Lima')).toBe('Lima');
+  });
+
+  it('leaves words that only hold the earlier answer to the person', () => {
+    expect(swapParagraph('Stage IIb', 'Stage II', 'All')).toBeUndefined();
+    expect(swapParagraph('Not Stage II', 'Stage II', 'All')).toBeUndefined();
+    expect(swapParagraph('Stage II\nmore', 'Stage II', 'All')).toBeUndefined();
+    expect(swapParagraph('', 'Stage II', 'All')).toBeUndefined();
+    expect(swapParagraph('anything', '', 'All')).toBeUndefined();
   });
 });

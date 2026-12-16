@@ -253,6 +253,8 @@ struct ActiveCall {
     /// where nothing the caller marked itself with can be read, so the fact is kept here.
     can_ask: bool,
     session_id: String,
+    /// The progress token this call went out with, by which a server may name it on a question.
+    token: Option<String>,
     lifetime: CancellationToken,
     asking: std::sync::Mutex<Asking>,
 }
@@ -312,16 +314,30 @@ struct ActiveCallGuard {
 }
 
 impl ActiveCallGuard {
+    /// A call no question can name, as the tests make one.
+    #[cfg(test)]
     fn register(
         sessions: &ActiveCallSessions,
         session_id: &str,
         cancel_token: &CancellationToken,
         can_ask: bool,
     ) -> Self {
+        Self::register_named(sessions, session_id, cancel_token, can_ask, None)
+    }
+
+    /// A call that went out with this progress token, by which its server may name it.
+    fn register_named(
+        sessions: &ActiveCallSessions,
+        session_id: &str,
+        cancel_token: &CancellationToken,
+        can_ask: bool,
+        token: Option<String>,
+    ) -> Self {
         let call = Arc::new(ActiveCall {
             confidential_transfer: super::code_execution_extension::transfer_dispatch_active(),
             can_ask,
             session_id: session_id.to_string(),
+            token,
             lifetime: cancel_token.child_token(),
             asking: Default::default(),
         });
@@ -403,6 +419,23 @@ fn calls_behind(active: &ActiveCallSessions, session_scope: Option<&str>) -> Vec
         .iter()
         .filter(|call| session_scope.is_none_or(|session| call.session_id == session));
     behind.cloned().collect()
+}
+
+/// The call a question comes from, when the server names it ([`a2ui::tools::CALL_META`], by the
+/// progress token the call went out with). The built-in A2UI extension does. A name that matches no
+/// call of these says nothing, and the question is judged by all of them as before.
+fn the_call_that_asked<'a>(
+    calls: &'a [Arc<ActiveCall>],
+    meta: &Meta,
+) -> Option<&'a Arc<ActiveCall>> {
+    let named = match meta.0.get(a2ui::tools::CALL_META)? {
+        Value::String(token) => token.clone(),
+        Value::Number(token) => token.to_string(),
+        _ => return None,
+    };
+    calls
+        .iter()
+        .find(|call| call.token.as_deref() == Some(named.as_str()))
 }
 
 /// Whether a person can answer a question one of these calls raised. One call that can ask is
@@ -1152,6 +1185,12 @@ impl ClientHandler for BioRouterClient {
             elicitation_call_scope(&context.meta, &self.active_call_sessions);
         let ended = |action, content| CreateElicitationResult { action, content };
         let calls = calls_behind(&self.active_call_sessions, session_scope.as_deref());
+        // A call that cannot ask may run beside one of the same chat that can: decide by the one
+        // that asked, and end the question with it, whenever the server says which it was.
+        let (calls, lifetimes) = match the_call_that_asked(&calls, &context.meta) {
+            Some(call) => (vec![call.clone()], vec![call.lifetime.clone()]),
+            None => (calls, lifetimes),
+        };
         if !someone_can_answer(&calls) {
             return Ok(ended(ElicitationAction::Cancel, None));
         }
@@ -1579,11 +1618,17 @@ impl McpClientTrait for McpClient {
         // the dispatch, so an elicitation the server raises mid-call can be
         // attributed to it (see `elicitation_call_scope`). RAII: the guard
         // also unregisters when a cancellation drops this future mid-await.
-        let active_call = ActiveCallGuard::register(
+        // The token goes out with the call, and a question the server raises may name it.
+        let token = meta
+            .progress_token
+            .clone()
+            .unwrap_or_else(|| self.mint_progress_token());
+        let active_call = ActiveCallGuard::register_named(
             &self.active_call_sessions,
             &meta.session_id,
             &cancel_token,
             meta.can_ask,
+            Some(token.clone()),
         );
         let res = self
             .send_request(
@@ -1597,7 +1642,7 @@ impl McpClientTrait for McpClient {
                     method: Default::default(),
                     extensions: meta.inject_into_extensions(Default::default()),
                 }),
-                meta.progress_token.as_deref(),
+                Some(&token),
                 cancel_token,
                 Some(&active_call.call),
             )
@@ -2871,6 +2916,7 @@ mod tests {
                         confidential_transfer: false,
                         can_ask: true,
                         session_id: session.to_string(),
+                        token: None,
                         lifetime: CancellationToken::new(),
                         asking: Default::default(),
                     })
@@ -2928,6 +2974,48 @@ mod tests {
         assert!(someone(&mixed, Some("sess-b")));
         assert!(someone(&mixed, None));
         assert!(someone(&active(&[]), None));
+    }
+
+    /// Two calls of one chat at once, and only one of them can ask: a question that names its call
+    /// is judged by that call alone. One that names no call, or a call that is not there, is judged
+    /// by all of them as before.
+    #[test]
+    fn a_question_is_judged_by_the_call_it_names() {
+        use serde_json::json;
+        let sessions = active(&[]);
+        let cannot = ActiveCallGuard::register_named(
+            &sessions,
+            "sess-a",
+            &CancellationToken::new(),
+            false,
+            Some("7".into()),
+        );
+        let can = ActiveCallGuard::register_named(
+            &sessions,
+            "sess-a",
+            &CancellationToken::new(),
+            true,
+            Some("8".into()),
+        );
+        let calls = calls_behind(&sessions, Some("sess-a"));
+        let naming = |token: Value| {
+            let mut meta = Meta::default();
+            meta.0.insert(a2ui::tools::CALL_META.into(), token);
+            meta
+        };
+        let asked = |meta: &Meta| the_call_that_asked(&calls, meta).cloned();
+        let judged = |meta: &Meta| asked(meta).map_or(calls.clone(), |call| vec![call]);
+        assert!(Arc::ptr_eq(
+            &asked(&naming(json!(7))).unwrap(),
+            &cannot.call
+        ));
+        assert!(Arc::ptr_eq(&asked(&naming(json!("8"))).unwrap(), &can.call));
+        assert!(!someone_can_answer(&judged(&naming(json!(7)))));
+        assert!(someone_can_answer(&judged(&naming(json!(8)))));
+        for unnamed in [Meta::default(), naming(json!(9)), naming(json!(null))] {
+            assert!(asked(&unnamed).is_none(), "{unnamed:?}");
+            assert!(someone_can_answer(&judged(&unnamed)));
+        }
     }
 
     /// A view is kept only from Biorouter's own extension, and only if it still passes the check.
@@ -3079,8 +3167,15 @@ mod tests {
                     .and_then(Value::as_str)
                     .expect("the call carries its exact session")
                     .to_owned();
+                let mut meta = context.meta.clone();
+                if request.name.as_ref() == "ask_lab_naming_its_call" {
+                    // As the A2UI extension does: the question names the call that asked.
+                    let token = meta.get_progress_token().expect("every call has a token");
+                    meta.0
+                        .insert(a2ui::tools::CALL_META.into(), serde_json::json!(token));
+                }
                 let mut extensions = Extensions::new();
-                extensions.insert(context.meta.clone());
+                extensions.insert(meta);
                 let response = context
                     .peer
                     .send_request(rmcp::model::ServerRequest::CreateElicitationRequest(
@@ -3137,6 +3232,15 @@ mod tests {
             ElicitationFixture,
             mpsc::UnboundedReceiver<(String, CreateElicitationResult)>,
         ) {
+            connect_eliciting_within(Duration::from_secs(30)).await
+        }
+
+        async fn connect_eliciting_within(
+            timeout: Duration,
+        ) -> (
+            ElicitationFixture,
+            mpsc::UnboundedReceiver<(String, CreateElicitationResult)>,
+        ) {
             let (outcomes, received) = mpsc::unbounded_channel();
             let server = ElicitingServer { outcomes };
             let (server_read, client_write) = tokio::io::duplex(1 << 16);
@@ -3148,7 +3252,7 @@ mod tests {
             });
             let client = McpClient::connect_routed(
                 (client_read, client_write),
-                Duration::from_secs(30),
+                timeout,
                 empty_provider(),
                 true,
                 AskingServer::default(),
@@ -3264,6 +3368,96 @@ mod tests {
             let (result, ()) = tokio::join!(call, observe);
             assert!(!result.unwrap().is_error.unwrap_or(false));
             assert!(!supplied.is_cancelled());
+        }
+
+        /// A call that cannot ask, beside one of the same chat that can: its question ends at once
+        /// when it names itself, and still reaches the person when the call that asked can ask.
+        async fn a_named_question(can_ask: bool) -> ElicitationAction {
+            let (fixture, mut outcomes) = connect_eliciting().await;
+            let session = format!("elicitation-named-{}", uuid::Uuid::new_v4());
+            let _sibling = ActiveCallGuard::register(
+                &fixture.client.active_call_sessions,
+                &session,
+                &CancellationToken::new(),
+                true,
+            );
+            let mut meta = McpMeta::new(&session, CallCapability::for_test_restricted());
+            meta.can_ask = can_ask;
+            let call = fixture.client.call_tool(
+                "ask_lab_naming_its_call",
+                None,
+                meta,
+                CancellationToken::new(),
+            );
+            let observe = async {
+                if can_ask {
+                    let id = next_card(&fixture, &session).await;
+                    let answer = serde_json::json!({"cohort": "synthetic named call"});
+                    ActionRequiredManager::global().resolve_ordinary_elicitation(
+                        &session,
+                        &id,
+                        Some(answer),
+                    );
+                }
+                let (owner, result) = tokio::time::timeout(Duration::from_secs(5), outcomes.recv())
+                    .await
+                    .expect("the real MCP server hears how its question ended")
+                    .expect("the MCP server remains alive");
+                assert_eq!(owner, session);
+                if !can_ask {
+                    assert!(ActionRequiredManager::global()
+                        .drain_requests(&session)
+                        .is_empty());
+                }
+                result.action
+            };
+            let (result, action) = tokio::join!(call, observe);
+            assert!(!result.unwrap().is_error.unwrap_or(false));
+            action
+        }
+
+        /// An extension's own timeout, however short, does not run while its question is with a
+        /// person: a person who takes longer than it to answer still gets the answer through.
+        #[tokio::test]
+        async fn the_time_a_person_takes_to_answer_is_not_the_calls() {
+            let (fixture, mut outcomes) =
+                connect_eliciting_within(Duration::from_millis(400)).await;
+            let session = format!("elicitation-slow-person-{}", uuid::Uuid::new_v4());
+            let call = fixture.client.call_tool(
+                "ask_lab",
+                None,
+                McpMeta::new(&session, CallCapability::for_test_restricted()),
+                CancellationToken::new(),
+            );
+            let observe = async {
+                let id = next_card(&fixture, &session).await;
+                tokio::time::sleep(Duration::from_millis(1200)).await;
+                let answer = serde_json::json!({"cohort": "synthetic slow answer"});
+                assert_eq!(
+                    ActionRequiredManager::global().resolve_ordinary_elicitation(
+                        &session,
+                        &id,
+                        Some(answer.clone()),
+                    ),
+                    ResolveOutcome::Delivered,
+                );
+                let (_, result) = tokio::time::timeout(Duration::from_secs(5), outcomes.recv())
+                    .await
+                    .expect("the real MCP server receives the slow answer")
+                    .expect("the MCP server remains alive");
+                assert_eq!(result.content, Some(answer));
+            };
+            let (result, ()) = tokio::join!(call, observe);
+            assert!(!result
+                .expect("the call outlives its own timeout")
+                .is_error
+                .unwrap_or(false));
+        }
+
+        #[tokio::test]
+        async fn a_question_from_a_call_that_cannot_ask_ends_beside_one_that_can() {
+            assert_eq!(a_named_question(false).await, ElicitationAction::Cancel);
+            assert_eq!(a_named_question(true).await, ElicitationAction::Accept);
         }
 
         #[tokio::test]

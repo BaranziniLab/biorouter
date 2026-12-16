@@ -67,13 +67,12 @@ describe('the ways to answer', () => {
     });
   });
 
-  it('says so when an answer or Skip did not arrive, and leaves the question to be tried again', async () => {
+  it('hands back an answer or Skip that did not arrive, for the question to say beside itself', async () => {
     parts.answerWaiting.mockRejectedValue(new Error('offline'));
     for (const tried of [pane().answer('q', { next: 'Stage II' }, 'Stage II'), pane().skip('q')])
       await expect(tried).rejects.toThrow('offline');
-    expect(vi.mocked(toastWarning).mock.calls).toEqual(
-      Array(2).fill([{ title: 'Biorouter did not get the answer', msg: 'Try again.' }])
-    );
+    // Said once, by the question (`ElicitationRequest`), and never again in a toast.
+    expect(toastWarning).not.toHaveBeenCalled();
     expect(parts.draft).not.toHaveBeenCalled();
   });
 

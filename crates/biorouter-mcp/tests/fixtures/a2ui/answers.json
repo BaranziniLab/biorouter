@@ -11,7 +11,8 @@
       }
     ],
     "values": { "Which stage?": "Stage III" },
-    "words": "Stage III"
+    "words": "Stage III",
+    "byField": { "Which stage?": "Stage III" }
   },
   {
     "name": "several answers, in the order they are drawn",
@@ -26,7 +27,8 @@
       }
     ],
     "values": { "Export as what?": ["PDF figure", "CSV table"] },
-    "words": "CSV table, PDF figure"
+    "words": "CSV table, PDF figure",
+    "byField": { "Export as what?": "CSV table, PDF figure" }
   },
   {
     "name": "several answers, one per line when one holds a comma",
@@ -41,7 +43,8 @@
       }
     ],
     "values": { "Which?": ["Puno, Peru", "Lima"] },
-    "words": "Puno, Peru\nLima"
+    "words": "Puno, Peru\nLima",
+    "byField": { "Which?": "Puno, Peru\nLima" }
   },
   {
     "name": "own words, after what was chosen",
@@ -56,7 +59,8 @@
       }
     ],
     "values": { "Export as what?": ["R script", { "other": "  a Stata file " }] },
-    "words": "R script, a Stata file"
+    "words": "R script, a Stata file",
+    "byField": { "Export as what?": "R script, a Stata file" }
   },
   {
     "name": "two questions, one line each",
@@ -77,7 +81,8 @@
       }
     ],
     "values": { "Which control group?": "Sea level residents", "Which site?": ["Puno", "Lima"] },
-    "words": "Which control group? Sea level residents\nWhich site? Puno, Lima"
+    "words": "Which control group? Sea level residents\nWhich site? Puno, Lima",
+    "byField": { "Which control group?": "Sea level residents", "Which site?": "Puno, Lima" }
   },
   {
     "name": "a form, one line each in order, as suggested",
@@ -112,14 +117,22 @@
       { "name": "k", "label": "Keep pairs", "type": "boolean", "value": true },
       { "name": "d", "label": "From", "type": "date", "value": "2026-11-02" }
     ],
-    "words": "Look: Boxes\nWidth: 7 in\nAge: 18 to 65 years\nKeep pairs: Yes\nFrom: 2026-11-02"
+    "words": "Look: Boxes\nWidth: 7 in\nAge: 18 to 65 years\nKeep pairs: Yes\nFrom: 2026-11-02",
+    "byField": {
+      "Look": "Boxes",
+      "w": "7 in",
+      "a": "18 to 65 years",
+      "k": "Yes",
+      "d": "2026-11-02"
+    }
   },
   {
     "name": "an unticked box says No, since it was on the screen",
     "kind": "form",
     "fields": [{ "name": "k", "label": "Keep pairs", "type": "boolean", "value": true }],
     "values": { "k": false },
-    "words": "Keep pairs: No"
+    "words": "Keep pairs: No",
+    "byField": { "k": "No" }
   },
   {
     "name": "an empty field is left out",
@@ -129,7 +142,8 @@
       { "name": "w", "label": "Width", "type": "number", "value": 7 }
     ],
     "values": { "r": "   " },
-    "words": "Width: 7"
+    "words": "Width: 7",
+    "byField": { "w": "7" }
   },
   {
     "name": "a field behind More options is left out until it was opened",
@@ -138,7 +152,8 @@
       { "name": "w", "label": "Width", "type": "number", "value": 7 },
       { "name": "t", "label": "Title", "type": "text", "value": "Counts", "more": true }
     ],
-    "words": "Width: 7"
+    "words": "Width: 7",
+    "byField": { "w": "7" }
   },
   {
     "name": "and sent once it was, with the value it showed",
@@ -148,7 +163,8 @@
       { "name": "t", "label": "Title", "type": "text", "value": "Counts", "more": true }
     ],
     "moreOpened": true,
-    "words": "Width: 7\nTitle: Counts"
+    "words": "Width: 7\nTitle: Counts",
+    "byField": { "w": "7", "t": "Counts" }
   },
   {
     "name": "a field its answer hides is left out",
@@ -170,7 +186,8 @@
         "when": { "name": "Look", "is": "Points" }
       }
     ],
-    "words": "Look: Boxes"
+    "words": "Look: Boxes",
+    "byField": { "Look": "Boxes" }
   },
   {
     "name": "rows picked, by their first column",
@@ -188,7 +205,8 @@
         "value": ["S07", "S11"]
       }
     ],
-    "words": "Samples: S07, S11"
+    "words": "Samples: S07, S11",
+    "byField": { "dates": "S07, S11" }
   },
   {
     "name": "names with a comma in one line ask for a stronger mark",
@@ -203,7 +221,8 @@
       }
     ],
     "values": { "Sites": ["Puno, Peru", "Lima"] },
-    "words": "Sites: Puno, Peru; Lima"
+    "words": "Sites: Puno, Peru; Lima",
+    "byField": { "Sites": "Puno, Peru; Lima" }
   },
   {
     "name": "cells fixed, only what changed",
@@ -224,7 +243,8 @@
     "values": {
       "dates": { "S11": { "Collected": " 2026-03-14 " }, "S07": { "Collected": "2026-03-14" } }
     },
-    "words": "S11, Collected: 2026-03-14"
+    "words": "S11, Collected: 2026-03-14",
+    "byField": { "dates": "S11, Collected: 2026-03-14" }
   },
   {
     "name": "a cell that was emptied says so",
@@ -243,7 +263,8 @@
       }
     ],
     "values": { "dates": { "S11": { "Collected": "" } } },
-    "words": "S11, Collected: empty"
+    "words": "S11, Collected: empty",
+    "byField": { "dates": "S11, Collected: empty" }
   },
   {
     "name": "no cell changed",
@@ -261,7 +282,8 @@
         "edit": ["Collected"]
       }
     ],
-    "words": "Dates: no changes"
+    "words": "Dates: no changes",
+    "byField": { "dates": "no changes" }
   },
   {
     "name": "a folder, as the field shows it",
@@ -275,6 +297,7 @@
         "value": "~/Downloads/placenta"
       }
     ],
-    "words": "Save to: ~/Downloads/placenta"
+    "words": "Save to: ~/Downloads/placenta",
+    "byField": { "f": "~/Downloads/placenta" }
   }
 ]

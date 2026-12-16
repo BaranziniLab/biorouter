@@ -2121,6 +2121,34 @@
     {
       "name": "key-as-a-value",
       "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"text\", value:\"gsk_aaaaaaaaaaaaaaaaaaaaaaaa\"}])"
+    },
+    {
+      "name": "asks-for-mfa",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"MFA code\", type:\"text\"}])"
+    },
+    {
+      "name": "asks-for-2fa",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"2FA code\", type:\"text\"}])"
+    },
+    {
+      "name": "asks-for-ssn-spelled-out",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"Social security number\", type:\"text\"}])"
+    },
+    {
+      "name": "asks-for-bank-account",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"Bank account and routing number\", type:\"text\"}])"
+    },
+    {
+      "name": "hugging-face-key-in-a-question",
+      "source": "root = Question(\"Use hf_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?\", [\"Yes\", \"No\"])"
+    },
+    {
+      "name": "github-key-as-a-value",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"text\", value:\"ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}])"
+    },
+    {
+      "name": "github-key-in-a-label",
+      "source": "root = Question(\"Which?\", [\"A\", \"github_pat_aaaaaaaaaaaaaaaaaaaaaa\"])"
     }
   ],
   "markup": [
