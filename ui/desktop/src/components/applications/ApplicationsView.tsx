@@ -54,6 +54,12 @@ const APPLICATION_ICON_SIZE = 36;
 /**
  * Loading is rows that are the shape of rows, not a line of prose in dead space: the icon's place,
  * then the two lines.
+ *
+ * ⚠ Each line is as tall as the real line it stands for (the title's and the meta line's line
+ * height), with its bar in the middle. Text size scales line heights but not heights, so bars
+ * stacked by their own heights (32px) left the icon's 36px to set the row at Standard, while the
+ * real lines grew to 38.5px, and every row and icon moved down when the list arrived
+ * (`ApplicationsView.loading.browser.test.tsx`).
  */
 export function ApplicationItemSkeleton() {
   return (
@@ -64,8 +70,15 @@ export function ApplicationItemSkeleton() {
         style={{ width: APPLICATION_ICON_SIZE, height: APPLICATION_ICON_SIZE }}
       />
       <div className="min-w-0 flex-1">
-        <Skeleton className="h-4 w-48" />
-        <Skeleton className="mt-1 h-3 w-64" />
+        <div className="flex items-center" style={{ height: 'var(--text-label--line-height)' }}>
+          <Skeleton className="h-4 w-48" />
+        </div>
+        <div
+          className="flex items-center"
+          style={{ height: 'var(--text-supporting--line-height)' }}
+        >
+          <Skeleton className="h-3 w-64" />
+        </div>
       </div>
     </div>
   );
