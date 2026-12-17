@@ -21,6 +21,18 @@
   const C = figureCore(S, (text, size) => { pen.font = `400 ${size}px ${font}`; return pen.measureText(text).width; });
   const L = C.look(family, mode, place), root = document.documentElement;
   font = L.font;
+  // Every colour the kit hands out is the house's, and every element it makes is its own: a custom view's page reads
+  // both (`house`, `made`) and leaves them as they are. A colour a script hands a helper is first read through `adopt`,
+  // which a custom view sets to its own mapping, so the kit draws with the colour the rest of the view takes.
+  const handed = new Set(), made = new WeakSet();
+  const hexOf = (c) => { const m = typeof c === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c.trim()); return m ? '#' + (m[1].length === 3 ? [...m[1]].map((d) => d + d).join('') : m[1]).toUpperCase() : null; };
+  // Pure white and black are anyone's: a script's own white ground is not the house's because a helper also returns white.
+  const hand = (v) => { if (typeof v === 'string') { const h = hexOf(v); if (h && h !== '#FFFFFF' && h !== '#000000') handed.add(h); } else if (v && typeof v === 'object') Object.values(v).forEach(hand); return v; };
+  const adopt = (c, role) => (typeof window.BioRouterViz?.adopt === 'function' ? window.BioRouterViz.adopt(c, role) : c);
+  for (const k of ['series', 'lines', 'ink', 'muted', 'hairline', 'fill', 'focus', 'other', 'otherPoint', 'otherArea', 'link', 'up', 'down', 'upLine', 'downLine', 'high', 'negative', 'positive', 'low', 'zero', 'ground', 'panel']) hand(L[k]);
+  for (const [k, role] of [['body', 'area'], ['dot', 'area'], ['edgeOf', 'line'], ['lineOf', 'line'], ['wordOf', 'text'], ['inkOn', 'area']]) { const f = L[k]; L[k] = (c, ...rest) => hand(f(adopt(c, role), ...rest)); }
+  for (const k of ['colors', 'ramp', 'diverge']) { const f = L[k]; L[k] = (...a) => hand(f(...a)); }
+  const handLook = (lk) => { for (const k of ['colors', 'style']) if (typeof lk[k] === 'function') { const f = lk[k]; lk[k] = (...a) => hand(f(...a)); } return lk; };
   root.style.colorScheme = mode;
   // The page is never painted in the app: the conversation, the panel or the report shows through. Only a page of its own has a ground.
   if (place === 'page' && !inReport) root.classList.add('fig-page');
@@ -46,7 +58,7 @@
   };
   const FONTS = { Arial: 'Arial, "Helvetica Neue", Helvetica, sans-serif', Helvetica: 'Helvetica, Arial, sans-serif', 'Helvetica Neue': '"Helvetica Neue", Helvetica, Arial, sans-serif', 'Times New Roman': '"Times New Roman", Times, serif', Times: 'Times, "Times New Roman", serif', Georgia: 'Georgia, "Times New Roman", serif', Verdana: 'Verdana, Arial, sans-serif', 'Courier New': '"Courier New", Courier, monospace', 'sans-serif': 'sans-serif', serif: 'serif', monospace: 'monospace' };
   if (asked?.font && FONTS[asked.font]) { font = FONTS[asked.font]; root.style.setProperty('--fig-font', font); }
-  const plainLook = { on: false, colors: (names, roles) => (roles ? roles.map((r) => L[r]) : L.colors(names)), ramp: (f) => f, diverge: (f) => f, style: (t, i, b) => b, key: (k) => k, called: (n) => n, text: (px) => px, width: (a) => a, height: (w, n) => n, gap: (s) => s, axis: () => null, range: () => null, legend: 'auto', labels: 'auto', grid: undefined, shapes: false, notes: [] };
+  const plainLook = handLook({ on: false, colors: (names, roles) => (roles ? roles.map((r) => L[r]) : L.colors(names)), ramp: (f) => f, diverge: (f) => f, style: (t, i, b) => b, key: (k) => k, called: (n) => n, text: (px) => px, width: (a) => a, height: (w, n) => n, gap: (s) => s, axis: () => null, range: () => null, legend: 'auto', labels: 'auto', grid: undefined, shapes: false, notes: [] });
   let LK = plainLook;
   // A drawing names its kind and payload once; the answer tells it each mark's style by the mark's payload index.
   let offered;
@@ -54,7 +66,7 @@
     offered = LL?.offers(kind, payload);
     if (!asked) return LK;
     const env = { mode, family, colors: { ...L, defaultColors: L.colors } };
-    LK = LL.bind(asked, kind, payload, env);
+    LK = handLook(LL.bind(asked, kind, payload, env));
     LK.notes = LL.notesFor(asked, kind, payload, env).map((n) => n.figure).filter(Boolean);
     return LK;
   };
@@ -82,11 +94,14 @@
 
   const el = (parent, name, attrs = {}) => {
     const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+    made.add(node);
     for (const [k, v] of Object.entries(attrs)) if (v != null) node.setAttribute(k, v);
     parent?.append(node);
     return node;
   };
-  const html = (parent, name, className, text) => { const n = document.createElement(name); if (className) n.className = className; if (text != null) n.textContent = text; parent?.append(n); return n; };
+  const html = (parent, name, className, text) => { const n = document.createElement(name); made.add(n); if (className) n.className = className; if (text != null) n.textContent = text; parent?.append(n); return n; };
+  // `el` and `write` as a script calls them: its own colours are read like any other it hands the kit.
+  const adoptAttrs = (name, attrs = {}) => Object.fromEntries(Object.entries(attrs).map(([k, v]) => [k, ['fill', 'stroke', 'stop-color'].includes(k) ? adopt(v, k === 'stroke' ? 'line' : name === 'text' || name === 'tspan' ? 'text' : 'area') : v]));
   // Text with its sub and superscripts. Given several lines, each stands under the last at the same x, in one element.
   const write = (parent, text, attrs) => {
     const size = Number(attrs['font-size']), node = el(parent, 'text', { fill: L.ink, ...attrs });
@@ -698,8 +713,9 @@
     Promise.all([`600 16px ${font}`, `italic 400 16px ${font}`].map((f) => document.fonts.load(f).catch(() => {}))).then(() => guard(() => { paint(); tell(); new ResizeObserver(() => guard(paint)).observe(box); }));
   };
   window.BioRouterViz = {
-    ends: () => !endsOff, style: { ...L, mode, family, scale, place, look: chosen }, marks: S.marks, text: given, guard, fail, flaw, ask, zoomable, el, write, note, axes, points, region, bar, endNames, endLabels, keepIn, calledNow, nameMarks, rule, table, figure, useLook, shapePath,
-    colors: (names, roles) => LK.colors(names, roles), ramp: (t) => LK.ramp(L.ramp)(t), diverge: (t) => LK.diverge(L.diverge)(t), inkOn: L.inkOn, onFill, body: L.body, edgeOf: L.edgeOf, lineOf: L.lineOf, wordOf: L.wordOf,
+    ends: () => !endsOff, style: { ...L, mode, family, scale, place, look: chosen }, marks: S.marks, text: given, guard, fail, flaw, ask, zoomable, el: (parent, name, attrs) => el(parent, name, adoptAttrs(name, attrs)), write: (parent, text, attrs) => write(parent, text, adoptAttrs('text', attrs)), note,
+    house: (hex) => handed.has(String(hex).toUpperCase()), made: (node) => made.has(node), adopt: null, axes, points, region, bar, endNames, endLabels, keepIn, calledNow, nameMarks, rule, table, figure, useLook, shapePath,
+    colors: (names, roles) => hand(LK.colors(names, roles)), ramp: (t) => hand(LK.ramp(L.ramp)(t)), diverge: (t) => hand(LK.diverge(L.diverge)(t)), inkOn: L.inkOn, onFill, body: L.body, edgeOf: L.edgeOf, lineOf: L.lineOf, wordOf: L.wordOf,
     format: C.format, domain: C.domain, wrap: C.wrap, namesFit: C.namesFit, namesStand: C.namesStand, turnOf: C.turnOf, printedEvery: C.printedEvery, runOf: C.runOf, measure: C.widthOf, box: C.box, swarm: C.swarm, spread: C.spread, crosses: C.crosses, placeNames: C.placeNames, dashes: C.dashes,
   };
 })();

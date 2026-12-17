@@ -25,7 +25,8 @@ const CUSTOM_IS_OFFLINE: &str =
 const CUSTOM_FRAME: &str = "html { background: var(--fig-ground) !important }
 html:is(.fig-hosted, .fig-panel), body, main.fig, #figure, #figure > [data-fig-frame] { background: transparent !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; filter: none !important }
 html, body, main.fig, #figure, #figure > [data-fig-frame]:not(:focus-visible) { outline: 0 !important }
-html, body, main.fig, main.fig > :is(h1, p), #figure { font-family: var(--fig-font) !important }";
+html, body, main.fig, main.fig > :is(h1, p), #figure { font-family: var(--fig-font) !important }
+main.fig > h1 { color: var(--fig-ink) }";
 
 /// Words a heading may add to or drop from the title and still say it; the page's own list is the same.
 const TITLE_FILLER: &str = "a an and at by for from in of on or the to versus vs with";
@@ -420,7 +421,7 @@ fn custom_shorthand(value: &str) -> Option<(String, String)> {
 /// colors of its own, text too small to read, a font of its own, a frame the page replaces, a heading that repeats
 /// the title. Never a refusal, at most `MAX_CUSTOM_FINDINGS` characters, and nothing for a view that keeps to the
 /// style. It reads what the view writes, not how the page draws it, so it is a reminder and not the boundary.
-fn custom_findings(data: &CustomData) -> String {
+fn custom_findings(data: &CustomData, libraries: &[CustomLibrary]) -> String {
     use regex::Regex;
     use std::sync::LazyLock;
     static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<([a-z][\w-]*)\b([^>]*)>").unwrap());
@@ -577,12 +578,295 @@ fn custom_findings(data: &CustomData) -> String {
         });
     }
 
-    custom_sentences(&seen)
+    custom_sentences(&seen, custom_failures(data, libraries))
 }
 
-/// The findings in words, the ones the page cannot mend first, whole sentences only, at most
+/// A view's script as tree-sitter reads it: the names it declares at its top level, the bundled libraries it calls
+/// without checking for them, and where it first stops parsing (line and column, from 1).
+#[derive(Default)]
+struct CustomScript {
+    names: Vec<String>,
+    calls: Vec<CustomLibrary>,
+    broken: Option<(usize, usize)>,
+}
+
+/// Read one classic script. The page runs each in a function of its own and lends these names to the window, so a
+/// name such as `top` or `status` never meets the window's own.
+fn custom_script(code: &str) -> CustomScript {
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_javascript::LANGUAGE.into())
+        .expect("the compiled JavaScript grammar is valid");
+    let mut read = CustomScript::default();
+    let Some(tree) = parser.parse(code, None) else {
+        read.broken = Some((1, 1));
+        return read;
+    };
+    fn pattern(node: tree_sitter::Node, code: &str, names: &mut Vec<String>) {
+        match node.kind() {
+            "identifier" | "shorthand_property_identifier_pattern" => {
+                if let Ok(name) = node.utf8_text(code.as_bytes()) {
+                    if !names.iter().any(|seen| seen == name) {
+                        names.push(name.to_owned());
+                    }
+                }
+            }
+            "pair_pattern" => node.child_by_field_name("value").into_iter().for_each(|n| pattern(n, code, names)),
+            "assignment_pattern" | "object_assignment_pattern" => {
+                node.child_by_field_name("left").into_iter().for_each(|n| pattern(n, code, names))
+            }
+            "object_pattern" | "array_pattern" | "rest_pattern" => {
+                let mut cursor = node.walk();
+                for child in node.named_children(&mut cursor) {
+                    pattern(child, code, names);
+                }
+            }
+            _ => {}
+        }
+    }
+    let declarators = |node: tree_sitter::Node, names: &mut Vec<String>| {
+        let mut cursor = node.walk();
+        for declarator in node.named_children(&mut cursor).filter(|n| n.kind() == "variable_declarator") {
+            declarator.child_by_field_name("name").into_iter().for_each(|n| pattern(n, code, names));
+        }
+    };
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+    for statement in root.named_children(&mut cursor) {
+        match statement.kind() {
+            "lexical_declaration" | "variable_declaration" => declarators(statement, &mut read.names),
+            "function_declaration" | "generator_function_declaration" | "class_declaration" => {
+                statement.child_by_field_name("name").into_iter().for_each(|n| pattern(n, code, &mut read.names))
+            }
+            _ => {}
+        }
+    }
+    // In document order: a `var` in a block at the top is the script's too, but not one inside a function; the first
+    // node that does not parse; and where the script calls a bundled library.
+    const FUNCTIONS: &[&str] = &[
+        "function_declaration", "function_expression", "function", "arrow_function", "generator_function",
+        "generator_function_declaration", "method_definition", "class_body",
+    ];
+    let (mut used, mut checked): (Vec<(String, CustomLibrary)>, Vec<String>) = (Vec::new(), Vec::new());
+    let text = |node: tree_sitter::Node| node.utf8_text(code.as_bytes()).unwrap_or_default().to_owned();
+    let mut stack = vec![(root, false)];
+    while let Some((node, inside)) = stack.pop() {
+        let invalid = node.is_error()
+            || node.is_missing()
+            || node.kind().starts_with("jsx_")
+            || matches!(node.kind(), "import_statement" | "export_statement");
+        if invalid && read.broken.is_none() {
+            // An error that holds whole statements first (an unclosed brace makes the whole script one) starts where
+            // they end.
+            let mut cursor = node.walk();
+            let whole = |n: &tree_sitter::Node| (n.kind().ends_with("statement") || n.kind().ends_with("declaration")) && !n.has_error();
+            let at = node.named_children(&mut cursor).find(|n| !whole(n)).filter(|_| node.is_error()).unwrap_or(node).start_position();
+            read.broken = Some((at.row + 1, at.column + 1));
+        }
+        match node.kind() {
+            "variable_declaration" if inside && node.parent().is_some_and(|p| p.kind() != "program") => {}
+            "variable_declaration" if node.parent().is_some_and(|p| p.kind() != "program") => {
+                declarators(node, &mut read.names)
+            }
+            "member_expression" | "new_expression" | "call_expression" => {
+                let field = if node.kind() == "member_expression" { "object" } else if node.kind() == "new_expression" { "constructor" } else { "function" };
+                if let Some(name) = node.child_by_field_name(field).filter(|n| n.kind() == "identifier").map(text) {
+                    let library = match name.as_str() {
+                        "d3" => Some(CustomLibrary::D3),
+                        "Chart" => Some(CustomLibrary::Chartjs),
+                        "L" if node.kind() == "member_expression" => Some(CustomLibrary::Leaflet),
+                        "mermaid" => Some(CustomLibrary::Mermaid),
+                        _ => None,
+                    };
+                    if let Some(library) = library {
+                        used.push((name, library));
+                    }
+                }
+                // `window.d3` reads it without calling it.
+                if node.kind() == "member_expression" && node.child_by_field_name("object").is_some_and(|o| text(o) == "window") {
+                    node.child_by_field_name("property").into_iter().for_each(|p| checked.push(text(p)));
+                }
+            }
+            "unary_expression" if node.child_by_field_name("operator").is_some_and(|o| text(o) == "typeof") => {
+                node.child_by_field_name("argument").into_iter().for_each(|a| checked.push(text(a)));
+            }
+            _ => {}
+        }
+        let inside = inside || FUNCTIONS.contains(&node.kind());
+        let mut cursor = node.walk();
+        let children: Vec<_> = node.children(&mut cursor).collect();
+        stack.extend(children.into_iter().rev().map(|child| (child, inside)));
+    }
+    for (name, library) in used {
+        if !checked.contains(&name) && !read.names.contains(&name) && !read.calls.contains(&library) {
+            read.calls.push(library);
+        }
+    }
+    read
+}
+
+/// Whether a `<script>` tag's `type` runs as a classic script.
+fn custom_classic(attributes: &str) -> bool {
+    let attributes = custom_attributes(attributes);
+    if attributes.iter().any(|(name, _)| name == "src") {
+        return false;
+    }
+    static SCRIPT_TYPE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^(?:text|application)/(?:x-)?(?:java|ecma)script(?:1\.[0-5])?$|^text/(?:jscript|livescript)$").unwrap()
+    });
+    attributes.iter().find(|(name, _)| name == "type").is_none_or(|(_, kind)| {
+        let kind = kind.trim().to_ascii_lowercase();
+        kind.is_empty() || SCRIPT_TYPE.is_match(&kind)
+    })
+}
+
+/// A script with the names the page lends, as the comment the page reads at its start: `/*br-names:a,b*/`.
+fn custom_named(code: &str) -> String {
+    let mut names = custom_script(code).names;
+    names.retain(|name| name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$'));
+    match names.is_empty() {
+        true => code.to_owned(),
+        false => format!("/*br-names:{}*/{code}", names.join(",")),
+    }
+}
+
+/// The markup with each classic script named the same way.
+fn custom_html_named(html: &str) -> String {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static SCRIPT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?is)(<script\b([^>]*)>)(.*?)(</script\s*>)").unwrap());
+    SCRIPT
+        .replace_all(html, |found: &regex::Captures| match custom_classic(&found[2]) {
+            true => format!("{}{}{}", &found[1], custom_named(&found[3]), &found[4]),
+            false => found[0].to_owned(),
+        })
+        .into_owned()
+}
+
+/// What the page cannot mend: a script that does not parse, or one that calls a library `libraries` does not name.
+fn custom_failures(data: &CustomData, libraries: &[CustomLibrary]) -> Vec<String> {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static SCRIPT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?is)<script\b([^>]*)>(.*?)</script\s*>").unwrap());
+    static COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<!--.*?-->").unwrap());
+    let mut sentences = Vec::new();
+    let mut calls: Vec<CustomLibrary> = Vec::new();
+    // In the markup, where the script starts, so the line and column are the markup's own. A comment keeps its place.
+    let html = COMMENT.replace_all(&data.html, |found: &regex::Captures| " ".repeat(found[0].len()));
+    for found in SCRIPT.captures_iter(&html).filter(|found| custom_classic(&found[1])) {
+        let body = found.get(2).unwrap();
+        let read = custom_script(body.as_str());
+        calls.extend(read.calls);
+        if let Some((row, column)) = read.broken {
+            let before = html.get(..body.start()).unwrap_or_default();
+            let line = before.matches('\n').count() + row;
+            let column = if row == 1 { before.rsplit('\n').next().map_or(0, |last| last.chars().count()) + column } else { column };
+            sentences.push(format!(
+                "A script in `html` does not parse near line {line}, column {column}, so it does not run; fix it and call again."
+            ));
+        }
+    }
+    if let Some(script) = &data.script {
+        let read = custom_script(script);
+        calls.extend(read.calls);
+        if let Some((line, column)) = read.broken {
+            sentences.push(format!(
+                "`script` does not parse near line {line}, column {column}, so it does not run; fix it and call again."
+            ));
+        }
+    }
+    let mut missing: Vec<&str> = Vec::new();
+    for library in calls {
+        let name = match library {
+            CustomLibrary::D3 => "d3",
+            CustomLibrary::Chartjs => "chartjs",
+            CustomLibrary::Leaflet => "leaflet",
+            CustomLibrary::Mermaid => "mermaid",
+        };
+        if !libraries.contains(&library) && !missing.contains(&name) {
+            missing.push(name);
+        }
+    }
+    if !missing.is_empty() {
+        let quoted: Vec<String> = missing.iter().map(|name| format!("\"{name}\"")).collect();
+        sentences.push(format!(
+            "The script calls {}, which `libraries` does not name, so it stops there; add {} to `libraries`.",
+            missing.join(" and "),
+            quoted.join(" and ")
+        ));
+    }
+    sentences
+}
+
+/// A color as the page reads it, in OKLab lightness and chroma, and its hue; none for a name the page would read
+/// some other way.
+fn custom_lab(same: &str) -> Option<(f64, f64, f64)> {
+    use regex::Regex;
+    use std::sync::LazyLock;
+    static FUNCTION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(rgba?|hsla?)\(\s*([\d.]+)(%?)[\s,]+([\d.]+)(%?)[\s,]+([\d.]+)(%?)").unwrap()
+    });
+    let rgb: [f64; 3] = if let Some(hex) = same.strip_prefix('#') {
+        let hex = hex.get(..6)?;
+        let channel = |at: usize| u8::from_str_radix(hex.get(at..at + 2)?, 16).ok().map(f64::from);
+        [channel(0)?, channel(2)?, channel(4)?]
+    } else if let Some(found) = FUNCTION.captures(same) {
+        let number = |at: usize| found[at].parse::<f64>().ok();
+        if found[1].to_ascii_lowercase().starts_with("rgb") {
+            let channel = |at: usize, percent: usize| number(at).map(|v| if found[percent].is_empty() { v } else { v * 2.55 });
+            [channel(2, 3)?, channel(4, 5)?, channel(6, 7)?]
+        } else {
+            let (h, s, l) = (number(2)? / 360.0, number(4)? / 100.0, number(6)? / 100.0);
+            let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+            let p = 2.0 * l - q;
+            let part = |t: f64| {
+                let t = t.rem_euclid(1.0);
+                255.0 * if t < 1.0 / 6.0 { p + (q - p) * 6.0 * t } else if t < 0.5 { q } else if t < 2.0 / 3.0 { p + (q - p) * (2.0 / 3.0 - t) * 6.0 } else { p }
+            };
+            [part(h + 1.0 / 3.0), part(h), part(h - 1.0 / 3.0)]
+        }
+    } else {
+        // Names: the grays by name; any other one is a color of its own hue, which the page maps like any other.
+        let gray = ["black", "white", "silver", "gainsboro", "whitesmoke", "snow", "ivory", "linen"].contains(&same) || same.contains("gray") || same.contains("grey");
+        return Some(if gray { (0.5, 0.0, 0.0) } else { (0.6, 0.15, same.len() as f64) });
+    };
+    let linear = |v: f64| {
+        let v = (v / 255.0).clamp(0.0, 1.0);
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    let [r, g, b] = rgb.map(linear);
+    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+    let a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+    let bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+    Some((0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, a.hypot(bb), bb.atan2(a)))
+}
+
+/// The house's own colors, in every family and mode, as the page leaves them; white and black are anyone's.
+fn custom_house(same: &str) -> bool {
+    use std::sync::LazyLock;
+    static HOUSE: LazyLock<Vec<String>> = LazyLock::new(|| {
+        let mut found = Vec::new();
+        let mut stack = vec![serde_json::from_str::<Value>(FIGURE_STYLE).expect("figure style")];
+        while let Some(value) = stack.pop() {
+            match value {
+                Value::String(text) if text.starts_with('#') && text.len() == 7 => found.push(text.to_lowercase()),
+                Value::Array(items) => stack.extend(items),
+                Value::Object(map) => stack.extend(map.into_iter().map(|(_, v)| v)),
+                _ => {}
+            }
+        }
+        found.retain(|hex| hex != "#ffffff" && hex != "#000000");
+        found
+    });
+    HOUSE.iter().any(|hex| hex == same)
+}
+
+/// What the page fits to the house style, in one sentence, after what it cannot mend; whole sentences only, at most
 /// `MAX_CUSTOM_FINDINGS` characters.
-fn custom_sentences(seen: &CustomSeen) -> String {
+fn custom_sentences(seen: &CustomSeen, failures: Vec<String>) -> String {
     let list = |items: &[String]| match items {
         [] => String::new(),
         [one] => one.clone(),
@@ -596,54 +880,75 @@ fn custom_sentences(seen: &CustomSeen) -> String {
             format!("{rounded}")
         }
     };
-    let mut sentences = Vec::new();
-    if !seen.colors.is_empty() {
-        let shown: Vec<String> =
-            seen.colors.iter().take(3).map(|(shown, _)| shown.chars().take(28).collect()).collect();
-        let more = seen.colors.len().saturating_sub(3);
-        let named = if more > 0 { format!("{} and {more} more", shown.join(", ")) } else { list(&shown) };
-        let (noun, verb) = if seen.colors.len() == 1 { ("Color", "is") } else { ("Colors", "are") };
-        sentences.push(format!(
-            "{noun} {named} {verb} not the figure's; use var(--fig-ink), var(--fig-series-1) to -6 or V.colors(names)."
-        ));
+    let mut sentences = failures;
+    let mut fitted: Vec<String> = Vec::new();
+    // The colors as the page sorts them: grays take the house inks, the rest its series, and many, or a run of shades
+    // turning one way in hue, are a scale the page keeps.
+    let (mut grays, mut colors) = (0usize, Vec::new());
+    for (_, same) in &seen.colors {
+        if custom_house(same) {
+            continue;
+        }
+        match custom_lab(same) {
+            Some((l, c, _)) if c < 0.045 || (l < 0.3 && c < 0.06) || (l > 0.9 && c < 0.07) => grays += 1,
+            Some(lab) => colors.push(lab),
+            None => {}
+        }
+    }
+    let ramp = colors.len() >= 5 && {
+        let mut by_light = colors.clone();
+        by_light.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let turns: Vec<f64> = by_light.windows(2).map(|w| (w[1].2 - w[0].2).sin().atan2((w[1].2 - w[0].2).cos())).collect();
+        by_light.last().unwrap().0 - by_light[0].0 >= 0.3 && (turns.iter().all(|t| *t >= -0.05) || turns.iter().all(|t| *t <= 0.05))
+    };
+    let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    match (colors.len(), grays) {
+        (0, 0) => {}
+        (0, g) => fitted.push(format!("{} mapped to the house inks", plural(g, "gray", "grays"))),
+        (c, g) => {
+            let colors = match c > 12 || ramp {
+                true => format!("{} kept as a scale", plural(c, "color", "colors")),
+                false => format!("{} mapped to the house series", plural(c, "color", "colors")),
+            };
+            fitted.push(if g == 0 { colors } else { format!("{colors} and {} to its inks", plural(g, "gray", "grays")) });
+        }
     }
     let smallest = |svg_only: bool| {
         seen.sizes.iter().filter(|(_, svg)| *svg || !svg_only).map(|(px, _)| *px).reduce(f64::min)
     };
+    let mut narrow = None;
     match (smallest(true), smallest(false)) {
-        (Some(px), _) if seen.view_width > 700.0 && px * 360.0 / seen.view_width < 11.0 => sentences.push(format!(
-            "Text at {}px in a viewBox {} wide reads about {} px at 360 px; size the drawing with V.figure or use \
-             var(--fig-text).",
-            number(px),
-            number(seen.view_width),
-            (px * 360.0 / seen.view_width).round().max(1.0),
-        )),
-        (_, Some(px)) if px < 12.0 => {
-            sentences.push(format!("Text at {}px is under 12 px; use var(--fig-text).", number(px)))
+        (Some(px), _) if seen.view_width > 700.0 && px * 360.0 / seen.view_width < 11.0 => {
+            fitted.push("text under 12 px on screen raised to 12 px where it has room".to_owned());
+            narrow = Some(format!(
+                "Text at {}px in a viewBox {} wide reads about {} px at 360 px before it is raised; V.figure draws at \
+                 the width it is given.",
+                number(px),
+                number(seen.view_width),
+                (px * 360.0 / seen.view_width).round().max(1.0),
+            ));
         }
+        (_, Some(px)) if px < 12.0 => fitted.push("text under 12 px raised to 12 px where it has room".to_owned()),
         _ => {}
     }
-    // What the page has its own of, in one sentence: a font, the frame, the title.
-    let mut own = Vec::new();
     if !seen.fonts.is_empty() {
         let fonts: Vec<String> = seen.fonts.iter().take(2).cloned().collect();
         let noun = if fonts.len() == 1 { "font" } else { "fonts" };
-        own.push(format!("the {noun} {}", list(&fonts)));
+        fitted.push(format!("the {noun} {} replaced", list(&fonts)));
     }
     if !seen.replaced.is_empty() {
         let what: Vec<String> = seen.replaced.iter().map(|what| (*what).to_owned()).collect();
         let on: Vec<String> = seen.replaced_on.iter().take(2).cloned().collect();
-        own.push(format!("the {} on {}", list(&what), list(&on)));
+        let done = if seen.replaced.contains(&"font") { "replaced by the page's" } else { "removed" };
+        fitted.push(format!("the {} on {} {done}", list(&what), list(&on)));
     }
     if seen.repeats_title {
-        own.push("the heading that repeats the title".to_owned());
+        fitted.push("the heading that repeats the title hidden".to_owned());
     }
-    if let [rest @ .., last] = &own[..] {
-        // "the background and font on body, and the heading": a comma where an item has its own "and".
-        let and = if own.len() > 2 || own.iter().any(|item| item.contains(" and ")) { ", and " } else { " and " };
-        let items = if rest.is_empty() { last.clone() } else { format!("{}{and}{last}", rest.join(", ")) };
-        sentences.push(format!("Leave out {items}; the page has its own."));
+    if !fitted.is_empty() {
+        sentences.push(format!("Fitted to the house style: {}.", fitted.join("; ")));
     }
+    sentences.extend(narrow);
     let mut said = String::new();
     for sentence in sentences {
         let length = said.chars().count() + usize::from(!said.is_empty()) + sentence.chars().count();
@@ -656,7 +961,6 @@ fn custom_sentences(seen: &CustomSeen) -> String {
     }
     said
 }
-
 
 /// A library bundled with the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, rmcp::schemars::JsonSchema)]
@@ -867,21 +1171,27 @@ impl A2uiRouter {
         }
 
         let mut assets: Vec<Asset> = Vec::new();
-        for library in data.libraries.iter().copied().chain(custom_references(data)?) {
+        let libraries: Vec<CustomLibrary> = data.libraries.iter().copied().chain(custom_references(data)?).collect();
+        for library in &libraries {
             for asset in library.assets() {
                 if !assets.contains(asset) {
                     assets.push(*asset);
                 }
             }
         }
-        let mut parts = json!({ "html": data.html, "css": data.css, "script": data.script });
+        // Each script carries the names it declares at its top level, which the page lends to the window.
+        let mut parts = json!({
+            "html": custom_html_named(&data.html),
+            "css": data.css,
+            "script": data.script.as_deref().map(custom_named),
+        });
         if let Some(input) = &data.input {
             parts["input"] = input.clone();
         }
         let parts = js_data(&parts)?;
         // What does not fit the figure style goes after the first sentence, which `render_figure` drops: the model
         // reads the rest in the figure's receipt.
-        let findings = custom_findings(data);
+        let findings = custom_findings(data, &libraries);
         let said = match findings.is_empty() {
             true => "Custom view created.".to_owned(),
             false => format!("Custom view created. {findings}"),

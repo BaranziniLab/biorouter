@@ -656,30 +656,20 @@ async fn custom_said(data: Value) -> String {
 }
 
 #[tokio::test]
-async fn a_custom_view_of_its_own_style_is_told_its_colors_sizes_frame_and_title() {
+async fn a_custom_view_of_its_own_style_is_told_what_the_page_fitted() {
     let said = custom_said(json!({
         "title": "Gene expression density across six cell types",
         "html": RIDGELINE_HTML,
     }))
     .await;
     assert!(said.chars().count() <= 400, "{} characters: {said}", said.chars().count());
-    // The colors it wrote, the first three by name; the white page is the frame's, said there.
-    assert!(
-        said.contains(
-            "Colors #1f2937, #6b7280, #374151 and 9 more are not the figure's; use var(--fig-ink), \
-             var(--fig-series-1) to -6 or V.colors(names)."
-        ),
-        "{said}"
-    );
-    assert!(
-        said.contains("Text at 11px in a viewBox 760 wide reads about 5 px at 360 px;"),
-        "{said}"
-    );
-    assert!(
-        said.ends_with(
-            "Leave out the background and font on body, and the heading that repeats the title; the page has its own."
-        ),
-        "{said}"
+    // The page maps its colors and raises its text; the white page and the font are the frame's.
+    assert_eq!(
+        said,
+        "Fitted to the house style: 6 colors mapped to the house series and 6 grays to its inks; text under 12 px \
+         on screen raised to 12 px where it has room; the background and font on body replaced by the page's; the \
+         heading that repeats the title hidden. Text at 11px in a viewBox 760 wide reads about 5 px at 360 px before \
+         it is raised; V.figure draws at the width it is given."
     );
 
     let said = custom_said(json!({
@@ -688,16 +678,13 @@ async fn a_custom_view_of_its_own_style_is_told_its_colors_sizes_frame_and_title
     }))
     .await;
     assert!(said.chars().count() <= 400, "{} characters: {said}", said.chars().count());
-    assert!(said.starts_with("Colors #17202a, #4c78a8, #5a6570 and "), "{said}");
-    assert!(said.contains("Text at 10px in a viewBox 920 wide reads about 4 px at 360 px;"), "{said}");
-    // The wrapper's font stays (only its frame is the page's), and "Read coverage, variants, and 5-exon gene model"
-    // says the title less its filler words.
-    assert!(
-        said.ends_with(
-            "Leave out the font system-ui, the background and rounded corners on the outer div, and the heading \
-             that repeats the title; the page has its own."
-        ),
-        "{said}"
+    // The page gives the wrapper the house font too, and "Read coverage, variants, and 5-exon gene model" says the
+    // title less its filler words. The note on its viewBox does not fit in what the model reads, so it is left out.
+    assert_eq!(
+        said,
+        "Fitted to the house style: 3 colors mapped to the house series and 8 grays to its inks; text under 12 px on \
+         screen raised to 12 px where it has room; the font system-ui replaced; the background and rounded corners \
+         on the outer div removed; the heading that repeats the title hidden."
     );
 }
 
@@ -752,7 +739,65 @@ async fn a_custom_view_is_told_of_the_card_it_draws_around_itself() {
                 #view { border-radius: 0 0 6px 6px } :root { background: transparent }",
     }))
     .await;
-    assert_eq!(said, "Leave out the shadow and rounded corners on section.card and #view; the page has its own.");
+    assert_eq!(said, "Fitted to the house style: the shadow and rounded corners on section.card and #view removed.");
+}
+
+#[tokio::test]
+async fn a_custom_view_is_told_plainly_what_will_not_run() {
+    // A script that does not parse, by where it stops, in `script` and in the markup's own lines.
+    let said = custom_said(json!({
+        "title": "Doses by arm",
+        "html": "<div id=\"plot\"></div>\n<script>\nconst a = 1;\nconst b = ;\n</script>",
+        "script": "const rows = [1, 2];\nrows.forEach((r) => {\n  draw(r);\n",
+    }))
+    .await;
+    assert!(
+        said.starts_with(
+            "A script in `html` does not parse near line 4, column 9, so it does not run; fix it and call again. \
+             `script` does not parse near line 2, column 1, so it does not run; fix it and call again."
+        ),
+        "{said}"
+    );
+    // A library the script calls but does not name: the page has none it was not told of.
+    let said = custom_said(json!({
+        "title": "Doses by arm",
+        "html": "<div id=\"plot\"></div>",
+        "script": "const svg = d3.select('#plot').append('svg'); new Chart(c, {});",
+    }))
+    .await;
+    assert_eq!(
+        said,
+        "The script calls d3 and chartjs, which `libraries` does not name, so it stops there; add \"d3\" and \
+         \"chartjs\" to `libraries`."
+    );
+    // Named, checked for, or its own: nothing to say.
+    for script in [
+        "const svg = d3.select('#plot');",
+        "if (typeof d3 !== 'undefined') d3.select('#plot');",
+        "const d3 = { select: () => null }; d3.select('#plot');",
+    ] {
+        let libraries = if script.starts_with("const svg") { json!(["d3"]) } else { json!([]) };
+        let said = custom_said(json!({ "title": "Doses", "html": "<div id=\"plot\"></div>", "script": script, "libraries": libraries })).await;
+        assert_eq!(said, "", "{script}");
+    }
+}
+
+#[tokio::test]
+async fn a_custom_view_carries_the_names_its_scripts_declare() {
+    // The page runs each script in a function of its own and lends these names to the window: a handler and a later
+    // script still find them, and `top` is never the window's.
+    let html = custom_view(json!({
+        "html": "<button onclick=\"press()\">Go</button><script>const top = 1, { a, b: [c, ...d] } = {};\n\
+                 function press() {}\nclass Lane {}\nif (true) { var later = 2; }\n\
+                 function inner() { var hidden = 1; }</script><script type=\"application/json\">{\"x\": 1}</script>",
+        "script": "let parent = 2, status;\nfor (var i = 0; i < 1; i++) {}",
+    }))
+    .await
+    .unwrap();
+    assert!(html.contains("/*br-names:top,a,c,d,press,Lane,inner,later*/const top = 1"), "the html script's names");
+    assert!(html.contains("/*br-names:parent,status,i*/let parent = 2"), "the script's names");
+    assert!(!html.contains(",hidden"), "a name inside a function is the function's");
+    assert!(html.contains(r#"{\"x\": 1}"#) && !html.contains("/*br-names:*/"), "data is left as it is");
 }
 
 #[tokio::test]
@@ -765,10 +810,10 @@ async fn a_custom_figure_tells_the_model_what_does_not_fit() {
     .await;
     let said = result_text(&result);
     assert!(
-        said.contains("Do not draw it again to show or confirm it. Colors #1f2937, #6b7280, #374151 and 9 more"),
+        said.contains("Do not draw it again to show or confirm it. Fitted to the house style: 6 colors mapped"),
         "{said}"
     );
-    assert!(said.contains("the heading that repeats the title; the page has its own."), "{said}");
+    assert!(said.contains("the heading that repeats the title hidden."), "{said}");
 }
 
 #[tokio::test]
@@ -797,6 +842,36 @@ fn the_custom_guide_grows_by_40_tokens_at_most() {
     let first = include_str!("figure/custom-guide.md").lines().next().unwrap();
     assert!(first.contains("check whether `plot` draws it"), "{first}");
     assert!(first.contains("custom is for what no plot can draw"), "{first}");
+}
+
+/// Draw saved custom views again through this tree, to look at them before and after a change.
+/// Each `.json` file in `$CUSTOM_REPLAY_IN` is one `data` object; each page goes to
+/// `$CUSTOM_REPLAY_OUT/<name>.html` and what the model reads to `<name>.txt`.
+///   CUSTOM_REPLAY_IN=in CUSTOM_REPLAY_OUT=out cargo test -p biorouter-mcp --lib \
+///     autovisualiser::tests::replay_custom_views -- --ignored
+#[tokio::test]
+#[ignore = "replays saved custom views; reads $CUSTOM_REPLAY_IN, writes $CUSTOM_REPLAY_OUT"]
+async fn replay_custom_views() {
+    let input = std::env::var("CUSTOM_REPLAY_IN").expect("set CUSTOM_REPLAY_IN");
+    let output = std::path::PathBuf::from(std::env::var("CUSTOM_REPLAY_OUT").expect("set CUSTOM_REPLAY_OUT"));
+    std::fs::create_dir_all(&output).unwrap();
+    for entry in std::fs::read_dir(input).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let data: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        // Through `render_figure`, as a model's call goes, so the page prints the title as it does in a chat.
+        let params: RenderFigureParams = serde_json::from_value(json!({ "kind": "custom", "data": data })).unwrap();
+        match AutoVisualiserRouter::new().render_figure(Parameters(params)).await {
+            Ok(result) => {
+                std::fs::write(output.join(format!("{name}.html")), decode_html(&result)).unwrap();
+                std::fs::write(output.join(format!("{name}.txt")), result_text(&result)).unwrap();
+            }
+            Err(error) => std::fs::write(output.join(format!("{name}.txt")), error.message.as_ref()).unwrap(),
+        }
+    }
 }
 
 // ===========================================================================
