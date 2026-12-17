@@ -1456,7 +1456,9 @@ async fn a_plot_says_what_its_dry_run_drew() {
     .await
     .unwrap_err();
     assert_eq!(
-        once.message.matches("`describe_figure` with kind `plot`").count(),
+        once.message
+            .matches("`describe_figure` with kind `plot`")
+            .count(),
         1,
         "{}",
         once.message
