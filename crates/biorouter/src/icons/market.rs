@@ -469,7 +469,7 @@ mod tests {
     fn the_keys_are_a_kind_and_a_catalog_id() {
         for good in [
             "skill:plate-reader",
-            "extension:cdw",
+            "extension:lab-notes",
             "workflow:ehr-diabetes-dashboard",
         ] {
             assert!(is_market_key(good), "{good}");

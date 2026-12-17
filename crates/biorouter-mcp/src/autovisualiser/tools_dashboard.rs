@@ -194,7 +194,7 @@ pub struct RenderDashboardParams {
     /// Only to change a report already in this chat: its id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// The report's title, e.g. "Differential Expression: Tumor vs Normal".
+    /// The report's title, e.g. "Gene Expression: Tumor vs Normal".
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub title: String,
     /// Optional one-line standfirst under the title.

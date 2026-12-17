@@ -561,8 +561,8 @@ impl ChoiceIndex {
     }
 
     /// What a name a model typed means: the skill first, then a spelling,
-    /// then a bundle by its id. So `superpowers` is the skill of that name
-    /// when one is installed, and `superpowers/` the whole bundle.
+    /// then a bundle by its id. So `toolkit` is the skill of that name
+    /// when one is installed, and `toolkit/` the whole bundle.
     pub fn resolve_typed(&self, text: &str) -> Option<SwitchTarget> {
         if let Some(target) = self.skill_target(text) {
             return Some(target);

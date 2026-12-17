@@ -629,7 +629,9 @@ fn a_folder_finds_its_icon_and_notes_a_near_name() {
         find_icons(&skill).notes,
         ["demo: has no icon.svg yet, so it shows a plain one."]
     );
-    // A near name is a note, never a fallback: the file is not read.
+    // A near name is a note, never a fallback: the file is not read. A file in a folder is named
+    // as this computer writes a path (`demo\Icon.svg` on Windows), as the website's copy names it;
+    // an entry in an archive keeps the archive's `/`.
     std::fs::write(skill.join("Icon.svg"), GOOD).expect("written");
     assert!(matches!(
         icon_in_folder(&skill, &ReadOptions::default()),
@@ -637,13 +639,11 @@ fn a_folder_finds_its_icon_and_notes_a_near_name() {
     ));
     let found = find_icons(&skill);
     assert!(found.found.is_empty());
-    assert!(
-        found
-            .notes
-            .contains(&"demo/Icon.svg: rename it icon.svg, exactly.".to_string()),
-        "{:?}",
-        found.notes
+    let near = format!(
+        "demo{}Icon.svg: rename it icon.svg, exactly.",
+        std::path::MAIN_SEPARATOR
     );
+    assert!(found.notes.contains(&near), "{:?}", found.notes);
     std::fs::remove_file(skill.join("Icon.svg")).expect("removed");
     std::fs::write(skill.join("icon.svg"), GOOD).expect("written");
     let read = icon_in_folder(&skill, &ReadOptions::default());
@@ -1004,7 +1004,8 @@ fn the_compiled_list_is_every_file_in_the_builtin_folder() {
             .collect();
         assert_eq!(
             compiled, on_disk,
-            "{folder_name}: add a new icon to the list in mod.rs, in this order"
+            "{folder_name}: the compiled folder is older than the one on disk; build again after \
+             touching src/icons/mod.rs"
         );
     }
 }

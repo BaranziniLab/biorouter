@@ -62,7 +62,7 @@ pub struct Report {
     pub picture: Option<String>,
 }
 
-/// One listed icon: its catalog id (`single-cell`) and the icon the marketplace shows for it.
+/// One listed icon: its catalog id (`plate-reader`) and the icon the marketplace shows for it.
 pub struct ListedIcon {
     pub id: String,
     pub icon: Icon,

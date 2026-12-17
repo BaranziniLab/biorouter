@@ -29,6 +29,7 @@ pub mod preview;
 pub mod read;
 pub mod sources;
 
+use include_dir::{include_dir, Dir};
 use once_cell::sync::Lazy;
 use serde::Serialize;
 
@@ -218,62 +219,52 @@ impl BuiltinKind {
     }
 }
 
-macro_rules! builtin {
-    ($kind:ident, $folder:literal, $($id:literal),* $(,)?) => {
-        &[$((BuiltinKind::$kind, $id, include_str!(concat!("builtin/", $folder, "/", $id, ".svg")))),*]
-    };
+/// Biorouter's own skill and bundle icons, one `<id>.svg` each, beside the folder's `names.json`.
+///
+/// The folder is the list: an icon's id is its file name, so nothing here names an item. Each
+/// file's text is compiled in with `include_bytes!`, so an edit to an icon rebuilds this crate,
+/// but a new file in the folder is not seen by an incremental build until something in this crate
+/// changes (`the_compiled_list_is_every_file_in_the_builtin_folder` says so when it happens).
+static BUILTIN_SKILL_FOLDER: Dir<'static> =
+    include_dir!("$CARGO_MANIFEST_DIR/src/icons/builtin/skills");
+/// Biorouter's own extension icons, one `<config key>.svg` each, read as [`BUILTIN_SKILL_FOLDER`].
+static BUILTIN_EXTENSION_FOLDER: Dir<'static> =
+    include_dir!("$CARGO_MANIFEST_DIR/src/icons/builtin/extensions");
+
+/// The `.svg` files of one compiled folder as (kind, id, text), in byte order of their file names
+/// (the order the website's copy reads them in, which decides which reference a drawing is named
+/// after).
+fn folder_icons(
+    kind: BuiltinKind,
+    folder: &'static Dir<'static>,
+) -> Vec<(BuiltinKind, &'static str, &'static str)> {
+    let mut files: Vec<(&'static str, &'static str, &'static str)> = folder
+        .files()
+        .filter_map(|file| {
+            let name = file.path().file_name()?.to_str()?;
+            let id = name.strip_suffix(".svg")?;
+            Some((name, id, file.contents_utf8()?))
+        })
+        .collect();
+    files.sort_unstable_by_key(|(name, _, _)| *name);
+    files
+        .into_iter()
+        .map(|(_, id, text)| (kind, id, text))
+        .collect()
 }
-
-/// Biorouter's own skill icons, in byte order of their file names (the order the website's copy
-/// reads them in, which decides which reference a drawing is named after).
-pub(crate) const BUILTIN_SKILLS: &[(BuiltinKind, &str, &str)] = builtin!(
-    Skill,
-    "skills",
-    "about-biorouter",
-    "develop-biorouter-extension",
-    "develop-biorouter-skill",
-    "develop-biorouter",
-    "knowledge-bases",
-    "knowledge-choose-a-format",
-    "knowledge-ingest-biookf",
-    "knowledge-ingest-okf",
-    "knowledge-lint",
-    "office-excel",
-    "office-pdf",
-    "office-powerpoint",
-    "office-word",
-    "update-soul",
-);
-
-/// Biorouter's own extension icons, by config key, in byte order of their file names.
-pub(crate) const BUILTIN_EXTENSIONS: &[(BuiltinKind, &str, &str)] = builtin!(
-    Extension,
-    "extensions",
-    "a2ui",
-    "agent_drafter",
-    "browser",
-    "chatrecall",
-    "code_execution",
-    "computercontroller",
-    "crew",
-    "decisions",
-    "developer",
-    "dictionary",
-    "extensionmanager",
-    "knowledge",
-    "memory",
-    "models",
-    "settings",
-    "skills",
-    "todo",
-    "webdocuments",
-    "workspace",
-);
 
 /// Every compiled icon, skills first.
 pub(crate) fn builtin_files(
 ) -> impl Iterator<Item = &'static (BuiltinKind, &'static str, &'static str)> {
-    BUILTIN_SKILLS.iter().chain(BUILTIN_EXTENSIONS.iter())
+    static FILES: Lazy<Vec<(BuiltinKind, &'static str, &'static str)>> = Lazy::new(|| {
+        let mut files = folder_icons(BuiltinKind::Skill, &BUILTIN_SKILL_FOLDER);
+        files.extend(folder_icons(
+            BuiltinKind::Extension,
+            &BUILTIN_EXTENSION_FOLDER,
+        ));
+        files
+    });
+    FILES.iter()
 }
 
 const SKILL_NAMES: &str = include_str!("builtin/skills/names.json");

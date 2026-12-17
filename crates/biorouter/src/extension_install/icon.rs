@@ -152,9 +152,9 @@ mod tests {
     }
 
     /// An extension installed from BAAM with no `icon.svg` of its own is drawn with the
-    /// marketplace's icon, under any id the app reads the registry id as (here the id `CDWAgent`
-    /// was renamed to), so its answer says nothing. With no listing, no registry id, or its own
-    /// file refused, the answer says so.
+    /// marketplace's icon, under any id the app reads the registry id as (here the id a rename in
+    /// `config/extension_renames.json` gave it), so its answer says nothing. With no listing, no
+    /// registry id, or its own file refused, the answer says so.
     #[test]
     fn a_marketplace_icon_drawn_in_its_place_leaves_no_note() {
         let icon = crate::icons::read_icon(GOOD_ICON.as_bytes(), &ReadOptions::with_own_icons())
@@ -167,13 +167,20 @@ mod tests {
                 .collect();
             Some(Arc::new(MarketIcons { icons, dropped: 0 }))
         };
+        // The registry id still names the id before a rename, written in capitals; the market
+        // lists the id the extension has now.
+        let rename = crate::config::extension_renames::renames()
+            .iter()
+            .find(|r| r.from.chars().any(|c| c.is_ascii_lowercase()))
+            .expect("the rename table holds a rename");
+        let old_id = rename.from.to_uppercase();
         let none = package(None);
         let note = |registry_id, listed: &[&str]| {
             icon_note_with(none.path(), "demo", registry_id, || market(listed))
         };
         assert_eq!(note(Some("demo"), &["demo"]), None);
         assert_eq!(
-            note(Some("CDWAgent"), &["cdw"]),
+            note(Some(old_id.as_str()), &[rename.to.as_str()]),
             None,
             "listed under its new id"
         );

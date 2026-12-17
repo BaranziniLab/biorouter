@@ -1961,7 +1961,7 @@ mod tests {
     fn an_extension_bundled_skill_is_attributed_to_its_extension() {
         let temp = TempDir::new().unwrap();
         let user = temp.path().join("skills");
-        let extension = temp.path().join("extensions/BiorOffice/skills");
+        let extension = temp.path().join("extensions/Paperworks/skills");
         write_skill(&user, "mine", "mine", "User skill");
         write_skill(&extension, "word", "word", "Write a document");
 
@@ -1970,7 +1970,7 @@ mod tests {
                 root_at(&user, biorouter_root()),
                 root_at(
                     &extension,
-                    SkillSource::new(SkillSourceKind::Extension, Some("BiorOffice".to_string())),
+                    SkillSource::new(SkillSourceKind::Extension, Some("Paperworks".to_string())),
                 ),
             ],
             1,
@@ -1978,8 +1978,8 @@ mod tests {
         let view = catalog.view(&SessionSkillOverride::default());
         let word = view.skills.iter().find(|s| s.name == "word").unwrap();
         assert_eq!(word.source.kind, SkillSourceKind::Extension);
-        assert_eq!(word.source.extension.as_deref(), Some("BiorOffice"));
-        assert_eq!(word.source.label, "BiorOffice");
+        assert_eq!(word.source.extension.as_deref(), Some("Paperworks"));
+        assert_eq!(word.source.label, "Paperworks");
     }
 
     /// An extension's skill and bundle offer no Remove, and the record the
@@ -1992,7 +1992,7 @@ mod tests {
     fn an_extensions_rows_offer_no_removal_and_name_the_extension_for_the_door() {
         let temp = TempDir::new().unwrap();
         let user = temp.path().join("skills");
-        let extension = temp.path().join("extensions/BiorOffice/skills");
+        let extension = temp.path().join("extensions/Paperworks/skills");
         write_skill(&user, "mine", "mine", "User skill");
         write_skill(&user, "kit/kit-a", "kit-a", "User bundle member");
         write_skill(&extension, "word", "word", "Write a document");
@@ -2003,7 +2003,7 @@ mod tests {
                 root_at(&user, biorouter_root()),
                 root_at(
                     &extension,
-                    SkillSource::new(SkillSourceKind::Extension, Some("BiorOffice".to_string())),
+                    SkillSource::new(SkillSourceKind::Extension, Some("Paperworks".to_string())),
                 ),
             ],
             1,
@@ -2024,7 +2024,7 @@ mod tests {
 
         assert_eq!(
             catalog.extension_holding(&extension).as_deref(),
-            Some("BiorOffice")
+            Some("Paperworks")
         );
         assert_eq!(catalog.extension_holding(&user), None);
         assert_eq!(

@@ -1621,6 +1621,9 @@ fn workflow_icon(text: &str) -> Option<Result<String, &'static str>> {
     Some(Ok(format!("{}\n", js_trim(&body.join("\n")))))
 }
 
+/// A label inside a folder, written with this computer's separator (`demo\Icon.svg` on Windows,
+/// `demo/Icon.svg` elsewhere), as the website's copy writes it with `path.join`. A person can find
+/// the file by it. An entry in an archive keeps the archive's own `/`.
 fn label_join(label: &str, name: &str) -> String {
     Path::new(label).join(name).to_string_lossy().into_owned()
 }

@@ -521,8 +521,9 @@ mod tests {
     use super::*;
     use crate::icons::ICON_FILE;
     use serde_json::json;
+    use std::collections::BTreeSet;
 
-    /// A notebook, as BAAM's Benchling listing draws it.
+    /// A notebook.
     const NOTEBOOK: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" color="#4b7d36" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
   <path d="M1.75 4.25L4.25 4.25"/>
   <path d="M1.75 6.75L4.25 6.75"/>
@@ -533,7 +534,7 @@ mod tests {
 </svg>
 "##;
 
-    /// Two read lengths with an accent, as BAAM's alignment-files listing draws them.
+    /// Two read lengths with an accent.
     const READS: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" color="#2a7d75" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
   <path d="M1.75 2.25H8.75L10.25 3.75 8.75 5.25H1.75Z"/>
   <path d="M4.75 7.5H12.75L14.25 9 12.75 10.5H4.75Z"/>
@@ -558,18 +559,29 @@ mod tests {
         folder
     }
 
-    /// A map listing a notebook for `skill:listed`, `skill:bundle-listed` and `extension:cdw`.
+    /// The first rename in `config/extension_renames.json` whose old id has a letter to write in
+    /// capitals.
+    fn renamed() -> &'static crate::config::extension_renames::ExtensionRename {
+        crate::config::extension_renames::renames()
+            .iter()
+            .find(|r| r.from.chars().any(|c| c.is_ascii_lowercase()))
+            .expect("the rename table holds a rename")
+    }
+
+    /// A map listing a notebook for `skill:listed`, `skill:bundle-listed`, `extension:lab-tools`
+    /// and the [`renamed`] extension under the id it has now.
     fn market() -> Arc<MarketIcons> {
         let notebook = serde_json::to_value(icon_of(NOTEBOOK)).unwrap();
-        let bytes = serde_json::to_vec(&json!({
-            "version": 1,
-            "icons": {
-                "skill:listed": notebook,
-                "skill:bundle-listed": notebook,
-                "extension:cdw": notebook,
-            }
-        }))
-        .unwrap();
+        let mut icons = serde_json::Map::new();
+        for key in [
+            "skill:listed".to_string(),
+            "skill:bundle-listed".to_string(),
+            "extension:lab-tools".to_string(),
+            format!("extension:{}", renamed().to),
+        ] {
+            icons.insert(key, notebook.clone());
+        }
+        let bytes = serde_json::to_vec(&json!({ "version": 1, "icons": icons })).unwrap();
         Arc::new(MarketIcons::from_bytes(&bytes).unwrap())
     }
 
@@ -620,7 +632,7 @@ mod tests {
         assert!(!icons.skills.contains_key("mine"));
         assert_eq!(
             icons.market.len(),
-            3,
+            4,
             "the whole map travels for listed items"
         );
     }
@@ -734,7 +746,7 @@ mod tests {
                 ExtensionItem {
                     key: "lab-tools".into(),
                     install_dir: Some(folder_with(root.path(), "lab-tools", Some(READS))),
-                    registry_id: Some("cdw".into()),
+                    registry_id: Some("lab-tools".into()),
                     ..Default::default()
                 },
             ],
@@ -765,13 +777,16 @@ mod tests {
     #[test]
     fn an_extension_installed_under_its_old_id_finds_its_listing() {
         let root = tempfile::tempdir().unwrap();
+        let old = &renamed().from;
+        let spellings = [old.to_uppercase(), old.clone()];
         let inputs = Inputs {
-            extensions: ["CDWAgent", "cdwagent"]
+            extensions: spellings
                 .iter()
-                .map(|registry_id| ExtensionItem {
-                    key: format!("cdw-{registry_id}"),
-                    install_dir: Some(folder_with(root.path(), registry_id, None)),
-                    registry_id: Some((*registry_id).into()),
+                .enumerate()
+                .map(|(i, registry_id)| ExtensionItem {
+                    key: format!("old-{i}"),
+                    install_dir: Some(folder_with(root.path(), &format!("old-{i}"), None)),
+                    registry_id: Some(registry_id.clone()),
                     ..Default::default()
                 })
                 .collect(),
@@ -779,8 +794,18 @@ mod tests {
             ..Default::default()
         };
         let icons = collect_with(&inputs, later(), &IconCache::default());
-        assert_eq!(icons.extensions["cdw-CDWAgent"], icon_of(NOTEBOOK));
-        assert_eq!(icons.extensions["cdw-cdwagent"], icon_of(NOTEBOOK));
+        assert_eq!(
+            icons.extensions["old-0"],
+            icon_of(NOTEBOOK),
+            "{}",
+            spellings[0]
+        );
+        assert_eq!(
+            icons.extensions["old-1"],
+            icon_of(NOTEBOOK),
+            "{}",
+            spellings[1]
+        );
     }
 
     #[test]
@@ -919,25 +944,35 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{served} is not a PackageIcon: {e}"));
             assert_eq!(serde_json::to_value(documented).unwrap(), served);
         }
-        let answer = serde_json::to_value(PackageIcons::default()).unwrap();
-        let mut keys: Vec<&str> = answer
+        // The answer's fields are the documented ones, and `pending` is absent unless true.
+        let (_, schema) = <PackageIcons as utoipa::ToSchema>::schema();
+        let schema = serde_json::to_value(schema).unwrap();
+        let documented: BTreeSet<String> = schema["properties"]
             .as_object()
-            .unwrap()
+            .expect("the schema lists its properties")
             .keys()
-            .map(String::as_str)
+            .cloned()
             .collect();
-        keys.sort_unstable();
+        let served = |icons: PackageIcons| -> BTreeSet<String> {
+            serde_json::to_value(icons)
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect()
+        };
+        assert_eq!(documented.len(), 8, "{documented:?}");
+        let waiting = served(PackageIcons {
+            pending: true,
+            ..Default::default()
+        });
+        assert_eq!(waiting, documented);
+        let mut settled = documented.clone();
+        assert!(settled.remove("pending"), "{documented:?}");
         assert_eq!(
-            keys,
-            [
-                "applications",
-                "bundles",
-                "extensions",
-                "market",
-                "revision",
-                "skills",
-                "workflows"
-            ],
+            served(PackageIcons::default()),
+            settled,
             "pending is absent unless true"
         );
     }

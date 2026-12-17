@@ -1,6 +1,5 @@
 {"about-biorouter":["Biorouter overview","What Biorouter is, what it can do and where things live","Read Biorouter overview"],
 "develop-biorouter":["Developing Biorouter","How the code is laid out, built and tested","Read Developing Biorouter"],
-"develop-biorouter-extension":["Building an extension","Makes, checks and packs a .brxt","Read Building an extension"],
 "develop-biorouter-skill":["Building a skill","Writes, tests and packs a skill","Read Building a skill"],
 "knowledge-bases":["Knowledge","Reads, writes and checks your knowledge bases","Used Knowledge"],
 "knowledge-choose-a-format":["Choose a format","Picks OKF or BioOKF for a new base","Read Choose a format"],
