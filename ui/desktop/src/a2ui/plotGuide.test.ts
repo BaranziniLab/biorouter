@@ -584,6 +584,14 @@ describe('every example the plot guide gives', () => {
       'plot({x: "dose", y: "viability"}).points().x({domain: [20, 0.05]})'
     );
     expect(flipped.receipt).toMatch(/x domain must be \[low, high\]/);
+    // A turned axis is written low to high with reverse: the refusal writes that call for the model.
+    expect(flipped.receipt).toContain('Did you mean .x({domain: [0.05, 20], reverse: true})?');
+    expect(
+      draw(
+        DOSE,
+        'plot({x: "dose", y: "viability"}).points().x({domain: [0.05, 20], reverse: true})'
+      ).receipt
+    ).toBe('Drawn: 10 points.');
     const title = /\.x\("([^"]+)"\)/.exec(axes)![1];
     const sc = sceneOf(
       DOSE,

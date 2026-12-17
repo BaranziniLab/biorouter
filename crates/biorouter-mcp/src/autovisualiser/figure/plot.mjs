@@ -244,14 +244,64 @@ export const plotKit = (C, S, LW) => {
     range: 'domain',
     detail: 'series',
     each: 'series',
+    // Observable Plot's and Vega-Lite's dash, and R's line type, where a layer takes a dash.
+    strokeDasharray: 'dash',
+    strokeDash: 'dash',
+    linetype: 'dash',
+    lty: 'dash',
     min: null,
     max: null,
     type: null,
   };
+  // Words that mean ours on one layer only: a rule's label is its name, as ggplot2's geom_hline(yintercept) is its y.
+  const ALIAS_ON = {
+    rule: { label: 'name', text: 'name', xintercept: 'x', yintercept: 'y' },
+    band: { label: 'name', text: 'name' },
+  };
+  // A value a refusal says back, cut at 40 characters so a long one cannot fill the message.
+  const quoted = (v) => {
+    const s = typeof v === 'function' ? 'a function' : (JSON.stringify(v) ?? String(v)),
+      c = [...s];
+    return c.length > 40 ? `${c.slice(0, 40).join('')}…` : s;
+  };
+  // R's line types by number or name, as dash words; 0 (blank), 6 and twodash have none here.
+  const LINE_TYPES = {
+    1: 'solid',
+    2: 'dashed',
+    3: 'dotted',
+    4: 'dashdot',
+    5: 'long',
+    dotdash: 'dashdot',
+    longdash: 'long',
+  };
+  const lineType = (who, k, v) => {
+    const w = typeof v === 'string' ? lower(v).trim() : v;
+    if (Object.hasOwn(LINE_TYPES, w)) return LINE_TYPES[w];
+    if (typeof w === 'number' || /^\d+$/.test(w) || ['twodash', 'blank'].includes(w))
+      stop(
+        `${who}: ${k} ${quoted(v)} has no dash here. Give dash a word (${Object.keys(DASHES).join(', ')}) or numbers as "6 4".`
+      );
+    return v;
+  };
+  // The word a script gave a layer's dash in (linetype, strokeDash...), so a refusal says it back.
+  const DASH_WORD = Symbol('dash word');
+  // Every word an option object may hold, so options such as {strokeDash: [2, 2]} are never read as a table.
+  const OPTION_WORDS = new Set([
+    ...Object.values(TAKES).flat(),
+    ...Object.keys(ALIAS).filter((k) => ALIAS[k]),
+    ...Object.values(ALIAS_ON).flatMap(Object.keys),
+  ]);
   const words = (who, given) => {
     const out = {},
       takes = TAKES[who];
     for (let [k, v] of Object.entries(given ?? {})) {
+      // A bar starts at zero; another library's baseline of zero says so, and any other baseline is a bar with two ends.
+      if (who === 'bars' && ['baseline', 'base', 'y0'].includes(k)) {
+        if (v === 0 || v === '0') continue;
+        stop('bars start at zero; to start a bar elsewhere give it two ends, as .bars({y: ["start", "end"]}).');
+      }
+      if (who === 'area' && ['baseline', 'y0'].includes(k))
+        stop('area: for an area between two lines give it y and y2, as .area({y: "low", y2: "high"}).');
       // position: "dodge" | "identity" | "stack" | "fill", in ggplot2's words, is dodge or stack here.
       if (k === 'position' && takes.includes('dodge')) {
         const w = lower(String(v)).replace(/^position_/, '');
@@ -286,8 +336,15 @@ export const plotKit = (C, S, LW) => {
         out.size = typeof v === 'number' ? v * 2 : v;
         continue;
       }
-      const to = takes.includes(k) ? k : takes.includes(ALIAS[k]) ? ALIAS[k] : null;
+      const to = takes.includes(k)
+        ? k
+        : takes.includes(ALIAS_ON[who]?.[k])
+          ? ALIAS_ON[who][k]
+          : takes.includes(ALIAS[k])
+            ? ALIAS[k]
+            : null;
       if (!to && k === 'opacity' && NO_OPACITY[who]) stop(NO_OPACITY[who]);
+      if (to === 'dash' && (k === 'linetype' || k === 'lty')) v = lineType(who, k, v);
       if (!to) {
         const meant = takes.includes(MEANT[k]) ? MEANT[k] : near(k, takes);
         stop(`${who} has no option "${k}".${meant ? ` Did you mean "${meant}"?` : ''} It takes ${takes.join(', ')}.`);
@@ -304,6 +361,7 @@ export const plotKit = (C, S, LW) => {
         else stop(`${who}: legend is true or false; it is ${JSON.stringify(v)}.`);
       }
       out[to] = v;
+      if (to === 'dash') out[DASH_WORD] = k;
     }
     return out;
   };
@@ -317,10 +375,13 @@ export const plotKit = (C, S, LW) => {
     swarm: 'points',
     strip: 'points',
     lines: 'line',
+    liney: 'line',
     path: 'line',
     curve: 'line',
     step: 'line',
+    areay: 'area',
     bar: 'bars',
+    bary: 'bars',
     col: 'bars',
     column: 'bars',
     columns: 'bars',
@@ -349,13 +410,12 @@ export const plotKit = (C, S, LW) => {
     cells: 'tiles',
     label: 'text',
     labels: 'text',
+    texty: 'text',
     annotate: 'text',
     words: 'text',
     smooth: 'fit',
     regression: 'fit',
     lm: 'fit',
-    hline: 'rule',
-    vline: 'rule',
     abline: 'rule',
     ref: 'rule',
     refline: 'rule',
@@ -383,8 +443,13 @@ export const plotKit = (C, S, LW) => {
     'Across the plot: .rule .band .bracket .draw. Axes and look: .x .y .title .colors .shapes. Arrange: .above .below .left .right .inset .zoom.';
   // Other libraries' axis titles, limits, log scales and titles, written as ours from the arguments they were given.
   const q = (v) => JSON.stringify(v ?? '');
+  // A domain written high to low is refused, and the refusal writes it low to high, turned: .y({domain: [0, 0.34], reverse: true}).
+  const domainCall = (k, [a, b]) =>
+    typeof a === 'number' && typeof b === 'number' && a > b
+      ? `.${k}({domain: [${b}, ${a}], reverse: true})`
+      : `.${k}({domain: [${[a, b].filter((v) => v != null).map(q).join(', ')}]})`;
   const titled = (k) => (t) => `.${k}({title: ${q(t)}})`,
-    limited = (k) => (a, b) => `.${k}({domain: [${[a, b].flat().filter((v) => v != null).map(Number).join(', ')}]})`,
+    limited = (k) => (a, b) => domainCall(k, [a, b].flat().filter((v) => v != null).map(Number)),
     logged = (k) => () => `.${k}({log: true})`,
     headed = (t) => `.title(${q(t)})`;
   const FORMS = {};
@@ -392,16 +457,109 @@ export const plotKit = (C, S, LW) => {
     for (const n of ['label', 'lab', 'title', '_title', '_label', 'axis_title', 'axis_label'])
       FORMS[`${k}${n}`] = titled(k);
     FORMS[`set_${k}label`] = FORMS[`set_${k}title`] = titled(k);
-    for (const n of ['lim', 'lims', 'range', '_range', '_domain', 'domain']) FORMS[`${k}${n}`] = limited(k);
+    for (const n of ['lims', 'range', '_range', '_domain', 'domain']) FORMS[`${k}${n}`] = limited(k);
     FORMS[`set_${k}lim`] = limited(k);
-    FORMS[`scale_${k}_log10`] = FORMS[`log${k}`] = FORMS[`semilog${k}`] = logged(k);
+    FORMS[`log${k}`] = FORMS[`semilog${k}`] = logged(k);
     FORMS[`${k}scale`] = FORMS[`set_${k}scale`] = (w) => (lower(String(w)) === 'log' ? `.${k}({log: true})` : `.${k}({...})`);
   }
   for (const n of ['ggtitle', 'set_title', 'suptitle', 'main', 'heading']) FORMS[n] = headed;
-  FORMS.labs = (o = {}) =>
-    [o.title != null && headed(o.title), o.x != null && titled('x')(o.x), o.y != null && titled('y')(o.y)]
-      .filter(Boolean)
-      .join('') || '.x({title: "..."}).y({title: "..."})';
+  // A domain of two numbers given high first: the call that draws it, after the refusal.
+  const highFirst = (k, d) =>
+    Array.isArray(d) && d.length === 2 && d.every((v) => typeof v === 'number' && Number.isFinite(v)) && d[0] > d[1]
+      ? ` Did you mean ${domainCall(k, d)}?`
+      : '';
+  const NO_KEY_TITLE = 'The key takes no title; its names say what each color is.';
+  // Other libraries' methods that mean what one of ours does, called as ours with the call's own arguments: Observable
+  // Plot's ruleX(0.24) is .rule({x: 0.24}), ggplot2's xlim(0, 5) is .x({domain: [0, 5]}). Each takes the plot's own
+  // methods `o` and the name the script wrote.
+  const ruled = (k) => (o, name, v, opts) => {
+    const other = k === 'x' ? 'y' : 'x',
+      values = Array.isArray(v) && v.every((w) => w == null || typeof w !== 'object');
+    if (v && typeof v === 'object' && !values) {
+      // Its own table and options, as Plot.ruleX(rows, {x: "pooled"}), or options alone.
+      const w = opts ?? v;
+      if (w && w[k] == null && w[`${k}intercept`] == null && w.slope == null && w.intercept == null && w[other] != null)
+        stop(
+          `.${name}() stands at ${k}; give it ${k}, as .${name}({${k}: 0}). For a rule at ${other}, give .rule({${other}: ${quoted(w[other])}}).`
+        );
+      return opts === undefined ? o.rule(v) : o.rule(v, opts);
+    }
+    if (values && !v.length) stop(`.${name}() was given no values; give it one, as .${name}([0]).`);
+    for (const w of values ? v : [v]) o.rule({ ...opts, [k]: w });
+    return o.plot.api;
+  };
+  const scaled = (k) => (o, name, spec) => {
+    if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return o[k](spec);
+    const { label, type, ...rest } = spec;
+    if (label !== undefined && rest.title === undefined) rest.title = label;
+    if (type !== undefined) {
+      const t = lower(type);
+      if (t === 'log') rest.log = true;
+      else if (t !== 'linear')
+        stop(`${name}: type is "log" or "linear", not ${quoted(type)}. A column of text gives an axis of names by itself.`);
+    }
+    return o[k](rest);
+  };
+  const limit = (k) => (o, name, a, b) => {
+    const end = (v) => (v == null || Number.isNaN(v) ? null : v),
+      [lo, hi] = (Array.isArray(a) ? a : [a, b]).map(end);
+    if (lo == null && hi == null) stop(`${name}: give it the low end and the high end, as .${name}(0, 10).`);
+    if (typeof lo === 'number' && typeof hi === 'number' && lo > hi)
+      stop(`${name}(${lo}, ${hi}) runs high to low. Did you mean ${domainCall(k, [lo, hi])}?`);
+    return o[k]({ domain: [lo, hi] });
+  };
+  // ggplot2's scale_x_log10() and scale_x_reverse(), whose first argument is the axis title.
+  const scale = (k, w) => (o, name, t) => o[k]({ ...(typeof t === 'string' ? { title: t } : t), ...w });
+  const KEYED = ['color', 'colour', 'fill', 'shape', 'linetype', 'size', 'group'];
+  const ADAPT = {
+    rulex: ruled('x'),
+    ruley: ruled('y'),
+    vline: ruled('x'),
+    hline: ruled('y'),
+    axisx: scaled('x'),
+    axisy: scaled('y'),
+    scalex: scaled('x'),
+    scaley: scaled('y'),
+    xlim: limit('x'),
+    ylim: limit('y'),
+    scale_x_reverse: scale('x', { reverse: true }),
+    scale_y_reverse: scale('y', { reverse: true }),
+    scale_x_log10: scale('x', { log: true }),
+    scale_y_log10: scale('y', { log: true }),
+    labs: (o, name, w) => {
+      if (!w || typeof w !== 'object' || Array.isArray(w))
+        stop(`${name}: give it the titles, as .${name}({x: "Dose (nM)", y: "Viability (%)", title: "A"}).`);
+      for (const k of Object.keys(w))
+        if (!['x', 'y', 'title'].includes(k))
+          stop(
+            `${name} takes x, y and title, not ${quoted(k)}.${['subtitle', 'caption'].includes(k) ? ` Give the ${k} in data, beside the script.` : KEYED.includes(k) ? ` ${NO_KEY_TITLE}` : ''}`
+          );
+      if (w.x != null) o.x({ title: w.x });
+      if (w.y != null) o.y({ title: w.y });
+      if (w.title != null) o.title(w.title);
+      return o.plot.api;
+    },
+    // .legend(false) is plot({legend: false}): every layer that does not say otherwise stays out of the key.
+    legend: (o, name, v) => {
+      const w = typeof v === 'string' ? lower(v) : v,
+        p = o.plot;
+      if ([false, 'false', 'none', 'off', 'hide', 'hidden', 'no'].includes(w)) {
+        p.base.legend = false;
+        for (const l of p.layers) if (l.opt && l.opt.legend === undefined) l.opt.legend = false;
+      } else if (!(w === undefined || [true, 'true', 'show', 'on', 'yes'].includes(w)))
+        stop(`.${name}(false) hides the key, and .${name}() takes nothing else. ${NO_KEY_TITLE}`);
+      return p.api;
+    },
+  };
+  // Look-alikes that mean something else: Observable Plot's X forms run along the other axis. The refusal writes ours.
+  const NOT_SAME = {
+    barx: 'For bars along x, give x the numbers and y the names: .bars({x: "value", y: "name"}).',
+    linex:
+      'A line here joins its points in x order; to join them in y order, sort the rows by y and give order: "given", as .line({x: "value", y: "depth", order: "given"}).',
+    areax:
+      'An area here runs along x and fills from zero up to y, as .area({x: "day", y: "count"}); for an area between two lines give it y and y2.',
+    textx: 'Give text both places, as .text({x: "value", y: "name", text: "label"}).',
+  };
   const HUES = { blue: 0, orange: 1, terracotta: 1, green: 2, purple: 3, rose: 4, pink: 4, brown: 5, gold: 5 };
   // A color word is one the look layer knows (its hues: navy, teal, terracotta...), or one of the short list when it is absent.
   const WORD = (c) => {
@@ -459,7 +617,7 @@ export const plotKit = (C, S, LW) => {
       named = DASHES[w] ?? DASHES[LW?.dashWords?.[w]];
     if (named != null) return named || undefined;
     if (/^\d+(\.\d+)?([ ,]+\d+(\.\d+)?)+$/.test(w)) return w.replace(/,/g, ' ');
-    stop(`${who}: dash is true, a word (${Object.keys(DASHES).join(', ')}) or numbers as "6 4", not "${v}".`);
+    stop(`${who}: dash is true, a word (${Object.keys(DASHES).join(', ')}) or numbers as "6 4", not ${quoted(v)}.`);
   };
 
   // The table the script reads as TABLE: always rows, parsed once. CSV text and columns become rows [{...}]; several tables
@@ -556,7 +714,7 @@ export const plotKit = (C, S, LW) => {
       (!!v &&
         typeof v === 'object' &&
         Object.values(v).some(Array.isArray) &&
-        !Object.keys(v).every((k) => TAKES.plot.includes(k) || Object.values(TAKES).some((t) => t.includes(k))));
+        !Object.keys(v).every((k) => OPTION_WORDS.has(k)));
     const table = (given, who) => {
       if (known.has(given)) return known.get(given);
       let rows;
@@ -690,6 +848,18 @@ export const plotKit = (C, S, LW) => {
                 : typeof opt[k] === 'boolean' || typeof opt[k] === 'number'
                   ? { get: () => opt[k], fixed: opt[k] }
                   : channel(opt[k], t, who, k);
+      // A dash is one for the whole layer. A column or a function would give each row its own, which is never drawn.
+      if (l.dash && l.dash.fixed === undefined) {
+        const k = opt[DASH_WORD] ?? 'dash',
+          col = l.dash.col,
+          one = col != null && quoted(t?.rows.find((r) => r[col] != null)?.[col] ?? 'A'),
+          is = (op) => `TABLE.filter((r) => r[${quoted(col)}] ${op} ${one})`;
+        stop(
+          col != null
+            ? `${who}: ${k} ${quoted(col)} names a column, but a dash here is one for the whole layer. Draw each group as its own layer instead, as .${who}(${is('===')}, {${k}: "dashed"}).${who}(${is('!==')}).`
+            : `${who}: ${k} is one dash for the whole layer, not a function. Give it a word, as ${k}: "dashed".`
+        );
+      }
       if (!fn && !['hist', 'density'].includes(type) && !(type === 'bars' && opt.of === 'count'))
         for (const k of ['x', 'y'])
           if (!l[k] && !(type === 'box'))
@@ -883,11 +1053,13 @@ export const plotKit = (C, S, LW) => {
       p.api = new Proxy(raw, {
         get: (o, k) => {
           if (typeof k !== 'string' || k in o || k === 'then' || k === 'toJSON') return o[k];
-          const bare0 = k.replace(/^(geom_|stat_|mark_|add_)/, '').toLowerCase(),
-            to =
-              SAME[bare0] ??
-              SAME[bare0.replace(/(plot|chart|graph)s?$/, '')] ??
-              (bare0.replace(/(plot|chart|graph)s?$/, '') in o ? bare0.replace(/(plot|chart|graph)s?$/, '') : null);
+          const bare0 = k.replace(/^(geom_|stat_|mark_|add_)/, '').toLowerCase();
+          if (ADAPT[bare0]) return (...a) => ADAPT[bare0](o, k, ...a);
+          if (NOT_SAME[bare0]) stop(`plot has no .${k}(). ${NOT_SAME[bare0]}`);
+          const to =
+            SAME[bare0] ??
+            SAME[bare0.replace(/(plot|chart|graph)s?$/, '')] ??
+            (bare0.replace(/(plot|chart|graph)s?$/, '') in o ? bare0.replace(/(plot|chart|graph)s?$/, '') : null);
           if (to && to in o) return o[to];
           const all = `Its layers are ${Object.keys(add)
               .map((n) => '.' + n)
@@ -1630,7 +1802,7 @@ export const plotKit = (C, S, LW) => {
         ax.signed = free[0] < 0 && free[1] > 0;
         if (ax.domain.some((d) => !Number.isFinite(d)) || ax.domain[0] >= ax.domain[1])
           stop(
-            `${k} domain must be [low, high] in the axis's own numbers${ax.log ? ', above 0 on a log axis' : ''}; it is ${JSON.stringify(ax.spec.domain)}.`
+            `${k} domain must be [low, high] in the axis's own numbers${ax.log ? ', above 0 on a log axis' : ''}; it is ${JSON.stringify(ax.spec.domain)}.${highFirst(k, ax.spec.domain)}`
           );
       };
     for (const k of ['x', 'y']) for (const p of all) range(p, k);

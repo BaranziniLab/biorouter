@@ -138,8 +138,12 @@ describe('plot cases', () => {
     expect(new Set(names).size).toBe(names.length);
     // The ten from the proposal, the layers spelling, the judges' six and the forest follow-up.
     expect(names.filter((name) => /^(\d\d-|C\d)/.test(name))).toHaveLength(18);
-    expect(names.filter((name) => name.startsWith('mistake-'))).toHaveLength(20);
+    expect(names.filter((name) => name.startsWith('mistake-'))).toHaveLength(20 + 17);
     expect(names.filter((name) => /^R\d/.test(name))).toHaveLength(13 + 25);
+    // Other libraries' words that mean ours, each beside the plain call it draws as.
+    expect(names.filter((name) => name.startsWith('alias-')).sort()).toEqual(
+      Object.keys(PLAIN).sort()
+    );
   });
 
   it.each(CASES.map((c) => [c.name, c] as const))('%s gives its receipt', (_name, c) => {
@@ -206,7 +210,128 @@ describe('the receipt at the page text sizes', () => {
   });
 });
 
+/**
+ * Each alias case written with the kit's own words. An alias draws exactly what its plain call draws: Observable
+ * Plot's ruleX(0.24) is .rule({x: 0.24}), ggplot2's xlim(0, 12) is .x({domain: [0, 12]}).
+ */
+const PLAIN: Record<string, string> = {
+  'alias-rulex-at-a-value': 'plot({x: "effect", y: "se"}).points().rule({x: 0.24})',
+  'alias-rulex-at-values': 'plot({x: "effect", y: "se"}).points().rule({x: 0}).rule({x: 0.24})',
+  'alias-rulex-at-a-column': 'plot({x: "effect", y: "se"}).points().rule({x: "pooled"})',
+  'alias-rulex-own-table':
+    'plot({x: "effect", y: "se"}).points().rule([{at: 0.24}], {x: "at", name: "Pooled"})',
+  'alias-ruley-at-a-value':
+    'plot({x: "patient", y: "change", color: "category"}).bars().rule({y: 20})',
+  'alias-vline-xintercept': 'plot({x: "effect", y: "se"}).points().rule({x: 0.24})',
+  'alias-hline-yintercept': 'plot({x: "effect", y: "se"}).points().rule({y: 0.1})',
+  'alias-bary': 'plot({x: "name", y: "value"}).bars()',
+  'alias-liney': 'plot({x: "day", y: "count"}).line()',
+  'alias-areay': 'plot({x: "day", y: "count"}).area()',
+  'alias-texty':
+    'plot({x: "name", y: "value"}).bars().text({text: "value", dy: -14}).y({domain: [0, 6]})',
+  'alias-axis-x-and-y':
+    'plot({x: "patient", y: "change", color: "category"}).bars().y({title: "Best change (%)"}).x({title: "Patient"})',
+  'alias-scale-x-and-y':
+    'plot({x: "effect", y: "se"}).points().y({title: "Standard error", reverse: true, domain: [0, 0.3]}).x({title: "Effect"})',
+  'alias-scale-type-log':
+    'plot({x: "dose", y: "viability", color: "drug"}).points().line().x({log: true})',
+  'alias-xlim-and-ylim':
+    'plot({x: "dose", y: "viability", color: "drug"}).points().line().x({domain: [0, 12]}).y({domain: [0, 120]})',
+  'alias-labs':
+    'plot({x: "dose", y: "viability", color: "drug"}).points().line().x({title: "Dose (nM)"}).y({title: "Viability (%)"}).title("Two drugs")',
+  'alias-scale-reverse': 'plot({x: "effect", y: "se"}).points().y({reverse: true})',
+  'alias-scale-log10':
+    'plot({x: "dose", y: "viability", color: "drug"}).points().line().x({log: true})',
+  'alias-legend-false':
+    'plot({x: "dose", y: "viability", color: "drug", legend: false}).points().line()',
+  'alias-stroke-dasharray': 'plot({x: "day", y: "count"}).line({dash: "6 4"})',
+  'alias-stroke-dash': 'plot({x: "day", y: "count"}).line({dash: [2, 2]})',
+  'alias-linetype-number': 'plot({x: "day", y: "count"}).line({dash: "dotted"})',
+  'alias-lty-word': 'plot({x: "day", y: "count"}).line({dash: "long"})',
+  'alias-rule-label':
+    'plot({x: "dose", y: "viability", color: "drug"}).points().line().rule({y: 50, name: "Half"})',
+  'alias-band-text':
+    'plot({x: "dose", y: "viability", color: "drug"}).points().line().band({x: [0.3, 3], name: "Window"})',
+  'alias-bars-baseline-zero': 'plot({x: "patient", y: "change", color: "category"}).bars()',
+  'alias-bars-base-zero': 'plot({x: "patient", y: "change", color: "category"}).bars()',
+  'alias-bars-y0-zero': 'plot({x: "patient", y: "change", color: "category"}).bars()',
+  'alias-waterfall-of-round-1':
+    'plot({x: "patient", y: "change", color: "category"})\n  .bars()\n  .rule({y: 20, dash: "6 4", name: "+20%"})\n  .rule({y: -30, dash: "6 4", name: "−30%"})\n  .y({title: "Best change from baseline (%)"})\n  .x({title: "Patient"})',
+  'alias-funnel-of-round-1':
+    'plot({x: "effect", y: "se", legend: false}).points({label: "study"}).rule({x: "pooled"}).y({reverse: true, title: "Standard error"}).x({title: "Effect size"})',
+};
+
 describe('words other libraries use', () => {
+  it.each(Object.entries(PLAIN))('%s draws what its plain call draws', (name, plain) => {
+    const data = caseOf(name).data;
+    expect(data.script).not.toBe(plain);
+    const twin = { ...data, script: plain };
+    expect(kit.dry(twin, run, { L }).receipt).toBe(caseOf(name).receipt);
+    // Compared as text: drawnBy, the count each layer drew, is keyed by the layers themselves, which hold their plot.
+    for (const width of [760, 360]) {
+      const at = { width, size: C.textSize(width), L };
+      const drawn = (d: unknown) => {
+        const sc = kit.scene(kit.settled(d, run).fig, at) as Scene & {
+          drawnBy: Map<unknown, number>;
+        };
+        return JSON.stringify({ ...sc, drawnBy: [...sc.drawnBy.values()] });
+      };
+      expect(drawn(data), `${width}px`).toBe(drawn(twin));
+    }
+  });
+
+  it('take a rule and a band only where they mean one', () => {
+    // label is a rule's name, and a point's or a bar's own label; xintercept means nothing off a rule.
+    const said = (script: string) =>
+      kit.dry({ table: 'x,y\n1,2\n2,3', script }, run, { L }).receipt;
+    expect(said('plot({x: "x", y: "y"}).points({label: "y"})')).toMatch(/^Drawn: 2 points/);
+    expect(said('plot({x: "x", y: "y"}).points({xintercept: 1})')).toMatch(
+      /points has no option "xintercept"/
+    );
+    expect(said('plot({x: "x", y: "y"}).points({linetype: 2})')).toMatch(
+      /points has no option "linetype"/
+    );
+  });
+
+  it('refuse a dash that names a column with the call that dashes one group', () => {
+    // ggplot2's linetype = drug gives each drug its own dash. Here a dash is one for the layer, so the column is refused
+    // with the call that draws it, and that call is a case of its own.
+    const refused = kit.dry(caseOf('mistake-linetype-names-a-column').data, run, { L }).receipt;
+    const call = /, as (\.line\(.*\))\. Line 1:/.exec(refused)?.[1];
+    expect(call).toBe(
+      '.line(TABLE.filter((r) => r["drug"] === "A"), {linetype: "dashed"}).line(TABLE.filter((r) => r["drug"] !== "A"))'
+    );
+    const drawn = caseOf('dash-each-group-as-its-own-layer');
+    expect(drawn.data.script).toBe(`plot({x: "dose", y: "viability", color: "drug"})${call}`);
+    expect(drawn.receipt).toBe('Drawn: 2 lines.');
+    const lines = sceneOf('dash-each-group-as-its-own-layer', 760).sc.ops.filter(
+      (o): o is { op: string; stroke: string; dash?: string } => o.op === 'line' && !o.axis
+    );
+    expect(lines.map((o) => o.dash ?? null)).toEqual(['6 4', null]);
+    expect(new Set(lines.map((o) => o.stroke)).size).toBe(2);
+    expect(caseOf('mistake-dash-is-a-function').receipt).toMatch(
+      /line: dash is one dash for the whole layer, not a function\. Give it a word, as dash: "dashed"\./
+    );
+  });
+
+  it('cut a long value they repeat at 40 characters', () => {
+    const said = (script: string) =>
+      kit.dry({ table: 'x,y\n1,2\n2,3', script }, run, { L }).receipt;
+    const long = 'w'.repeat(300);
+    for (const script of [
+      `plot({x: "x", y: "y"}).points().scaleY({type: "${long}"})`,
+      `plot({x: "x", y: "y"}).line({lty: "${'4'.repeat(300)}"})`,
+      `plot({x: "x", y: "y"}).points().ruleX({y: "${long}"})`,
+      `plot({x: "x", y: "y"}).points().rule({y: 1, dash: "${long}"})`,
+      `plot({x: "x", y: "y"}).points().labs({${long}: 1})`,
+    ]) {
+      const receipt = said(script).replace(/ Line 1: .*$/, '');
+      expect(receipt, script).toMatch(/^This figure could not be drawn\./);
+      expect(receipt, script).toContain('…');
+      expect(receipt.length, script).toBeLessThan(260);
+    }
+  });
+
   it('reads group on a line as one line per value', () => {
     expect(caseOf('group-is-series-on-line').receipt).toBe('Drawn: 8 lines.');
     expect(sceneOf('group-is-series-on-line', 760).sc.key.map(({ name }) => name)).toEqual([
