@@ -1437,14 +1437,30 @@ async fn a_plot_says_what_its_dry_run_drew() {
     .unwrap_err();
     assert_eq!(
         refused.message,
-        "This figure could not be drawn. points: no column \"dos\" for x."
+        "This figure could not be drawn. points: no column \"dos\" for x. \
+         `describe_figure` with kind `plot` gives its words."
     );
     let nothing = draw(Some(answer(
         r#"{"drawn": false, "receipt": "Nothing was drawn. A plot has no layer."}"#,
     )))
     .await
     .unwrap_err();
-    assert_eq!(nothing.message, "Nothing was drawn. A plot has no layer.");
+    assert_eq!(
+        nothing.message,
+        "Nothing was drawn. A plot has no layer. `describe_figure` with kind `plot` gives its words."
+    );
+    // A receipt that already says where the words are says it once.
+    let once = draw(Some(answer(
+        r#"{"drawn": false, "receipt": "Nothing was drawn. `describe_figure` with kind `plot` gives its words."}"#,
+    )))
+    .await
+    .unwrap_err();
+    assert_eq!(
+        once.message.matches("`describe_figure` with kind `plot`").count(),
+        1,
+        "{}",
+        once.message
+    );
     let stopped: std::sync::Arc<plot_runner::Runner> = std::sync::Arc::new(|_: &str| {
         Some(Err(
             "The script ran for 15 s and did not finish; nothing was drawn.".to_owned(),

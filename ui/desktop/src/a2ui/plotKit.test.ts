@@ -138,7 +138,7 @@ describe('plot cases', () => {
     expect(new Set(names).size).toBe(names.length);
     // The ten from the proposal, the layers spelling, the judges' six and the forest follow-up.
     expect(names.filter((name) => /^(\d\d-|C\d)/.test(name))).toHaveLength(18);
-    expect(names.filter((name) => name.startsWith('mistake-'))).toHaveLength(14);
+    expect(names.filter((name) => name.startsWith('mistake-'))).toHaveLength(20);
     expect(names.filter((name) => /^R\d/.test(name))).toHaveLength(13 + 25);
   });
 
@@ -806,5 +806,142 @@ describe('font-widths.json', () => {
     );
     expect(made.stderr).toBe('');
     expect(made.status).toBe(0);
+  });
+});
+
+describe('the twenty requests of the plot preflight', () => {
+  interface Axis {
+    kind: string;
+    domain?: [number, number];
+    names?: string[];
+  }
+  interface Plotted {
+    ax: { x: Axis; y: Axis };
+    layers: { type: string; x?: unknown; name?: unknown }[];
+  }
+  interface Settled {
+    fig: { all: Plotted[] };
+    again: (values: Record<string, unknown>) => { all: Plotted[] };
+  }
+  const planOf = (name: string) => kit.settled(caseOf(name).data, run) as unknown as Settled;
+  const ticksOf = (name: string, width: number) =>
+    sceneOf(name, width)
+      .sc.words.filter((w) => w.role === 'tick')
+      .map((w) => [w.text].flat().join(' '));
+
+  it('lays bars across a few numbers when their names are on y', () => {
+    const [p] = planOf('bars-across-few-numbers').fig.all;
+    expect([p.ax.x.kind, p.ax.y.kind]).toEqual(['number', 'names']);
+    const bars = (
+      sceneOf('bars-across-few-numbers', 760).sc.ops as { op: string; box?: Box }[]
+    ).filter((o) => o.op === 'bar');
+    const sizes = bars.map(({ box }) => [box![2] - box![0], box![3] - box![1]]);
+    expect(new Set(sizes.map(([, h]) => Math.round(h))).size).toBe(1);
+    expect(new Set(sizes.map(([w]) => Math.round(w))).size).toBe(5);
+  });
+
+  it('holds a bar race to one number axis while its names follow each frame', () => {
+    const plan = planOf('frames-bars-reorder');
+    const frames = [2000, 2001, 2002, 2003].map((year) => plan.again({ year }).all[0]);
+    for (const p of frames) expect([p.ax.x.kind, p.ax.y.kind]).toEqual(['number', 'names']);
+    expect(new Set(frames.map((p) => JSON.stringify(p.ax.x.domain))).size).toBe(1);
+    expect(frames[0].ax.x.domain![1]).toBeGreaterThanOrEqual(940);
+    expect(frames[0].ax.y.names).not.toEqual(frames[3].ax.y.names);
+  });
+
+  it('keeps each name of a bar race in its own color while the bars reorder and names come and go', () => {
+    const plan = planOf('frames-bars-keep-colors');
+    const colors = new Map<string, Set<string>>();
+    const orders = [2000, 2001, 2002].map((year) => {
+      const fig = plan.again({ year }) as unknown as Figure;
+      const bars = (
+        kit.scene(fig, { width: 760, size: C.textSize(760), L }).ops as {
+          op: string;
+          m?: { name: string; color: string };
+        }[]
+      ).filter((o) => o.op === 'bar');
+      for (const { m } of bars)
+        colors.set(m!.name, (colors.get(m!.name) ?? new Set()).add(m!.color));
+      return bars.map(({ m }) => m!.name).join(' ');
+    });
+    // The bars do reorder, and a journal leaves the top three and comes back.
+    expect(new Set(orders).size).toBe(3);
+    expect([...colors.keys()].sort()).toEqual(['Cell', 'NEJM', 'Nature', 'Science']);
+    for (const [name, seen] of colors) expect([...seen], name).toHaveLength(1);
+    expect(new Set([...colors.values()].map((seen) => [...seen][0])).size).toBe(4);
+  });
+
+  it('prints years whole, under the slider and on the axis, held to the years drawn', () => {
+    expect(caseOf('frames-over-years').receipt).toContain('year = 2004');
+    for (const width of [760, 360]) {
+      const ticks = ticksOf('frames-over-years', width).filter((t) => /^\d{4}$/.test(t));
+      expect(ticks.length, `${width}px`).toBeGreaterThanOrEqual(3);
+      expect(ticksOf('frames-over-years', width).some((t) => t.includes(','))).toBe(false);
+    }
+    const [p] = planOf('frames-over-years').fig.all;
+    expect(p.ax.x.domain![0]).toBeGreaterThanOrEqual(1999);
+    expect(p.ax.x.domain![1]).toBeLessThanOrEqual(2011);
+  });
+
+  it('names bars over years one year each', () => {
+    const [p] = planOf('bars-over-years').fig.all;
+    expect(p.ax.x.names).toEqual([
+      '2001',
+      '2002',
+      '2003',
+      '2004',
+      '2005',
+      '2006',
+      '2007',
+      '2008',
+      '2009',
+      '2010',
+    ]);
+  });
+
+  it('holds a slider curve to one y axis that the tallest curve fits', () => {
+    const plan = planOf('slider-curve-axes-hold');
+    const [narrow, wide] = [0.5, 3].map((sd) => plan.again({ sd }).all[0].ax.y.domain!);
+    expect(narrow).toEqual(wide);
+    expect(narrow[1]).toBeGreaterThanOrEqual(1 / (0.5 * Math.sqrt(2 * Math.PI)));
+  });
+
+  it('prints every well of a 96 well plate at 760 px, and says so when none fit at 360', () => {
+    const values = (width: number) =>
+      sceneOf('plate-96-values', width).sc.words.filter((w) => w.role === 'value').length;
+    expect(values(760)).toBe(96);
+    expect(values(360)).toBe(0);
+    expect(caseOf('plate-96-values').receipt).toContain('at 360px 96 labels of 96 had no room');
+  });
+
+  it("draws a rule or band at a column's name at that column's values", () => {
+    const [funnel] = planOf('rule-at-a-column').fig.all;
+    expect(funnel.ax.x.kind).toBe('number');
+    expect(funnel.layers.filter((l) => l.type === 'rule').map((l) => l.x)).toEqual([0.24]);
+    const [track] = planOf('rule-and-band-own-table').fig.all;
+    expect(track.layers.filter((l) => l.type === 'rule').map((l) => l.x)).toEqual([2.8, 7.1]);
+    expect(track.layers.filter((l) => l.type === 'band').map((l) => [l.x, l.name])).toEqual([
+      [[2, 3.5], 'Exon 1'],
+      [[6.5, 8], 'Exon 2'],
+    ]);
+    // A name on an axis of names is still a place there.
+    const [mice] = planOf('rule-at-a-name').fig.all;
+    expect(mice.ax.x.names).toEqual(['WT', 'KO']);
+  });
+
+  it("reads #444 as a color and one shape word as every point's shape, so neither is a group", () => {
+    const { sc } = sceneOf('colors-of-three-hex-digits-and-one-shape', 760);
+    expect(sc.key).toEqual([]);
+    const marks = sc.marks as { type: string; color?: string; shape?: string }[];
+    const points = marks.filter((m) => m.type === 'points' || m.shape !== undefined);
+    expect(points.length).toBeGreaterThan(0);
+    for (const m of points) expect([m.color, m.shape]).toEqual(['#444444', 'triangle-right']);
+  });
+
+  it("writes the numbers another library's axis format asks for", () => {
+    const ticks = ticksOf('axis-format-of-another-library', 760);
+    expect(ticks).toContain('40,000');
+    expect(ticks).toContain('20%');
+    expect(ticks.filter((t) => t.endsWith(',d') || t.endsWith('%%'))).toEqual([]);
   });
 });

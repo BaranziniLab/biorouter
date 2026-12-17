@@ -747,5 +747,12 @@ async fn a_script_that_fails_makes_no_page() {
     let refused = render_figure(json!({"kind": "plot", "data": data["data"]}))
         .await
         .unwrap_err();
-    assert_eq!(refused, data["receipt"].as_str().unwrap());
+    // The kit's receipt, then where the plot's words are, once.
+    assert_eq!(
+        refused,
+        format!(
+            "{} `describe_figure` with kind `plot` gives its words.",
+            data["receipt"].as_str().unwrap()
+        )
+    );
 }

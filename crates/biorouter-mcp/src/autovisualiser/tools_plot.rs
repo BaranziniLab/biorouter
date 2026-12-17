@@ -22,6 +22,17 @@ const MAX_PLOT_OTHER_JSON: usize = 16 * 1024;
 
 /// What a plot is told with no worker to dry-run it: the page says what was drawn (9.3).
 const PLOT_UNCHECKED: &str = "Plot created. The page says what was drawn.";
+/// Where a refused plot's words are, said once after the refusal, so the next call is written from them.
+const PLOT_WORDS: &str = "`describe_figure` with kind `plot` gives its words.";
+
+/// A plot the dry run did not draw, refused with its receipt and, once, where the plot's words are.
+fn refused_plot(receipt: String) -> ErrorData {
+    if receipt.contains(PLOT_WORDS) {
+        invalid(receipt)
+    } else {
+        invalid(format!("{receipt} {PLOT_WORDS}"))
+    }
+}
 /// The key the page's data holds the dry run's marks under (`look_payload` reads it).
 const SEEN: &str = "seen";
 
@@ -354,7 +365,7 @@ impl A2uiRouter {
         let label = match plot_runner::dry(&page).await {
             None => PLOT_UNCHECKED.to_owned(),
             Some(Err(sentence)) => return Err(invalid(sentence)),
-            Some(Ok(answer)) if !answer.drawn => return Err(invalid(answer.receipt)),
+            Some(Ok(answer)) if !answer.drawn => return Err(refused_plot(answer.receipt)),
             Some(Ok(answer)) => {
                 // What a look is judged against, beside the call's data (6.1).
                 page[SEEN] = answer.seen();
