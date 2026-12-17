@@ -757,15 +757,33 @@ pub fn to_bedrock_message_content(content: &MessageContent) -> Result<bedrock::C
         }
         MessageContent::ToolResponse(tool_res) => {
             let content = match &tool_res.tool_result {
-                Ok(result) => Some(
-                    result
+                Ok(result) => {
+                    let mut blocks = result
                         .content
                         .iter()
                         // Send only what the tool addressed to the model.
                         .filter(|c| audience::is_for_model(c))
                         .map(|c| to_bedrock_tool_result_content_block(&tool_res.id, c.clone()))
-                        .collect::<Result<_>>()?,
-                ),
+                        // A blank text block inside a tool result is refused
+                        // as one anywhere else in the request is
+                        // (`formats::is_blank_text`), so it is left out.
+                        .filter(|block| {
+                            !matches!(
+                                block,
+                                Ok(bedrock::ToolResultContentBlock::Text(text))
+                                    if super::is_blank_text(text)
+                            )
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    // A result left with no block still says so in words, so
+                    // it never goes out as an empty list.
+                    if blocks.is_empty() {
+                        blocks.push(bedrock::ToolResultContentBlock::Text(
+                            TOOL_RESULT_WITH_NOTHING_TO_READ.to_string(),
+                        ));
+                    }
+                    Some(blocks)
+                }
                 Err(error) => {
                     // For errors, create a text content block with the error message
                     Some(vec![bedrock::ToolResultContentBlock::Text(format!(
@@ -788,6 +806,12 @@ pub fn to_bedrock_message_content(content: &MessageContent) -> Result<bedrock::C
         }
     })
 }
+
+/// What the model reads for a tool result that holds nothing addressed to it,
+/// or only blank text: Converse is sent this one text block in place of an
+/// empty list.
+pub const TOOL_RESULT_WITH_NOTHING_TO_READ: &str =
+    "The tool returned nothing for the model to read.";
 
 /// Convert MCP Content to Bedrock ToolResultContentBlock
 ///

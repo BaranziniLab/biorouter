@@ -200,9 +200,61 @@ fn empty_reply_notice(finish_reason: Option<&str>) -> Message {
         Some("model_context_window_exceeded") => EMPTY_REPLY_WINDOW_NOTICE,
         _ => EMPTY_REPLY_UNEXPLAINED_NOTICE,
     };
-    Message::assistant()
-        .with_system_notification(SystemNotificationType::InlineMessage, said)
-        .user_only()
+    inline_notice_user_only(said)
+}
+
+/// Whether a reply message holds anything besides thinking: text that is not
+/// only whitespace, a tool call, an image, a record of work a coding agent
+/// already did. The desktop draws no thinking block, so a reply of thinking
+/// alone shows the person nothing.
+fn message_holds_more_than_thinking(message: &Message) -> bool {
+    message.content.iter().any(|content| match content {
+        MessageContent::Text(text) => !text.text.trim().is_empty(),
+        MessageContent::SystemNotification(_)
+        | MessageContent::Thinking(_)
+        | MessageContent::RedactedThinking(_) => false,
+        _ => true,
+    })
+}
+
+/// Said when the model thought and wrote no answer.
+const THOUGHT_ONLY_NOTICE: &str = "The model thought about your message but wrote no answer. You can send your message again, or switch to another model.";
+/// Said when a content filter stopped a reply after some of it was written.
+const CUT_BY_FILTER_NOTICE: &str = "The provider's content filter stopped this reply partway, so it is incomplete. You can rephrase your message and send it again, or switch to another model.";
+/// Said when the model declined to go on after some of the reply was written.
+const CUT_BY_REFUSAL_NOTICE: &str = "The model declined to go on partway through this reply, so it is incomplete. You can rephrase your message and send it again, or switch to another model.";
+
+/// What the person reads when a reply that called no tool ends without being
+/// asked again, if anything:
+/// - nothing shown, on a stop a retry would only repeat: [`empty_reply_notice`];
+/// - a thought and nothing else, on a natural stop: [`THOUGHT_ONLY_NOTICE`];
+/// - words a content filter or a refusal cut off: [`CUT_BY_FILTER_NOTICE`],
+///   [`CUT_BY_REFUSAL_NOTICE`].
+///
+/// None for a reply that ended on its own after its words. Before, the second
+/// and third ended as a normal finish with nothing said: the chat showed no
+/// reply at all, or a partial answer that read as a whole one.
+fn reply_end_notice(
+    shown_something: bool,
+    thought_only: bool,
+    finish_reason: Option<&str>,
+) -> Option<Message> {
+    let said = if shown_something {
+        match finish_reason {
+            Some("content_filter" | "content_filtered" | "guardrail_intervened") => {
+                CUT_BY_FILTER_NOTICE
+            }
+            Some("refusal") => CUT_BY_REFUSAL_NOTICE,
+            _ => return None,
+        }
+    } else if !finish_allows_empty_reply_retry(finish_reason) {
+        return Some(empty_reply_notice(finish_reason));
+    } else if thought_only {
+        THOUGHT_ONLY_NOTICE
+    } else {
+        return None;
+    };
+    Some(inline_notice_user_only(said))
 }
 
 #[cfg(test)]
@@ -250,6 +302,77 @@ mod empty_reply_notice_tests {
             said(&empty_reply_notice(None)),
             EMPTY_REPLY_UNEXPLAINED_NOTICE
         );
+    }
+
+    /// A reply that ends with no tool call and no retry: what the person reads
+    /// for each way it can end, by what it showed them.
+    #[test]
+    fn a_reply_that_ends_short_of_an_answer_says_so() {
+        let said_for = |shown: bool, thought: bool, reason: Option<&str>| {
+            reply_end_notice(shown, thought, reason).map(|notice| {
+                assert!(notice.is_user_visible() && !notice.is_agent_visible());
+                said(&notice).to_owned()
+            })
+        };
+        // Words, then a cut.
+        for reason in ["content_filter", "content_filtered", "guardrail_intervened"] {
+            assert_eq!(
+                said_for(true, false, Some(reason)).as_deref(),
+                Some(CUT_BY_FILTER_NOTICE),
+                "{reason}"
+            );
+        }
+        assert_eq!(
+            said_for(true, false, Some("refusal")).as_deref(),
+            Some(CUT_BY_REFUSAL_NOTICE)
+        );
+        // Words, then a stop of their own: nothing to add.
+        for reason in [None, Some("stop"), Some("end_turn"), Some("pause_turn")] {
+            assert_eq!(said_for(true, false, reason), None, "{reason:?}");
+            assert_eq!(said_for(true, true, reason), None, "{reason:?}");
+        }
+        // A thought and nothing else, on a natural stop.
+        for reason in [None, Some("stop"), Some("end_turn")] {
+            assert_eq!(
+                said_for(false, true, reason).as_deref(),
+                Some(THOUGHT_ONLY_NOTICE),
+                "{reason:?}"
+            );
+            // Something else was shown (a coding agent's record of work).
+            assert_eq!(said_for(false, false, reason), None, "{reason:?}");
+        }
+        // Nothing shown, on a stop a retry would only repeat: the F3 notice,
+        // with or without a thought.
+        for thought in [false, true] {
+            assert_eq!(
+                said_for(false, thought, Some("content_filter")).as_deref(),
+                Some(EMPTY_REPLY_FILTERED_NOTICE)
+            );
+            assert_eq!(
+                said_for(false, thought, Some("refusal")).as_deref(),
+                Some(EMPTY_REPLY_REFUSED_NOTICE)
+            );
+        }
+        // One plain sentence each, for a person.
+        for notice in [
+            THOUGHT_ONLY_NOTICE,
+            CUT_BY_FILTER_NOTICE,
+            CUT_BY_REFUSAL_NOTICE,
+        ] {
+            assert!(!notice.contains('=') && !notice.contains('_'), "{notice}");
+        }
+    }
+
+    #[test]
+    fn a_thought_alone_holds_nothing_more() {
+        let thought = Message::assistant()
+            .with_thinking("Which assay comes first?", "sig")
+            .with_text(" \n");
+        assert!(message_says_something(&thought));
+        assert!(!message_holds_more_than_thinking(&thought));
+        assert!(message_holds_more_than_thinking(
+            &thought.clone().with_text("ATAC-seq first.")
+        ));
     }
 }
 
@@ -17349,6 +17472,9 @@ impl Agent {
                 // (thinking, a tool call, a coding agent's record of work), so
                 // an empty reply can be told from a reply with nothing to show.
                 let mut reply_said_something = false;
+                // Whether that reply held anything but thinking, which the app
+                // does not draw: a thought alone shows the person nothing.
+                let mut reply_held_more_than_thinking = false;
                 // The turn's usage, recorded ONCE when the stream ends.
                 //
                 // It used to be written on every usage-bearing chunk, which (a) lost
@@ -17585,6 +17711,8 @@ impl Agent {
                                     message_has_user_visible_progress(&response);
                                 ever_made_user_visible_progress |= made_user_visible_progress;
                                 reply_said_something |= message_says_something(&response);
+                                reply_held_more_than_thinking |=
+                                    message_holds_more_than_thinking(&response);
                                 // #59: name the reply BEFORE it is yielded, so the
                                 // copy the client sees carries the id the row it
                                 // becomes is stored under. A provider that stamps
@@ -18842,19 +18970,26 @@ impl Agent {
                             ));
                         }
                         } else {
-                        if !made_user_visible_progress
-                            && !is_token_cancelled(&cancel_token)
-                            && !finish_allows_empty_reply_retry(last_finish_reason.as_deref())
-                        {
-                            // F3: the provider stopped the reply before any text
-                            // (a content filter, a refusal) and a retry would only
-                            // repeat it. Without this the turn ended as a normal
-                            // finish and the chat showed nothing at all.
+                        // F3 and after: a reply the provider stopped before any
+                        // text, one that holds only a thought, or words a filter
+                        // or a refusal cut off. Without a notice each ended as a
+                        // normal finish and the chat showed nothing, or a partial
+                        // answer that read as a whole one.
+                        let notice = if is_token_cancelled(&cancel_token) {
+                            None
+                        } else {
+                            reply_end_notice(
+                                made_user_visible_progress,
+                                reply_said_something && !reply_held_more_than_thinking,
+                                last_finish_reason.as_deref(),
+                            )
+                        };
+                        if let Some(notice) = notice {
                             warn!(
                                 finish_reason = ?last_finish_reason,
-                                "Reply ended with no text and no tool call; telling the person why"
+                                "Reply ended short of an answer; telling the person why"
                             );
-                            let notice = named(empty_reply_notice(last_finish_reason.as_deref()));
+                            let notice = named(notice);
                             yield AgentEvent::Message(notice.clone());
                             messages_to_add.push(notice);
                         }

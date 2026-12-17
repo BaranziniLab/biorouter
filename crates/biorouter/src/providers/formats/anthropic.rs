@@ -102,9 +102,13 @@ pub fn format_messages(messages: &[Message]) -> Vec<Value> {
                                             &image.clone().no_annotation(),
                                             &ImageFormat::Anthropic,
                                         )),
-                                        _ => audience::flattened_text(content).map(|text| {
-                                            json!({ TYPE_FIELD: TEXT_TYPE, TEXT_TYPE: text })
-                                        }),
+                                        // A blank block is refused here too,
+                                        // so it is left out.
+                                        _ => audience::flattened_text(content)
+                                            .filter(|text| !super::is_blank_text(text))
+                                            .map(|text| {
+                                                json!({ TYPE_FIELD: TEXT_TYPE, TEXT_TYPE: text })
+                                            }),
                                     }
                                     })
                                     .collect(),

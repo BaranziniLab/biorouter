@@ -274,6 +274,112 @@ mod tests {
                 &MessageContent::action_required_elicitation_response("q", json!(null))
             ));
         }
+
+        const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+
+        /// Two tool results with blank text inside them: one beside an image
+        /// and real words, and one that holds only blank text.
+        fn blank_inside_tool_results() -> Vec<Message> {
+            let call = |id: &str| {
+                Message::assistant().with_tool_request(
+                    id,
+                    Ok(CallToolRequestParams {
+                        task: None,
+                        name: "developer__screen".into(),
+                        arguments: Some(object(json!({}))),
+                        meta: None,
+                    }),
+                )
+            };
+            let result = |id: &str, content: Vec<Content>| {
+                Message::user().with_tool_response(
+                    id,
+                    Ok(CallToolResult {
+                        content,
+                        structured_content: None,
+                        is_error: Some(false),
+                        meta: None,
+                    }),
+                )
+            };
+            vec![
+                Message::user().with_text("Show me the screen."),
+                call("call-1"),
+                result(
+                    "call-1",
+                    vec![
+                        Content::text(""),
+                        Content::image(PIXEL, "image/png"),
+                        Content::text(" \n\t"),
+                        Content::text("ATAC-seq"),
+                    ],
+                ),
+                call("call-2"),
+                result("call-2", vec![Content::text("   ")]),
+                Message::user().with_text(NEXT),
+            ]
+        }
+
+        /// A blank text block inside a tool result is refused as one anywhere
+        /// else is. Anthropic sends a tool result that carries an image as a
+        /// list of blocks, and leaves the blank ones out of it.
+        #[test]
+        fn anthropic_leaves_out_a_blank_text_block_inside_a_tool_result() {
+            let sent = json!(formats::anthropic::format_messages(
+                &blank_inside_tool_results()
+            ));
+            let mut found = Vec::new();
+            texts(&sent, &mut found);
+            for text in &found {
+                assert!(!formats::is_blank_text(text), "{sent}");
+            }
+            assert!(found.iter().any(|text| text == "ATAC-seq"), "{sent}");
+        }
+
+        /// Bedrock sends every tool result as a list of blocks. Blank text is
+        /// left out of it, and a result left with nothing says so in words
+        /// rather than going out empty.
+        #[cfg(feature = "aws-providers")]
+        #[test]
+        fn bedrock_leaves_out_a_blank_text_block_inside_a_tool_result() {
+            use aws_sdk_bedrockruntime::types as bedrock;
+            let sent = formats::bedrock::to_bedrock_messages(
+                "us.anthropic.claude-opus-5-5",
+                &blank_inside_tool_results(),
+            )
+            .unwrap();
+            let results: Vec<&bedrock::ToolResultBlock> = sent
+                .iter()
+                .flat_map(|message| message.content())
+                .filter_map(|block| match block {
+                    bedrock::ContentBlock::ToolResult(result) => Some(result),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(results.len(), 2, "{sent:?}");
+            let texts = |result: &bedrock::ToolResultBlock| -> Vec<String> {
+                result
+                    .content()
+                    .iter()
+                    .filter_map(|block| block.as_text().ok().cloned())
+                    .collect()
+            };
+            for result in results.iter().copied() {
+                assert!(!result.content().is_empty(), "{sent:?}");
+                for text in texts(result) {
+                    assert!(!formats::is_blank_text(&text), "{sent:?}");
+                }
+            }
+            assert_eq!(texts(results[0]), ["ATAC-seq"]);
+            assert!(results[0]
+                .content()
+                .iter()
+                .any(|block| matches!(block, bedrock::ToolResultContentBlock::Image(_))));
+            assert_eq!(
+                texts(results[1]),
+                [formats::bedrock::TOOL_RESULT_WITH_NOTHING_TO_READ]
+            );
+        }
     }
 
     #[test]

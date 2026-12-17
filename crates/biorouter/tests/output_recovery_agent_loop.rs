@@ -3068,7 +3068,8 @@ async fn issue_548_a_retried_follow_up_replays_one_merged_reasoning_array() {
 }
 
 /// How a provider ended a reply that holds nothing (live check 2026-12-15,
-/// F3). Each goes through that provider's real stream decoder.
+/// F3), or nothing but a thought, or that it cut off after some words. Each
+/// goes through that provider's real stream decoder.
 #[derive(Clone, Copy, Debug)]
 enum EmptyStop {
     /// A Converse `stopReason`, as the guard driver saw it from Claude Opus on
@@ -3077,7 +3078,17 @@ enum EmptyStop {
     Bedrock(&'static str),
     /// A Messages API `stop_reason`.
     Anthropic(&'static str),
+    /// [`PARTIAL_ANSWER`], then a Converse `stopReason`.
+    #[cfg(feature = "aws-providers")]
+    BedrockAfterText(&'static str),
+    /// [`PARTIAL_ANSWER`], then a Messages API `stop_reason`.
+    AnthropicAfterText(&'static str),
+    /// A signed thought and no answer, then a Messages API `stop_reason`.
+    AnthropicAfterThinking(&'static str),
 }
+
+/// The words a reply that is cut off got out first.
+const PARTIAL_ANSWER: &str = "The first assay to run is";
 
 struct EmptyStopProvider {
     stop: EmptyStop,
@@ -3098,18 +3109,37 @@ impl EmptyStopProvider {
     fn empty_reply(&self) -> MessageStream {
         match self.stop {
             #[cfg(feature = "aws-providers")]
-            EmptyStop::Bedrock(reason) => {
+            EmptyStop::Bedrock(reason) | EmptyStop::BedrockAfterText(reason) => {
                 use aws_sdk_bedrockruntime::types::{
+                    ContentBlockDelta, ContentBlockDeltaEvent, ContentBlockStopEvent,
                     ConversationRole, ConverseStreamMetadataEvent, ConverseStreamOutput,
                     MessageStartEvent, MessageStopEvent, StopReason, TokenUsage,
                 };
-                let events = [
-                    ConverseStreamOutput::MessageStart(
-                        MessageStartEvent::builder()
-                            .role(ConversationRole::Assistant)
-                            .build()
-                            .unwrap(),
-                    ),
+                let words = matches!(self.stop, EmptyStop::BedrockAfterText(_));
+                let mut events = vec![ConverseStreamOutput::MessageStart(
+                    MessageStartEvent::builder()
+                        .role(ConversationRole::Assistant)
+                        .build()
+                        .unwrap(),
+                )];
+                if words {
+                    events.extend([
+                        ConverseStreamOutput::ContentBlockDelta(
+                            ContentBlockDeltaEvent::builder()
+                                .content_block_index(0)
+                                .delta(ContentBlockDelta::Text(PARTIAL_ANSWER.to_string()))
+                                .build()
+                                .unwrap(),
+                        ),
+                        ConverseStreamOutput::ContentBlockStop(
+                            ContentBlockStopEvent::builder()
+                                .content_block_index(0)
+                                .build()
+                                .unwrap(),
+                        ),
+                    ]);
+                }
+                events.extend([
                     ConverseStreamOutput::MessageStop(
                         MessageStopEvent::builder()
                             .stop_reason(StopReason::from(reason))
@@ -3128,7 +3158,7 @@ impl EmptyStopProvider {
                             )
                             .build(),
                     ),
-                ];
+                ]);
                 let mut decoder = biorouter::providers::formats::bedrock::BedrockStreamDecoder::new(
                     "synthetic-claude-opus",
                 );
@@ -3143,14 +3173,34 @@ impl EmptyStopProvider {
                         .map(|(message, usage)| Ok((message, usage, None))),
                 ))
             }
-            EmptyStop::Anthropic(reason) => {
-                let lines = vec![
+            EmptyStop::Anthropic(reason)
+            | EmptyStop::AnthropicAfterText(reason)
+            | EmptyStop::AnthropicAfterThinking(reason) => {
+                let mut lines = vec![
                     r#"data: {"type":"message_start","message":{"id":"msg_empty","model":"synthetic-claude","usage":{"input_tokens":10,"output_tokens":0}}}"#.to_string(),
+                ];
+                match self.stop {
+                    EmptyStop::AnthropicAfterText(_) => lines.extend([
+                        r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#.to_string(),
+                        format!(
+                            r#"data: {{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":"{PARTIAL_ANSWER}"}}}}"#
+                        ),
+                        r#"data: {"type":"content_block_stop","index":0}"#.to_string(),
+                    ]),
+                    EmptyStop::AnthropicAfterThinking(_) => lines.extend([
+                        r#"data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}"#.to_string(),
+                        r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Which assay comes first?"}}"#.to_string(),
+                        r#"data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"EuYBCkQYAiJAsig"}}"#.to_string(),
+                        r#"data: {"type":"content_block_stop","index":0}"#.to_string(),
+                    ]),
+                    _ => {}
+                }
+                lines.extend([
                     format!(
                         r#"data: {{"type":"message_delta","delta":{{"stop_reason":"{reason}","stop_sequence":null}},"usage":{{"output_tokens":0}}}}"#
                     ),
                     r#"data: {"type":"message_stop"}"#.to_string(),
-                ];
+                ]);
                 let decoded =
                     biorouter::providers::formats::anthropic::response_to_streaming_message(
                         futures::stream::iter(lines.into_iter().map(Ok)),
@@ -3350,37 +3400,146 @@ async fn an_empty_reply_the_provider_explains_ends_with_one_notice_that_names_wh
 
         // What the model is sent next, through the provider's own format.
         let next = provider.sent.lock().unwrap()[1].clone();
-        let notice = &reply.shown[0];
-        match stop {
-            #[cfg(feature = "aws-providers")]
-            EmptyStop::Bedrock(_) => {
-                use aws_sdk_bedrockruntime::types::{ContentBlock, ConversationRole};
-                let wire = biorouter::providers::formats::bedrock::to_bedrock_messages(
-                    "synthetic-claude-opus",
-                    &next,
-                )
-                .unwrap();
-                assert!(
+        assert_the_notice_is_never_sent(stop, &next, &reply.shown[0]);
+    }
+}
+
+/// The person's next request, through the provider's own format, carries
+/// neither the notice nor a blank block.
+fn assert_the_notice_is_never_sent(stop: EmptyStop, next: &[Message], notice: &str) {
+    match stop {
+        #[cfg(feature = "aws-providers")]
+        EmptyStop::Bedrock(_) | EmptyStop::BedrockAfterText(_) => {
+            use aws_sdk_bedrockruntime::types::{ContentBlock, ConversationRole};
+            let wire = biorouter::providers::formats::bedrock::to_bedrock_messages(
+                "synthetic-claude-opus",
+                next,
+            )
+            .unwrap();
+            assert!(
                     wire.iter().flat_map(|message| message.content()).all(
-                        |block| !matches!(block, ContentBlock::Text(text) if text.contains(notice.as_str()) || text.trim().is_empty())
+                        |block| !matches!(block, ContentBlock::Text(text) if text.contains(notice) || text.trim().is_empty())
                     ),
                     "{stop:?}: {wire:?}"
                 );
-                assert!(
-                    wire.windows(2).all(|pair| pair[0].role() != pair[1].role()),
-                    "{stop:?}: Converse needs the roles to alternate: {wire:?}"
-                );
-                assert_eq!(
-                    wire.first().map(|m| m.role()),
-                    Some(&ConversationRole::User)
-                );
-            }
-            EmptyStop::Anthropic(_) => {
-                let wire = biorouter::providers::formats::anthropic::format_messages(&next);
-                let sent = serde_json::to_string(&wire).unwrap();
-                assert!(!sent.contains(notice.as_str()), "{stop:?}: {sent}");
-                assert!(sent.contains("Send it again."), "{stop:?}: {sent}");
-            }
+            assert!(
+                wire.windows(2).all(|pair| pair[0].role() != pair[1].role()),
+                "{stop:?}: Converse needs the roles to alternate: {wire:?}"
+            );
+            assert_eq!(
+                wire.first().map(|m| m.role()),
+                Some(&ConversationRole::User)
+            );
         }
+        EmptyStop::Anthropic(_)
+        | EmptyStop::AnthropicAfterText(_)
+        | EmptyStop::AnthropicAfterThinking(_) => {
+            let wire = biorouter::providers::formats::anthropic::format_messages(next);
+            let sent = serde_json::to_string(&wire).unwrap();
+            assert!(!sent.contains(notice), "{stop:?}: {sent}");
+            assert!(sent.contains("Send it again."), "{stop:?}: {sent}");
+        }
+    }
+}
+
+/// A reply the person cannot read in full used to end as a normal finish with
+/// nothing said. It now ends with one stored notice for the person that says
+/// what happened, never retried and never sent to a model, and the words that
+/// did arrive (`partial`) stay.
+async fn ends_with_one_notice(stop: EmptyStop, words: &str, partial: bool) {
+    let provider = Arc::new(EmptyStopProvider::new(stop));
+    let reply = empty_stop_reply(provider.clone()).await;
+    assert_eq!(
+        provider.calls.load(Ordering::SeqCst),
+        2,
+        "{stop:?}: the reply is not asked again"
+    );
+    assert!(!reply.aborted, "{stop:?}");
+    assert_eq!(reply.shown.len(), 1, "{stop:?}: {:?}", reply.shown);
+    assert!(
+        reply.shown[0].contains(words),
+        "{stop:?}: {:?}",
+        reply.shown
+    );
+    let notices: Vec<&Message> = reply
+        .stored
+        .iter()
+        .filter(|message| !inline_notices(message).is_empty())
+        .collect();
+    assert_eq!(notices.len(), 1, "{stop:?}: stored once");
+    assert_eq!(inline_notices(notices[0]), reply.shown, "{stop:?}");
+    assert!(notices[0].is_user_visible(), "{stop:?}");
+    assert!(!notices[0].is_agent_visible(), "{stop:?}");
+    assert_eq!(
+        reply
+            .stored
+            .iter()
+            .any(|message| message.as_concat_text().contains(PARTIAL_ANSWER)),
+        partial,
+        "{stop:?}: the words that arrived stay"
+    );
+    assert!(
+        reply
+            .stored
+            .iter()
+            .any(|message| message.as_concat_text() == "finished"),
+        "{stop:?}: the chat goes on"
+    );
+    let next = provider.sent.lock().unwrap()[1].clone();
+    assert_the_notice_is_never_sent(stop, &next, &reply.shown[0]);
+}
+
+/// A thought and no answer, on a natural stop: the desktop draws no thinking,
+/// so the chat showed nothing at all.
+#[tokio::test]
+async fn a_reply_with_only_a_thought_ends_with_one_notice() {
+    ends_with_one_notice(
+        EmptyStop::AnthropicAfterThinking("end_turn"),
+        "wrote no answer",
+        false,
+    )
+    .await;
+}
+
+/// Words the model stopped partway with a refusal read as a whole answer.
+#[tokio::test]
+async fn a_reply_a_refusal_cut_off_partway_ends_with_one_notice() {
+    ends_with_one_notice(
+        EmptyStop::AnthropicAfterText("refusal"),
+        "declined to go on",
+        true,
+    )
+    .await;
+}
+
+/// Words a content filter stopped partway read as a whole answer.
+#[cfg(feature = "aws-providers")]
+#[tokio::test]
+async fn a_reply_a_content_filter_cut_off_partway_ends_with_one_notice() {
+    for reason in ["content_filtered", "guardrail_intervened"] {
+        ends_with_one_notice(
+            EmptyStop::BedrockAfterText(reason),
+            "content filter stopped this reply partway",
+            true,
+        )
+        .await;
+    }
+}
+
+/// A reply that answers in full says nothing more, whatever came before the
+/// answer.
+#[tokio::test]
+async fn a_reply_that_ends_on_its_own_after_its_words_adds_no_notice() {
+    for stop in [EmptyStop::AnthropicAfterText("end_turn")] {
+        let provider = Arc::new(EmptyStopProvider::new(stop));
+        let reply = empty_stop_reply(provider.clone()).await;
+        assert!(reply.shown.is_empty(), "{stop:?}: {:?}", reply.shown);
+        assert!(
+            reply
+                .stored
+                .iter()
+                .all(|message| inline_notices(message).is_empty()),
+            "{stop:?}"
+        );
     }
 }
