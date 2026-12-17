@@ -50,6 +50,13 @@ Nothing in the codebase is named `Artifact`. There are two unions.
 | 12 | :986 | `file.kind === 'binary'` | "This file can't be previewed here." |
 | 13 | :1018 | `file.kind === 'text' \| 'html'` | `TextFilePreview` |
 
+> **Note.** Since renamed. `DirectoryTreePreview` (row 11) was removed on 2026-12-15, when the
+> panel was rebuilt. A folder's tab is now `FolderListing` (`files/FolderListing.tsx`), and the
+> tree that **Show files** opens beside a file or a folder is `FileTree` (`files/FileTree.tsx`). A
+> file's branches, rows 7 to 13, now sit in `FileBody` in `viewers/PreviewBody.tsx`. These paths
+> are under `ui/desktop/src/components/artifacts/`. The panel as it is now:
+> [The side panel's bar](panel-bar.md).
+
 Branch 10 is the only extension sniff in this dispatch, and it deliberately precedes the text
 branch. Everything else keys off the `kind` the main process assigned.
 
@@ -257,6 +264,7 @@ The holes that matter here:
 
 ## Related documentation
 
+- [The side panel's bar](panel-bar.md): the panel as it is now, with its current component names.
 - [Preview panel expansion plan](expansion-plan.md) — what this survey was gathered for.
 - [Where a generated artifact is displayed](../artifact-display-surfaces.md) — the one-surface rule, and what the removed inline renderer cost.
 - [How A2UI figures work offline](../artifact-cdn-assets.md) — local libraries, older saved figures and the artifact sandbox.

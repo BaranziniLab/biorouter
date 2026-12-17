@@ -447,6 +447,14 @@ which does work, rather than that it failed "right now". A DOM-walking screensho
 fallback: it returns an empty box for a sandboxed frame, a blank picture captioned as the user's
 selection. `ui/desktop/src/components/artifacts/captureOnBrowser.ts` holds the words.
 
+> **Note.** Since renamed. On 2026-12-15 the side panel was rebuilt with one bar, and the person's
+> control is now **Select an area** (`selectArea` in `ui/desktop/src/components/artifacts/copy.ts`).
+> It no longer sends a region: its **Ask about it** attaches a picture of the area to the message
+> box. In a served page there is no camera button: Select an area sits in the bar's `⋯` menu,
+> disabled, with the reason written under it (`annotateBrowserReason`, read by
+> `panel/useAreaSelection.tsx` and drawn by `panel/PanelBar.tsx`). The agent's capture refusal is
+> unchanged. See [The side panel's bar](../desktop-ui/preview-panel/panel-bar.md#select-an-area).
+
 **Why.** SD-1 already required that *"the interface must explain the refusal rather than appear
 broken"*, and stated it about the model picker. The same argument covers every proof-backed
 control, and an approval card is the worst case: three buttons that look live, a bare 403 on
