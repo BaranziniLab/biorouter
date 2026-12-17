@@ -5313,6 +5313,18 @@ test -s journal_bar_chart_race.html && wc -c journal_bar_chart_race.html"###;
         }
     }
 
+    /// `folder` as a shell command that holds a here-document writes it on
+    /// any host: with no Windows verbatim prefix and `/` between its parts.
+    /// Only a POSIX shell runs a here-document, and it reads an unquoted `\`
+    /// as an escape and `?` as a glob, so the canonical Windows spelling
+    /// `\\?\C:\…` names another file there. People and models write `C:/…`.
+    fn g2_shell_folder(folder: &Path) -> String {
+        dunce::simplified(folder)
+            .display()
+            .to_string()
+            .replace('\\', "/")
+    }
+
     /// Round 1's `roc` write: two quoted here-documents, then `ls -l` of both
     /// files. It is file content now; with the delimiters unquoted it is not.
     #[test]
@@ -5320,13 +5332,49 @@ test -s journal_bar_chart_race.html && wc -c journal_bar_chart_race.html"###;
         let fake = FakeHome::new();
         let work = fake.project.join("work");
         fs::create_dir_all(&work).unwrap();
-        let roc = G2_ROUND1_ROC.replace("@WORK@", &work.to_string_lossy());
+        let roc = G2_ROUND1_ROC.replace("@WORK@", &g2_shell_folder(&work));
         g2_assert_allowed(&fake, &roc);
         issue546_assert_heredoc_denied(
             &fake,
             &roc.replace("<<'SVG'", "<<SVG")
                 .replace("<<'HTML'", "<<HTML"),
         );
+    }
+
+    /// The `roc` write with its folder spelled as on the Windows runner, asked
+    /// of both hosts. Written with `/`, as git-bash prints it, or quoted whole,
+    /// the folder keeps the bodies data. Written bare, as `\\?\C:\…`, it holds
+    /// a glob and escapes, so the guard cannot tell the look names the files
+    /// the writes wrote and reads the bodies as scripts: stricter, never looser.
+    #[test]
+    fn g2_round1_roc_write_from_a_windows_folder_is_data_when_the_folder_is_shell_safe() {
+        const RUNNER_WORK: &str =
+            r"\\?\C:\Users\runneradmin\AppData\Local\Temp\.tmpQtH6Cn\project\work";
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let bases = [resolve::Base::Dir(fake.project.clone())];
+        let scan = |folder: &str, windows_host: bool| {
+            let roc = G2_ROUND1_ROC.replace("@WORK@", folder);
+            let refused = resolve::Resolver::new(&g, &env)
+                .scan_command_as_host(&roc, &bases, windows_host)
+                .err()
+                .map(|finding| finding.shown);
+            (roc, refused)
+        };
+        for folder in [
+            "C:/Users/runneradmin/AppData/Local/Temp/.tmpQtH6Cn/project/work".to_string(),
+            "/c/Users/runneradmin/AppData/Local/Temp/.tmpQtH6Cn/project/work".to_string(),
+            format!("'{RUNNER_WORK}'"),
+        ] {
+            for windows_host in [true, false] {
+                let (roc, refused) = scan(&folder, windows_host);
+                assert_eq!(refused, None, "{roc:?} (windows host: {windows_host})");
+            }
+        }
+        for windows_host in [true, false] {
+            let (roc, refused) = scan(RUNNER_WORK, windows_host);
+            assert!(refused.is_some(), "{roc:?} (windows host: {windows_host})");
+        }
     }
 
     /// Round 1's `upset` write: one quoted here-document, then `wc -c` of the
