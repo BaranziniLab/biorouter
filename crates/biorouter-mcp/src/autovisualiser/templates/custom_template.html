@@ -173,8 +173,24 @@
 
             // A name of the view's own design system (`var(--br-text)`) is undefined here and would paint black: each one
             // takes the house token its name says. A view that defines it keeps its own, and that is read as any other color.
-            const tokenOf = (name) => {
-                const words = name.slice(5).toLowerCase().split(/[-_]+/), n = words.join('-');
+            // So does any other name it reads and nothing defines; one of a ramp's steps (`--heat-3`) takes the house ramp.
+            const wordsIn = (name) => name.replace(/^--(?:br-|fig-)?/, '').toLowerCase().split(/[-_]+/);
+            const RAMP = /^(ramp|scale|seq|sequential|heat|heatmap|level|step|shade|tone|intensity|density|grad|quantile|bin|bucket)$/;
+            const rampAt = (name, all) => {
+                const words = wordsIn(name), at = words.findIndex((w) => RAMP.test(w)), last = words.at(-1);
+                if (at < 0 || at === words.length - 1) return null;
+                if (/^(low|lo|min|start|first|light)$/.test(last)) return 0;
+                if (/^(mid|middle|center|centre|med|median)$/.test(last)) return 0.5;
+                if (/^(high|hi|max|end|last|dark|strong)$/.test(last)) return 1;
+                if (!/^\d+$/.test(last)) return null;
+                const stem = words.slice(0, at + 1).join('-'), steps = all.map(wordsIn).filter((w) => w.slice(0, at + 1).join('-') === stem && /^\d+$/.test(w.at(-1))).map((w) => +w.at(-1));
+                const lo = Math.min(...steps), hi = Math.max(...steps);
+                return hi > lo ? (+last - lo) / (hi - lo) : 0.5;
+            };
+            const tokenOf = (name, all) => {
+                const step = rampAt(name, all);
+                if (step != null) return V.ramp(step);
+                const words = wordsIn(name), n = words.join('-');
                 const said = (re) => words.some((w) => re.test(w)), number = /^(?:series|cat|color|c)?(\d+)$/.exec(words.at(-1));
                 if (number && words.length <= 2 && +number[1] >= 1 && +number[1] <= 10 && (words.length === 1 ? number[0] !== number[1] : /^(series|cat|category|color|colour|c|palette|chart|accent)$/.test(words[0]))) return `var(--fig-series-${+number[1]})`;
                 if (said(/^(bg|background|surface|panel|card|paper|ground|canvas|page|base|elevated|window|well|track|layer|sheet)$/)) return said(/^(hover|alt|subtle|muted|inset|sunken|raised|secondary|soft|fill|track|well|2|3)$/) ? 'var(--fig-fill)' : 'var(--fig-ground)';
@@ -188,8 +204,11 @@
                 if (said(/^(accent|primary|brand|highlight|blue|info|link|main|series|selected|active|up)$/) || n === '') return 'var(--fig-series-1)';
                 return 'var(--fig-muted)';
             };
-            const designNames = [...new Set(`${parts.html}\n${parts.css ?? ''}\n${parts.script ?? ''}`.match(/--br-[\w-]+/g) ?? [])];
-            if (designNames.length) add(document.head, 'style', `:root { ${designNames.map((name) => `${name}: ${tokenOf(name)};`).join(' ')} }`);
+            const source = `${parts.html}\n${parts.css ?? ''}\n${parts.script ?? ''}`, defined = getComputedStyle(document.documentElement);
+            // A name read with no fallback, that neither the page nor the view sets (`--x:`, `setProperty('--x', …)`).
+            const bare = new Set([...source.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)].map((m) => m[1]).filter((name) => !name.startsWith('--br-') && !defined.getPropertyValue(name).trim() && !new RegExp(`${name}\\s*['"]?\\s*[:,]`).test(source)));
+            const designNames = [...new Set([...(source.match(/--br-[\w-]+/g) ?? []), ...bare])];
+            if (designNames.length) add(document.head, 'style', `:root { ${designNames.map((name) => `${name}: ${tokenOf(name, designNames)};`).join(' ')} }`);
 
             // A script of the view's own runs in a function of its own, so a name it declares at the top (`top`, `name`,
             // `parent`, `status`) is its own and never the window's. The names Rust found at its top level
@@ -226,13 +245,21 @@
             const FILLER = new Set('a an and at by for from in of on or the to versus vs with'.split(' '));
             const wordsOf = (words) => (words.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => !FILLER.has(word)).join(' ');
             const titleWords = titled && wordsOf(titled);
-            let repeat = null;
+            // The words that carry a line's meaning: two letters or more, and not a number.
+            const mainOf = (words) => new Set(wordsOf(words).split(' ').filter((word) => word.length > 1 && !/^\p{N}+$/u.test(word)));
+            const titleMain = titled ? mainOf(titled) : new Set();
+            // A line says the title again in other words when it has two of the title's main words and one more at most:
+            // "Clustered expression heatmap" for "Clustered heatmap of 15 genes". A second new word says something new.
+            const restates = (words) => { const own = [...mainOf(words)], shared = own.filter((word) => titleMain.has(word)).length; return shared >= 2 && own.length - shared <= 1; };
+            let repeat = null, lifted = null;
             const holdFrame = () => {
                 const kids = [...view.children].filter((node) => !/^(style|script|template|noscript)$/.test(node.localName));
                 for (const node of view.querySelectorAll(':scope > [data-fig-frame]')) node.removeAttribute('data-fig-frame');
                 if (kids.length === 1 && /^(div|section)$/.test(kids[0].localName)) kids[0].setAttribute('data-fig-frame', '');
                 // The page prints the title, so a heading of the view's own that says it again is hidden: one at most.
                 if (!titleWords || repeat?.isConnected) return;
+                // A drawing drawn again brings its own heading back, and with it the line under it.
+                if (lifted) { lifted.remove(); lifted = null; }
                 // The top band of the drawing, in its own units: a drawing shrunk to a narrow window keeps its title there.
                 const atTop = (node) => {
                     let svg = node.closest('svg');
@@ -247,12 +274,48 @@
                 const short = (node) => node.textContent.trim().length <= titled.length * 1.5 + 20 && !node.querySelector('svg, canvas, img, table');
                 const drawing = view.querySelector('svg, canvas, img, table');
                 const above = (node) => !drawing || node.compareDocumentPosition(drawing) & Node.DOCUMENT_POSITION_FOLLOWING;
+                // The first large or bold line above the drawing, as a view opens with its own title. Never one of a row of
+                // lines alike, as panels are titled.
+                const opening = () => {
+                    const base = parseFloat(getComputedStyle(view).fontSize), lines = [], blocks = new Set();
+                    for (const node of view.querySelectorAll('*')) {
+                        const svg = node instanceof SVGElement;
+                        if (svg ? node.localName !== 'text' : /^(script|style|template|noscript)$/.test(node.localName) || ![...node.childNodes].some((c) => c.nodeType === 3 && c.data.trim())) continue;
+                        // A control's words and a turned axis name are never a heading.
+                        if (node.closest('label, button, select, option, legend, th, td, li, a, summary, [role="button"]') || (svg && Math.abs(node.getCTM()?.b ?? 0) > 1e-3)) continue;
+                        // Words inside a line (`<b>` in a `<div>`) are read with their line.
+                        let block = node;
+                        if (!svg) while (block.parentElement && block.parentElement !== view && getComputedStyle(block).display.startsWith('inline')) block = block.parentElement;
+                        if (blocks.has(block) || !block.getClientRects().length) continue;
+                        blocks.add(block);
+                        const cs = getComputedStyle(node);
+                        lines.push({ node: block, svg, size: parseFloat(cs.fontSize), weight: parseFloat(cs.fontWeight) || 400, group: svg ? node.ownerSVGElement : block.parentElement });
+                    }
+                    const median = (group) => { const sizes = lines.filter((l) => l.group === group).map((l) => l.size).sort((a, b) => a - b); return sizes[sizes.length >> 1]; };
+                    const head = lines.find((l) => (/^h[1-6]$/.test(l.node.localName) || l.weight >= 600 || l.size >= 1.15 * (l.svg ? median(l.group) : base)) && (l.svg ? atTop(l.node) : above(l.node) && short(l.node)));
+                    const alike = head && lines.filter((l) => l.group === head.group && Math.abs(l.size - head.size) < 0.5 && l.weight === head.weight).length;
+                    return head && alike < 3 ? head.node : null;
+                };
                 repeat = [...view.querySelectorAll('h1, h2, h3, h4, .title')].find(says)
                     ?? [...view.querySelectorAll('svg text')].find((node) => says(node) && atTop(node))
                     ?? [...view.querySelectorAll('div, p, span, strong, b, header, caption, figcaption')].filter((node) => says(node) && short(node) && above(node)).find((node, _, all) => !all.some((inner) => inner !== node && node.contains(inner)))
+                    ?? [opening()].find((node) => node && restates(node.textContent))
                     ?? null;
                 repeat?.style.setProperty('display', 'none', 'important');
                 repeat?.setAttribute('data-fig-repeat', '');
+                // A drawing's own line under its heading is lifted into the frame, under the title: the band the title and that
+                // line take is the frame's, so nothing of the view is drawn over them.
+                let sub = repeat instanceof SVGElement ? repeat.nextElementSibling : null;
+                while (sub && /^(title|desc|style|defs|metadata)$/.test(sub.localName)) sub = sub.nextElementSibling;
+                if (sub?.localName === 'text' && sub.textContent.trim() && !says(sub) && !restates(sub.textContent) && atTop(sub)
+                    && parseFloat(getComputedStyle(sub).fontSize) < parseFloat(getComputedStyle(repeat).fontSize)) {
+                    lifted = document.createElement('p');
+                    lifted.className = 'fig-sub';
+                    lifted.textContent = sub.textContent.trim().replace(/\s+/g, ' ');
+                    view.before(lifted);
+                    sub.style.setProperty('display', 'none', 'important');
+                    sub.setAttribute('data-fig-lifted', '');
+                }
             };
             holdFrame();
             addEventListener('resize', holdFrame);
@@ -322,10 +385,25 @@
             const colorsIn = (value) => (value.match(/rgba?\([^)]*\)/g) ?? []).map(read).filter(Boolean);
             let looked = false;
             // Read once, the first time there is a drawing: the ground the view drew for.
+            // Words on a small mark or box of their own color (white numbers in a dark cell) say nothing of the ground; a
+            // card's words do.
+            const onOwn = (node, s, chain) => {
+                const area = (at) => { const b = at.getBoundingClientRect(); return b.width * b.height; }, small = (at, of) => area(at) < 0.25 * area(of);
+                if (s.text === 'html') {
+                    for (let at = node; at && at !== view && !chain.includes(at); at = at.parentElement) {
+                        const cs = getComputedStyle(at);
+                        if ((read(cs.backgroundColor)?.a ?? 0) >= 0.5 || painted(cs.backgroundImage)) return small(at, view);
+                    }
+                    return false;
+                }
+                const box = node.getBoundingClientRect(), svg = node.ownerSVGElement, back = svg && groundOf(svg);
+                return !!box.width && document.elementsFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+                    .some((at) => at !== node && at !== back && svg.contains(at) && /^(rect|circle|ellipse|polygon|path)$/.test(at.localName) && (read(getComputedStyle(at).fill)?.a ?? 0) >= 0.6 && small(at, svg));
+            };
             const groundOnce = (seen, chain) => {
                 looked = true;
                 const grounds = [...chain.map((node) => seen.get(node)?.bg), ...chain.filter((node) => node.localName === 'svg').map((svg) => seen.get(groundOf(svg))?.fill)].map(read).filter((k) => k && grayish(lab(k.hex)));
-                const words = [...seen.values()].filter((s) => s.text).map((s) => read(s.text === 'svg' ? s.fill : s.color)).filter((k) => k && !V.house(k.hex) && grayish(lab(k.hex))).map((k) => lab(k.hex).l).sort((a, b) => a - b);
+                const words = [...seen].filter(([node, s]) => s.text && !onOwn(node, s, chain)).map(([, s]) => read(s.text === 'svg' ? s.fill : s.color)).filter((k) => k && !V.house(k.hex) && grayish(lab(k.hex))).map((k) => lab(k.hex).l).sort((a, b) => a - b);
                 const own = grounds.length ? lab(grounds[0].hex).l : words.length >= 3 && words[words.length >> 1] > 0.7 ? 0.12 : 1;
                 Object.assign(ground, { l: own, dark: own < 0.45 });
             };
@@ -342,8 +420,32 @@
                 // Five or more colors that turn one way in hue as they darken are a ramp (viridis, a heat scale).
                 const byLight = [...order].sort((a, b) => a[1].l - b[1].l), turns = byLight.slice(1).map(([, k], i) => Math.atan2(Math.sin(k.h - byLight[i][1].h), Math.cos(k.h - byLight[i][1].h)));
                 const ramp = order.length >= 5 && byLight.at(-1)[1].l - byLight[0][1].l >= 0.3 && (turns.every((d) => d >= -0.05) || turns.every((d) => d <= 0.05));
-                if (order.length > 12 || ramp) { scaled = true; order.forEach(([hex]) => scale.add(hex)); }
+                // So are two families of hue far apart, three or more colors each running light to dark: a diverging scale.
+                const families = [];
+                for (const entry of order) { const family = families.find((f) => turn(f[0][1].h, entry[1].h) < 0.6); if (family) family.push(entry); else families.push([entry]); }
+                const spread = (family) => Math.max(...family.map(([, k]) => k.l)) - Math.min(...family.map(([, k]) => k.l));
+                const diverging = families.length === 2 && families.every((f) => f.length >= 3 && spread(f) >= 0.2) && turn(families[0][0][1].h, families[1][0][1].h) > 1.5;
+                if (order.length > 12 || ramp || diverging) { scaled = true; order.forEach(([hex]) => scale.add(hex)); }
                 else order.forEach(([hex, k]) => { counted.add(hex); anchor(hex, k); });
+                // The pale end of a scale reads as a gray, but it is the scale's: a fill of a faint hue a scale color has.
+                if (scale.size) {
+                    const hues = [...scale].map(lab);
+                    for (const s of seen.values()) for (const value of s.text === 'svg' ? [s.stop] : [s.fill, s.stop, s.bg]) {
+                        const k = read(value), at = k && lab(k.hex);
+                        if (at && !scale.has(k.hex) && !V.house(k.hex) && grayish(at) && at.c >= 0.008 && hues.some((m) => m.c > at.c && turn(m.h, at.h) < 0.35)) scale.add(k.hex);
+                    }
+                    // So is a neutral cell among a scale's cells, the middle of a diverging scale: a box the size of
+                    // its siblings, most of them in the scale. A few dozen siblings say it; a large grid is not read whole.
+                    const sized = new Map(), cell = (node, s) => read(s.svg ? s.fill : s.bg);
+                    const area = (node) => { if (!sized.has(node)) { const b = node.getBoundingClientRect(); sized.set(node, b.width * b.height); } return sized.get(node); };
+                    for (const [node, s] of seen) {
+                        const k = !s.text && cell(node, s);
+                        if (!k || k.a < 0.6 || scale.has(k.hex) || V.house(k.hex) || !grayish(lab(k.hex)) || (s.svg && (!/^(rect|circle|ellipse|polygon|path)$/.test(node.localName) || node === groundOf(node.ownerSVGElement)))) continue;
+                        const kin = [...(node.parentElement?.children ?? [])].filter((at) => at !== node && at.localName === node.localName && seen.has(at)).slice(0, 48), own = area(node);
+                        const like = kin.filter((at) => { const a = area(at); return own > 0 && a >= own / 4 && a <= own * 4; });
+                        if (like.length >= 4 && like.filter((at) => scale.has(cell(at, seen.get(at))?.hex)).length * 2 > like.length) scale.add(k.hex);
+                    }
+                }
                 if (scale.size > was) for (const key of [...mapped.keys()]) if (scale.has(key.slice(0, 7))) mapped.delete(key);
             };
             const tint = () => {
@@ -406,6 +508,14 @@
                 }
                 // Words the view wrote on a mark of its own take the ink that reads on the mark's new color, as the house's do.
                 for (const [node, s] of seen) {
+                    // In a box of its own color: the nearest opaque ground between the words and the view.
+                    if (s.text === 'html' && !framed.has(node)) {
+                        let box = node;
+                        while (box && box !== view && !framed.has(box) && (read(getComputedStyle(box).backgroundColor)?.a ?? 0) < 0.6) box = box.parentElement;
+                        const back = box && box !== view && !framed.has(box) && read(getComputedStyle(box).backgroundColor), word = read(getComputedStyle(node).color);
+                        if (back && word && grayish(lab(word.hex)) && core.contrast(word.hex, back.hex) < 3) tinted.put(node, 'color', V.inkOn(back.hex));
+                        continue;
+                    }
                     if (s.text !== 'svg' || node.localName !== 'text') continue;
                     const own = read(s.fill);
                     if (!own || !grayish(lab(own.hex))) continue;
@@ -438,7 +548,8 @@
                 for (const node of words) {
                     const px = parseFloat(getComputedStyle(node).fontSize), m = node instanceof SVGElement ? node.getScreenCTM() : null, on = px * (m ? Math.hypot(m.a, m.b) : 1);
                     if (!(px > 0 && on > 0 && on + 0.25 < least)) continue;
-                    const key = node instanceof SVGElement ? node.ownerSVGElement : node;
+                    // Words of one class (the numbers in a plate's wells) are one size too.
+                    const key = node instanceof SVGElement ? node.ownerSVGElement : 'html ' + (node.getAttribute('class') || node.localName);
                     let one = classes.get(key)?.get(px);
                     if (!one) { if (!classes.has(key)) classes.set(key, new Map()); classes.get(key).set(px, (one = { t: 1 })); }
                     raise.set(node, { px, f: least / on, one });
@@ -475,11 +586,17 @@
                     });
                 };
                 const onBefore = new Map(words.filter((node) => raise.has(node) && node instanceof SVGElement).map((node) => [node, new Set(lies(before.get(node), node.ownerSVGElement))]));
+                // Words in a box of a fixed size (a cell, a well, a chip) may not spill out of it, and none may widen the view.
+                const blockOf = (node) => { let at = node; while (at.parentElement && at !== view && /^(inline|contents)$/.test(getComputedStyle(at).display)) at = at.parentElement; return at; };
+                const spill = (at) => Math.max(at.scrollWidth - at.clientWidth, at.scrollHeight - at.clientHeight);
+                const spilt = new Map([...raise.keys()].filter((node) => !(node instanceof SVGElement)).map((node) => [node, spill(blockOf(node))]));
+                const wide = () => view.scrollWidth - view.clientWidth, wideBefore = wide();
                 for (let round = 0; raise.size && round < 4; round++) {
                     for (const [node, r] of raise) grown.put(node, 'font-size', `${r.px * (1 + (r.f - 1) * r.one.t)}px`);
-                    const crowded = new Set(), now = new Map(words.map((node) => [node, boxOf(node)]));
+                    const crowded = new Set(), now = new Map(words.map((node) => [node, boxOf(node)])), wider = spilt.size && wide() > wideBefore + 1;
                     for (const [node, r] of raise) {
-                        if (!(node instanceof SVGElement) || !r.one.t) continue;
+                        if (!r.one.t) continue;
+                        if (spilt.has(node)) { if (wider || spill(blockOf(node)) > spilt.get(node) + 1) crowded.add(r.one); continue; }
                         const svg = node.ownerSVGElement, mine = now.get(node), wall = svg && boxOf(svg);
                         if (wall && past(mine, wall) > past(before.get(node), wall) + 1) crowded.add(r.one);
                         const was = onBefore.get(node);
@@ -546,7 +663,22 @@
                     if (bare) return V.fail('The axes hold no mark.', `${said ? said + '. ' : ''}${how}`);
                     if (said) return V.flaw(`${said}.${moved.length ? ' ' + wordsSaid(moved) : ''}`, how);
                 }
-                if (moved.length) V.flaw(wordsSaid(moved), 'A word the frame cuts reads as another word. Keep every word inside the svg.');
+                const cut = cutParts();
+                if (moved.length || cut) V.flaw([moved.length && wordsSaid(moved), cut].filter(Boolean).join(' '), [moved.length && 'A word the frame cuts reads as another word. Keep every word inside the svg.', cut && 'Draw at the width of #figure and lay out again when it changes: wrap, stack or shrink what is wide. The frame never scrolls sideways.'].filter(Boolean).join(' '));
+            };
+            // What lies past the frame's right edge is cut, as the page never scrolls sideways: the parts drawn there, unless a
+            // box of the view's own that scrolls or clips holds them.
+            const cutParts = () => {
+                const edge = main.getBoundingClientRect().right + 1, parts = [];
+                const held = (node) => { for (let at = node.parentElement; at && at !== view; at = at.parentElement) if (getComputedStyle(at).overflowX !== 'visible' && at.getBoundingClientRect().right <= edge) return true; return false; };
+                for (const node of view.querySelectorAll('*')) {
+                    if (LONE.test(node.localName) || V.made(node) || (node instanceof SVGElement && node.localName !== 'svg') || node.parentElement?.closest('svg')) continue;
+                    if (node.children.length && !/^(svg|canvas|img|video|table|iframe)$/.test(node.localName)) continue;
+                    const box = node.getBoundingClientRect(), cs = getComputedStyle(node);
+                    if (box.width > 0 && box.right > edge && cs.visibility !== 'hidden' && +cs.opacity > 0 && cs.position !== 'fixed' && !held(node)) parts.push(node);
+                }
+                if (!parts.length) return '';
+                return `At ${Math.round(main.clientWidth)}px ${parts.length === 1 ? '1 part of the view lies' : `${parts.length} parts of the view lie`} past the frame's right edge and ${parts.length === 1 ? 'is' : 'are'} cut: the view is ${Math.ceil(view.scrollWidth)} px wide.`;
             };
             // A window with no width is hidden, not empty.
             setTimeout(() => {

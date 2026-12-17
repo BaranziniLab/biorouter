@@ -663,13 +663,14 @@ async fn a_custom_view_of_its_own_style_is_told_what_the_page_fitted() {
     }))
     .await;
     assert!(said.chars().count() <= 400, "{} characters: {said}", said.chars().count());
-    // The page maps its colors and raises its text; the white page and the font are the frame's.
+    // How the drawing meets the frame comes first, with the frame's width; then what the page fitted: the heading,
+    // its colors, and the white page and the font, which are the frame's. The text is said once, in the first sentence.
     assert_eq!(
         said,
-        "Fitted to the house style: 6 colors mapped to the house series and 6 grays to its inks; text under 12 px \
-         on screen raised to 12 px where it has room; the background and font on body replaced by the page's; the \
-         heading that repeats the title hidden. Text at 11px in a viewBox 760 wide reads about 5 px at 360 px before \
-         it is raised; V.figure draws at the width it is given."
+        "At 340 px, a phone's frame (740 at most), this 760-wide viewBox shrinks to 45% and its 11px text to 5 px: \
+         draw at the width of #figure and redraw on resize, as V.figure does. Fitted to the house style: the heading \
+         that repeats the title hidden; 6 colors mapped to the house series and 6 grays to its inks; the background \
+         and font on body replaced by the page's."
     );
 
     let said = custom_said(json!({
@@ -679,12 +680,13 @@ async fn a_custom_view_of_its_own_style_is_told_what_the_page_fitted() {
     .await;
     assert!(said.chars().count() <= 400, "{} characters: {said}", said.chars().count());
     // The page gives the wrapper the house font too, and "Read coverage, variants, and 5-exon gene model" says the
-    // title less its filler words. The note on its viewBox does not fit in what the model reads, so it is left out.
+    // title less its filler words.
     assert_eq!(
         said,
-        "Fitted to the house style: 3 colors mapped to the house series and 8 grays to its inks; text under 12 px on \
-         screen raised to 12 px where it has room; the font system-ui replaced; the background and rounded corners \
-         on the outer div removed; the heading that repeats the title hidden."
+        "At 340 px, a phone's frame (740 at most), this 920-wide viewBox shrinks to 37% and its 10px text to 4 px: \
+         draw at the width of #figure and redraw on resize, as V.figure does. Fitted to the house style: the heading \
+         that repeats the title hidden; 3 colors mapped to the house series and 8 grays to its inks; the font \
+         system-ui replaced; the background and rounded corners on the outer div removed."
     );
 }
 
@@ -810,10 +812,135 @@ async fn a_custom_figure_tells_the_model_what_does_not_fit() {
     .await;
     let said = result_text(&result);
     assert!(
-        said.contains("Do not draw it again to show or confirm it. Fitted to the house style: 6 colors mapped"),
+        said.contains("Do not draw it again to show or confirm it. At 340 px, a phone's frame (740 at most), this"),
         "{said}"
     );
-    assert!(said.contains("the heading that repeats the title hidden."), "{said}");
+    assert!(said.contains("Fitted to the house style: the heading that repeats the title hidden; 6 colors mapped"), "{said}");
+}
+
+#[test]
+fn a_heading_restates_the_title_with_two_of_its_main_words_and_one_new_at_most() {
+    let main = |title: &str| custom_main_words(title);
+    // Round 3's inner headings, each the title in other words.
+    for (title, heading) in [
+        ("Clustered heatmap of 15 genes by 12 samples", "Clustered expression heatmap"),
+        ("Oncoprint: 8 genes across 20 tumor samples", "Oncoprint: alterations across tumor samples"),
+        ("Read coverage and 5-exon gene model with two variants", "Read coverage and gene model across a 5-exon gene"),
+        ("Normal distribution with adjustable standard deviation", "Normal distribution, mean \u{3bc} = 0"),
+    ] {
+        assert!(custom_restates(&main(title), heading), "{heading} says {title}");
+    }
+    // Something new: another subject, a second new word, or one word of the title alone.
+    for (title, heading) in [
+        ("Tumor growth by treatment", "Survival after surgery by stage"),
+        ("Tumor growth by treatment", "Tumor growth in mice by dose and week"),
+        ("Noisy signal over 1,000 time points for three sensors", "Sensor 1"),
+        ("Tumor growth by treatment", "Growth"),
+    ] {
+        assert!(!custom_restates(&main(title), heading), "{heading} says something new");
+    }
+}
+
+#[tokio::test]
+async fn a_custom_heading_that_says_the_title_in_other_words_is_hidden_and_a_new_one_kept() {
+    let hidden = "the heading that repeats the title hidden";
+    // The first bold line of a drawing, an `h3` and a `title`, each the title in other words.
+    for (title, html) in [
+        (
+            "Clustered heatmap of 15 genes by 12 samples",
+            "<svg viewBox=\"0 0 400 300\" width=\"100%\"><text x=\"0\" y=\"22\" font-size=\"18\" font-weight=\"650\" \
+             fill=\"var(--fig-ink)\">Clustered expression heatmap</text><rect x=\"0\" y=\"40\" width=\"40\" height=\"40\" \
+             fill=\"var(--fig-series-1)\"/></svg>",
+        ),
+        (
+            "Normal distribution with adjustable standard deviation",
+            "<div><h3>Normal distribution, mean \u{3bc} = 0</h3><svg viewBox=\"0 0 400 300\" width=\"100%\"></svg></div>",
+        ),
+        (
+            "Oncoprint: 8 genes across 20 tumor samples",
+            "<svg viewBox=\"0 0 400 300\" width=\"100%\"><text x=\"0\" y=\"20\" class=\"title\">Oncoprint: alterations \
+             across tumor samples</text></svg>",
+        ),
+    ] {
+        let said = custom_said(json!({ "title": title, "html": html })).await;
+        assert!(said.contains(hidden), "{title}: {said}");
+    }
+    // A heading that says something new, and a panel's name that is not the drawing's first bold line.
+    for (title, html) in [
+        ("Tumor growth by treatment", "<h3>Tumor growth in mice by dose and week</h3><div id=\"plot\"></div>"),
+        (
+            "Tumor growth by treatment",
+            "<svg viewBox=\"0 0 400 300\" width=\"100%\"><text x=\"0\" y=\"20\" font-weight=\"700\">Panel A</text>\
+             <text x=\"0\" y=\"200\" font-weight=\"700\">Tumor growth</text></svg>",
+        ),
+    ] {
+        let said = custom_said(json!({ "title": title, "html": html })).await;
+        assert!(!said.contains(hidden), "{title}: {said}");
+    }
+}
+
+#[tokio::test]
+async fn a_custom_view_hears_how_it_meets_the_width_of_the_frame() {
+    // A grid whose least width is wider than a phone's frame; a narrow window's rule is the one that holds there.
+    let grid = custom_said(json!({
+        "title": "Plate map",
+        "html": "<div id=\"plate\" class=\"grid\"></div>",
+        "css": ".grid{display:grid;grid-template-columns:34px repeat(12,minmax(44px,1fr));gap:5px}\
+                @media(max-width:720px){.grid{grid-template-columns:28px repeat(12,minmax(34px,1fr));gap:3px}}",
+    }))
+    .await;
+    assert_eq!(
+        grid,
+        "Parts are fixed at 472 px, wider than a phone's frame (about 340 px; 740 at most), so they are cut: draw at \
+         the width of #figure and redraw on resize, as V.figure does."
+    );
+    // A width of its own wider than the frame, set in the markup or by the script.
+    for (html, script) in [
+        ("<div style=\"width:1080px\"><svg viewBox=\"0 0 1020 360\"></svg></div>", None),
+        ("<div id=\"plot\"></div>", Some("document.getElementById('plot').style.width = '1080px';")),
+    ] {
+        let said = custom_said(json!({ "title": "Signal", "html": html, "script": script })).await;
+        assert!(
+            said.starts_with("Parts are fixed at 1080 px, wider than the frame (740 px at most, 340 on a phone)"),
+            "{said}"
+        );
+    }
+    // A drawing scaled down to the frame: its viewBox and what its words read on a phone.
+    let scaled = custom_said(json!({
+        "title": "Signal",
+        "html": "<svg viewBox=\"0 0 1020 360\" style=\"width:100%\"><text x=\"9\" y=\"20\" font-size=\"12\" \
+                 fill=\"var(--fig-ink)\">Sensor 1</text></svg>",
+    }))
+    .await;
+    assert_eq!(
+        scaled,
+        "At 340 px, a phone's frame (740 at most), this 1020-wide viewBox shrinks to 33% and its 12px text to 4 px: \
+         draw at the width of #figure and redraw on resize, as V.figure does."
+    );
+    // A width that shrinks with the frame, and a small drawing whose words a phone still reads, hear nothing.
+    for (html, css) in [
+        ("<div class=\"card\"></div>", ".card { width: 900px; max-width: 100% }"),
+        ("<svg viewBox=\"0 0 400 200\" width=\"100%\"><text font-size=\"14\" fill=\"var(--fig-ink)\">A</text></svg>", ""),
+    ] {
+        assert_eq!(custom_said(json!({ "title": "Signal", "html": html, "css": css })).await, "", "{html}");
+    }
+}
+
+#[tokio::test]
+async fn what_the_page_fitted_is_cut_short_rather_than_left_out() {
+    // A view with much the page fits and a frame sentence: the list keeps its first items within the limit.
+    let said = custom_said(json!({
+        "title": "Signal",
+        "html": "<div style=\"width:1080px;background:#fff;border-radius:12px;box-shadow:0 1px 4px #0002\">\
+                 <svg viewBox=\"0 0 1020 360\" font-family=\"Inter\"><text font-size=\"9\" fill=\"#333\">a</text>\
+                 <rect fill=\"#e41a1c\"/><rect fill=\"#377eb8\"/><rect fill=\"#4daf4a\"/><rect fill=\"#984ea3\"/>\
+                 <text font-family=\"Georgia\" fill=\"#666\" font-size=\"20\" font-weight=\"700\">Signal over time</text></svg></div>",
+        "css": "body { background: #fafafa; font-family: Roboto } .x { color: #123456 }",
+    }))
+    .await;
+    assert!(said.chars().count() <= 400, "{} characters: {said}", said.chars().count());
+    assert!(said.starts_with("Parts are fixed at 1080 px"), "{said}");
+    assert!(said.contains(" Fitted to the house style: "), "{said}");
 }
 
 #[tokio::test]

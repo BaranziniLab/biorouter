@@ -266,6 +266,273 @@ describe.skipIf(!browser)('a custom view inherits the house style', () => {
     expect(shown).toEqual({ title: 'none', sub: 'block' });
   });
 
+  it('hides a heading that says the title in other words, and keeps one that says something new', async () => {
+    const heat = Array.from(
+      { length: 6 },
+      (_, i) =>
+        `<rect x="${i * 40}" y="60" width="40" height="40" fill="rgb(${200 - i * 30}, ${80 + i * 10}, 90)"/>`
+    ).join('');
+    await open(
+      {
+        html:
+          '<svg id="own" viewBox="0 0 620 300" width="100%">' +
+          '<text id="head" x="0" y="22" font-size="18" font-weight="650">Clustered expression heatmap</text>' +
+          '<text id="sub" x="0" y="44" font-size="12" fill="#6b7280">Plausible example data: z-scored expression</text>' +
+          `${heat}</svg>`,
+      },
+      {},
+      760,
+      'Clustered heatmap of 15 genes by 12 samples'
+    );
+    const drawn = await page.evaluate(() => ({
+      head: getComputedStyle(document.querySelector('#head')!).display,
+      sub: getComputedStyle(document.querySelector('#sub')!).display,
+      lifted: document.querySelector('main.fig > h1 + p.fig-sub')?.textContent ?? null,
+    }));
+    // The drawing's own title is hidden, and the line under it is printed under the page's title.
+    expect(drawn).toEqual({
+      head: 'none',
+      sub: 'none',
+      lifted: 'Plausible example data: z-scored expression',
+    });
+
+    // An HTML heading that says it again in other words.
+    await open(
+      {
+        html: '<div><h3 id="h">Normal distribution, mean μ = 0</h3><p>Move the slider.</p><svg></svg></div>',
+      },
+      {},
+      760,
+      'Normal distribution with adjustable standard deviation'
+    );
+    expect(await styleOf('#h', 'display')).toEqual(['none']);
+
+    // Something new, and a row of panel names, stay.
+    await open(
+      {
+        html:
+          '<div><h3 id="h">Tumor growth in mice by dose and week</h3><svg id="own" viewBox="0 0 600 200" width="100%">' +
+          ['Tumor growth A', 'Tumor growth B', 'Tumor growth C']
+            .map((t, i) => `<text class="p" x="${i * 200}" y="20" font-weight="700">${t}</text>`)
+            .join('') +
+          '</svg></div>',
+      },
+      {},
+      760,
+      'Tumor growth by treatment'
+    );
+    expect(
+      (await styleOf('#h, #own .p', 'display')).filter((shown) => shown !== 'none')
+    ).toHaveLength(4);
+    expect(await page.locator('p.fig-sub').count()).toBe(0);
+  });
+
+  it("keeps the band of the page's title and subtitle clear of the drawing's own words", async () => {
+    // As inset-zoom-s1 drew it: its own title and a long line under it, which ran into the panels' names.
+    await open(
+      {
+        html:
+          '<div style="width:100%;max-width:1080px"><svg id="own" viewBox="0 0 1020 360" style="width:100%">' +
+          '<text x="510" y="24" text-anchor="middle" font-size="18" font-weight="700">Noisy signal over 1,000 time points for three sensors</text>' +
+          '<text id="sub" x="510" y="43" text-anchor="middle" font-size="12" fill="var(--br-text-muted)">Synthetic deterministic example data; first panel includes an inset zoom for time 400–450.</text>' +
+          [204, 510, 816]
+            .map(
+              (x, i) =>
+                `<text class="panel" x="${x}" y="45" text-anchor="middle" font-size="14" font-weight="650">Sensor ${i + 1}</text>` +
+                `<rect x="${x - 146}" y="58" width="292" height="210" fill="none" stroke="#ccc"/>`
+            )
+            .join('') +
+          '</svg></div>',
+      },
+      {},
+      760,
+      'Noisy signal over 1,000 time points for three sensors'
+    );
+    const boxes = await page.evaluate(() => {
+      const box = (node: Element) => node.getBoundingClientRect();
+      const meets = (a: DOMRect, b: DOMRect) =>
+        a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom;
+      const band = [
+        document.querySelector('main.fig > h1')!,
+        document.querySelector('p.fig-sub')!,
+      ].map(box);
+      const words = [...document.querySelectorAll('#own text')]
+        .filter((node) => getComputedStyle(node).display !== 'none')
+        .map(box);
+      return {
+        lifted: document.querySelector('p.fig-sub')?.textContent,
+        clear:
+          words.every((w) => band.every((b) => !meets(w, b))) &&
+          words.every((w, i) => words.every((v, j) => i === j || !meets(w, v))),
+      };
+    });
+    expect(boxes).toEqual({
+      lifted:
+        'Synthetic deterministic example data; first panel includes an inset zoom for time 400–450.',
+      clear: true,
+    });
+  });
+
+  it('keeps a ramp a ramp in both modes, white words on its dark cells and all', async () => {
+    const stops = [
+      [237, 244, 251],
+      [184, 215, 239],
+      [106, 174, 214],
+      [43, 108, 158],
+    ];
+    const at = (t: number) => {
+      const p = Math.min(2, Math.floor(t * 3)),
+        f = t * 3 - p;
+      return `rgb(${[0, 1, 2].map((i) => Math.round(stops[p][i] + (stops[p + 1][i] - stops[p][i]) * f)).join(', ')})`;
+    };
+    const cells = Array.from({ length: 24 }, (_, i) => i / 23);
+    const parts = {
+      html:
+        '<div id="plate" style="display:grid;grid-template-columns:repeat(12,40px);gap:4px">' +
+        cells
+          .map(
+            (t) =>
+              `<div class="well" style="height:40px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;background:${at(t)};color:${t > 0.62 ? 'white' : 'var(--fig-ink)'}">${Math.round(18000 + t * 17000)}</div>`
+          )
+          .join('') +
+        '</div><svg id="heat" viewBox="0 0 400 40" width="400">' +
+        [1, 2, 3, 4, 5]
+          .map((n) => `<rect x="${(n - 1) * 80}" width="80" height="40" fill="var(--heat-${n})"/>`)
+          .join('') +
+        '</svg>',
+    };
+    for (const mode of ['light', 'dark'] as const) {
+      await open(parts, { mode });
+      const ink = rgb(house(mode).ink);
+      const seen = await page.evaluate(() => {
+        const lum = (c: string) => {
+          const [r, g, b] = (c.match(/[\d.]+/g) ?? []).slice(0, 3).map((v) => {
+            const s = +v / 255;
+            return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const contrast = (a: string, b: string) => {
+          const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+          return (x + 0.05) / (y + 0.05);
+        };
+        const wells = [...document.querySelectorAll('.well')].map((node) => getComputedStyle(node));
+        return {
+          wells: wells.map((s) => s.backgroundColor),
+          words: Math.min(...wells.map((s) => contrast(s.color, s.backgroundColor))),
+          heat: [...document.querySelectorAll('#heat rect')].map(
+            (node) => getComputedStyle(node).fill
+          ),
+          heatLight: [...document.querySelectorAll('#heat rect')].map((node) =>
+            lum(getComputedStyle(node).fill)
+          ),
+        };
+      });
+      // The cells keep the colors the view gave them, pale end included, and every number reads on its cell.
+      expect(seen.wells).toEqual(cells.map(at));
+      expect(seen.words).toBeGreaterThanOrEqual(3);
+      // A ramp's steps the view never defined take the house ramp, in order, and never the ink.
+      expect(seen.heat).not.toContain(ink);
+      expect(new Set(seen.heat).size).toBe(5);
+      const light = seen.heatLight;
+      expect(
+        light.every((l, i) => i === 0 || l < light[i - 1]) ||
+          light.every((l, i) => i === 0 || l > light[i - 1])
+      ).toBe(true);
+    }
+  });
+
+  it('keeps the neutral middle of a diverging scale with its scale, and the ground the ground', async () => {
+    // Blue through a plain near-white to red, as a z-score heatmap is drawn, on a white ground of its own.
+    const blue = [69, 117, 180],
+      red = [215, 48, 39],
+      mid = [247, 247, 247];
+    const mix = (a: number[], t: number) => a.map((v, i) => Math.round(v + (mid[i] - v) * t));
+    const fills = [
+      ...[0, 0.25, 0.5, 0.75].map((t) => mix(blue, t)),
+      mid,
+      mid,
+      ...[0.75, 0.5, 0.25, 0].map((t) => mix(red, t)),
+    ].map((c) => `rgb(${c.join(', ')})`);
+    const parts = {
+      html:
+        '<svg id="heat" viewBox="0 0 400 80" width="400"><rect id="back" width="400" height="80" fill="#ffffff"/>' +
+        fills
+          .map(
+            (fill, i) =>
+              `<rect class="cell" x="${i * 40}" y="20" width="40" height="40" fill="${fill}"/>`
+          )
+          .join('') +
+        '</svg>',
+    };
+    for (const mode of ['light', 'dark'] as const) {
+      await open(parts, { mode });
+      // Every cell keeps its color in both modes, the plain middle ones too.
+      expect(await styleOf('#heat .cell', 'fill')).toEqual(fills);
+      if (mode === 'dark')
+        expect(await styleOf('#back', 'fill')).not.toEqual(['rgb(255, 255, 255)']);
+    }
+  });
+
+  it('raises small words only as far as their box holds them, and says what the frame cuts', async () => {
+    const heard: string[] = [];
+    const wrapper = 'http://figure.test/host';
+    await page.route(wrapper, (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: '<body style="margin:0"><iframe id="f" src="/" style="border:0;width:360px;height:520px"></iframe></body>',
+      })
+    );
+    await page.exposeFunction('heardFlaw', (text: string) => heard.push(text));
+    html = documentOf(
+      {
+        html:
+          '<div id="plate" style="display:grid;grid-template-columns:28px repeat(12,30px);gap:3px">' +
+          '<div></div>' +
+          Array.from(
+            { length: 12 },
+            () =>
+              '<div class="well" style="height:34px;display:flex;align-items:center;justify-content:center;font-size:9px;overflow:hidden">18420</div>'
+          ).join('') +
+          '</div><p id="free" style="font-size:9px">A note with room</p>',
+      },
+      'Plate',
+      {}
+    );
+    await page.setViewportSize({ width: 360, height: 560 });
+    await page.addInitScript(() => {
+      addEventListener('message', (event) => {
+        const data = event.data as { type?: string; payload?: { message?: string } };
+        if (data?.type === 'biorouter-viz-render-error')
+          (window as unknown as { heardFlaw: (t: string) => void }).heardFlaw(
+            String(data.payload?.message)
+          );
+      });
+    });
+    await page.goto(wrapper);
+    const frame = page.frame({ url: HOST })!;
+    await frame.waitForFunction(() => document.fonts.status === 'loaded');
+    await page.waitForTimeout(1900);
+    const seen = await frame.evaluate(() => {
+      const well = document.querySelector('.well') as HTMLElement;
+      return {
+        well: parseFloat(getComputedStyle(well).fontSize),
+        spills: well.scrollWidth > well.clientWidth + 1,
+        free: parseFloat(getComputedStyle(document.querySelector('#free')!).fontSize),
+      };
+    });
+    // The numbers grow only while they stay inside their wells; the free line is raised to 12 px.
+    expect(seen.spills).toBe(false);
+    expect(seen.well).toBeGreaterThanOrEqual(9);
+    expect(seen.well).toBeLessThan(12);
+    expect(seen.free).toBe(12);
+    // Wells past the frame's right edge are cut, and the chat hears of it.
+    expect(heard.join(' ')).toMatch(
+      /parts of the view lie past the frame's right edge and are cut/
+    );
+    await page.unroute(wrapper);
+  });
+
   it('leaves a scale as it is', async () => {
     const ramp = ['#440154', '#3b528b', '#21918c', '#5ec962', '#fde725', '#2c728e', '#472d7b'];
     await open({

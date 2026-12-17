@@ -21,12 +21,18 @@ const CUSTOM_IS_OFFLINE: &str =
 /// shadow or filter on the page, the figure (`#figure`) or the one element that wraps the whole view (marked
 /// `data-fig-frame` by the page), and the figure's font on the page and its own title and caption. Nothing inside the
 /// wrapper is touched, so a diagram's boxes keep their edges and a sequence keeps its font. `custom_findings` names
-/// what it replaces.
+/// what it replaces. A drawing's own line under its own title, once that title is hidden, is printed under the page's
+/// (`p.fig-sub`), so the band the two take is the frame's and nothing of the view is drawn over them.
 const CUSTOM_FRAME: &str = "html { background: var(--fig-ground) !important }
 html:is(.fig-hosted, .fig-panel), body, main.fig, #figure, #figure > [data-fig-frame] { background: transparent !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; filter: none !important }
 html, body, main.fig, #figure, #figure > [data-fig-frame]:not(:focus-visible) { outline: 0 !important }
 html, body, main.fig, main.fig > :is(h1, p), #figure { font-family: var(--fig-font) !important }
-main.fig > h1 { color: var(--fig-ink) }";
+main.fig > h1 { color: var(--fig-ink) }
+main.fig > p.fig-sub { margin: -4px 0 12px }";
+
+/// The frame a figure draws in, in pixels: about this wide on a phone, and at most this wide in the chat and the panel.
+const CUSTOM_FRAME_PHONE: f64 = 340.0;
+const CUSTOM_FRAME_WIDEST: f64 = 740.0;
 
 /// Words a heading may add to or drop from the title and still say it; the page's own list is the same.
 const TITLE_FILLER: &str = "a an and at by for from in of on or the to versus vs with";
@@ -235,6 +241,26 @@ fn custom_title_words(text: &str) -> String {
         .join(" ")
 }
 
+/// The words that carry a line's meaning, as the page reads them: two letters or more, and not a number.
+fn custom_main_words(text: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    for word in custom_title_words(text).split(' ') {
+        if word.chars().count() > 1 && !word.chars().all(char::is_numeric) && !words.iter().any(|seen| seen == word) {
+            words.push(word.to_owned());
+        }
+    }
+    words
+}
+
+/// Whether a heading says the title again in other words, as the page decides it: two of the title's main words and
+/// one more at most. "Clustered expression heatmap" restates "Clustered heatmap of 15 genes"; a second new word says
+/// something new.
+fn custom_restates(title: &[String], line: &str) -> bool {
+    let own = custom_main_words(line);
+    let shared = own.iter().filter(|word| title.contains(word)).count();
+    shared >= 2 && own.len() - shared <= 1
+}
+
 /// What a view writes that the figure style does not, collected from all of its parts.
 #[derive(Default)]
 struct CustomSeen {
@@ -244,6 +270,8 @@ struct CustomSeen {
     sizes: Vec<(f64, bool)>,
     /// The widest fixed `viewBox` the view gives an `svg`.
     view_width: f64,
+    /// The widest width in pixels the view fixes on a part of itself, which the frame cuts rather than shrinks.
+    fixed_width: f64,
     /// Font families other than the figure's, by their first name.
     fonts: Vec<String>,
     /// What the frame replaces, and where the view set it.
@@ -352,6 +380,77 @@ impl CustomSeen {
     }
 }
 
+/// A pixel length (`44px`), or nothing for any other unit.
+fn custom_px(value: &str) -> Option<f64> {
+    value.trim().strip_suffix("px")?.trim().parse().ok().filter(|px: &f64| px.is_finite())
+}
+
+/// The width one rule or one element's own style fixes, in pixels: a `width` no `max-width` in percent lets shrink, a
+/// `min-width`, or the least a grid's columns and gaps take (`34px repeat(12, minmax(44px, 1fr))` with a 5px gap is
+/// 622). Zero where it fixes none.
+fn custom_fixed_width(declarations: &[(String, String)]) -> f64 {
+    let value = |name: &str| declarations.iter().rev().find(|(property, _)| property == name).map(|(_, value)| value.as_str());
+    let shrinks = value("max-width").is_some_and(|max| max.contains('%') || max.contains("vw"));
+    let gap = value("column-gap")
+        .or_else(|| value("gap").map(|gap| gap.split_whitespace().last().unwrap_or(gap)))
+        .and_then(custom_px)
+        .unwrap_or(0.0);
+    let mut width = value("min-width").and_then(custom_px).unwrap_or(0.0);
+    if !shrinks {
+        width = width.max(value("width").and_then(custom_px).unwrap_or(0.0));
+    }
+    if let Some(columns) = value("grid-template-columns") {
+        let (least, tracks) = custom_grid_least(columns);
+        if tracks > 0 {
+            width = width.max(least + gap * (tracks - 1) as f64);
+        }
+    }
+    width
+}
+
+/// The least width a grid's track list takes and how many tracks it has: a track's own pixels, or a `minmax()`'s
+/// least; `repeat(n, …)` counts n times. A track that grows from nothing (`1fr`, `auto`) takes none.
+fn custom_grid_least(tracks: &str) -> (f64, usize) {
+    // The tracks at the outer level, a function and its arguments as one.
+    let mut items: Vec<String> = Vec::new();
+    let (mut depth, mut item) = (0usize, String::new());
+    for c in tracks.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if c.is_whitespace() && depth == 0 {
+            if !item.is_empty() {
+                items.push(std::mem::take(&mut item));
+            }
+        } else {
+            item.push(c);
+        }
+    }
+    items.extend((!item.is_empty()).then_some(item));
+    let (mut least, mut count) = (0.0, 0usize);
+    for item in items {
+        let lower = item.to_ascii_lowercase();
+        let inner = |name: &str| lower.strip_prefix(name).and_then(|rest| rest.strip_suffix(')')).map(str::to_owned);
+        if let Some(inner) = inner("repeat(") {
+            let Some((times, track)) = inner.split_once(',') else { continue };
+            // `auto-fill` and `auto-fit` make as many as fit, so at least one.
+            let times = times.trim().parse::<usize>().unwrap_or(1).min(1000);
+            let (one, tracks) = custom_grid_least(track);
+            least += one * times as f64;
+            count += tracks * times;
+        } else if let Some(inner) = inner("minmax(") {
+            least += inner.split(',').next().and_then(custom_px).unwrap_or(0.0);
+            count += 1;
+        } else if !lower.starts_with('[') {
+            least += custom_px(&lower).unwrap_or(0.0);
+            count += 1;
+        }
+    }
+    (least, count)
+}
+
 /// `var(...)` and `url(...)` taken out of a value: a `var(--fig-ink, #333)` uses the figure's color, and
 /// `url(#fade)` names a pattern.
 fn custom_without_references(text: &str) -> String {
@@ -430,7 +529,7 @@ fn custom_findings(data: &CustomData, libraries: &[CustomLibrary]) -> String {
     static HEADING: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?is)<h[1-3]\b[^>]*>(.*?)</h[1-3]\s*>").unwrap());
     static SVG_TEXT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?is)<text\b[^>]*>(.*?)</text\s*>").unwrap());
+        LazyLock::new(|| Regex::new(r"(?is)<text\b([^>]*)>(.*?)</text\s*>").unwrap());
     static MARKUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<[^>]*>").unwrap());
     // In a script: the words it prints, and the sizes, families, view boxes and named colors it sets.
     static PRINTED: LazyLock<Regex> = LazyLock::new(|| {
@@ -446,6 +545,9 @@ fn custom_findings(data: &CustomData, libraries: &[CustomLibrary]) -> String {
         LazyLock::new(|| Regex::new(r#"(?i)\bfont\s*[:=]\s*['"]([^'"]*\d(?:px|pt)[^'"]*)['"]"#).unwrap());
     static SCRIPT_VIEW_BOX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"(?i)viewbox\\?['"]?\s*[:,=]\s*\\?['"]([-\d.,\s]+)['"\\]"#).unwrap());
+    static SCRIPT_WIDTH: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)(?:\.style\.(?:min)?width\s*=\s*|\.style\(\s*['"](?:min-)?width['"]\s*,\s*)['"`](\d+(?:\.\d+)?)px"#).unwrap()
+    });
     static SCRIPT_NAMED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?i)[\w-]*(?:fill|stroke|colou?r|background)[\w-]*\\?['"]?\s*[:,=]\s*\\?['"]([a-z]+)\\?['"]"#)
             .unwrap()
@@ -486,7 +588,9 @@ fn custom_findings(data: &CustomData, libraries: &[CustomLibrary]) -> String {
         }
     };
 
-    // Styles: what each rule sets, and on what.
+    // Styles: what each rule sets, and on what. A selector's fixed width is the least its rules give it: a rule for a
+    // narrow window (`@media (max-width: 720px)`) is the one that holds on a phone.
+    let mut fixed: Vec<(String, f64)> = Vec::new();
     for style in &parts.styles {
         for (selector, declarations) in custom_rules(style) {
             let frame = custom_frame_of(&selector, wrapper.as_ref());
@@ -494,8 +598,16 @@ fn custom_findings(data: &CustomData, libraries: &[CustomLibrary]) -> String {
             for (property, value) in &declarations {
                 declaration(&mut seen, property, value, frame, &|| selector.clone(), svg);
             }
+            let width = custom_fixed_width(&declarations);
+            match fixed.iter_mut().find(|(seen, _)| *seen == selector) {
+                Some((_, least)) if width > 0.0 => *least = least.min(width),
+                Some(_) => {}
+                None if width > 0.0 => fixed.push((selector.clone(), width)),
+                None => {}
+            }
         }
     }
+    seen.fixed_width = fixed.iter().map(|(_, width)| *width).fold(0.0, f64::max);
 
     // Markup: each element's own style and the attributes SVG draws with.
     for tag in TAG.captures_iter(&parts.markup) {
@@ -508,9 +620,16 @@ fn custom_findings(data: &CustomData, libraries: &[CustomLibrary]) -> String {
         for (attribute, value) in custom_attributes(&tag[2]) {
             match attribute.as_str() {
                 "style" => {
-                    for (property, value) in custom_declarations(&value) {
+                    let declarations = custom_declarations(&value);
+                    seen.fixed_width = seen.fixed_width.max(custom_fixed_width(&declarations));
+                    for (property, value) in declarations {
                         declaration(&mut seen, &property, &value, frame, &|| format!("the outer {name}"), svg);
                     }
+                }
+                // An `svg` of a width in pixels keeps it, whatever its viewBox.
+                "width" if name == "svg" => {
+                    let width = custom_px(&value).or_else(|| value.trim().parse().ok()).unwrap_or(0.0);
+                    seen.fixed_width = seen.fixed_width.max(width);
                 }
                 "font-size" => seen.size(&value, true, true),
                 "font-family" => seen.family(&value),
@@ -547,23 +666,48 @@ fn custom_findings(data: &CustomData, libraries: &[CustomLibrary]) -> String {
         for view_box in SCRIPT_VIEW_BOX.captures_iter(script) {
             seen.view_box(&view_box[1]);
         }
+        for width in SCRIPT_WIDTH.captures_iter(script) {
+            seen.fixed_width = seen.fixed_width.max(width[1].parse().unwrap_or(0.0));
+        }
     }
 
     // A heading of the view's own that says the title again: an `h1` to `h3`, an element of class `title`, an SVG
-    // text, or words a script prints.
+    // text, or words a script prints. A heading, a `title` and the first bold or large SVG text may say it in other
+    // words too (`headings`), as the page reads the first large or bold line above the drawing.
     let title = custom_title_words(&data.title);
     if !title.is_empty() {
         let mut printed: Vec<String> = Vec::new();
+        let mut headings: Vec<String> = Vec::new();
+        let opening = |attributes: &str| {
+            custom_attributes(attributes).iter().any(|(name, value)| match name.as_str() {
+                "font-size" => value.trim_end_matches("px").trim().parse::<f64>().is_ok_and(|px| px >= 16.0),
+                "font-weight" => value == "bold" || value.parse::<f64>().is_ok_and(|weight| weight >= 600.0),
+                "class" => value.split_whitespace().any(|class| class.contains("title") || class.contains("head")),
+                "style" => custom_declarations(value).iter().any(|(property, value)| {
+                    (property == "font-weight" && (value == "bold" || value.parse::<f64>().is_ok_and(|weight| weight >= 600.0)))
+                        || (property == "font-size" && value.trim_end_matches("px").trim().parse::<f64>().is_ok_and(|px| px >= 16.0))
+                }),
+                _ => false,
+            })
+        };
         for text in std::iter::once(&parts.markup).chain(&parts.scripts) {
-            printed.extend(HEADING.captures_iter(text).map(|found| found[1].to_owned()));
-            printed.extend(SVG_TEXT.captures_iter(text).map(|found| found[1].to_owned()));
+            let found: Vec<String> = HEADING.captures_iter(text).map(|found| found[1].to_owned()).collect();
+            headings.extend(found.iter().cloned());
+            printed.extend(found);
+            let texts: Vec<_> = SVG_TEXT.captures_iter(text).collect();
+            if let Some(first) = texts.iter().find(|found| opening(&found[1])) {
+                headings.push(first[2].to_owned());
+            }
+            printed.extend(texts.iter().map(|found| found[2].to_owned()));
             for tag in TAG.captures_iter(text) {
                 let class = custom_attributes(&tag[2]).into_iter().find(|(name, _)| name == "class");
                 if class.is_some_and(|(_, class)| class.split_whitespace().any(|class| class == "title")) {
                     // ASCII case only, so a place in the folded text is the same place in the text.
                     let rest = text.get(tag.get(0).unwrap().end()..).unwrap_or_default();
                     let close = rest.to_ascii_lowercase().find(&format!("</{}", tag[1].to_ascii_lowercase()));
-                    printed.push(rest.get(..close.unwrap_or(rest.len())).unwrap_or(rest).to_owned());
+                    let words = rest.get(..close.unwrap_or(rest.len())).unwrap_or(rest).to_owned();
+                    headings.push(words.clone());
+                    printed.push(words);
                 }
             }
         }
@@ -572,10 +716,10 @@ fn custom_findings(data: &CustomData, libraries: &[CustomLibrary]) -> String {
                 PRINTED.captures_iter(script).filter_map(|found| found.iter().skip(1).flatten().next().map(|m| m.as_str().to_owned())),
             );
         }
-        seen.repeats_title = printed.iter().any(|words| {
-            let words = MARKUP.replace_all(words, " ").replace("&amp;", "&").replace("&nbsp;", " ");
-            format!(" {} ", custom_title_words(&words)).contains(&format!(" {title} "))
-        });
+        let plain = |words: &str| MARKUP.replace_all(words, " ").replace("&amp;", "&").replace("&nbsp;", " ");
+        let main = custom_main_words(&data.title);
+        seen.repeats_title = printed.iter().any(|words| format!(" {} ", custom_title_words(&plain(words))).contains(&format!(" {title} ")))
+            || headings.iter().any(|words| custom_restates(&main, &plain(words)));
     }
 
     custom_sentences(&seen, custom_failures(data, libraries))
@@ -864,8 +1008,8 @@ fn custom_house(same: &str) -> bool {
     HOUSE.iter().any(|hex| hex == same)
 }
 
-/// What the page fits to the house style, in one sentence, after what it cannot mend; whole sentences only, at most
-/// `MAX_CUSTOM_FINDINGS` characters.
+/// What the page fits to the house style, in one sentence, after what it cannot mend and how the view meets the frame;
+/// whole sentences only, at most `MAX_CUSTOM_FINDINGS` characters, and the fitted list cut short from its end to fit.
 fn custom_sentences(seen: &CustomSeen, failures: Vec<String>) -> String {
     let list = |items: &[String]| match items {
         [] => String::new(),
@@ -916,21 +1060,39 @@ fn custom_sentences(seen: &CustomSeen, failures: Vec<String>) -> String {
     let smallest = |svg_only: bool| {
         seen.sizes.iter().filter(|(_, svg)| *svg || !svg_only).map(|(px, _)| *px).reduce(f64::min)
     };
-    let mut narrow = None;
-    match (smallest(true), smallest(false)) {
-        (Some(px), _) if seen.view_width > 700.0 && px * 360.0 / seen.view_width < 11.0 => {
-            fitted.push("text under 12 px on screen raised to 12 px where it has room".to_owned());
-            narrow = Some(format!(
-                "Text at {}px in a viewBox {} wide reads about {} px at 360 px before it is raised; V.figure draws at \
-                 the width it is given.",
-                number(px),
-                number(seen.view_width),
-                (px * 360.0 / seen.view_width).round().max(1.0),
-            ));
+    // The frame's width, and how this view meets it: a part fixed wider than a phone's frame is cut there, and a
+    // drawing wider than the frame, or whose words a phone would shrink past reading, is scaled down to a thumbnail.
+    let (phone, widest) = (CUSTOM_FRAME_PHONE, CUSTOM_FRAME_WIDEST);
+    let redraw = "draw at the width of #figure and redraw on resize, as V.figure does.";
+    let width = seen.view_width;
+    let shrunk = smallest(true).filter(|px| width > 0.0 && px * phone / width < 9.0);
+    let fit = if seen.fixed_width > phone {
+        let frame = match seen.fixed_width > widest {
+            true => format!("the frame ({widest} px at most, {phone} on a phone)"),
+            false => format!("a phone's frame (about {phone} px; {widest} at most)"),
+        };
+        Some(format!("Parts are fixed at {} px, wider than {frame}, so they are cut: {redraw}", number(seen.fixed_width)))
+    } else {
+        (width > widest || shrunk.is_some()).then(|| {
+            let words = shrunk.map_or(String::new(), |px| {
+                format!(" and its {}px text to {} px", number(px), (px * phone / width).round().max(1.0))
+            });
+            format!(
+                "At {phone} px, a phone's frame ({widest} at most), this {}-wide viewBox shrinks to {}%{words}: {redraw}",
+                number(width),
+                (phone / width * 100.0).round(),
+            )
+        })
+    };
+    // Said once: where the frame sentence names the text, the list does not. It goes last, as the least of the list.
+    let raised = match (smallest(true), smallest(false)) {
+        (Some(_), _) if fit.is_some() && shrunk.is_some() => None,
+        (Some(px), _) if width > 700.0 && px * 360.0 / width < 11.0 => {
+            Some("text under 12 px on screen raised to 12 px where it has room")
         }
-        (_, Some(px)) if px < 12.0 => fitted.push("text under 12 px raised to 12 px where it has room".to_owned()),
-        _ => {}
-    }
+        (_, Some(px)) if px < 12.0 => Some("text under 12 px raised to 12 px where it has room"),
+        _ => None,
+    };
     if !seen.fonts.is_empty() {
         let fonts: Vec<String> = seen.fonts.iter().take(2).cloned().collect();
         let noun = if fonts.len() == 1 { "font" } else { "fonts" };
@@ -942,21 +1104,32 @@ fn custom_sentences(seen: &CustomSeen, failures: Vec<String>) -> String {
         let done = if seen.replaced.contains(&"font") { "replaced by the page's" } else { "removed" };
         fitted.push(format!("the {} on {} {done}", list(&what), list(&on)));
     }
+    // First, as the one the model must not draw again.
     if seen.repeats_title {
-        fitted.push("the heading that repeats the title hidden".to_owned());
+        fitted.insert(0, "the heading that repeats the title hidden".to_owned());
     }
-    if !fitted.is_empty() {
-        sentences.push(format!("Fitted to the house style: {}.", fitted.join("; ")));
-    }
-    sentences.extend(narrow);
+    fitted.extend(raised.map(str::to_owned));
+    // How the view meets the frame comes before what the page fitted: it is the one the model must act on.
+    sentences.extend(fit);
     let mut said = String::new();
-    for sentence in sentences {
+    let mut say = |sentence: &str| {
         let length = said.chars().count() + usize::from(!said.is_empty()) + sentence.chars().count();
-        if length <= MAX_CUSTOM_FINDINGS {
+        let fits = length <= MAX_CUSTOM_FINDINGS;
+        if fits {
             if !said.is_empty() {
                 said.push(' ');
             }
-            said.push_str(&sentence);
+            said.push_str(sentence);
+        }
+        fits
+    };
+    for sentence in sentences {
+        say(&sentence);
+    }
+    // What the page fitted, as much of it as there is room for, the first items first.
+    for keep in (1..=fitted.len()).rev() {
+        if say(&format!("Fitted to the house style: {}.", fitted[..keep].join("; "))) {
+            break;
         }
     }
     said
