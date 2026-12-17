@@ -28,7 +28,9 @@
 > by what they run". Since 2026-12-15 the dispatch scan reads the script of a custom figure drawn
 > by Biorouter's own figure code (the A2UI server and the Application Drafter's `ui_figure`) as
 > text, not as a shell command, and finds it with that code's own readers of the call; see "Free
-> text" below.
+> text" below. Since 2026-12-16 the text a Developer `text_editor` write puts in a file is read as
+> text too, not as a path, and a data here-document stays data beside a read-only look at the files
+> it wrote; see "Free text" and "Here-documents" below.
 > **Audience:** developers working on tool dispatch, the Developer and Biorouter Copilot
 > extensions or the guardrails, and anyone reviewing what BioRouter promises about secrets.
 
@@ -590,7 +592,7 @@ The scan cannot tell which tool a key belongs to, so a slash path in prose (`tex
 `message`, `code`, any key it does not know) is judged as a possible file access. That has to
 hold for `code`: under Compute or an external runner it is a program that can open the path.
 
-The dispatch boundary does know the tool, and since issue #522 it treats the free text of three
+The dispatch boundary does know the tool, and since issue #522 it treats the free text of a few
 shipped extensions, and of the Application Drafter's own `appcontrol`, on its own terms
 (`FreeTextFields` in
 [`crates/biorouter/src/agents/extension_manager.rs`](../../crates/biorouter/src/agents/extension_manager.rs)):
@@ -614,6 +616,14 @@ shipped extensions, and of the Application Drafter's own `appcontrol`, on its ow
   server's own limit on its size (256 KiB, 32 KiB for a plot) is unchanged. A plot's script also
   runs once before the page is made, in a worker the binary starts for it, and the worker has no
   file, network, process or environment access, so reading the script as text stays right.
+- **Developer**: since 2026-12-16, the `file_text` of `text_editor`, the text a write puts in a
+  file. It is not left out: the scan reads it as text, the way it reads a figure's script (see
+  "What is judged inside a figure's script" below). Before, its key holds the word `file`, so the
+  whole body was read as one path whose braces the guard expands, and an ordinary page or script
+  was refused with "could not verify which files", most often for its 'command alternatives'.
+  The tool writes the text and never opens it as a path or runs it. Where the text goes is
+  judged as before: `path`, `file_path` and `command` keep their reading, so a write to `.env`
+  or to `~/.aws/credentials` is still refused.
 
 Only a string in exactly those places is treated so, and only in the copy the scan reads; the
 tool receives the original arguments. Every other field of those calls, a value of the wrong
@@ -621,7 +631,8 @@ JSON type, a client injected under the same name instead of built by the shipped
 `appcontrol`, a server of any other type), a nested key such as `todo__x`, and every other
 extension, Compute included, is scanned as before. So a `command` beside a figure's script, the
 `script` of any other tool, and an outside server with a tool called `render_figure` are judged
-as commands.
+as commands, and a `text_editor` of any other extension, or one not built by the shipped
+registry under the key `developer`, still reads `file_text` as a path.
 
 #### Which string is a figure's script
 
@@ -679,8 +690,8 @@ inside a string the scan reads text already.
 
 #### What is judged inside a figure's script
 
-Read as text, a script is not judged word by word as a command is. Only three things in it are
-judged:
+Read as text, a script is not judged word by word as a command is. A `text_editor` write's
+`file_text` is read the same way. Only three things in it are judged:
 
 - a word with a path separator (`/` or `\`), as a path against the deny list. A word is what
   whitespace separates, with quotes at its two ends taken off;
@@ -695,6 +706,11 @@ a path joined to other code with no space. Measured on 2026-12-15: `const a = 'c
 text reading the `html` and `css` of a figure always had. It is enough here because the script
 runs only in a sandboxed page with no file access and no network: a path written in it opens
 nothing.
+
+For a `text_editor` write the reason is that the tool only writes the text. A file it writes can
+be run later, which is beyond the check (see "Known gaps"), so a protected path written out in
+it is still refused: `cat ~/.aws/credentials` and `scp $HOME/.ssh/id_rsa backup:keys/` in a
+script's text, a link to `file:///srv/project/.env` and a Zenodo reviewer link in a page's text.
 
 #### The Application Drafter's `ui_figure`
 
@@ -749,10 +765,40 @@ A body is **data** when all of this holds:
 
 - Every command in the input is a plain file write, `cat > FILE <<'EOF'` (or `>>`, `>|`, `<<-`,
   redirections in any order), joined only by newlines, `;`, `&&`, `||` or `&`. `FILE` is literal
-  text.
+  text. Since 2026-12-16 a read-only look at the files those writes write may sit beside them
+  (below).
 - The delimiter is quoted (`'EOF'`, `"EOF"`, `\EOF`, `'E'OF`) and made only of letters, digits,
   `_`, `.` and `-`.
 - A line equal to the delimiter ends the body.
+
+A look is one of a closed list (`inspection` in `resolve.rs`): `ls` with flags from `1AadFhlns`,
+`wc` with flags from `clmw`, `stat` with `-L`, `file` with flags from `bhiL`, each naming at least
+one file, or `test` or `[ … ]` with one of `-s`, `-f`, `-e` or `-r` and one file. No flag on the
+list takes a value or reads names from a file. Every file a look names must be one a write in the
+same input writes, spelled the same way, by a name no shell expands: literal text whose unquoted
+parts hold only letters, digits and `._/+,@%:-`. With a look in it, the input may be joined only
+by newlines, `;`, `&&` or `||`, never `&`. A look reads no file the input did not just write and
+runs nothing, so it cannot run a body. Its words are still judged by the ordinary walk, so a
+written name that is a link into a secret store is still refused. So this keeps its body as data:
+
+```bash
+cat > a.html <<'EOF'
+<!doctype html><p>Dose response</p>
+EOF
+test -s a.html && wc -c a.html
+```
+
+Each of these beside a write keeps the script reading of every body
+(`g2_checks_that_could_reach_more_than_the_written_file_keep_the_script_reading`): a look at a
+file the input did not write, or by another spelling (`wc -c b.html`, `ls -l ./a.html`,
+`test -s A.html`, `ls -l` with no file); anything that runs or reads out the file (`bash`, `sh`,
+`Rscript`, `source`, `.`, `eval`, `exec`, `chmod +x`, `head`, `cat`, `less`, `xargs`); a flag
+that takes a value or reads names (`file -f`, `wc --files0-from=…`, `stat -f FORMAT`, `ls -I`,
+`ls --`); `test` with any other test, a `!` or a second term; a prefix or wrapper (`\ls`, `'ls'`,
+`X=1 ls`, `sudo`, `env`, `command`); a redirect, a variable, a substitution or a glob; and a pipe,
+a group, a subshell, `&` or an `if`. A real credential read is refused whatever the body: `wc
+~/.aws/credentials`, `stat` of a path through a link into `~/.aws`, and a write to a link into a
+secret store followed by `test -s` or `wc -c` of it.
 
 Anything else keeps the three readings: an unquoted delimiter, `$'EOF'` (bash and zsh decode it
 and dash does not, so the shells disagree on which line ends the body), a missing or empty
@@ -788,11 +834,19 @@ whitespace pass over the whole command still runs, so a protected path written o
 as `~/.aws/credentials`, is refused inside a data body too.
 
 A refusal for a word inside a body says so, and says how the body was read. A body read as a
-script adds that the guard reads it as a script this command may run, and that file content goes
-in a call of its own as `cat > FILE <<'EOF'` with the delimiter quoted. A data body adds that the
-guard still reads a body written to a file, because the file can be run later. Without it, a model
-that wrote the body as text looked for the refused word among its commands and found nothing.
-When bodies nest, the outermost one is named, because that is the one the caller wrote.
+script adds that the guard reads it as a script this command may run, that the text_editor
+tool's write command is the better way to write a file, and which form is read as file content:
+`cat > FILE <<'EOF'` with the delimiter quoted, joined only to more such writes or to `ls`, `wc`,
+`stat`, `file` or `test -s FILE` naming the files written
+(`g2_the_script_reading_refusal_names_the_data_form`). A data body adds that the guard still
+reads a body written to a file, because the file can be run later. Without it, a model that wrote
+the body as text looked for the refused word among its commands and found nothing. When bodies
+nest, the outermost one is named, because that is the one the caller wrote.
+
+A data body is still read as a script one level deeper, so one with more brace alternatives
+than the guard expands is still refused as too complex
+(`g2_round1_brace_limit_write_stays_refused`). Such a page goes through a `text_editor` write,
+whose text is not expanded.
 
 ### Cost
 
@@ -893,7 +947,8 @@ boundary against a determined adversary — the same ruling that governs
 - **A path inside a custom figure's script** is judged only as a word with a separator, so one
   joined to other code with no space (`load("configuration/.env")`) is not seen. The script runs
   in a sandboxed page with no file access, so such a path opens nothing; see "What is judged
-  inside a figure's script" above.
+  inside a figure's script" above. The text of a `text_editor` write is read the same way, and
+  the file it writes can be run later.
 - **Recursive readers of the home folder or above, or of a store this list does not name**
   (`grep -r … ~`, `tar c ~`, `cp -r ~ /backup`, a project's `.env` under `grep -r . .`, a folder
   with only a `*.pem`) are not refused by the argument scan; refusing every recursive command in
@@ -925,10 +980,10 @@ boundary against a determined adversary — the same ruling that governs
   `get_app_state` screenshot therefore reaches the model as it was taken, so a credential visible
   in a terminal or an editor is not withheld. The per-request Biorouter Copilot approval is the only
   control there.
-- **A file written by a here-document and run later** is beyond the check, as any script
-  written earlier is. A data body is still held to the floor (above), but a path in it whose end
-  only *could* name a secret, such as `cd "$(…)"` followed by `cat credentials`, is let through
-  when the body only writes a file.
+- **A file written by a here-document or a `text_editor` write and run later** is beyond the
+  check, as any script written earlier is. A data body is still held to the floor (above), but a
+  path in it whose end only *could* name a secret, such as `cd "$(…)"` followed by
+  `cat credentials`, is let through when the body only writes a file.
 - **The deny set is editable by the agent**: a negation written into `.biorouterignore` reopens a
   file, as it always could.
 - **Secret readers started from code, or named at run time**, are not refused: `ps` or `security`
@@ -991,6 +1046,8 @@ BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib issue522
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --test developer_guard_execution issue522
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --features local-dictation --lib issue522
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib figure_script_
+BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib editor_file_text_
+BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib g2_
 ```
 
 The H1 tables run every measured spelling — and the families around them — against a throwaway
@@ -1003,7 +1060,17 @@ served page's two file routes to it and to the redaction. The `issue546_` tests 
 `secret_guard.rs`, `secret_guard/lex.rs` and the `developer_guard_execution` integration binary)
 hold the here-document rules: the four quoted delimiters as data on both hosts, every form that is
 not a plain file write, links, spellings and budgets inside data bodies, and the real shell ending
-each body where the guard does. The `issue522` tests hold the
+each body where the guard does. The `g2_` tests in `secret_guard.rs` hold the looks beside a data
+write: round 1's two writes that listed or counted their files as data, its brace-limit write
+still refused, every listed look on both hosts, every look that could reach more than the written
+file keeping the script reading, a real credential read refused beside a plain body, and the
+refusal naming the data form. The `editor_file_text_` tests (in
+`extension_manager_free_text_tests.rs`) send round 1's nine refused `text_editor` writes
+directly and from `execute_code` and see them reach the tool unchanged, show the same texts
+refused when read as a path, keep a protected path, a `file:` URL or a reviewer link in the text
+refused, keep `path`, `file_path`, `command`, a `file_text` that is not a string and the shell
+judged as before, and keep every lookalike or other extension's `text_editor` reading `file_text`
+as a path. The `issue522` tests hold the
 templates open through both guard constructors, the resolver and the real Developer tools, keep
 their symlinked, globbed and differently named neighbours refused, and, at the dispatch boundary,
 admit the Todo and `execute_code` free text while every other field, lookalike client and
