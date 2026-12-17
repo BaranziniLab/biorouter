@@ -2563,8 +2563,9 @@ extension a later registry drops stays private on the machine that installed it.
 | anything hand-installed | no | PUBLIC | R11(ii) |
 
 > **Note.** The `spokeagent` row records version 0.4.1. Since 0.5.3, SPOKE (now `spoke`) connects
-> through its gateway with a shared public read-only account and needs no passcode. It is still
-> public (`landing/catalog/extensions.json`).
+> through its gateway and needs no passcode. 0.5.3 and 0.5.4 used a shared public read-only
+> account; since 0.5.5 it needs a gateway username and password from the Baranzini Lab. It is
+> still public (`landing/catalog/extensions.json`).
 
 **The private set is exactly two strings.**
 

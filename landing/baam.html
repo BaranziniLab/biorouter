@@ -200,17 +200,17 @@
           <div class="icon-tile" aria-hidden="true" data-pi="#3a62a3" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M1.75 8A6.25 6.25 0 1 1 14.25 8A6.25 6.25 0 1 1 1.75 8Z"/><path d="M10 8L14.25 8M9 9.73L11.13 13.41M7 9.73L4.87 13.41M6 8L1.75 8M7 6.27L4.87 2.59M9 6.27L11.13 2.59"/><path class="pi-f1 pi-n" d="M6 8A2 2 0 1 1 10 8A2 2 0 1 1 6 8Z"/></svg></div>
           <div class="ext-meta">
             <h3>SPOKE Knowledge Graph</h3>
-            <div class="ext-org">BaranziniLab · UCSF · v0.5.4</div>
+            <div class="ext-org">BaranziniLab · UCSF · v0.5.5</div>
           </div>
           <a href="https://github.com/BaranziniLab/biorouter-spoke" target="_blank" class="ext-gh-link" title="View on GitHub">
             <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M12 2C6.48 2 2 6.48 2 12c0 4.42 2.87 8.17 6.84 9.49.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.08.63-1.33-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02A9.56 9.56 0 0 1 12 6.8c.85 0 1.71.11 2.51.33 1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10.01 10.01 0 0 0 22 12c0-5.52-4.48-10-10-10z"/></svg>
           </a>
         </div>
-        <p class="ext-desc">Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and two bundled skills, <code>spoke-knowledge-graph</code> and <code>spokeagent-query-jobs</code>. Connects through the SPOKE gateway with its shared public read-only account; no passcode is needed. Requires network access to the UCSF-hosted gateway. Replaces SPOKEAgent.</p>
+        <p class="ext-desc">Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and two bundled skills, <code>spoke-knowledge-graph</code> and <code>spokeagent-query-jobs</code>. Connects through the read-only SPOKE gateway. A gateway username and password from the Baranzini Lab are temporarily required, along with UCSF network or VPN access. Both credentials must be configured privately; there is no default-account fallback. Replaces SPOKEAgent.</p>
         <p class="item-credit">Made by the Baranzini Lab (Wanjun Gu, UCSF).</p>
         <div class="ext-footer">
           <div class="ext-tags"><span class="tag public" data-privacy-badge>Public</span><span class="tag ucsf">UCSF</span><span class="tag mcp">MCP</span><span class="tag">Knowledge Graph</span></div>
-          <a href="https://github.com/BaranziniLab/biorouter-spoke/releases/download/v0.5.4/spokeagent.brxt" class="brxt-chip">
+          <a href="https://github.com/BaranziniLab/biorouter-spoke/releases/download/v0.5.5/spokeagent.brxt" class="brxt-chip">
             <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             .brxt
           </a>
@@ -824,7 +824,7 @@
       <div class="group-head"><h2>Featured</h2><p>Three to start with</p></div>
       <div class="featured-grid">
 
-        <div class="skill-card is-feat" data-cat="core" data-type="user" data-tags="scientific-research auto research literature review hypothesis verification citations pubmed" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
+        <div class="skill-card is-feat" data-cat="core" data-type="user" data-tags="scientific-research auto research literature review hypothesis verification citations pubmed" data-license="Apache-2.0 AND MIT" data-version="1.2.2">
           <div class="feat-eyebrow">Featured</div>
           <div class="skill-card-header">
             <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M6.75 1.75L6.75 6.454A1.25 1.25 0 0 1 6.618 7.014L3.45 13.344A.625 .625 0 0 0 4.013 14.25L11.988 14.25A.625 .625 0 0 0 12.551 13.344L9.383 7.015A1.25 1.25 0 0 1 9.25 6.454L9.25 1.75"/><path d="M5.813 1.75L10.188 1.75"/><path d="M4.875 10.5L11.125 10.5"/></svg></div>
@@ -838,7 +838,7 @@
           </div>
         </div>
 
-        <div class="skill-card is-feat" data-cat="core" data-type="auto" data-tags="ggplot-visualization ggplot2 r plotting style theme palette export" data-license="Apache-2.0 AND MIT" data-version="1.1.2">
+        <div class="skill-card is-feat" data-cat="core" data-type="auto" data-tags="ggplot-visualization ggplot2 r plotting style theme palette export" data-license="Apache-2.0 AND MIT" data-version="1.1.3">
           <div class="feat-eyebrow">Featured</div>
           <div class="skill-card-header">
             <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M2.375 2.375L2.375 12.375A1.25 1.25 0 0 0 3.625 13.625L13.625 13.625"/><path class="pi-f0" d="M5.188 5.188A.625 .625 0 1 1 6.438 5.188A.625 .625 0 1 1 5.188 5.188Z"/><path class="pi-f0" d="M11.438 3.938A.625 .625 0 1 1 12.688 3.938A.625 .625 0 1 1 11.438 3.938Z"/><path class="pi-f0" d="M7.688 7.688A.625 .625 0 1 1 8.938 7.688A.625 .625 0 1 1 7.688 7.688Z"/><path class="pi-f0" d="M4.875 10.188A.625 .625 0 1 1 6.125 10.188A.625 .625 0 1 1 4.875 10.188Z"/><path class="pi-f0" d="M10.813 9.563A.625 .625 0 1 1 12.063 9.563A.625 .625 0 1 1 10.813 9.563Z"/></svg></div>
@@ -852,7 +852,7 @@
           </div>
         </div>
 
-        <div class="skill-card is-feat" data-cat="biomedical" data-type="auto" data-tags="single-cell scanpy seurat scvi" data-license="Apache-2.0 AND MIT" data-version="1.3.2">
+        <div class="skill-card is-feat" data-cat="biomedical" data-type="auto" data-tags="single-cell scanpy seurat scvi" data-license="Apache-2.0 AND MIT" data-version="1.3.3">
           <div class="feat-eyebrow">Featured</div>
           <div class="skill-card-header">
             <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M2 5.5A3 3 0 1 1 8 5.5A3 3 0 1 1 2 5.5Z"/><path d="M8.75 6.25A2.5 2.5 0 1 1 13.75 6.25A2.5 2.5 0 1 1 8.75 6.25Z"/><path d="M5.75 11.5A2.5 2.5 0 1 1 10.75 11.5A2.5 2.5 0 1 1 5.75 11.5Z"/></svg></div>
@@ -877,7 +877,7 @@
 
     <div class="skill-grid collapsed" id="core-skill-grid" data-cat="core">
 
-      <div class="skill-card" data-tags="scientific-research auto research literature review hypothesis verification citations pubmed" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
+      <div class="skill-card" data-tags="scientific-research auto research literature review hypothesis verification citations pubmed" data-license="Apache-2.0 AND MIT" data-version="1.2.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M6.75 1.75L6.75 6.454A1.25 1.25 0 0 1 6.618 7.014L3.45 13.344A.625 .625 0 0 0 4.013 14.25L11.988 14.25A.625 .625 0 0 0 12.551 13.344L9.383 7.015A1.25 1.25 0 0 1 9.25 6.454L9.25 1.75"/><path d="M5.813 1.75L10.188 1.75"/><path d="M4.875 10.5L11.125 10.5"/></svg></div>
           <div class="skill-meta"><h3>Scientific Research</h3><div class="skill-type">User-invocable · /scientific-research</div></div>
@@ -892,7 +892,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="literature-landscape-review literature-search literature-landscape novelty-check literature-monitoring citation-chaining concept-blocks seed-papers preprints retraction-alerts search-log" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
+      <div class="skill-card" data-tags="literature-landscape-review literature-search literature-landscape novelty-check literature-monitoring citation-chaining concept-blocks seed-papers preprints retraction-alerts search-log" data-license="Apache-2.0 AND MIT" data-version="1.0.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M10.65 5.35L9.523 8.732A1.25 1.25 0 0 1 8.732 9.523L5.35 10.65L6.478 7.268A1.25 1.25 0 0 1 7.269 6.477Z"/><path d="M1.75 8A6.25 6.25 0 1 1 14.25 8A6.25 6.25 0 1 1 1.75 8Z"/></svg></div>
           <div class="skill-meta"><h3>Literature Landscape Review</h3><div class="skill-type">User-invocable · /literature-landscape-review</div></div>
@@ -907,7 +907,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="empirical-research-router empirical research causal inference econometrics reproducibility design register replication apache" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="empirical-research-router empirical research causal inference econometrics reproducibility design register replication apache" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M2.375 12.375A1.875 1.875 0 1 1 6.125 12.375A1.875 1.875 0 1 1 2.375 12.375Z"/><path d="M6.125 12.375L11.438 12.375A2.188 2.188 0 0 0 11.438 8L4.563 8A2.188 2.188 0 0 1 4.563 3.625L9.875 3.625"/><path d="M9.875 3.625A1.875 1.875 0 1 1 13.625 3.625A1.875 1.875 0 1 1 9.875 3.625Z"/></svg></div>
           <div class="skill-meta"><h3>Empirical Research Router</h3><div class="skill-type">User-invocable · /empirical-research-router</div></div>
@@ -922,7 +922,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="causal-identification-gates causal inference iv rdd did synthetic control matching dml survival apache" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="causal-identification-gates causal inference iv rdd did synthetic control matching dml survival apache" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M1.75 13Q1.75 13.75 2.5 13.75L5 13.75Q5.75 13.75 5.75 13L5.75 5.5Q5.75 4.75 5 4.75L2.5 4.75Q1.75 4.75 1.75 5.5Z"/><path d="M7.46 11.55Q7.2 12.25 7.9 12.51L10.25 13.36Q10.96 13.62 11.22 12.91L13.78 5.87Q14.04 5.16 13.33 4.9L10.98 4.05Q10.28 3.79 10.02 4.5Z"/><path d="M1.75 9.25L5.75 9.25"/><path d="M3.75 7L3.76 7M3.75 11.5L3.76 11.5"/><path d="M8.74 8.02L12.5 9.39"/><path d="M9.85 10.82L9.86 10.82M11.39 6.59L11.4 6.59"/></svg></div>
           <div class="skill-meta"><h3>Causal Identification Gates</h3><div class="skill-type">User-invocable · /causal-identification-gates</div></div>
@@ -937,7 +937,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="replication-package-audit reproducibility package relative paths seeds logs environment apache open-science-review" data-license="Apache-2.0 AND MIT AND BSD-3-Clause AND CC-BY-4.0 AND CC0-1.0" data-version="1.2.0">
+      <div class="skill-card" data-tags="replication-package-audit reproducibility package relative paths seeds logs environment apache open-science-review" data-license="Apache-2.0 AND MIT AND BSD-3-Clause AND CC-BY-4.0 AND CC0-1.0" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M6.75 5.5L13 5.5A1.25 1.25 0 0 1 14.25 6.75L14.25 13A1.25 1.25 0 0 1 13 14.25L6.75 14.25A1.25 1.25 0 0 1 5.5 13L5.5 6.75A1.25 1.25 0 0 1 6.75 5.5Z"/><path d="M3 10.5C2.313 10.5 1.75 9.938 1.75 9.25L1.75 3C1.75 2.313 2.313 1.75 3 1.75L9.25 1.75C9.938 1.75 10.5 2.313 10.5 3"/></svg></div>
           <div class="skill-meta"><h3>Replication Package Audit</h3><div class="skill-type">User-invocable · /replication-package-audit</div></div>
@@ -952,7 +952,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="claim-evidence-integrity claims evidence manuscript numbers figures tables audit apache citation-temporal-integrity" data-license="Apache-2.0 AND MIT" data-version="1.3.1">
+      <div class="skill-card" data-tags="claim-evidence-integrity claims evidence manuscript numbers figures tables audit apache citation-temporal-integrity" data-license="Apache-2.0 AND MIT" data-version="1.3.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M6.75 8.625A3.125 3.125 0 0 0 11.463 8.963L13.338 7.088A3.125 3.125 0 0 0 8.919 2.669L7.844 3.738"/><path d="M9.25 7.375A3.125 3.125 0 0 0 4.538 7.038L2.663 8.913A3.125 3.125 0 0 0 7.082 13.332L8.151 12.263"/></svg></div>
           <div class="skill-meta"><h3>Claim Evidence Integrity</h3><div class="skill-type">User-invocable · /claim-evidence-integrity</div></div>
@@ -967,7 +967,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="empirical-benchmark-harness benchmark eval weak iv rdd did bad controls apache" data-license="Apache-2.0" data-version="1.2.0">
+      <div class="skill-card" data-tags="empirical-benchmark-harness benchmark eval weak iv rdd did bad controls apache" data-license="Apache-2.0" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M8 9.25L10.5 6.75"/><path d="M2.588 12.375A6.25 6.25 0 1 1 13.413 12.375"/></svg></div>
           <div class="skill-meta"><h3>Empirical Benchmark Harness</h3><div class="skill-type">User-invocable · /empirical-benchmark-harness</div></div>
@@ -982,7 +982,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="biomedical-ai-evaluation llm-evaluation benchmark-design agent-evaluation biomedical-ai judge-calibration known-answer contamination annotation-agreement reporting-guidelines tripod-llm p-hacking fabricated-citations paired-statistics spend-ceiling" data-license="Apache-2.0" data-version="1.0.3">
+      <div class="skill-card" data-tags="biomedical-ai-evaluation llm-evaluation benchmark-design agent-evaluation biomedical-ai judge-calibration known-answer contamination annotation-agreement reporting-guidelines tripod-llm p-hacking fabricated-citations paired-statistics spend-ceiling" data-license="Apache-2.0" data-version="1.0.4">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M6.125 1.75L9.875 1.75A.625 .625 0 0 1 10.5 2.375L10.5 3.625A.625 .625 0 0 1 9.875 4.25L6.125 4.25A.625 .625 0 0 1 5.5 3.625L5.5 2.375A.625 .625 0 0 1 6.125 1.75Z"/><path d="M10.5 3L11.75 3A1.25 1.25 0 0 1 13 4.25L13 13A1.25 1.25 0 0 1 11.75 14.25L4.25 14.25A1.25 1.25 0 0 1 3 13L3 4.25A1.25 1.25 0 0 1 4.25 3L5.5 3"/><path d="M6.125 9.25L7.375 10.5L9.875 8"/></svg></div>
           <div class="skill-meta"><h3>Biomedical AI Evaluation</h3><div class="skill-type">User-invocable · /biomedical-ai-evaluation</div></div>
@@ -997,7 +997,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="scientific-artifacts docx pdf pptx xlsx latex figures slides apache scientific-visual-communication" data-license="Apache-2.0 AND MIT AND CC0-1.0" data-version="1.3.2">
+      <div class="skill-card" data-tags="scientific-artifacts docx pdf pptx xlsx latex figures slides apache scientific-visual-communication" data-license="Apache-2.0 AND MIT AND CC0-1.0" data-version="1.3.3">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M1.75 2.375L14.25 2.375"/><path d="M13.625 2.375L13.625 9.25A1.25 1.25 0 0 1 12.375 10.5L3.625 10.5A1.25 1.25 0 0 1 2.375 9.25L2.375 2.375"/><path d="M4.875 13.625L8 10.5L11.125 13.625"/></svg></div>
           <div class="skill-meta"><h3>Scientific Artifacts</h3><div class="skill-type">User-invocable · /scientific-artifacts</div></div>
@@ -1012,7 +1012,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="scientific-data-engineering polars dask zarr vaex datalad lamindb parquet arrow chunking dataset-versioning" data-license="Apache-2.0 AND MIT AND BSD-3-Clause" data-version="1.1.1">
+      <div class="skill-card" data-tags="scientific-data-engineering polars dask zarr vaex datalad lamindb parquet arrow chunking dataset-versioning" data-license="Apache-2.0 AND MIT AND BSD-3-Clause" data-version="1.1.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M3.25 4.75L3.25 9L12.75 9L12.75 4.75"/><path d="M1.75 4.75L8 1.75L14.25 4.75Z"/><path d="M4.75 9L3.5 14.25M11.25 9L12.5 14.25M8 9L8 14.25"/></svg></div>
           <div class="skill-meta"><h3>Scientific Data Engineering</h3><div class="skill-type">User-invocable · /scientific-data-engineering</div></div>
@@ -1027,7 +1027,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="sql-duckdb-analytics duckdb sql parquet csv excel query-plan file-conversion t-sql omop cdw read-only" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
+      <div class="skill-card" data-tags="sql-duckdb-analytics duckdb sql parquet csv excel query-plan file-conversion t-sql omop cdw read-only" data-license="Apache-2.0 AND MIT" data-version="1.0.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M2.375 3.625A5.625 1.875 0 1 1 13.625 3.625A5.625 1.875 0 1 1 2.375 3.625Z"/><path d="M2.375 3.625L2.375 12.375A5.625 1.875 0 0 0 13.625 12.375L13.625 3.625"/><path d="M2.375 8A5.625 1.875 0 0 0 13.625 8"/></svg></div>
           <div class="skill-meta"><h3>SQL and DuckDB Analytics</h3><div class="skill-type">User-invocable · /sql-duckdb-analytics</div></div>
@@ -1042,7 +1042,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="statistical-modeling-bayes pymc brms statsmodels bayesian glm mixed-models power sample-size" data-license="Apache-2.0 AND MIT AND BSD-3-Clause" data-version="1.2.0">
+      <div class="skill-card" data-tags="statistical-modeling-bayes pymc brms statsmodels bayesian glm mixed-models power sample-size" data-license="Apache-2.0 AND MIT AND BSD-3-Clause" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M1.75 13.25L14.25 13.25"/><path d="M2.25 13C5 13 5.5 3.5 8 3.5C10.5 3.5 11 13 13.75 13"/></svg></div>
           <div class="skill-meta"><h3>Statistical Modeling and Bayes</h3><div class="skill-type">User-invocable · /statistical-modeling-bayes</div></div>
@@ -1057,7 +1057,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="scientific-machine-learning scikit-learn pytorch-lightning transformers pytorch-geometric graph-neural-networks shap leakage" data-license="Apache-2.0 AND MIT AND BSD-3-Clause" data-version="1.2.0">
+      <div class="skill-card" data-tags="scientific-machine-learning scikit-learn pytorch-lightning transformers pytorch-geometric graph-neural-networks shap leakage" data-license="Apache-2.0 AND MIT AND BSD-3-Clause" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M1.75 2L14.25 2"/><path d="M3.4 2L3.4 9M6.6 2L6.6 9M9.6 2L12 8.4"/><path d="M1.8 10.75A1.6 1.6 0 1 1 5 10.75A1.6 1.6 0 1 1 1.8 10.75Z"/><path d="M5 10.75A1.6 1.6 0 1 1 8.2 10.75A1.6 1.6 0 1 1 5 10.75Z"/><path class="pi-f1" d="M10.9 9.9A1.6 1.6 0 1 1 14.1 9.9A1.6 1.6 0 1 1 10.9 9.9Z"/></svg></div>
           <div class="skill-meta"><h3>Scientific Machine Learning</h3><div class="skill-type">User-invocable · /scientific-machine-learning</div></div>
@@ -1072,7 +1072,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="geospatial-science geopandas raster vector crs maps spatial apache" data-license="Apache-2.0 AND MIT" data-version="1.1.2">
+      <div class="skill-card" data-tags="geospatial-science geopandas raster vector crs maps spatial apache" data-license="Apache-2.0 AND MIT" data-version="1.1.3">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M9.316 3.971A1.25 1.25 0 0 0 10.434 3.971L12.721 2.827A.625 .625 0 0 1 13.625 3.387L13.625 11.364A.625 .625 0 0 1 13.279 11.923L10.433 13.346A1.25 1.25 0 0 1 9.316 13.346L6.684 12.03A1.25 1.25 0 0 0 5.567 12.03L3.28 13.174A.625 .625 0 0 1 2.375 12.613L2.375 4.636A.625 .625 0 0 1 2.721 4.077L5.567 2.654A1.25 1.25 0 0 1 6.685 2.654Z"/><path d="M9.875 4.103L9.875 13.478"/><path d="M6.125 2.523L6.125 11.898"/></svg></div>
           <div class="skill-meta"><h3>Geospatial Science</h3><div class="skill-type">User-invocable · /geospatial-science</div></div>
@@ -1087,7 +1087,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="neurophysiology-analysis neurokit neuropixels ecg eda ppg spike sorting apache" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="neurophysiology-analysis neurokit neuropixels ecg eda ppg spike sorting apache" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M14.25 8L12.7 8A1.25 1.25 0 0 0 11.494 8.913L10.025 14.138A.156 .156 0 0 1 9.725 14.138L6.275 1.863A.156 .156 0 0 0 5.975 1.863L4.506 7.088A1.25 1.25 0 0 1 3.306 8L1.75 8"/></svg></div>
           <div class="skill-meta"><h3>Neurophysiology Analysis</h3><div class="skill-type">User-invocable · /neurophysiology-analysis</div></div>
@@ -1102,7 +1102,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="quantum-scientific-computing qiskit cirq pennylane qutip quantum-circuits quantum-simulation" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
+      <div class="skill-card" data-tags="quantum-scientific-computing qiskit cirq pennylane qutip quantum-circuits quantum-simulation" data-license="Apache-2.0 AND MIT" data-version="1.1.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M2.5 8.5L13.5 8.5L13.5 13A1.25 1.25 0 0 1 12.25 14.25L3.75 14.25A1.25 1.25 0 0 1 2.5 13Z"/><path d="M4.5 8.5L4.5 2.25L6.75 4L9.25 4L11.5 2.25L11.5 8.5"/><path d="M6.75 6.25L6.76 6.25M9.25 6.25L9.26 6.25"/></svg></div>
           <div class="skill-meta"><h3>Quantum Scientific Computing</h3><div class="skill-type">User-invocable · /quantum-scientific-computing</div></div>
@@ -1117,7 +1117,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="materials-informatics pymatgen crystals compositions phase diagrams descriptors apache" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
+      <div class="skill-card" data-tags="materials-informatics pymatgen crystals compositions phase diagrams descriptors apache" data-license="Apache-2.0 AND MIT" data-version="1.1.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M4.25 2.375L11.75 2.375L14.25 6.125L8 14.25L1.75 6.125Z"/><path d="M7.375 2.375L5.5 6.125L8 14.25L10.5 6.125L8.625 2.375"/><path d="M1.75 6.125L14.25 6.125"/></svg></div>
           <div class="skill-meta"><h3>Materials Informatics</h3><div class="skill-type">User-invocable · /materials-informatics</div></div>
@@ -1132,7 +1132,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="biomedical-imaging-pathology dicom pacs pydicom pathology histolab pathml whole-slide-imaging imaging-data-commons" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
+      <div class="skill-card" data-tags="biomedical-imaging-pathology dicom pacs pydicom pathology histolab pathml whole-slide-imaging imaging-data-commons" data-license="Apache-2.0 AND MIT" data-version="1.1.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M4.25 11.75L9.25 11.75"/><path d="M2.375 14.25L13.625 14.25"/><path d="M9.25 14.25A4.375 4.375 0 1 0 9.25 5.5L8.625 5.5"/><path d="M6.125 9.25L7.375 9.25"/><path d="M6.125 8A1.25 1.25 0 0 1 4.875 6.75L4.875 4.25L8.625 4.25L8.625 6.75A1.25 1.25 0 0 1 7.375 8Z"/><path d="M8 4.25L8 2.375A.625 .625 0 0 0 7.375 1.75L6.125 1.75A.625 .625 0 0 0 5.5 2.375L5.5 4.25"/></svg></div>
           <div class="skill-meta"><h3>Biomedical Imaging and Pathology</h3><div class="skill-type">User-invocable · /biomedical-imaging-pathology</div></div>
@@ -1177,7 +1177,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="econometrics-toolkit stata r python panels fixed effects iv did rdd financial-accounting-econometrics stata-research-workbench econ-finance-data-sources" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="econometrics-toolkit stata r python panels fixed effects iv did rdd financial-accounting-econometrics stata-research-workbench econ-finance-data-sources" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M14.25 4.875L8.938 10.188L5.813 7.063L1.75 11.125"/><path d="M10.5 4.875L14.25 4.875L14.25 8.625"/></svg></div>
           <div class="skill-meta"><h3>Econometrics Toolkit</h3><div class="skill-type">User-invocable · /econometrics-toolkit</div></div>
@@ -1192,7 +1192,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="systematic-review-prisma pico screening prisma extraction risk bias evidence apache meta-analysis" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
+      <div class="skill-card" data-tags="systematic-review-prisma pico screening prisma extraction risk bias evidence apache meta-analysis" data-license="Apache-2.0 AND MIT" data-version="1.2.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M6.75 13A.625 .625 0 0 0 7.096 13.559L8.346 14.184A.625 .625 0 0 0 9.25 13.625L9.25 9.25A1.25 1.25 0 0 1 9.573 8.412L14.087 3.419A.625 .625 0 0 0 13.625 2.375L2.375 2.375A.625 .625 0 0 0 1.911 3.419L6.427 8.412A1.25 1.25 0 0 1 6.75 9.25Z"/></svg></div>
           <div class="skill-meta"><h3>Systematic Review and PRISMA</h3><div class="skill-type">User-invocable · /systematic-review-prisma</div></div>
@@ -1207,7 +1207,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="simulation-optimization simpy pymoo discrete-event-simulation queues pareto optimisation" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="simulation-optimization simpy pymoo discrete-event-simulation queues pareto optimisation" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M3.625 2.375L12.375 2.375A1.25 1.25 0 0 1 13.625 3.625L13.625 12.375A1.25 1.25 0 0 1 12.375 13.625L3.625 13.625A1.25 1.25 0 0 1 2.375 12.375L2.375 3.625A1.25 1.25 0 0 1 3.625 2.375Z"/><path class="pi-f0" d="M5.031 5.5A.469 .469 0 1 1 5.969 5.5A.469 .469 0 1 1 5.031 5.5Z"/><path class="pi-f0" d="M10.031 5.5A.469 .469 0 1 1 10.969 5.5A.469 .469 0 1 1 10.031 5.5Z"/><path class="pi-f0" d="M7.531 8A.469 .469 0 1 1 8.469 8A.469 .469 0 1 1 7.531 8Z"/><path class="pi-f0" d="M5.031 10.5A.469 .469 0 1 1 5.969 10.5A.469 .469 0 1 1 5.031 10.5Z"/><path class="pi-f0" d="M10.031 10.5A.469 .469 0 1 1 10.969 10.5A.469 .469 0 1 1 10.031 10.5Z"/></svg></div>
           <div class="skill-meta"><h3>Simulation and Optimization</h3><div class="skill-type">User-invocable · /simulation-optimization</div></div>
@@ -1222,7 +1222,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="physical-science-computing pint uncertainties sympy astropy error-propagation symbolic-maths fits" data-license="Apache-2.0 AND MIT AND BSD-3-Clause" data-version="1.2.0">
+      <div class="skill-card" data-tags="physical-science-computing pint uncertainties sympy astropy error-propagation symbolic-maths fits" data-license="Apache-2.0 AND MIT AND BSD-3-Clause" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M13.213 4.553A6.25 6.25 0 0 1 6.916 14.156"/><path d="M2.787 11.447A6.25 6.25 0 0 1 9.088 1.845"/><path d="M6.125 8A1.875 1.875 0 1 1 9.875 8A1.875 1.875 0 1 1 6.125 8Z"/><path d="M11.125 3.625A1.25 1.25 0 1 1 13.625 3.625A1.25 1.25 0 1 1 11.125 3.625Z"/><path d="M2.375 12.375A1.25 1.25 0 1 1 4.875 12.375A1.25 1.25 0 1 1 2.375 12.375Z"/></svg></div>
           <div class="skill-meta"><h3>Physical Science Computing</h3><div class="skill-type">User-invocable · /physical-science-computing</div></div>
@@ -1239,7 +1239,7 @@
 
       
 
-      <div class="skill-card" data-tags="clinical-decision-support-review pyhealth treatment plans clinical reports cds no phi apache" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="clinical-decision-support-review pyhealth treatment plans clinical reports cds no phi apache" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M7.375 1.75L7.375 3"/><path d="M3.625 1.75L3.625 3"/><path d="M3.625 2.375L3 2.375A1.25 1.25 0 0 0 1.75 3.625L1.75 6.125A3.75 3.75 0 0 0 9.25 6.125L9.25 3.625A1.25 1.25 0 0 0 8 2.375L7.375 2.375"/><path d="M5.5 9.875A3.75 3.75 0 0 0 13 9.875L13 8"/><path d="M11.75 6.75A1.25 1.25 0 1 1 14.25 6.75A1.25 1.25 0 1 1 11.75 6.75Z"/></svg></div>
           <div class="skill-meta"><h3>Clinical Decision Support Review</h3><div class="skill-type">User-invocable · /clinical-decision-support-review</div></div>
@@ -1254,7 +1254,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="grant-funding-strategy research grants specific aims milestones funder fit apache" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="grant-funding-strategy research grants specific aims milestones funder fit apache" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M1.75 5.5A3.75 3.75 0 1 1 9.25 5.5A3.75 3.75 0 1 1 1.75 5.5Z"/><path d="M11.806 6.981A3.75 3.75 0 1 1 6.963 11.75"/><path d="M4.875 4.25L5.5 4.25L5.5 6.75"/><path d="M10.944 9.175L11.382 9.619L9.62 11.382"/></svg></div>
           <div class="skill-meta"><h3>Grant and Funding Strategy</h3><div class="skill-type">User-invocable · /grant-funding-strategy</div></div>
@@ -1269,7 +1269,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="regulatory-quality-systems iso-13485 iso-14971 iso-17025 iso-15189 qmsr capa method-validation" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="regulatory-quality-systems iso-13485 iso-14971 iso-17025 iso-15189 qmsr capa method-validation" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M3.625 14.25L12.375 14.25"/><path d="M12.544 9.081A1.563 1.563 0 0 0 11.438 8.625L4.563 8.625A1.563 1.563 0 0 0 3 10.188L3 11.125A.625 .625 0 0 0 3.625 11.75L12.375 11.75A.625 .625 0 0 0 13 11.125L13 10.188C13 9.775 12.838 9.376 12.544 9.082Z"/><path d="M9.25 8.625L9.25 5.813C9.25 4.875 9.875 4.875 9.875 3.625A1.875 1.875 0 0 0 8 1.75C6.963 1.75 6.125 2.375 6.125 3.625C6.125 4.875 6.75 4.875 6.75 5.813L6.75 8.625"/></svg></div>
           <div class="skill-meta"><h3>Regulatory and Quality Systems</h3><div class="skill-type">User-invocable · /regulatory-quality-systems</div></div>
@@ -1284,7 +1284,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="gpu-compute-optimization cuda cupy rapids numba-cuda profiling benchmarking gpu-memory" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
+      <div class="skill-card" data-tags="gpu-compute-optimization cuda cupy rapids numba-cuda profiling benchmarking gpu-memory" data-license="Apache-2.0 AND MIT" data-version="1.1.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M1.75 3L1.75 13.5"/><path d="M5 3.5L13 3.5A1.25 1.25 0 0 1 14.25 4.75L14.25 9.75A1.25 1.25 0 0 1 13 11L5 11A1.25 1.25 0 0 1 3.75 9.75L3.75 4.75A1.25 1.25 0 0 1 5 3.5Z"/><path d="M7 7.25A2 2 0 1 1 11 7.25A2 2 0 1 1 7 7.25Z"/><path class="pi-f1 pi-n" d="M5.5 11L9.5 11L9.5 12.75A.5 .5 0 0 1 9 13.25L6 13.25A.5 .5 0 0 1 5.5 12.75Z"/></svg></div>
           <div class="skill-meta"><h3>GPU Compute Optimization</h3><div class="skill-type">User-invocable · /gpu-compute-optimization</div></div>
@@ -1299,7 +1299,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="research-evaluation-venues venue-fit journals conferences posters submission latex rubrics inter-rater" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
+      <div class="skill-card" data-tags="research-evaluation-venues venue-fit journals conferences posters submission latex rubrics inter-rater" data-license="Apache-2.0 AND MIT" data-version="1.2.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M10.173 8.556L11.12 13.885A.313 .313 0 0 1 10.614 14.179L8.377 12.5A.625 .625 0 0 0 7.629 12.5L5.388 14.179A.313 .313 0 0 1 4.882 13.886L5.828 8.557"/><path d="M4.25 5.5A3.75 3.75 0 1 1 11.75 5.5A3.75 3.75 0 1 1 4.25 5.5Z"/></svg></div>
           <div class="skill-meta"><h3>Research Evaluation and Venues</h3><div class="skill-type">User-invocable · /research-evaluation-venues</div></div>
@@ -1314,7 +1314,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="qualitative-thematic-analysis thematic analysis codebook interviews memoing audit apache" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
+      <div class="skill-card" data-tags="qualitative-thematic-analysis thematic analysis codebook interviews memoing audit apache" data-license="Apache-2.0 AND MIT" data-version="1.2.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M3 4.25L6.75 4.25L6.75 8L3 8ZM6.75 8C6.75 10.25 5.75 11.5 3.5 12M9.25 4.25L13 4.25L13 8L9.25 8ZM13 8C13 10.25 12 11.5 9.75 12"/></svg></div>
           <div class="skill-meta"><h3>Qualitative Thematic Analysis</h3><div class="skill-type">User-invocable · /qualitative-thematic-analysis</div></div>
@@ -1331,7 +1331,7 @@
 
       
 
-      <div class="skill-card" data-tags="survey-weights-complex-samples cps acs nhanes strata psu replicate weights apache" data-license="Apache-2.0" data-version="1.2.0">
+      <div class="skill-card" data-tags="survey-weights-complex-samples cps acs nhanes strata psu replicate weights apache" data-license="Apache-2.0" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M13.625 8C13.97 8 14.253 7.719 14.219 7.376A6.25 6.25 0 0 0 8.623 1.782C8.279 1.748 7.999 2.031 7.999 2.376L7.999 7.376A.625 .625 0 0 0 8.624 8.001Z"/><path d="M13.756 10.431A6.25 6.25 0 1 1 5.5 2.269"/></svg></div>
           <div class="skill-meta"><h3>Survey Weights and Complex Samples</h3><div class="skill-type">User-invocable · /survey-weights-complex-samples</div></div>
@@ -1346,7 +1346,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="psychometrics-sem-measurement reliability factor-analysis sem measurement-invariance item-response-theory lavaan mirt" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="psychometrics-sem-measurement reliability factor-analysis sem measurement-invariance item-response-theory lavaan mirt" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M13.813 10.063A1.5 1.5 0 0 1 13.813 12.188L12.188 13.813A1.5 1.5 0 0 1 10.063 13.813L2.188 5.938A1.506 1.506 0 0 1 2.188 3.813L3.813 2.188A1.506 1.506 0 0 1 5.938 2.188Z"/><path d="M9.563 8.313L10.813 7.063"/><path d="M7.688 6.438L8.938 5.188"/><path d="M5.813 4.563L7.063 3.313"/><path d="M11.438 10.188L12.688 8.938"/></svg></div>
           <div class="skill-meta"><h3>Psychometrics, SEM, and Measurement</h3><div class="skill-type">User-invocable · /psychometrics-sem-measurement</div></div>
@@ -1361,7 +1361,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="social-science-text-as-data topic models embeddings sentiment dictionaries llm coding apache" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="social-science-text-as-data topic models embeddings sentiment dictionaries llm coding apache" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M9.875 11.75L2.375 11.75"/><path d="M11.125 4.25L2.375 4.25"/><path d="M13.625 8L2.375 8"/></svg></div>
           <div class="skill-meta"><h3>Social Science Text as Data</h3><div class="skill-type">User-invocable · /social-science-text-as-data</div></div>
@@ -1376,7 +1376,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="empirical-paper-submission-rr submission replication-package referee-report response-letter revise-and-resubmit robustness-appendix" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="empirical-paper-submission-rr submission replication-package referee-report response-letter revise-and-resubmit robustness-appendix" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M9.585 14.054A.313 .313 0 0 0 10.171 14.039L14.234 2.164A.31 .31 0 0 0 13.837 1.767L1.962 5.83A.313 .313 0 0 0 1.947 6.416L6.903 8.404A1.25 1.25 0 0 1 7.598 9.098Z"/><path d="M14.159 1.842L7.322 8.679"/></svg></div>
           <div class="skill-meta"><h3>Empirical Paper Submission and R&R</h3><div class="skill-type">User-invocable · /empirical-paper-submission-rr</div></div>
@@ -1391,7 +1391,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="causal-heterogeneity-policy-learning cate causal forests meta learners policy learning fairness apache" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="causal-heterogeneity-policy-learning cate causal forests meta learners policy learning fairness apache" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M8 8.625L8 13.625"/><path d="M8 2.375L8 4.25"/><path d="M11.75 4.25A1.25 1.25 0 0 1 12.617 4.6L14.059 5.988A.625 .625 0 0 1 14.059 6.888L12.617 8.276A1.25 1.25 0 0 1 11.75 8.625L4.25 8.625A1.25 1.25 0 0 1 3.383 8.275L1.942 6.887A.625 .625 0 0 1 1.942 5.987L3.383 4.599A1.25 1.25 0 0 1 4.25 4.25Z"/></svg></div>
           <div class="skill-meta"><h3>Causal Heterogeneity and Policy Learning</h3><div class="skill-type">User-invocable · /causal-heterogeneity-policy-learning</div></div>
@@ -1406,7 +1406,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="autoskill-workflow-discovery skill creation hooks workflow discovery repeated work guardrails apache" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="autoskill-workflow-discovery skill creation hooks workflow discovery repeated work guardrails apache" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M3 10.5L3 9.01C3 7.69 2.36 7.06 2.38 5.5C2.39 3.8 3.31 1.75 5.19 1.75C6.36 1.75 6.75 2.88 6.75 3.94C6.75 5.88 5.5 7.47 5.5 9.36L5.5 10.5A1.25 1.25 0 1 1 3 10.5Z"/><path d="M13 13L13 11.51C13 10.19 13.64 9.56 13.63 8C13.61 6.3 12.69 4.25 10.81 4.25C9.64 4.25 9.25 5.38 9.25 6.44C9.25 8.38 10.5 9.97 10.5 11.86L10.5 13A1.25 1.25 0 1 0 13 13Z"/><path d="M3 8.63L5.5 8.63M10.5 11.13L13 11.13"/></svg></div>
           <div class="skill-meta"><h3>Autoskill Workflow Discovery</h3><div class="skill-type">User-invocable · /autoskill-workflow-discovery</div></div>
@@ -1421,7 +1421,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="arbor-optimization evaluator optimization branch prune rubric hypothesis tree alternatives apache" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="arbor-optimization evaluator optimization branch prune rubric hypothesis tree alternatives apache" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M4.25 2.375L4.25 9.875"/><path d="M9.875 4.25A1.875 1.875 0 1 1 13.625 4.25A1.875 1.875 0 1 1 9.875 4.25Z"/><path d="M2.375 11.75A1.875 1.875 0 1 1 6.125 11.75A1.875 1.875 0 1 1 2.375 11.75Z"/><path d="M11.75 6.125A5.625 5.625 0 0 1 6.125 11.75"/></svg></div>
           <div class="skill-meta"><h3>Arbor Optimization</h3><div class="skill-type">User-invocable · /arbor-optimization</div></div>
@@ -1451,7 +1451,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="molecular-dynamics openmm gromacs ambertools mdanalysis mdtraj trajectory force fields apache" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="molecular-dynamics openmm gromacs ambertools mdanalysis mdtraj trajectory force fields apache" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#4b7d36" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M1.6 11.75A1.9 1.9 0 1 1 5.4 11.75A1.9 1.9 0 1 1 1.6 11.75Z"/><path class="pi-f1" d="M10.6 4.25A1.9 1.9 0 1 1 14.4 4.25A1.9 1.9 0 1 1 10.6 4.25Z"/><path d="M4.85 10.4L5.5 8.25L7.75 10L6.75 6.5L9.5 8.25L8.75 5L11.15 5.6"/></svg></div>
           <div class="skill-meta"><h3>Molecular Dynamics</h3><div class="skill-type">User-invocable · /molecular-dynamics</div></div>
@@ -1466,7 +1466,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="general-time-series-forecasting arima prophet sktime statsforecast backtesting leakage uncertainty apache" data-license="Apache-2.0 AND BSD-3-Clause" data-version="1.2.0">
+      <div class="skill-card" data-tags="general-time-series-forecasting arima prophet sktime statsforecast backtesting leakage uncertainty apache" data-license="Apache-2.0 AND BSD-3-Clause" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M1.75 13.75L14.25 13.75"/><path d="M2.25 10.75L4.75 8.5L7.25 10L10 6"/><path class="pi-f0" d="M11.3 4.6A.6 .6 0 1 1 12.5 4.6A.6 .6 0 1 1 11.3 4.6Z"/><path class="pi-f0" d="M13 3.1A.6 .6 0 1 1 14.2 3.1A.6 .6 0 1 1 13 3.1Z"/></svg></div>
           <div class="skill-meta"><h3>General Time-Series Forecasting</h3><div class="skill-type">User-invocable · /general-time-series-forecasting</div></div>
@@ -1481,7 +1481,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="bids-neuroimaging bids fmri mri eeg meg ieeg dicom fmriprep bids-validator apache" data-license="Apache-2.0 AND CC-BY-4.0" data-version="1.2.0">
+      <div class="skill-card" data-tags="bids-neuroimaging bids fmri mri eeg meg ieeg dicom fmriprep bids-validator apache" data-license="Apache-2.0 AND CC-BY-4.0" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M13 6.75A.625 .625 0 0 0 13.625 6.125L13.625 4.25A.625 .625 0 0 0 13 3.625L11.438 3.625A.625 .625 0 0 1 10.938 3.375L10.376 2.625A.625 .625 0 0 0 9.875 2.375L8.625 2.375A.625 .625 0 0 0 8 3L8 6.125A.625 .625 0 0 0 8.625 6.75Z"/><path d="M13 13.625A.625 .625 0 0 0 13.625 13L13.625 11.125A.625 .625 0 0 0 13 10.5L11.188 10.5A.625 .625 0 0 1 10.638 10.156L10.376 9.625A.625 .625 0 0 0 9.801 9.25L8.625 9.25A.625 .625 0 0 0 8 9.875L8 13A.625 .625 0 0 0 8.625 13.625Z"/><path d="M2.375 3.625A1.25 1.25 0 0 0 3.625 4.875L5.5 4.875"/><path d="M2.375 2.375L2.375 10.5A1.25 1.25 0 0 0 3.625 11.75L5.5 11.75"/></svg></div>
           <div class="skill-meta"><h3>BIDS Neuroimaging</h3><div class="skill-type">User-invocable · /bids-neuroimaging</div></div>
@@ -1496,7 +1496,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="clinical-ai-modeling ehr pyhealth clinical prediction calibration bias fairness no phi apache" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="clinical-ai-modeling ehr pyhealth clinical prediction calibration bias fairness no phi apache" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M12.375 9.25C13.306 8.338 14.25 7.244 14.25 5.813A3.438 3.438 0 0 0 10.813 2.375C9.713 2.375 8.938 2.688 8.001 3.625C7.064 2.688 6.288 2.375 5.189 2.375A3.438 3.438 0 0 0 1.75 5.813C1.75 7.251 2.688 8.344 3.625 9.251L8 13.626Z"/><path d="M2.513 8L6.438 8L6.751 7.375L8.001 10.188L9.251 5.813L10.189 8.001L13.483 8.001"/></svg></div>
           <div class="skill-meta"><h3>Clinical AI Modeling</h3><div class="skill-type">User-invocable · /clinical-ai-modeling</div></div>
@@ -1511,7 +1511,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="computational-fluid-dynamics cfd fluid dynamics navier stokes openfoam mesh turbulence convergence apache" data-license="Apache-2.0 AND MIT AND BSD-3-Clause" data-version="1.2.0">
+      <div class="skill-card" data-tags="computational-fluid-dynamics cfd fluid dynamics navier stokes openfoam mesh turbulence convergence apache" data-license="Apache-2.0 AND MIT AND BSD-3-Clause" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M8.5 12.75A1.25 1.25 0 1 0 9.25 10.5L1.75 10.5"/><path d="M11.438 5.5A1.563 1.563 0 1 1 12.688 8L1.75 8"/><path d="M6.625 3.25A1.25 1.25 0 1 1 7.375 5.5L1.75 5.5"/></svg></div>
           <div class="skill-meta"><h3>Computational Fluid Dynamics</h3><div class="skill-type">User-invocable · /computational-fluid-dynamics</div></div>
@@ -1525,7 +1525,7 @@
           </a>
         </div>
       </div>
-      <div class="skill-card" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M4.875 13.625L2.188 10.938C1.563 10.313 1.563 9.376 2.188 8.813L8.188 2.813C8.813 2.188 9.751 2.188 10.313 2.813L13.813 6.313C14.438 6.938 14.438 7.876 13.813 8.438L8.625 13.625"/><path d="M14.25 13.625L4.875 13.625"/><path d="M3.625 7.375L9.25 13"/></svg></div>
           <div class="skill-meta"><h3>Anti-AI Writing</h3><div class="skill-type">User-invocable · /anti-ai-writing</div></div>
@@ -1540,7 +1540,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="ggplot-visualization ggplot2 r plotting style theme palette export" data-license="Apache-2.0 AND MIT" data-version="1.1.2">
+      <div class="skill-card" data-tags="ggplot-visualization ggplot2 r plotting style theme palette export" data-license="Apache-2.0 AND MIT" data-version="1.1.3">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M2.375 2.375L2.375 12.375A1.25 1.25 0 0 0 3.625 13.625L13.625 13.625"/><path class="pi-f0" d="M5.188 5.188A.625 .625 0 1 1 6.438 5.188A.625 .625 0 1 1 5.188 5.188Z"/><path class="pi-f0" d="M11.438 3.938A.625 .625 0 1 1 12.688 3.938A.625 .625 0 1 1 11.438 3.938Z"/><path class="pi-f0" d="M7.688 7.688A.625 .625 0 1 1 8.938 7.688A.625 .625 0 1 1 7.688 7.688Z"/><path class="pi-f0" d="M4.875 10.188A.625 .625 0 1 1 6.125 10.188A.625 .625 0 1 1 4.875 10.188Z"/><path class="pi-f0" d="M10.813 9.563A.625 .625 0 1 1 12.063 9.563A.625 .625 0 1 1 10.813 9.563Z"/></svg></div>
           <div class="skill-meta"><h3>ggplot2 Visualization</h3><div class="skill-type">Auto-applied · R plotting</div></div>
@@ -1555,7 +1555,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="r-scripting r house-style native-pipe assignment" data-license="Apache-2.0" data-version="1.2.0">
+      <div class="skill-card" data-tags="r-scripting r house-style native-pipe assignment" data-license="Apache-2.0" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M10.4 3.9C8.75 3.1 6 3.9 4.1 5.75C1.6 8.25 2.5 12 6 12C9.5 12 11.4 9.25 11.4 6.75"/><path d="M9.65 4.9A1.85 1.85 0 1 1 13.35 4.9A1.85 1.85 0 1 1 9.65 4.9Z"/><path d="M13.1 5.9L14.25 9.5"/><path d="M5.25 12L5.25 14.25M8.25 11.75L8.25 14.25"/></svg></div>
           <div class="skill-meta"><h3>R Scripting</h3><div class="skill-type">Auto-applied · R code</div></div>
@@ -1570,7 +1570,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="python-scripting python house-style uv virtual-environment" data-license="Apache-2.0" data-version="1.2.0">
+      <div class="skill-card" data-tags="python-scripting python house-style uv virtual-environment" data-license="Apache-2.0" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M1.75 14L10.75 14A2.1 2.1 0 0 0 10.75 9.8L4.75 9.8A2.1 2.1 0 0 1 4.75 5.6L6.2 5.6"/><path d="M6 4.6A2.75 1.85 0 1 1 11.5 4.6A2.75 1.85 0 1 1 6 4.6Z"/><path d="M11.5 4.6L12.75 4.6L14.25 3.35M12.75 4.6L14.25 5.85"/><path d="M9.4 4.35L9.41 4.35"/></svg></div>
           <div class="skill-meta"><h3>Python Scripting</h3><div class="skill-type">Auto-applied · Python code</div></div>
@@ -1585,7 +1585,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M11.125 1.75L13.625 4.25L11.125 6.75"/><path d="M2.375 7.375L2.375 6.75A2.5 2.5 0 0 1 4.875 4.25L13.625 4.25"/><path d="M4.875 14.25L2.375 11.75L4.875 9.25"/><path d="M13.625 8.625L13.625 9.25A2.5 2.5 0 0 1 11.125 11.75L2.375 11.75"/></svg></div>
           <div class="skill-meta"><h3>RALPH</h3><div class="skill-type">User-invocable · /ralph</div></div>
@@ -1630,7 +1630,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="exploratory-data-analysis eda exploratory profiling missingness leakage outliers transformations csv hdf5 fastq" data-license="Apache-2.0 AND MIT" data-version="1.1.0">
+      <div class="skill-card" data-tags="exploratory-data-analysis eda exploratory profiling missingness leakage outliers transformations csv hdf5 fastq" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M2.375 2.375L2.375 12.375A1.25 1.25 0 0 0 3.625 13.625L13.625 13.625"/><path d="M12.375 6.125L9.25 9.25L6.75 6.75L4.875 8.625"/></svg></div>
           <div class="skill-meta"><h3>Exploratory Data Analysis</h3><div class="skill-type">Auto-applied</div></div>
@@ -1645,7 +1645,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="figure-qa figure-check dpi font-embedding type-42 palette colour-blind ocr alt-text journal-specs publication-checklist" data-license="Apache-2.0 AND MIT AND BSD-3-Clause" data-version="1.1.0">
+      <div class="skill-card" data-tags="figure-qa figure-check dpi font-embedding type-42 palette colour-blind ocr alt-text journal-specs publication-checklist" data-license="Apache-2.0 AND MIT AND BSD-3-Clause" data-version="1.1.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M3.625 2.375L12.375 2.375A1.25 1.25 0 0 1 13.625 3.625L13.625 12.375A1.25 1.25 0 0 1 12.375 13.625L3.625 13.625A1.25 1.25 0 0 1 2.375 12.375L2.375 3.625A1.25 1.25 0 0 1 3.625 2.375Z"/><path d="M4.875 6.125A1.25 1.25 0 1 1 7.375 6.125A1.25 1.25 0 1 1 4.875 6.125Z"/><path d="M13.625 9.875L11.696 7.946A1.25 1.25 0 0 0 9.929 7.946L4.25 13.625"/></svg></div>
           <div class="skill-meta"><h3>Figure QA</h3><div class="skill-type">Auto-applied</div></div>
@@ -1690,7 +1690,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="microscopy-image-analysis microscopy cellprofiler segmentation nuclei cell-counting fluorescence high-content batch-processing" data-license="Apache-2.0 AND MIT" data-version="1.1.0">
+      <div class="skill-card" data-tags="microscopy-image-analysis microscopy cellprofiler segmentation nuclei cell-counting fluorescence high-content batch-processing" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M2.375 4.875L2.375 3.625A1.25 1.25 0 0 1 3.625 2.375L4.875 2.375"/><path d="M11.125 2.375L12.375 2.375A1.25 1.25 0 0 1 13.625 3.625L13.625 4.875"/><path d="M13.625 11.125L13.625 12.375A1.25 1.25 0 0 1 12.375 13.625L11.125 13.625"/><path d="M4.875 13.625L3.625 13.625A1.25 1.25 0 0 1 2.375 12.375L2.375 11.125"/><path d="M5.187 8A2.813 2.813 0 1 1 10.813 8A2.813 2.813 0 1 1 5.187 8Z"/><path d="M7.843 7.219A.938 .938 0 1 1 9.719 7.219A.938 .938 0 1 1 7.843 7.219Z"/></svg></div>
           <div class="skill-meta"><h3>Microscopy Image Analysis</h3><div class="skill-type">Auto-applied</div></div>
@@ -1705,7 +1705,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="phi-deidentification phi deidentification de-identification hipaa safe-harbor anonymization pseudonymization privacy clinical-data ehr" data-license="Apache-2.0 AND MIT" data-version="1.0.2">
+      <div class="skill-card" data-tags="phi-deidentification phi deidentification de-identification hipaa safe-harbor anonymization pseudonymization privacy clinical-data ehr" data-license="Apache-2.0 AND MIT" data-version="1.0.3">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M7.208 3.673A6.715 6.715 0 0 1 14.211 7.782A.625 .625 0 0 1 14.211 8.217A6.717 6.717 0 0 1 13.309 9.773"/><path d="M9.303 9.349A1.875 1.875 0 0 1 6.652 6.698"/><path d="M11.424 11.437A6.719 6.719 0 0 1 1.788 8.218A.625 .625 0 0 1 1.788 7.783A6.719 6.719 0 0 1 4.567 4.569"/><path d="M1.75 1.75L14.25 14.25"/></svg></div>
           <div class="skill-meta"><h3>PHI De-identification</h3><div class="skill-type">Auto-applied</div></div>
@@ -1720,7 +1720,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="python-visualization python matplotlib seaborn plotly publication-figures multi-panel colour-blind journal-size export chart-selection" data-license="Apache-2.0 AND MIT" data-version="1.1.0">
+      <div class="skill-card" data-tags="python-visualization python matplotlib seaborn plotly publication-figures multi-panel colour-blind journal-size export chart-selection" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M4.75 1.75C5.03 1.75 5.18 3.33 5.6 4.5C6.02 5.67 7.27 7.5 7.25 8.75C7.23 10 5.92 11.08 5.5 12C5.08 12.92 5 14.25 4.75 14.25C4.5 14.25 4.42 12.92 4 12C3.58 11.08 2.27 10 2.25 8.75C2.23 7.5 3.48 5.67 3.9 4.5C4.32 3.33 4.47 1.75 4.75 1.75Z"/><path d="M11.25 1.75C11.92 1.75 13.11 3.92 13.25 5C13.39 6.08 12.16 7.25 12.1 8.25C12.04 9.25 13.04 10 12.9 11C12.76 12 11.8 14.25 11.25 14.25C10.7 14.25 9.74 12 9.6 11C9.46 10 10.46 9.25 10.4 8.25C10.34 7.25 9.11 6.08 9.25 5C9.39 3.92 10.58 1.75 11.25 1.75Z"/><path class="pi-f1 pi-n" d="M3.65 8.75A1.1 1.1 0 1 1 5.85 8.75A1.1 1.1 0 1 1 3.65 8.75Z"/><path class="pi-f1 pi-n" d="M10.15 5.25A1.1 1.1 0 1 1 12.35 5.25A1.1 1.1 0 1 1 10.15 5.25Z"/></svg></div>
           <div class="skill-meta"><h3>Python Visualization</h3><div class="skill-type">Auto-applied</div></div>
@@ -1750,7 +1750,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="scientific-manuscript-writing manuscript imrad methods-section reporting-guidelines consort strobe prisma references declarations authorship ai-disclosure submission" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
+      <div class="skill-card" data-tags="scientific-manuscript-writing manuscript imrad methods-section reporting-guidelines consort strobe prisma references declarations authorship ai-disclosure submission" data-license="Apache-2.0 AND MIT" data-version="1.1.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M8 13L13.625 13"/><path d="M10.735 2.764A.625 .625 0 0 1 12.611 4.64L5.105 12.147A1.25 1.25 0 0 1 4.571 12.463L2.776 12.987A.313 .313 0 0 1 2.389 12.6L2.913 10.805A1.25 1.25 0 0 1 3.229 10.271Z"/></svg></div>
           <div class="skill-meta"><h3>Scientific Manuscript Writing</h3><div class="skill-type">Auto-applied</div></div>
@@ -1765,7 +1765,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="scientific-problem-selection problem-selection project-ideation risk-assessment decision-tree fischbach-walsh stuck-project research-strategy go-no-go" data-license="Apache-2.0 AND MIT" data-version="1.1.0">
+      <div class="skill-card" data-tags="scientific-problem-selection problem-selection project-ideation risk-assessment decision-tree fischbach-walsh stuck-project research-strategy go-no-go" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M1.75 8A6.25 6.25 0 1 1 14.25 8A6.25 6.25 0 1 1 1.75 8Z"/><path d="M4.25 8A3.75 3.75 0 1 1 11.75 8A3.75 3.75 0 1 1 4.25 8Z"/><path d="M6.75 8A1.25 1.25 0 1 1 9.25 8A1.25 1.25 0 1 1 6.75 8Z"/></svg></div>
           <div class="skill-meta"><h3>Scientific Problem Selection</h3><div class="skill-type">Auto-applied</div></div>
@@ -1780,7 +1780,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="scientific-prose-review line-edit clarity concision wordiness passive-voice sentence-structure paragraphs sciwrite sainani" data-license="Apache-2.0 AND CC-BY-4.0 AND MIT" data-version="1.1.0">
+      <div class="skill-card" data-tags="scientific-prose-review line-edit clarity concision wordiness passive-voice sentence-structure paragraphs sciwrite sainani" data-license="Apache-2.0 AND CC-BY-4.0 AND MIT" data-version="1.1.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M9.875 1.75L4.25 1.75A1.25 1.25 0 0 0 3 3L3 13A1.25 1.25 0 0 0 4.25 14.25L11.75 14.25A1.25 1.25 0 0 0 13 13L13 4.875Z"/><path d="M9.25 1.75L9.25 4.25A1.25 1.25 0 0 0 10.5 5.5L13 5.5"/><path d="M6.125 9.875L7.375 11.125L9.875 8.625"/></svg></div>
           <div class="skill-meta"><h3>Scientific Prose Review</h3><div class="skill-type">Auto-applied</div></div>
@@ -1795,7 +1795,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="untrusted-content-reading source-authority documents external-content" data-license="Apache-2.0" data-version="1.0.0">
+      <div class="skill-card" data-tags="untrusted-content-reading source-authority documents external-content" data-license="Apache-2.0" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M9.875 1.75L4.25 1.75A1.25 1.25 0 0 0 3 3L3 13A1.25 1.25 0 0 0 4.25 14.25L11.75 14.25A1.25 1.25 0 0 0 13 13L13 4.875Z"/><path d="M9.25 1.75L9.25 4.25A1.25 1.25 0 0 0 10.5 5.5L13 5.5"/><path d="M8 7.375L8 9.875"/><path d="M8 11.75L8.006 11.75"/></svg></div>
           <div class="skill-meta"><h3>Untrusted Content Reading</h3><div class="skill-type">User-invocable · /untrusted-content-reading</div></div>
@@ -1810,7 +1810,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="human-subjects-research-protocols human-subjects irb consent assent hipaa protocol research-ethics common-rule amendment study-operations" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="human-subjects-research-protocols human-subjects irb consent assent hipaa protocol research-ethics common-rule amendment study-operations" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M1.75 10.25C3.5 7 6.25 2.25 7.25 3.25C8.25 4.25 4.75 10.5 6.25 10.5C7.75 10.5 8.5 7 9.25 7C10 7 8.75 10.25 10 10.25C11.25 10.25 11.25 8.25 12 8.25C12.75 8.25 12.75 9.75 14.25 9.25"/><path d="M1.75 13.5L14.25 13.5"/></svg></div>
           <div class="skill-meta"><h3>Human Subjects Research Protocols</h3><div class="skill-type">User-invocable · /human-subjects-research-protocols</div></div>
@@ -1825,7 +1825,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="pharmacometrics-pkpd pharmacokinetics pharmacodynamics nca auc clearance bioavailability bioequivalence exposure-response tmdd pbpk allometry ddi" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="pharmacometrics-pkpd pharmacokinetics pharmacodynamics nca auc clearance bioavailability bioequivalence exposure-response tmdd pbpk allometry ddi" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#4b7d36"><svg viewBox="0 0 16 16"><path d="M2.25 2.25L2.25 13.75L13.75 13.75"/><path d="M3.75 11.5C4.5 7.25 5.5 4.5 6.75 4.5C8 4.5 9 8.25 13.5 10.5"/></svg></div>
           <div class="skill-meta"><h3>Pharmacometrics PK/PD</h3><div class="skill-type">User-invocable · /pharmacometrics-pkpd</div></div>
@@ -1840,7 +1840,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="independent-review-loop review loop revision independent reviewer stop rule manuscript research" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="independent-review-loop review loop revision independent reviewer stop rule manuscript research" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M2.375 8A5.625 5.625 0 0 1 8 2.375A6.094 6.094 0 0 1 12.213 4.088L13.625 5.5"/><path d="M13.625 2.375L13.625 5.5L10.5 5.5"/><path d="M13.625 8A5.625 5.625 0 0 1 8 13.625A6.094 6.094 0 0 1 3.788 11.912L2.375 10.5"/><path d="M5.5 10.5L2.375 10.5L2.375 13.625"/></svg></div>
           <div class="skill-meta"><h3>Independent Review Loop</h3><div class="skill-type">User-invocable · /independent-review-loop</div></div>
@@ -1855,7 +1855,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="robustness-and-sensitivity-analysis e-value sensitivity placebo specification-curve multiverse robustness-value rosenbaum-gamma" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="robustness-and-sensitivity-analysis e-value sensitivity placebo specification-curve multiverse robustness-value rosenbaum-gamma" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M13.625 3L9.25 3"/><path d="M6.75 3L2.375 3"/><path d="M13.625 8L8 8"/><path d="M5.5 8L2.375 8"/><path d="M13.625 13L10.5 13"/><path d="M8 13L2.375 13"/><path d="M9.25 1.75L9.25 4.25"/><path d="M5.5 6.75L5.5 9.25"/><path d="M10.5 11.75L10.5 14.25"/></svg></div>
           <div class="skill-meta"><h3>Robustness and Sensitivity Analysis</h3><div class="skill-type">User-invocable · /robustness-and-sensitivity-analysis</div></div>
@@ -1870,7 +1870,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="scientific-translation translation localization glossary manuscript abstract lay-summary locale" data-license="Apache-2.0" data-version="1.0.0">
+      <div class="skill-card" data-tags="scientific-translation translation localization glossary manuscript abstract lay-summary locale" data-license="Apache-2.0" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M3 1.75L6.5 1.75A1.25 1.25 0 0 1 7.75 3L7.75 9A1.25 1.25 0 0 1 6.5 10.25L3 10.25A1.25 1.25 0 0 1 1.75 9L1.75 3A1.25 1.25 0 0 1 3 1.75Z"/><path d="M9.5 5.75L13 5.75A1.25 1.25 0 0 1 14.25 7L14.25 13A1.25 1.25 0 0 1 13 14.25L9.5 14.25A1.25 1.25 0 0 1 8.25 13L8.25 7A1.25 1.25 0 0 1 9.5 5.75Z"/><path d="M3.75 4.75L5.75 4.75M3.75 7.25L5.75 7.25M10.25 8.75L12.25 8.75M10.25 11.25L12.25 11.25"/></svg></div>
           <div class="skill-meta"><h3>Scientific Translation</h3><div class="skill-type">User-invocable · /scientific-translation</div></div>
@@ -1885,7 +1885,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="audio-transcription transcribe interview meeting lecture recording subtitles whisper" data-license="Apache-2.0" data-version="1.0.0">
+      <div class="skill-card" data-tags="audio-transcription transcribe interview meeting lecture recording subtitles whisper" data-license="Apache-2.0" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M4.75 1.75L4.75 1.75A1.75 1.75 0 0 1 6.5 3.5L6.5 6.75A1.75 1.75 0 0 1 4.75 8.5L4.75 8.5A1.75 1.75 0 0 1 3 6.75L3 3.5A1.75 1.75 0 0 1 4.75 1.75Z"/><path d="M1.75 7A3 3 0 0 0 7.75 7"/><path d="M4.75 10L4.75 13.5"/><path d="M10.25 5L13.75 5M10.25 8L13.75 8M10.25 11L12.25 11"/></svg></div>
           <div class="skill-meta"><h3>Audio Transcription</h3><div class="skill-type">User-invocable · /audio-transcription</div></div>
@@ -1900,7 +1900,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="bench-assay-analysis dose-response ic50 ec50 4pl 5pl synergy bliss loewe enzyme-kinetics michaelis-menten qpcr pfaffl genorm miqe elisa standard-curve lloq z-prime plate-reader western-blot densitometry growth-curve experimental-unit" data-license="Apache-2.0" data-version="1.0.0">
+      <div class="skill-card" data-tags="bench-assay-analysis dose-response ic50 ec50 4pl 5pl synergy bliss loewe enzyme-kinetics michaelis-menten qpcr pfaffl genorm miqe elisa standard-curve lloq z-prime plate-reader western-blot densitometry growth-curve experimental-unit" data-license="Apache-2.0" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#4b7d36"><svg viewBox="0 0 16 16"><path d="M2.25 2.25L2.25 13.75L13.75 13.75"/><path d="M4.5 11.5C7.5 11.5 7.75 4.25 10.75 4.25L13 4.25"/></svg></div>
           <div class="skill-meta"><h3>Bench Assay Analysis</h3><div class="skill-type">User-invocable · /bench-assay-analysis</div></div>
@@ -1915,7 +1915,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="animal-research-protocols animal-research iacuc 3rs arrive humane-endpoints randomisation blinding vertebrate-animals olaw laboratory-animals" data-license="Apache-2.0" data-version="1.0.0">
+      <div class="skill-card" data-tags="animal-research-protocols animal-research iacuc 3rs arrive humane-endpoints randomisation blinding vertebrate-animals olaw laboratory-animals" data-license="Apache-2.0" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M2.1 7A1.4 1.4 0 1 1 4.9 7A1.4 1.4 0 1 1 2.1 7Z"/><path d="M4.5 3.6A1.4 1.4 0 1 1 7.3 3.6A1.4 1.4 0 1 1 4.5 3.6Z"/><path d="M8.7 3.6A1.4 1.4 0 1 1 11.5 3.6A1.4 1.4 0 1 1 8.7 3.6Z"/><path d="M11.1 7A1.4 1.4 0 1 1 13.9 7A1.4 1.4 0 1 1 11.1 7Z"/><path d="M8 8.5C10 8.5 11.75 10.9 11.75 12.5C11.75 13.6 10.9 14.25 9.9 14.25C9.15 14.25 8.75 13.85 8 13.85C7.25 13.85 6.85 14.25 6.1 14.25C5.1 14.25 4.25 13.6 4.25 12.5C4.25 10.9 6 8.5 8 8.5Z"/></svg></div>
           <div class="skill-meta"><h3>Animal Research Protocols</h3><div class="skill-type">User-invocable · /animal-research-protocols</div></div>
@@ -1930,7 +1930,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="neuropsychological-assessment neuropsychology cognitive-battery bicams multiple-sclerosis sdmt norms practice-effects performance-validity" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="neuropsychological-assessment neuropsychology cognitive-battery bicams multiple-sclerosis sdmt norms practice-effects performance-validity" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M3 11.25L8.5 11.25A1.25 1.25 0 0 1 9.75 12.5L9.75 12.5A1.25 1.25 0 0 1 8.5 13.75L3 13.75A1.25 1.25 0 0 1 1.75 12.5L1.75 12.5A1.25 1.25 0 0 1 3 11.25Z"/><path d="M4 8.75L7.5 8.75A1.25 1.25 0 0 1 8.75 10L8.75 10A1.25 1.25 0 0 1 7.5 11.25L4 11.25A1.25 1.25 0 0 1 2.75 10L2.75 10A1.25 1.25 0 0 1 4 8.75Z"/><path d="M5 6.25L6.5 6.25A1.25 1.25 0 0 1 7.75 7.5L7.75 7.5A1.25 1.25 0 0 1 6.5 8.75L5 8.75A1.25 1.25 0 0 1 3.75 7.5L3.75 7.5A1.25 1.25 0 0 1 5 6.25Z"/><path d="M5.75 6.25L5.75 2.5"/><path d="M11.5 13.75L14.25 13.75M12.9 13.75L12.9 5"/><path class="pi-f1 pi-n" d="M3.4 9.35L8.1 9.35L8.1 10.65L3.4 10.65Z"/></svg></div>
           <div class="skill-meta"><h3>Neuropsychological Assessment</h3><div class="skill-type">User-invocable · /neuropsychological-assessment</div></div>
@@ -1945,7 +1945,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="bibliometric-science-mapping bibliometrics scientometrics science-mapping openalex web-of-science scopus co-citation keyword-network citation-analysis orcid ror responsible-metrics" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="bibliometric-science-mapping bibliometrics scientometrics science-mapping openalex web-of-science scopus co-citation keyword-network citation-analysis orcid ror responsible-metrics" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M2.25 4.25A1.5 1.5 0 1 1 5.25 4.25A1.5 1.5 0 1 1 2.25 4.25Z"/><path d="M10.5 3.5A1.5 1.5 0 1 1 13.5 3.5A1.5 1.5 0 1 1 10.5 3.5Z"/><path d="M3.5 12A1.5 1.5 0 1 1 6.5 12A1.5 1.5 0 1 1 3.5 12Z"/><path d="M10.75 11.5A1.5 1.5 0 1 1 13.75 11.5A1.5 1.5 0 1 1 10.75 11.5Z"/><path d="M5.24 4.11L10.51 3.64M3.99 5.73L4.76 10.52M4.89 5.22L11.11 10.53M12.05 5L12.2 10M6.5 11.9L10.75 11.6"/></svg></div>
           <div class="skill-meta"><h3>Bibliometric Science Mapping</h3><div class="skill-type">User-invocable · /bibliometric-science-mapping</div></div>
@@ -1960,7 +1960,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="network-analysis network graph networkx centrality community-detection null-model random-walk network-medicine proximity interactome" data-license="Apache-2.0 AND BSD-3-Clause" data-version="1.0.0">
+      <div class="skill-card" data-tags="network-analysis network graph networkx centrality community-detection null-model random-walk network-medicine proximity interactome" data-license="Apache-2.0 AND BSD-3-Clause" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M2 14L2 2L14 2M2 2L12.5 12.5"/><path d="M2 7.25Q4.25 4.75 5.75 5.75Q4.75 4.25 7.25 2"/><path d="M2 12.5Q6 8.25 9.5 9.5Q8.25 6 12.5 2"/></svg></div>
           <div class="skill-meta"><h3>Network Analysis</h3><div class="skill-type">User-invocable · /network-analysis</div></div>
@@ -1975,7 +1975,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="ml-experiment-campaign experiment-plan ablation hyperparameter-sweep gpu-budget stop-rules baseline-reproduction continual-fine-tuning tool-comparison" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="ml-experiment-campaign experiment-plan ablation hyperparameter-sweep gpu-budget stop-rules baseline-reproduction continual-fine-tuning tool-comparison" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M1.75 13.75L6.5 6.25L9.25 10.5L10.75 8.5L14.25 13.75Z"/><path d="M6.5 6.25L6.5 2"/><path class="pi-f1 pi-n" d="M6.5 1.75L10.75 3.25L6.5 4.75Z"/></svg></div>
           <div class="skill-meta"><h3>ML Experiment Campaign</h3><div class="skill-type">User-invocable · /ml-experiment-campaign</div></div>
@@ -1990,7 +1990,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="mechanistic-dynamic-modeling ode kinetics sbml antimony tellurium compartmental seir r0 gillespie agent-based identifiability sobol simulation-based-inference" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="mechanistic-dynamic-modeling ode kinetics sbml antimony tellurium compartmental seir r0 gillespie agent-based identifiability sobol simulation-based-inference" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M2.25 2.25L2.25 13.75L13.75 13.75"/><path d="M4 4.25C5.4 4.25 5.6 11.75 6.9 11.75C8.2 11.75 8.4 6.75 9.5 6.75C10.6 6.75 10.75 9.75 11.6 9.75C12.45 9.75 12.5 8.25 13.75 8.25"/></svg></div>
           <div class="skill-meta"><h3>Mechanistic Dynamic Modeling</h3><div class="skill-type">User-invocable · /mechanistic-dynamic-modeling</div></div>
@@ -2005,7 +2005,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="health-economic-evaluation cost-effectiveness cost-utility icer qaly markov decision-tree microsimulation psa ceac evpi cheers-2022 budget-impact" data-license="Apache-2.0" data-version="1.0.0">
+      <div class="skill-card" data-tags="health-economic-evaluation cost-effectiveness cost-utility icer qaly markov decision-tree microsimulation psa ceac evpi cheers-2022 budget-impact" data-license="Apache-2.0" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M3 4.25L13 4.25A1.25 1.25 0 0 1 14.25 5.5L14.25 10.5A1.25 1.25 0 0 1 13 11.75L3 11.75A1.25 1.25 0 0 1 1.75 10.5L1.75 5.5A1.25 1.25 0 0 1 3 4.25Z"/><path d="M6.75 8A1.25 1.25 0 1 1 9.25 8A1.25 1.25 0 1 1 6.75 8Z"/><path d="M4.25 8L4.256 8M11.75 8L11.756 8"/></svg></div>
           <div class="skill-meta"><h3>Health Economic Evaluation</h3><div class="skill-type">User-invocable · /health-economic-evaluation</div></div>
@@ -2020,7 +2020,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="neuroimaging-analysis neuroimaging fmri fmriprep mriqc nilearn mne-python eeg meg diffusion-mri tractography lesion-segmentation lesion-symptom-mapping multiple-sclerosis decoding rsa connectivity calcium-imaging suite2p caiman" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="neuroimaging-analysis neuroimaging fmri fmriprep mriqc nilearn mne-python eeg meg diffusion-mri tractography lesion-segmentation lesion-symptom-mapping multiple-sclerosis decoding rsa connectivity calcium-imaging suite2p caiman" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M5.25 14.25L5.25 12.1C3.4 11.05 2.25 9.15 2.25 7C2.25 4.1 4.6 1.75 7.5 1.75C10.3 1.75 12.55 3.9 12.75 6.65L14.2 9.2C14.35 9.5 14.2 9.8 13.9 9.9L12.75 10.25L12.75 11.75C12.75 12.44 12.19 13 11.5 13L10.25 13L10.25 14.25"/><path d="M2.88 4.5L12.12 4.5M2.25 7.25L13.09 7.25"/></svg></div>
           <div class="skill-meta"><h3>Neuroimaging Analysis</h3><div class="skill-type">User-invocable · /neuroimaging-analysis</div></div>
@@ -2035,7 +2035,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="plain-language-science-communication plain-language lay-summary patient-summary policy-brief press-points health-literacy readability uncertainty natural-frequencies accessibility science-communication" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="plain-language-science-communication plain-language lay-summary patient-summary policy-brief press-points health-literacy readability uncertainty natural-frequencies accessibility science-communication" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M13.625 9.875A1.25 1.25 0 0 1 12.375 11.125L4.875 11.125L2.375 13.625L2.375 3.625A1.25 1.25 0 0 1 3.625 2.375L12.375 2.375A1.25 1.25 0 0 1 13.625 3.625Z"/><path d="M5.5 5.5L10.5 5.5"/><path d="M5.5 8L8.625 8"/></svg></div>
           <div class="skill-meta"><h3>Plain-Language Science Communication</h3><div class="skill-type">User-invocable · /plain-language-science-communication</div></div>
@@ -2050,7 +2050,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="patent-drafting patent invention-disclosure prior-art patentability claims specification provisional inventorship technology-transfer landscape" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="patent-drafting patent invention-disclosure prior-art patentability claims specification provisional inventorship technology-transfer landscape" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M9.875 9.25C10 8.625 10.313 8.188 10.813 7.688C11.438 7.126 11.751 6.313 11.751 5.501A3.75 3.75 0 0 0 4.25 5.5C4.25 6.125 4.375 6.875 5.188 7.688C5.626 8.126 6.001 8.626 6.126 9.251"/><path d="M6.125 11.75L9.875 11.75"/><path d="M6.75 14.25L9.25 14.25"/></svg></div>
           <div class="skill-meta"><h3>Patent Drafting</h3><div class="skill-type">User-invocable · /patent-drafting</div></div>
@@ -2065,7 +2065,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="mathematical-derivation-and-proof proof derivation theorem lemma counterexample proof-audit identifiability influence-function asymptotic-normality sandwich-variance estimator-theory lean ledger" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="mathematical-derivation-and-proof proof derivation theorem lemma counterexample proof-audit identifiability influence-function asymptotic-normality sandwich-variance estimator-theory lean ledger" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M11.75 4.875L11.75 3.625A.625 .625 0 0 0 11.125 3L4.563 3A.313 .313 0 0 0 4.313 3.5L7.126 7.25A1.25 1.25 0 0 1 7.126 8.75L4.314 12.5A.313 .313 0 0 0 4.564 13L11.125 13A.625 .625 0 0 0 11.75 12.375L11.75 11.125"/></svg></div>
           <div class="skill-meta"><h3>Mathematical Derivation and Proof</h3><div class="skill-type">User-invocable · /mathematical-derivation-and-proof</div></div>
@@ -2080,7 +2080,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="research-data-cleaning data-cleaning data-validation codebook exclusion-flow sentinel-codes join-validation reconciliation parquet excel" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="research-data-cleaning data-cleaning data-validation codebook exclusion-flow sentinel-codes join-validation reconciliation parquet excel" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M6.163 7.938L11.207 2.9A1.781 1.781 0 1 1 13.726 5.419L8.688 10.469"/><path d="M4.919 9.838C3.882 9.838 3.044 10.682 3.044 11.726C3.044 12.557 1.482 12.676 1.794 12.989C2.469 13.677 3.35 14.252 4.294 14.252C5.669 14.252 6.794 13.127 6.794 11.727A1.881 1.881 0 0 0 4.919 9.84Z"/></svg></div>
           <div class="skill-meta"><h3>Research Data Cleaning</h3><div class="skill-type">Auto-applied</div></div>
@@ -2095,7 +2095,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="pdf-pii-redaction pdf redaction redact pii personal-information anonymization privacy ocr documents" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
+      <div class="skill-card" data-tags="pdf-pii-redaction pdf redaction redact pii personal-information anonymization privacy ocr documents" data-license="Apache-2.0 AND MIT" data-version="1.0.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M2.5 3.75L13.5 3.75M2.5 12.25L10 12.25"/><path class="pi-f0" d="M3.1 6.75L10.4 6.75A.6 .6 0 0 1 11 7.35L11 8.65A.6 .6 0 0 1 10.4 9.25L3.1 9.25A.6 .6 0 0 1 2.5 8.65L2.5 7.35A.6 .6 0 0 1 3.1 6.75Z"/></svg></div>
           <div class="skill-meta"><h3>PDF PII Redaction</h3><div class="skill-type">Auto-applied</div></div>
@@ -2110,7 +2110,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="remote-compute-runs remote-compute slurm ssh sbatch sacct job-array long-running-jobs job-monitoring run-ledger apptainer checkpoint reproducibility" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="remote-compute-runs remote-compute slurm ssh sbatch sacct job-array long-running-jobs job-monitoring run-ledger apptainer checkpoint reproducibility" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M3.25 1.75L7.75 1.75A1.25 1.25 0 0 1 9 3L9 13A1.25 1.25 0 0 1 7.75 14.25L3.25 14.25A1.25 1.25 0 0 1 2 13L2 3A1.25 1.25 0 0 1 3.25 1.75Z"/><path d="M2 5.88L9 5.88M2 10.13L9 10.13"/><path d="M4.25 3.81L4.26 3.81M4.25 8L4.26 8M4.25 12.19L4.26 12.19"/><path d="M9 8L10.75 8A2 2 0 0 0 12.75 6L12.75 4.25"/><path class="pi-f1 pi-n" d="M12.25 1.75L13.25 1.75A.5 .5 0 0 1 13.75 2.25L13.75 3.75A.5 .5 0 0 1 13.25 4.25L12.25 4.25A.5 .5 0 0 1 11.75 3.75L11.75 2.25A.5 .5 0 0 1 12.25 1.75Z"/></svg></div>
           <div class="skill-meta"><h3>Remote Compute Runs</h3><div class="skill-type">User-invocable · /remote-compute-runs</div></div>
@@ -2125,7 +2125,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="health-equity-analysis health-equity disparities population-health inequality gini small-cell-suppression stratified-reporting oaxaca-blinder strobe" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="health-equity-analysis health-equity disparities population-health inequality gini small-cell-suppression stratified-reporting oaxaca-blinder strobe" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M10.5 10.5L12.375 5.5L14.25 10.5C13.706 10.906 13.05 11.125 12.375 11.125C11.7 11.125 11.044 10.906 10.5 10.5Z"/><path d="M1.75 10.5L3.625 5.5L5.5 10.5C4.956 10.906 4.3 11.125 3.625 11.125C2.95 11.125 2.294 10.906 1.75 10.5Z"/><path d="M4.875 13.625L11.125 13.625"/><path d="M8 2.375L8 13.625"/><path d="M2.375 4.875L3.625 4.875C4.875 4.875 6.75 4.25 8 3.625C9.25 4.25 11.125 4.875 12.375 4.875L13.625 4.875"/></svg></div>
           <div class="skill-meta"><h3>Health Equity Analysis</h3><div class="skill-type">User-invocable · /health-equity-analysis</div></div>
@@ -2140,7 +2140,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="biosecurity-dual-use-screening biosecurity dual-use biosafety nucleic-acid-synthesis-screening gene-synthesis igsc select-agents export-control fail-closed responsible-research" data-license="Apache-2.0" data-version="1.0.0">
+      <div class="skill-card" data-tags="biosecurity-dual-use-screening biosecurity dual-use biosafety nucleic-acid-synthesis-screening gene-synthesis igsc select-agents export-control fail-closed responsible-research" data-license="Apache-2.0" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M13 8.625C13 11.75 10.813 13.313 8.213 14.219A.625 .625 0 0 1 7.794 14.213C5.188 13.313 3 11.75 3 8.625L3 4.25A.625 .625 0 0 1 3.625 3.625C4.875 3.625 6.438 2.875 7.525 1.925A.731 .731 0 0 1 8.475 1.925C9.569 2.881 11.125 3.625 12.375 3.625A.625 .625 0 0 1 13 4.25Z"/></svg></div>
           <div class="skill-meta"><h3>Biosecurity and Dual-Use Screening</h3><div class="skill-type">Auto-applied</div></div>
@@ -2155,7 +2155,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="reporting quarto rmarkdown" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="reporting quarto rmarkdown" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M9.875 1.75L4.25 1.75A1.25 1.25 0 0 0 3 3L3 13A1.25 1.25 0 0 0 4.25 14.25L11.75 14.25A1.25 1.25 0 0 0 13 13L13 4.875Z"/><path d="M9.25 1.75L9.25 4.25A1.25 1.25 0 0 0 10.5 5.5L13 5.5"/><path d="M5.5 11.75L5.5 10.5"/><path d="M8 11.75L8 9.25"/><path d="M10.5 11.75L10.5 8"/></svg></div>
           <div class="skill-meta">
@@ -2171,7 +2171,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="email-inbox-triage email inbox triage reply-drafts msg eml follow-ups draft-only" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="email-inbox-triage email inbox triage reply-drafts msg eml follow-ups draft-only" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M14.25 8L10.5 8L9.25 9.875L6.75 9.875L5.5 8L1.75 8"/><path d="M3.906 3.694L1.75 8L1.75 11.75A1.25 1.25 0 0 0 3 13L13 13A1.25 1.25 0 0 0 14.25 11.75L14.25 8L12.094 3.694A1.25 1.25 0 0 0 10.975 3L5.025 3A1.25 1.25 0 0 0 3.906 3.694Z"/></svg></div>
           <div class="skill-meta"><h3>Email Inbox Triage</h3><div class="skill-type">User-invocable · /email-inbox-triage</div></div>
@@ -2186,7 +2186,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="manuscript-docx-typesetting docx word manuscript journal-style typesetting citation-style bibliography hanging-indent seq-fields blinded-copy bioroffice officecli pandoc citeproc vancouver apa" data-license="Apache-2.0" data-version="1.0.1">
+      <div class="skill-card" data-tags="manuscript-docx-typesetting docx word manuscript journal-style typesetting citation-style bibliography hanging-indent seq-fields blinded-copy bioroffice officecli pandoc citeproc vancouver apa" data-license="Apache-2.0" data-version="1.0.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M13.25 2.25L6.25 2.25A3.4 3.4 0 0 0 6.25 9.05L8 9.05"/><path d="M8 2.25L8 13.75M11.25 2.25L11.25 13.75"/><path class="pi-f1 pi-n" d="M8 2.85L6.25 2.85A2.8 2.8 0 0 0 6.25 8.45L8 8.45Z"/></svg></div>
           <div class="skill-meta"><h3>Manuscript Docx Typesetting</h3><div class="skill-type">Auto-applied</div></div>
@@ -2201,7 +2201,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="spreadsheet-audit spreadsheet workbook excel xlsx formula audit qa hidden-content clean-data duplicates" data-license="Apache-2.0" data-version="1.0.1">
+      <div class="skill-card" data-tags="spreadsheet-audit spreadsheet workbook excel xlsx formula audit qa hidden-content clean-data duplicates" data-license="Apache-2.0" data-version="1.0.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M3.625 2.375L12.375 2.375A1.25 1.25 0 0 1 13.625 3.625L13.625 12.375A1.25 1.25 0 0 1 12.375 13.625L3.625 13.625A1.25 1.25 0 0 1 2.375 12.375L2.375 3.625A1.25 1.25 0 0 1 3.625 2.375Z"/><path d="M2.375 6.125L13.625 6.125"/><path d="M2.375 9.875L13.625 9.875"/><path d="M6.125 6.125L6.125 13.625"/><path d="M9.875 6.125L9.875 13.625"/></svg></div>
           <div class="skill-meta"><h3>Spreadsheet Audit</h3><div class="skill-type">User-invocable · /spreadsheet-audit</div></div>
@@ -2216,7 +2216,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="office-toolkit docx xlsx pptx pdf macros external-links tracked-changes redline hidden-content document-safety" data-license="Apache-2.0" data-version="1.0.0">
+      <div class="skill-card" data-tags="office-toolkit docx xlsx pptx pdf macros external-links tracked-changes redline hidden-content document-safety" data-license="Apache-2.0" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M3.28 10.61Q2.25 11 2.25 9.9L2.25 8.6Q2.25 7.5 3.27 7.08L12.23 3.42Q13.25 3 13.55 4.06L13.95 5.44Q14.25 6.5 13.22 6.89Z"/><path d="M1.75 13.75L14.25 13.75"/><path d="M3.75 10.75L3.75 13.75M12.25 7.25L12.25 10"/></svg></div>
           <div class="skill-meta"><h3>Office Toolkit</h3><div class="skill-type">Auto-applied</div></div>
@@ -2231,7 +2231,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="latex-manuscript-workbench latex typst latexmk overleaf latexdiff anonymization blind-review preflight bibtex manuscript-build sandbox" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="latex-manuscript-workbench latex typst latexmk overleaf latexdiff anonymization blind-review preflight bibtex manuscript-build sandbox" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M6.75 3.5C6.75 1.5 4.25 1.5 4.25 4.25L4.25 11.75C4.25 14.5 1.75 14.5 1.75 12.5"/><path d="M8.5 8L14.25 8"/><path d="M9.8 4.5A1.6 1.6 0 1 1 13 4.5A1.6 1.6 0 1 1 9.8 4.5Z"/><path class="pi-f1 pi-n" d="M9.9 10.4L12.9 10.4L12.9 13.4L9.9 13.4Z"/></svg></div>
           <div class="skill-meta"><h3>LaTeX Manuscript Workbench</h3><div class="skill-type">User-invocable · /latex-manuscript-workbench</div></div>
@@ -2246,7 +2246,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="clinical-trial-protocol-drafting clinical-trial protocol ind ide nih-fda-template interventional phase-2 phase-3 drug device" data-license="Apache-2.0" data-version="1.0.0">
+      <div class="skill-card" data-tags="clinical-trial-protocol-drafting clinical-trial protocol ind ide nih-fda-template interventional phase-2 phase-3 drug device" data-license="Apache-2.0" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M6.125 1.75L9.875 1.75A.625 .625 0 0 1 10.5 2.375L10.5 3.625A.625 .625 0 0 1 9.875 4.25L6.125 4.25A.625 .625 0 0 1 5.5 3.625L5.5 2.375A.625 .625 0 0 1 6.125 1.75Z"/><path d="M10.5 3L11.75 3A1.25 1.25 0 0 1 13 4.25L13 13A1.25 1.25 0 0 1 11.75 14.25L4.25 14.25A1.25 1.25 0 0 1 3 13L3 4.25A1.25 1.25 0 0 1 4.25 3L5.5 3"/><path d="M8 7.375L10.5 7.375"/><path d="M8 10.5L10.5 10.5"/><path d="M5.5 7.375L5.506 7.375"/><path d="M5.5 10.5L5.506 10.5"/></svg></div>
           <div class="skill-meta"><h3>Clinical Trial Protocol Drafting</h3><div class="skill-type">User-invocable · /clinical-trial-protocol-drafting</div></div>
@@ -2261,7 +2261,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="protein-design binder-design rfdiffusion proteinmpnn ligandmpnn boltzgen binder-validation developability design-plan in-silico-validation" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="protein-design binder-design rfdiffusion proteinmpnn ligandmpnn boltzgen binder-validation developability design-plan in-silico-validation" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#4b7d36"><svg viewBox="0 0 16 16"><path d="M5.25 9.25L1.75 5.75L6.75 13L10 13L12.25 4.75L14.25 6.5"/><path d="M5.25 9.25L5 1.75L11 9.25Z"/></svg></div>
           <div class="skill-meta"><h3>Protein Design</h3><div class="skill-type">User-invocable · /protein-design</div></div>
@@ -2276,7 +2276,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="cloning-construct-planning cloning golden-gate gibson-assembly restriction-cloning overhang-fidelity construct-design sanger-verification plasmid primers fail-closed" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="cloning-construct-planning cloning golden-gate gibson-assembly restriction-cloning overhang-fidelity construct-design sanger-verification plasmid primers fail-closed" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#4b7d36"><svg viewBox="0 0 16 16"><path d="M12.53 5.89A5 5 0 1 1 10.11 3.47"/><path d="M10.79 2.96L12.29 2.96A.75 .75 0 0 1 13.04 3.71L13.04 5.21A.75 .75 0 0 1 12.29 5.96L10.79 5.96A.75 .75 0 0 1 10.04 5.21L10.04 3.71A.75 .75 0 0 1 10.79 2.96Z"/></svg></div>
           <div class="skill-meta"><h3>Cloning Construct Planning</h3><div class="skill-type">User-invocable · /cloning-construct-planning</div></div>
@@ -2291,7 +2291,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="drug-safety-pharmacovigilance pharmacovigilance faers openfda adverse-event disproportionality prr ror information-component ebgm boxed-warning drug-label recall drug-shortage" data-license="Apache-2.0" data-version="1.0.0">
+      <div class="skill-card" data-tags="drug-safety-pharmacovigilance pharmacovigilance faers openfda adverse-event disproportionality prr ror information-component ebgm boxed-warning drug-label recall drug-shortage" data-license="Apache-2.0" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M7.063 13.313L13.313 7.063A3.094 3.094 0 1 0 8.938 2.688L2.688 8.938A3.094 3.094 0 1 0 7.063 13.313Z"/><path d="M5.813 5.813L10.188 10.188"/></svg></div>
           <div class="skill-meta"><h3>Drug Safety and Pharmacovigilance</h3><div class="skill-type">User-invocable · /drug-safety-pharmacovigilance</div></div>
@@ -2306,7 +2306,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="target-and-indication-dossier drug-target target-disease-evidence open-targets tractability safety-liabilities indication-landscape clinical-candidates l2g" data-license="Apache-2.0" data-version="1.0.0">
+      <div class="skill-card" data-tags="target-and-indication-dossier drug-target target-disease-evidence open-targets tractability safety-liabilities indication-landscape clinical-candidates l2g" data-license="Apache-2.0" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#4b7d36"><svg viewBox="0 0 16 16"><path d="M2.375 8A5.625 5.625 0 1 1 13.625 8A5.625 5.625 0 1 1 2.375 8Z"/><path d="M14.25 8L11.75 8M4.25 8L1.75 8M8 4.25L8 1.75M8 14.25L8 11.75"/></svg></div>
           <div class="skill-meta"><h3>Target and Indication Dossier</h3><div class="skill-type">Auto-applied</div></div>
@@ -2321,7 +2321,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="lab-protocol-sop-writing sop protocol standard-operating-procedure bench-protocol computational-sop step-table assumed needs-input safety-and-ppe materials-and-equipment troubleshooting data-recording revision-history" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="lab-protocol-sop-writing sop protocol standard-operating-procedure bench-protocol computational-sop step-table assumed needs-input safety-and-ppe materials-and-equipment troubleshooting data-recording revision-history" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#4b7d36"><svg viewBox="0 0 16 16"><path d="M2.25 2.25L13.25 2.25L12.25 3.5L12.25 12.5A1.5 1.5 0 0 1 10.75 14L5.25 14A1.5 1.5 0 0 1 3.75 12.5L3.75 3.5Z"/><path d="M3.75 8.5L12.25 8.5"/><path d="M9.75 5.75L12.25 5.75M9.75 11.25L12.25 11.25"/></svg></div>
           <div class="skill-meta"><h3>Lab Protocol and SOP Writing</h3><div class="skill-type">User-invocable · /lab-protocol-sop-writing</div></div>
@@ -2336,7 +2336,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="pdf-accessibility pdf accessibility alt-text tagged-pdf pdf-ua wcag section-508 ada screen-reader posters course-material" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
+      <div class="skill-card" data-tags="pdf-accessibility pdf accessibility alt-text tagged-pdf pdf-ua wcag section-508 ada screen-reader posters course-material" data-license="Apache-2.0 AND MIT" data-version="1.0.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M1.75 8A6.25 6.25 0 1 1 14.25 8A6.25 6.25 0 1 1 1.75 8Z"/><path class="pi-f0" d="M7.25 4.75A.75 .75 0 1 1 8.75 4.75A.75 .75 0 1 1 7.25 4.75Z"/><path d="M5 6.75L8 7.5L11 6.75M8 7.5L8 9.5L6.25 12.25M8 9.5L9.75 12.25"/></svg></div>
           <div class="skill-meta"><h3>PDF Accessibility</h3><div class="skill-type">Auto-applied</div></div>
@@ -2351,7 +2351,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="researcher-profile-management orcid openalex semantic-scholar nih-reporter author-disambiguation publication-list citation-impact self-citation profile-cleanup funding-record" data-license="Apache-2.0" data-version="1.0.0">
+      <div class="skill-card" data-tags="researcher-profile-management orcid openalex semantic-scholar nih-reporter author-disambiguation publication-list citation-impact self-citation profile-cleanup funding-record" data-license="Apache-2.0" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M10.5 6.75L11.75 6.75"/><path d="M10.5 9.25L11.75 9.25"/><path d="M4.356 9.875A1.875 1.875 0 0 1 7.894 9.875"/><path d="M4.875 7.375A1.25 1.25 0 1 1 7.375 7.375A1.25 1.25 0 1 1 4.875 7.375Z"/><path d="M3 3.625L13 3.625A1.25 1.25 0 0 1 14.25 4.875L14.25 11.125A1.25 1.25 0 0 1 13 12.375L3 12.375A1.25 1.25 0 0 1 1.75 11.125L1.75 4.875A1.25 1.25 0 0 1 3 3.625Z"/></svg></div>
           <div class="skill-meta"><h3>Researcher Profile Management</h3><div class="skill-type">User-invocable · /researcher-profile-management</div></div>
@@ -2366,7 +2366,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="target-trial-emulation target-trial emulation real-world-evidence comparative-effectiveness ehr claims registry observational-study time-zero new-user active-comparator immortal-time-bias propensity-score inverse-probability-weighting marginal-structural-model negative-controls omop target-statement record-pe" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="target-trial-emulation target-trial emulation real-world-evidence comparative-effectiveness ehr claims registry observational-study time-zero new-user active-comparator immortal-time-bias propensity-score inverse-probability-weighting marginal-structural-model negative-controls omop target-statement record-pe" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M6.125 11.75A1.875 1.875 0 1 1 9.875 11.75A1.875 1.875 0 1 1 6.125 11.75Z"/><path d="M2.375 4.25A1.875 1.875 0 1 1 6.125 4.25A1.875 1.875 0 1 1 2.375 4.25Z"/><path d="M9.875 4.25A1.875 1.875 0 1 1 13.625 4.25A1.875 1.875 0 1 1 9.875 4.25Z"/><path d="M11.75 6.125L11.75 7.375C11.75 7.75 11.5 8 11.125 8L4.875 8C4.5 8 4.25 7.75 4.25 7.375L4.25 6.125"/><path d="M8 8L8 9.875"/></svg></div>
           <div class="skill-meta"><h3>Target Trial Emulation</h3><div class="skill-type">User-invocable · /target-trial-emulation</div></div>
@@ -2381,7 +2381,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="data-management-sharing-plan data-management-plan data-sharing nih-dms repository-selection fair data-availability-statement consent-compatibility genomic-data-sharing public-access compliance-tracker" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="data-management-sharing-plan data-management-plan data-sharing nih-dms repository-selection fair data-availability-statement consent-compatibility genomic-data-sharing public-access compliance-tracker" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M9.875 3.625A1.875 1.875 0 1 1 13.625 3.625A1.875 1.875 0 1 1 9.875 3.625Z"/><path d="M2.375 8A1.875 1.875 0 1 1 6.125 8A1.875 1.875 0 1 1 2.375 8Z"/><path d="M9.875 12.375A1.875 1.875 0 1 1 13.625 12.375A1.875 1.875 0 1 1 9.875 12.375Z"/><path d="M5.869 8.944L10.138 11.431"/><path d="M10.131 4.569L5.869 7.056"/></svg></div>
           <div class="skill-meta"><h3>Data Management and Sharing Plan</h3><div class="skill-type">User-invocable · /data-management-sharing-plan</div></div>
@@ -2396,7 +2396,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="evidence-argument-map evidence-map argument-map contested-question counterevidence source-regions unknowns decision-support validator" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="evidence-argument-map evidence-map argument-map contested-question counterevidence source-regions unknowns decision-support validator" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M9.75 4.25C12.5 4.5 14.25 6.5 14.25 8C14.25 9.5 12.5 11.5 9.75 11.75Z"/><path d="M9.75 8L3 8"/><path d="M7.25 5L7.25 11M4.9 6L4.9 10"/><path d="M1.75 5.75L3 8L1.75 10.25"/><path class="pi-f1 pi-n" d="M10.85 7.25A.9 .9 0 1 1 12.65 7.25A.9 .9 0 1 1 10.85 7.25Z"/></svg></div>
           <div class="skill-meta"><h3>Evidence Argument Map</h3><div class="skill-type">User-invocable · /evidence-argument-map</div></div>
@@ -2411,7 +2411,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="paper-reading-and-appraisal paper-reading critical-appraisal reading-note risk-of-bias reporting-guidelines journal-club single-paper evidence annotation locators consort strobe probast" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
+      <div class="skill-card" data-tags="paper-reading-and-appraisal paper-reading critical-appraisal reading-note risk-of-bias reporting-guidelines journal-club single-paper evidence annotation locators consort strobe probast" data-license="Apache-2.0 AND MIT" data-version="1.0.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M8 4.875L8 13.625"/><path d="M2.375 11.75A.625 .625 0 0 1 1.75 11.125L1.75 3A.625 .625 0 0 1 2.375 2.375L5.5 2.375A2.5 2.5 0 0 1 8 4.875A2.5 2.5 0 0 1 10.5 2.375L13.625 2.375A.625 .625 0 0 1 14.25 3L14.25 11.125A.625 .625 0 0 1 13.625 11.75L9.875 11.75A1.875 1.875 0 0 0 8 13.625A1.875 1.875 0 0 0 6.125 11.75Z"/></svg></div>
           <div class="skill-meta"><h3>Paper Reading and Appraisal</h3><div class="skill-type">User-invocable · /paper-reading-and-appraisal</div></div>
@@ -2426,7 +2426,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="social-presence-manager social-media drafts bluesky mastodon linkedin google-scholar researchgate profile-checklist draft-only" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="social-presence-manager social-media drafts bluesky mastodon linkedin google-scholar researchgate profile-checklist draft-only" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#9a6a1b"><svg viewBox="0 0 16 16"><path d="M2.375 7.375L13.625 4.25L13.625 11.75L2.375 9.25L2.375 7.375Z"/><path d="M7.75 11A1.875 1.875 0 1 1 4.125 10"/></svg></div>
           <div class="skill-meta"><h3>Social Presence Manager</h3><div class="skill-type">User-invocable · /social-presence-manager</div></div>
@@ -2441,7 +2441,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="research-meeting-notes meeting-minutes action-items decisions transcript lab-meeting committee-meeting follow-up" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="research-meeting-notes meeting-minutes action-items decisions transcript lab-meeting committee-meeting follow-up" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e"><svg viewBox="0 0 16 16"><path d="M5.5 1.75L5.5 4.25"/><path d="M8 1.75L8 4.25"/><path d="M10.5 1.75L10.5 4.25"/><path d="M4.25 3L11.75 3A1.25 1.25 0 0 1 13 4.25L13 13A1.25 1.25 0 0 1 11.75 14.25L4.25 14.25A1.25 1.25 0 0 1 3 13L3 4.25A1.25 1.25 0 0 1 4.25 3Z"/><path d="M5.5 6.75L9.25 6.75"/><path d="M5.5 9.25L10.5 9.25"/><path d="M5.5 11.75L8.625 11.75"/></svg></div>
           <div class="skill-meta"><h3>Research Meeting Notes</h3><div class="skill-type">User-invocable · /research-meeting-notes</div></div>
@@ -2456,7 +2456,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="research-integrity-forensics integrity-screening grim grimmer sprite reported-statistics p-value-recomputation confidence-interval source-data image-duplication panel-splitting evidence-grading" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="research-integrity-forensics integrity-screening grim grimmer sprite reported-statistics p-value-recomputation confidence-interval source-data image-duplication panel-splitting evidence-grading" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M2.375 4.875L2.375 3.625A1.25 1.25 0 0 1 3.625 2.375L4.875 2.375"/><path d="M11.125 2.375L12.375 2.375A1.25 1.25 0 0 1 13.625 3.625L13.625 4.875"/><path d="M13.625 11.125L13.625 12.375A1.25 1.25 0 0 1 12.375 13.625L11.125 13.625"/><path d="M4.875 13.625L3.625 13.625A1.25 1.25 0 0 1 2.375 12.375L2.375 11.125"/><path d="M6.125 8A1.875 1.875 0 1 1 9.875 8A1.875 1.875 0 1 1 6.125 8Z"/><path d="M10.5 10.5L9.313 9.313"/></svg></div>
           <div class="skill-meta"><h3>Research Integrity Forensics</h3><div class="skill-type">User-invocable · /research-integrity-forensics</div></div>
@@ -2482,7 +2482,7 @@
 
     <div class="skill-grid" id="dev-skill-grid" data-cat="developer">
 
-      <div class="skill-card" data-tags="code-review pull-request pr diff findings inline-comments" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="code-review pull-request pr diff findings inline-comments" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M9.875 11.75A1.875 1.875 0 1 1 13.625 11.75A1.875 1.875 0 1 1 9.875 11.75Z"/><path d="M2.375 4.25A1.875 1.875 0 1 1 6.125 4.25A1.875 1.875 0 1 1 2.375 4.25Z"/><path d="M8.625 4.25L10.5 4.25A1.25 1.25 0 0 1 11.75 5.5L11.75 9.875"/><path d="M4.25 6.125L4.25 13.625"/></svg></div>
           <div class="skill-meta"><h3>Code Review</h3><div class="skill-type">User-invocable · /code-review</div></div>
@@ -2497,7 +2497,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="code-simplifier refactor cleanup simplify clarity" data-license="Apache-2.0" data-version="1.2.0">
+      <div class="skill-card" data-tags="code-simplifier refactor cleanup simplify clarity" data-license="Apache-2.0" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M8.419 12.375A1.25 1.25 0 0 0 9.304 12.008L13.15 8.151A3.75 3.75 0 0 0 7.844 2.845L3.991 6.696A1.25 1.25 0 0 0 3.625 7.58L3.625 11.75A.625 .625 0 0 0 4.25 12.375Z"/><path d="M10.5 5.5L1.75 14.25"/><path d="M11.438 9.875L6.125 9.875"/></svg></div>
           <div class="skill-meta"><h3>Code Simplifier</h3><div class="skill-type">User-invocable · /code-simplifier</div></div>
@@ -2544,7 +2544,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="code-modernization legacy migration cobol monolith refactor" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card" data-tags="code-modernization legacy migration cobol monolith refactor" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M1.75 8A6.25 6.25 0 1 1 14.25 8A6.25 6.25 0 1 1 1.75 8Z"/><path d="M10.5 8L8 5.5L5.5 8"/><path d="M8 10.5L8 5.5"/></svg></div>
           <div class="skill-meta"><h3>Code Modernization</h3><div class="skill-type">User-invocable · /code-modernization</div></div>
@@ -2559,7 +2559,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="playground interactive html explorer controls preview" data-license="Apache-2.0" data-version="1.2.0">
+      <div class="skill-card" data-tags="playground interactive html explorer controls preview" data-license="Apache-2.0" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M1.75 14L3.75 2.5L12.25 2.5L14.25 14"/><path d="M6 2.5L6 10.25M10 2.5L10 10.25"/><path class="pi-f1 pi-n" d="M5.6 10.25L10.4 10.25A.6 .6 0 0 1 11 10.85L11 11.4A.6 .6 0 0 1 10.4 12L5.6 12A.6 .6 0 0 1 5 11.4L5 10.85A.6 .6 0 0 1 5.6 10.25Z"/></svg></div>
           <div class="skill-meta"><h3>Playground</h3><div class="skill-type">User-invocable · /playground</div></div>
@@ -2574,7 +2574,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="frontend-design frontend ui web-design typography colour layout taste-skill" data-license="Apache-2.0 AND MIT" data-version="1.1.1">
+      <div class="skill-card" data-tags="frontend-design frontend ui web-design typography colour layout taste-skill" data-license="Apache-2.0 AND MIT" data-version="1.1.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M10.317 13.808A.625 .625 0 0 1 9.433 13.808L8.442 12.817A.625 .625 0 0 1 8.442 11.933L11.933 8.442A.625 .625 0 0 1 12.817 8.442L13.808 9.433A.625 .625 0 0 1 13.808 10.317Z"/><path d="M11.75 8.625L10.891 4.329A.625 .625 0 0 0 10.425 3.844L2.522 1.768A.625 .625 0 0 0 1.768 2.522L3.844 10.424A.625 .625 0 0 0 4.329 10.89L8.625 11.75"/><path d="M1.938 1.938L6.492 6.492"/><path d="M6.125 7.375A1.25 1.25 0 1 1 8.625 7.375A1.25 1.25 0 1 1 6.125 7.375Z"/></svg></div>
           <div class="skill-meta"><h3>Frontend Design</h3><div class="skill-type">Auto-applied · frontend work</div></div>
@@ -2589,7 +2589,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="high-performance-r r data.table arrow duckdb collapse qs2 parquet large-csv parallel seurat single-cell memory" data-license="Apache-2.0" data-version="1.1.0">
+      <div class="skill-card" data-tags="high-performance-r r data.table arrow duckdb collapse qs2 parquet large-csv parallel seurat single-cell memory" data-license="Apache-2.0" data-version="1.1.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M3.313 10.813C2.376 11.601 2.063 13.938 2.063 13.938C2.063 13.938 4.401 13.626 5.188 12.688C5.632 12.163 5.626 11.357 5.132 10.869A1.363 1.363 0 0 0 3.313 10.813Z"/><path d="M8 9.875L6.125 8A13.75 13.75 0 0 1 7.375 5.531A8.05 8.05 0 0 1 14.25 1.75C14.25 3.45 13.762 6.438 10.5 8.625A13.969 13.969 0 0 1 8 9.875Z"/><path d="M6.125 8L3 8C3 8 3.344 6.106 4.25 5.5C5.263 4.825 7.375 5.5 7.375 5.5"/><path d="M8 9.875L8 13C8 13 9.894 12.656 10.5 11.75C11.175 10.737 10.5 8.625 10.5 8.625"/></svg></div>
           <div class="skill-meta"><h3>High-Performance R</h3><div class="skill-type">Auto-applied</div></div>
@@ -2604,7 +2604,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="julia-development julia julia-package aqua explicitimports profile benchmarktools documenter docstrings coverage offsetarrays jldocs docbrowser" data-license="Apache-2.0 AND MIT" data-version="1.1.2">
+      <div class="skill-card" data-tags="julia-development julia julia-package aqua explicitimports profile benchmarktools documenter docstrings coverage offsetarrays jldocs docbrowser" data-license="Apache-2.0 AND MIT" data-version="1.1.3">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M6.1 4.25A1.9 1.9 0 1 1 9.9 4.25A1.9 1.9 0 1 1 6.1 4.25Z"/><path d="M2.6 10.75A1.9 1.9 0 1 1 6.4 10.75A1.9 1.9 0 1 1 2.6 10.75Z"/><path d="M9.6 10.75A1.9 1.9 0 1 1 13.4 10.75A1.9 1.9 0 1 1 9.6 10.75Z"/></svg></div>
           <div class="skill-meta"><h3>Julia Development</h3><div class="skill-type">12 skills · auto-applied</div></div>
@@ -2634,7 +2634,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="research-code-hardening regression-tests golden-data numerical-stability tolerance determinism seeds edge-cases research-code" data-license="Apache-2.0 AND BSD-3-Clause AND MIT" data-version="1.1.0">
+      <div class="skill-card" data-tags="research-code-hardening regression-tests golden-data numerical-stability tolerance determinism seeds edge-cases research-code" data-license="Apache-2.0 AND BSD-3-Clause AND MIT" data-version="1.1.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M5.25 3.5L14.25 3.5L14.25 6.5L12.75 6.5C11.5 6.5 10.75 7.5 10.75 8.75L10.75 10L12.5 10A1 1 0 0 1 13.5 11L13.5 13L4.25 13L4.25 11A1 1 0 0 1 5.25 10L7 10L7 8.75C7 7.5 6.25 6.5 4.75 6.5C3.5 6.5 2.5 5.75 1.75 4.5C3 4 4 3.5 5.25 3.5Z"/></svg></div>
           <div class="skill-meta"><h3>Research Code Hardening</h3><div class="skill-type">Auto-applied</div></div>
@@ -2679,7 +2679,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="high-performance-python python profiling cprofile py-spy scalene line-profiler memray vectorising numpy pandas polars numba joblib threadpoolctl memory memmap" data-license="Apache-2.0" data-version="1.0.0">
+      <div class="skill-card" data-tags="high-performance-python python profiling cprofile py-spy scalene line-profiler memray vectorising numpy pandas polars numba joblib threadpoolctl memory memmap" data-license="Apache-2.0" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M2.75 9A5.25 5.25 0 1 1 13.25 9A5.25 5.25 0 1 1 2.75 9Z"/><path d="M6.5 1.75L9.5 1.75M8 1.75L8 3.75"/><path d="M8 9L10.25 6.75"/></svg></div>
           <div class="skill-meta"><h3>High-Performance Python</h3><div class="skill-type">User-invocable · /high-performance-python</div></div>
@@ -2694,7 +2694,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="security-threat-model threat-model threat-modeling abuse-paths trust-boundaries appsec research-software lab-infrastructure" data-license="Apache-2.0" data-version="1.0.0">
+      <div class="skill-card" data-tags="security-threat-model threat-model threat-modeling abuse-paths trust-boundaries appsec research-software lab-infrastructure" data-license="Apache-2.0" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M13 8.625C13 11.75 10.813 13.313 8.213 14.219A.625 .625 0 0 1 7.794 14.213C5.188 13.313 3 11.75 3 8.625L3 4.25A.625 .625 0 0 1 3.625 3.625C4.875 3.625 6.438 2.875 7.525 1.925A.731 .731 0 0 1 8.475 1.925C9.569 2.881 11.125 3.625 12.375 3.625A.625 .625 0 0 1 13 4.25Z"/><path d="M8 5.5L8 8"/><path d="M8 10.5L8.006 10.5"/></svg></div>
           <div class="skill-meta"><h3>Security Threat Model</h3><div class="skill-type">User-invocable · /security-threat-model</div></div>
@@ -2709,7 +2709,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="cloud-account-hygiene aws azure google-cloud cloud-cost iam least-privilege budgets public-access" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card" data-tags="cloud-account-hygiene aws azure google-cloud cloud-cost iam least-privilege budgets public-access" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M2.75 6.75L13.25 6.75L12 13A1.25 1.25 0 0 1 10.75 14L5.25 14A1.25 1.25 0 0 1 4 13Z"/><path d="M3.5 6.75A4.5 4.5 0 0 1 12.5 6.75"/><path class="pi-f1 pi-n" d="M5.4 9.75A1.1 1.1 0 1 1 7.6 9.75A1.1 1.1 0 1 1 5.4 9.75Z"/><path class="pi-f1 pi-n" d="M8.15 11A1.1 1.1 0 1 1 10.35 11A1.1 1.1 0 1 1 8.15 11Z"/></svg></div>
           <div class="skill-meta"><h3>Cloud Account Hygiene</h3><div class="skill-type">User-invocable · /cloud-account-hygiene</div></div>
@@ -2739,7 +2739,7 @@
         </div>
       </div>
 
-      <div class="skill-card" data-tags="research-environments-and-ci environment reproducibility uv pixi conda renv julia docker apptainer container gpu devcontainer github-actions ci supply-chain pinning" data-license="Apache-2.0 AND BSD-3-Clause AND MIT" data-version="1.0.1">
+      <div class="skill-card" data-tags="research-environments-and-ci environment reproducibility uv pixi conda renv julia docker apptainer container gpu devcontainer github-actions ci supply-chain pinning" data-license="Apache-2.0 AND BSD-3-Clause AND MIT" data-version="1.0.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#556070"><svg viewBox="0 0 16 16"><path d="M14.25 5.313C14.25 4.938 14 4.563 13.75 4.376L9.813 1.939A1.075 1.075 0 0 0 8.751 1.939L2.314 5.689C2.002 5.814 1.752 6.189 1.752 6.564L1.752 10.689C1.752 11.002 2.002 11.439 2.252 11.627L6.19 14.065A1.075 1.075 0 0 0 7.253 14.065L13.691 10.315C14.004 10.128 14.254 9.69 14.254 9.378Z"/><path d="M6.75 14.188L6.75 9.25L1.813 6.188"/><path d="M6.75 9.25L14.188 4.938"/><path d="M9.25 12.875L9.25 7.813"/><path d="M11.75 11.438L11.75 6.375"/></svg></div>
           <div class="skill-meta"><h3>Research Environments and CI</h3><div class="skill-type">3 skills · auto-applied</div></div>
@@ -2793,7 +2793,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-alignment-files/alignment-files.zip" download="alignment-files.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="alternative-splicing rmats suppa2 isoforms" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
+      <div class="skill-card bio-card" data-tags="alternative-splicing rmats suppa2 isoforms" data-license="Apache-2.0 AND MIT" data-version="1.2.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M2.5 7L4.5 7A.75 .75 0 0 1 5.25 7.75L5.25 9.75A.75 .75 0 0 1 4.5 10.5L2.5 10.5A.75 .75 0 0 1 1.75 9.75L1.75 7.75A.75 .75 0 0 1 2.5 7Z"/><path d="M11.5 7L13.5 7A.75 .75 0 0 1 14.25 7.75L14.25 9.75A.75 .75 0 0 1 13.5 10.5L11.5 10.5A.75 .75 0 0 1 10.75 9.75L10.75 7.75A.75 .75 0 0 1 11.5 7Z"/><path d="M5.25 8.75L8 4.75L10.75 8.75"/></svg></div>
           <div class="skill-meta">
@@ -2808,7 +2808,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-alternative-splicing/alternative-splicing.zip" download="alternative-splicing.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="atac-seq macs3 tobias chrombpnet" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
+      <div class="skill-card bio-card" data-tags="atac-seq macs3 tobias chrombpnet" data-license="Apache-2.0 AND MIT" data-version="1.2.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M1.75 11.25A2 2 0 1 1 5.75 11.25A2 2 0 1 1 1.75 11.25Z"/><path d="M10.25 11.25A2 2 0 1 1 14.25 11.25A2 2 0 1 1 10.25 11.25Z"/><path d="M5.75 11.25L10.25 11.25"/><path d="M5.25 7.5C6.9 7.5 7.1 2.5 8 2.5C8.9 2.5 9.1 7.5 10.75 7.5"/></svg></div>
           <div class="skill-meta">
@@ -2838,7 +2838,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-causal-genomics/causal-genomics.zip" download="causal-genomics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="chemoinformatics rdkit smiles drug-discovery-benchmarks" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="chemoinformatics rdkit smiles drug-discovery-benchmarks" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#4b7d36"><svg viewBox="0 0 16 16"><path d="M8 3.5L12.33 6L12.33 11L8 13.5L3.67 11L3.67 6Z"/><path d="M8 3.5L8 1.75M12.33 11L13.93 11.92M3.67 11L2.07 11.92"/></svg></div>
           <div class="skill-meta">
@@ -2853,7 +2853,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-chemoinformatics/chemoinformatics.zip" download="chemoinformatics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="chip-seq macs2 chipseeker" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
+      <div class="skill-card bio-card" data-tags="chip-seq macs2 chipseeker" data-license="Apache-2.0 AND MIT" data-version="1.2.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M1.75 13.25L14.25 13.25"/><path d="M2.5 13.25C4 13.25 4.4 3.5 5.75 3.5C7.1 3.5 7.5 13.25 9 13.25C9.9 13.25 10.2 8.75 11.25 8.75C12.3 8.75 12.6 13.25 13.5 13.25"/></svg></div>
           <div class="skill-meta">
@@ -2868,7 +2868,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-chip-seq/chip-seq.zip" download="chip-seq.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="clinical-biostatistics survival r lme4" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="clinical-biostatistics survival r lme4" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M2.25 2.25L2.25 13.75L13.75 13.75"/><path d="M4.5 4.25L7 4.25L7 6.75L9 6.75L9 9L11.5 9L11.5 11L13 11"/></svg></div>
           <div class="skill-meta">
@@ -2883,7 +2883,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-clinical-biostatistics/clinical-biostatistics.zip" download="clinical-biostatistics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="clinical-databases clinvar omim gnomad" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
+      <div class="skill-card bio-card" data-tags="clinical-databases clinvar omim gnomad" data-license="Apache-2.0 AND MIT" data-version="1.2.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M3 4.75L13 4.75A1.25 1.25 0 0 1 14.25 6L14.25 12A1.25 1.25 0 0 1 13 13.25L3 13.25A1.25 1.25 0 0 1 1.75 12L1.75 6A1.25 1.25 0 0 1 3 4.75Z"/><path class="pi-f1 pi-n" d="M2.25 4.75L2.25 3.5C2.25 3.09 2.59 2.75 3 2.75L6.4 2.75C6.7 2.75 6.97 2.93 7.09 3.21L7.75 4.75Z"/></svg></div>
           <div class="skill-meta">
@@ -2898,7 +2898,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-clinical-databases/clinical-databases.zip" download="clinical-databases.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="clip-seq pureclip eclip" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="clip-seq pureclip eclip" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M3.5 10.5L3.5 6.25A4.5 4.5 0 0 1 12.5 6.25L12.5 10.5L9.5 10.5L9.5 6.25A1.5 1.5 0 0 0 6.5 6.25L6.5 10.5Z"/><path class="pi-f1 pi-n" d="M3.5 8.25L6.5 8.25L6.5 10.5L3.5 10.5ZM9.5 8.25L12.5 8.25L12.5 10.5L9.5 10.5Z"/><path d="M1.75 13.9C3.5 12.75 5 12.75 8 13.6C11 14.45 12.5 14.4 14.25 13.4"/></svg></div>
           <div class="skill-meta">
@@ -2928,7 +2928,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-comparative-genomics/comparative-genomics.zip" download="comparative-genomics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="copy-number cnvkit gatk cnv" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="copy-number cnvkit gatk cnv" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M5.75 2L10.25 2A1 1 0 0 1 11.25 3L11.25 6.25L9.75 8L11.25 9.75L11.25 13A1 1 0 0 1 10.25 14L5.75 14A1 1 0 0 1 4.75 13L4.75 9.75L6.25 8L4.75 6.25L4.75 3A1 1 0 0 1 5.75 2Z"/><path d="M4.75 4.5L11.25 4.5M4.75 11.5L11.25 11.5"/></svg></div>
           <div class="skill-meta">
@@ -2943,7 +2943,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-copy-number/copy-number.zip" download="copy-number.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="crispr-screens mageck screens" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="crispr-screens mageck screens" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M1.75 8A6.25 6.25 0 1 1 14.25 8A6.25 6.25 0 1 1 1.75 8Z"/><path class="pi-f1 pi-n" d="M4.65 5.5A1.1 1.1 0 1 1 6.85 5.5A1.1 1.1 0 1 1 4.65 5.5Z"/><path class="pi-f1 pi-n" d="M8.95 4.9A.95 .95 0 1 1 10.85 4.9A.95 .95 0 1 1 8.95 4.9Z"/><path class="pi-f1 pi-n" d="M6.45 8.6A1.3 1.3 0 1 1 9.05 8.6A1.3 1.3 0 1 1 6.45 8.6Z"/><path class="pi-f1 pi-n" d="M10.2 8.6A1.05 1.05 0 1 1 12.3 8.6A1.05 1.05 0 1 1 10.2 8.6Z"/><path class="pi-f1 pi-n" d="M5.55 11.6A.95 .95 0 1 1 7.45 11.6A.95 .95 0 1 1 5.55 11.6Z"/></svg></div>
           <div class="skill-meta">
@@ -2973,7 +2973,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-data-visualization/data-visualization.zip" download="data-visualization.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="database-access entrez uniprot ensembl" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
+      <div class="skill-card bio-card" data-tags="database-access entrez uniprot ensembl" data-license="Apache-2.0 AND MIT" data-version="1.3.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M1.75 3.5A4 1.75 0 0 1 9.75 3.5A4 1.75 0 0 1 1.75 3.5Z"/><path d="M1.75 3.5L1.75 12.25A4 1.75 0 0 0 9.75 12.25L9.75 3.5"/><path d="M9.75 8L11.75 8A1.5 1.5 0 0 1 13.25 9.5L13.25 10.25M11.5 8L11.5 5.75M10.5 5.75L12.5 5.75"/><path class="pi-f1 pi-n" d="M12.15 12.9A1.1 1.1 0 1 1 14.35 12.9A1.1 1.1 0 1 1 12.15 12.9Z"/></svg></div>
           <div class="skill-meta">
@@ -2988,7 +2988,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-database-access/database-access.zip" download="database-access.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="differential-expression deseq2 edger limma" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
+      <div class="skill-card bio-card" data-tags="differential-expression deseq2 edger limma" data-license="Apache-2.0 AND MIT" data-version="1.3.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M1.75 14L14.25 14"/><path class="pi-f0" d="M2.3 3.5A.7 .7 0 1 1 3.7 3.5A.7 .7 0 1 1 2.3 3.5Z"/><path class="pi-f0" d="M3.8 6.75A.7 .7 0 1 1 5.2 6.75A.7 .7 0 1 1 3.8 6.75Z"/><path class="pi-f0" d="M5.55 10.25A.7 .7 0 1 1 6.95 10.25A.7 .7 0 1 1 5.55 10.25Z"/><path class="pi-f0" d="M7.3 11.75A.7 .7 0 1 1 8.7 11.75A.7 .7 0 1 1 7.3 11.75Z"/><path class="pi-f0" d="M9.05 10.25A.7 .7 0 1 1 10.45 10.25A.7 .7 0 1 1 9.05 10.25Z"/><path class="pi-f0" d="M10.8 6.75A.7 .7 0 1 1 12.2 6.75A.7 .7 0 1 1 10.8 6.75Z"/><path class="pi-f0" d="M12.3 3.5A.7 .7 0 1 1 13.7 3.5A.7 .7 0 1 1 12.3 3.5Z"/></svg></div>
           <div class="skill-meta">
@@ -3003,7 +3003,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-differential-expression/differential-expression.zip" download="differential-expression.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="ecological-genomics edna popgen" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="ecological-genomics edna popgen" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M2.75 13.25C2.75 6.75 6.75 2.75 13.25 2.75C13.25 9.25 9.25 13.25 2.75 13.25Z"/><path d="M2.75 13.25L9.25 6.75"/></svg></div>
           <div class="skill-meta">
@@ -3018,7 +3018,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-ecological-genomics/ecological-genomics.zip" download="ecological-genomics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="epidemiological-genomics nextstrain pathogens" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="epidemiological-genomics nextstrain pathogens" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M4.5 8A3.5 3.5 0 1 1 11.5 8A3.5 3.5 0 1 1 4.5 8Z"/><path d="M8 4.5L8 2.25M8 11.5L8 13.75M4.5 8L2.25 8M11.5 8L13.75 8M5.53 5.53L3.93 3.93M10.47 10.47L12.07 12.07M5.53 10.47L3.93 12.07M10.47 5.53L12.07 3.93"/><path class="pi-f0" d="M6.65 7.25A.45 .45 0 1 1 7.55 7.25A.45 .45 0 1 1 6.65 7.25Z"/><path class="pi-f0" d="M8.55 8.9A.45 .45 0 1 1 9.45 8.9A.45 .45 0 1 1 8.55 8.9Z"/></svg></div>
           <div class="skill-meta">
@@ -3033,7 +3033,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-epidemiological-genomics/epidemiological-genomics.zip" download="epidemiological-genomics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="epitranscriptomics m6a rna mods" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
+      <div class="skill-card bio-card" data-tags="epitranscriptomics m6a rna mods" data-license="Apache-2.0 AND MIT" data-version="1.3.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M4.9 6.4L7.67 8L7.67 11.2L4.9 12.8L2.13 11.2L2.13 8Z"/><path d="M7.67 8L10.71 7.01L12.6 9.6L10.71 12.19L7.67 11.2"/><path d="M4.9 6.4L4.9 4.5"/><path class="pi-f1 pi-n" d="M3.65 3A1.25 1.25 0 1 1 6.15 3A1.25 1.25 0 1 1 3.65 3Z"/></svg></div>
           <div class="skill-meta">
@@ -3078,7 +3078,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-expression-matrix/expression-matrix.zip" download="expression-matrix.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="flow-cytometry flowcore flowsom" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="flow-cytometry flowcore flowsom" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M2.25 2L2.25 12.5A1.25 1.25 0 0 0 3.5 13.75L14 13.75"/><path d="M5.5 6.75L9 2.75L13.5 4.5L13 9.75L7.5 11Z"/><path d="M8.25 6L8.26 6M10.75 5.5L10.76 5.5M10 8.5L10.01 8.5M5 11.75L5.01 11.75"/></svg></div>
           <div class="skill-meta">
@@ -3138,7 +3138,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-genome-assembly/genome-assembly.zip" download="genome-assembly.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="genome-engineering crispor cas9" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="genome-engineering crispor cas9" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#4b7d36"><svg viewBox="0 0 16 16"><path d="M2.375 4.25A1.875 1.875 0 1 1 6.125 4.25A1.875 1.875 0 1 1 2.375 4.25Z"/><path d="M5.575 5.575L8 8"/><path d="M13 3L5.575 10.425"/><path d="M2.375 11.75A1.875 1.875 0 1 1 6.125 11.75A1.875 1.875 0 1 1 2.375 11.75Z"/><path d="M9.75 9.75L13 13"/></svg></div>
           <div class="skill-meta">
@@ -3153,7 +3153,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-genome-engineering/genome-engineering.zip" download="genome-engineering.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="genome-intervals bedtools pybedtools" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="genome-intervals bedtools pybedtools" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M2.25 3.75L8.25 3.75M5.5 8L13.75 8M3.5 12.25L10 12.25"/></svg></div>
           <div class="skill-meta">
@@ -3168,7 +3168,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-genome-intervals/genome-intervals.zip" download="genome-intervals.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="hi-c-analysis cooler hic-pro" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="hi-c-analysis cooler hic-pro" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M1.75 12.5L8 3.5L14.25 12.5Z"/><path d="M4.9 12.5L8 8L11.1 12.5"/></svg></div>
           <div class="skill-meta">
@@ -3183,7 +3183,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-hi-c-analysis/hi-c-analysis.zip" download="hi-c-analysis.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="imaging-mass-cytometry imc steinbock" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
+      <div class="skill-card bio-card" data-tags="imaging-mass-cytometry imc steinbock" data-license="Apache-2.0 AND MIT" data-version="1.2.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#82508e" data-pi-accents="#ad7208 #3a62a3"><svg viewBox="0 0 16 16"><path d="M5.14 1.85L8 3.5L8 6.8L5.14 8.45L2.28 6.8L2.28 3.5Z"/><path d="M10.86 1.85L13.72 3.5L13.72 6.8L10.86 8.45L8 6.8L8 3.5Z"/><path d="M8 6.8L10.86 8.45L10.86 11.75L8 13.4L5.14 11.75L5.14 8.45Z"/><path class="pi-f1 pi-n" d="M3.89 5.15A1.25 1.25 0 1 1 6.39 5.15A1.25 1.25 0 1 1 3.89 5.15Z"/><path class="pi-f2 pi-n" d="M6.75 10.1A1.25 1.25 0 1 1 9.25 10.1A1.25 1.25 0 1 1 6.75 10.1Z"/></svg></div>
           <div class="skill-meta">
@@ -3198,7 +3198,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-imaging-mass-cytometry/imaging-mass-cytometry.zip" download="imaging-mass-cytometry.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="immunoinformatics netmhc hla" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
+      <div class="skill-card bio-card" data-tags="immunoinformatics netmhc hla" data-license="Apache-2.0 AND MIT" data-version="1.3.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M8 12.75L8 7.5L4 3.5M8 7.5L12 3.5M2.6 4.9L4.6 6.9M13.4 4.9L11.4 6.9"/></svg></div>
           <div class="skill-meta">
@@ -3213,7 +3213,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-immunoinformatics/immunoinformatics.zip" download="immunoinformatics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="liquid-biopsy cfdna ichorcna" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="liquid-biopsy cfdna ichorcna" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M8 2.25C10.6 5.55 12.25 7.85 12.25 10A4.25 4.25 0 0 1 3.75 10C3.75 7.85 5.4 5.55 8 2.25Z"/><path d="M6 10.25A2 2 0 0 0 7.75 12"/></svg></div>
           <div class="skill-meta">
@@ -3228,7 +3228,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-liquid-biopsy/liquid-biopsy.zip" download="liquid-biopsy.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="long-read-sequencing nanopore pacbio minimap2" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="long-read-sequencing nanopore pacbio minimap2" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M1.75 13.25L14.25 13.25"/><path d="M2.25 3.5L13.75 3.5M2.25 6.75L10.75 6.75M5.25 10L13.75 10"/></svg></div>
           <div class="skill-meta">
@@ -3243,7 +3243,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-long-read-sequencing/long-read-sequencing.zip" download="long-read-sequencing.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="machine-learning scikit-learn ml" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="machine-learning scikit-learn ml" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#3a62a3"><svg viewBox="0 0 16 16"><path d="M2 4.5A1.25 1.25 0 1 1 4.5 4.5A1.25 1.25 0 1 1 2 4.5Z"/><path d="M2 11.5A1.25 1.25 0 1 1 4.5 11.5A1.25 1.25 0 1 1 2 11.5Z"/><path d="M6.75 8A1.25 1.25 0 1 1 9.25 8A1.25 1.25 0 1 1 6.75 8Z"/><path d="M11.5 4.5A1.25 1.25 0 1 1 14 4.5A1.25 1.25 0 1 1 11.5 4.5Z"/><path d="M11.5 11.5A1.25 1.25 0 1 1 14 11.5A1.25 1.25 0 1 1 11.5 11.5Z"/><path d="M4.26 5.24L6.99 7.26M4.26 10.76L6.99 8.74M9.01 7.26L11.74 5.24M9.01 8.74L11.74 10.76"/></svg></div>
           <div class="skill-meta">
@@ -3258,7 +3258,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-machine-learning/machine-learning.zip" download="machine-learning.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="metabolomics xcms metaboanalyst" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
+      <div class="skill-card bio-card" data-tags="metabolomics xcms metaboanalyst" data-license="Apache-2.0 AND MIT" data-version="1.3.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M1.75 13.75L14.25 13.75"/><path d="M3.5 13.75L3.5 10.25M5.75 13.75L5.75 3M8 13.75L8 8.5M10.25 13.75L10.25 5.5M12.5 13.75L12.5 11.5"/></svg></div>
           <div class="skill-meta">
@@ -3273,7 +3273,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-metabolomics/metabolomics.zip" download="metabolomics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="metagenomics kraken2 metaphlan" data-license="Apache-2.0 AND MIT" data-version="1.3.1">
+      <div class="skill-card bio-card" data-tags="metagenomics kraken2 metaphlan" data-license="Apache-2.0 AND MIT" data-version="1.3.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M6.02 13.52L11.77 7.77A2.5 2.5 0 0 0 8.23 4.23L2.48 9.98A2.5 2.5 0 0 0 6.02 13.52Z"/><path d="M11.9 4.1C12.8 3.7 12.6 2.6 13.5 2.2"/><path class="pi-f0" d="M4.95 10.5A.55 .55 0 1 1 6.05 10.5A.55 .55 0 1 1 4.95 10.5Z"/><path class="pi-f0" d="M7.7 7.75A.55 .55 0 1 1 8.8 7.75A.55 .55 0 1 1 7.7 7.75Z"/></svg></div>
           <div class="skill-meta">
@@ -3288,7 +3288,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-metagenomics/metagenomics.zip" download="metagenomics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="methylation-analysis bismark methylkit" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="methylation-analysis bismark methylkit" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M1.75 13.25L14.25 13.25"/><path d="M4 13.25L4 8M8 13.25L8 5.5M12 13.25L12 9.5"/><path class="pi-f0" d="M2.5 6.25A1.5 1.5 0 1 1 5.5 6.25A1.5 1.5 0 1 1 2.5 6.25Z"/><path class="pi-f0" d="M6.5 3.75A1.5 1.5 0 1 1 9.5 3.75A1.5 1.5 0 1 1 6.5 3.75Z"/><path class="pi-f0" d="M10.5 7.75A1.5 1.5 0 1 1 13.5 7.75A1.5 1.5 0 1 1 10.5 7.75Z"/></svg></div>
           <div class="skill-meta">
@@ -3303,7 +3303,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-methylation-analysis/methylation-analysis.zip" download="methylation-analysis.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="microbiome qiime2 dada2" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
+      <div class="skill-card bio-card" data-tags="microbiome qiime2 dada2" data-license="Apache-2.0 AND MIT" data-version="1.3.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M3.5 2.75L7.5 2.75A1.75 1.75 0 0 1 9.25 4.5L9.25 4.5A1.75 1.75 0 0 1 7.5 6.25L3.5 6.25A1.75 1.75 0 0 1 1.75 4.5L1.75 4.5A1.75 1.75 0 0 1 3.5 2.75Z"/><path d="M8.25 10.75A3 3 0 1 1 14.25 10.75A3 3 0 1 1 8.25 10.75Z"/><path d="M2.75 11.25A1.75 1.75 0 1 1 6.25 11.25A1.75 1.75 0 1 1 2.75 11.25Z"/></svg></div>
           <div class="skill-meta">
@@ -3318,7 +3318,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-microbiome/microbiome.zip" download="microbiome.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="multi-omics-integration mofa diablo" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="multi-omics-integration mofa diablo" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M8.519 1.863A1.25 1.25 0 0 0 7.482 1.863L2.125 4.3A.625 .625 0 0 0 2.125 5.444L7.488 7.888A1.25 1.25 0 0 0 8.525 7.888L13.888 5.451A.625 .625 0 0 0 13.888 4.307Z"/><path d="M14.25 11.531L8.519 14.131A1.25 1.25 0 0 1 7.482 14.131L1.75 11.531"/><path d="M14.25 8.406L8.519 11.006A1.25 1.25 0 0 1 7.482 11.006L1.75 8.406"/></svg></div>
           <div class="skill-meta">
@@ -3333,7 +3333,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-multi-omics-integration/multi-omics-integration.zip" download="multi-omics-integration.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="pathway-analysis clusterprofiler gsea" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
+      <div class="skill-card bio-card" data-tags="pathway-analysis clusterprofiler gsea" data-license="Apache-2.0 AND MIT" data-version="1.3.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M1.75 8A1.75 1.75 0 1 1 5.25 8A1.75 1.75 0 1 1 1.75 8Z"/><path d="M10.75 3.75A1.75 1.75 0 1 1 14.25 3.75A1.75 1.75 0 1 1 10.75 3.75Z"/><path d="M10.75 12.25A1.75 1.75 0 1 1 14.25 12.25A1.75 1.75 0 1 1 10.75 12.25Z"/><path d="M5.25 8L8.5 8M8.5 8L8.5 5.25C8.5 4.4 9.15 3.75 10 3.75L10.75 3.75M8.5 8L8.5 10.75C8.5 11.6 9.15 12.25 10 12.25L10.75 12.25"/></svg></div>
           <div class="skill-meta">
@@ -3378,7 +3378,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-phylogenetics/phylogenetics.zip" download="phylogenetics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="population-genetics plink gwas" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
+      <div class="skill-card bio-card" data-tags="population-genetics plink gwas" data-license="Apache-2.0 AND MIT" data-version="1.3.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M1.75 13.75L14.25 13.75"/><path class="pi-f0" d="M2.4 10.75A.6 .6 0 1 1 3.6 10.75A.6 .6 0 1 1 2.4 10.75Z"/><path class="pi-f0" d="M4.4 8.75A.6 .6 0 1 1 5.6 8.75A.6 .6 0 1 1 4.4 8.75Z"/><path class="pi-f0" d="M6.4 10.25A.6 .6 0 1 1 7.6 10.25A.6 .6 0 1 1 6.4 10.25Z"/><path class="pi-f0" d="M8.9 2.75A.6 .6 0 1 1 10.1 2.75A.6 .6 0 1 1 8.9 2.75Z"/><path class="pi-f0" d="M8.9 6.25A.6 .6 0 1 1 10.1 6.25A.6 .6 0 1 1 8.9 6.25Z"/><path class="pi-f0" d="M11.15 9.25A.6 .6 0 1 1 12.35 9.25A.6 .6 0 1 1 11.15 9.25Z"/><path class="pi-f0" d="M12.9 10.5A.6 .6 0 1 1 14.1 10.5A.6 .6 0 1 1 12.9 10.5Z"/></svg></div>
           <div class="skill-meta">
@@ -3393,7 +3393,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-population-genetics/population-genetics.zip" download="population-genetics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="primer-design primer3 qpcr" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
+      <div class="skill-card bio-card" data-tags="primer-design primer3 qpcr" data-license="Apache-2.0 AND MIT" data-version="1.2.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#4b7d36"><svg viewBox="0 0 16 16"><path d="M1.75 8L14.25 8"/><path d="M2.5 4.75L7 4.75L5.5 3.25M13.5 11.25L9 11.25L10.5 12.75"/></svg></div>
           <div class="skill-meta">
@@ -3408,7 +3408,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-primer-design/primer-design.zip" download="primer-design.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="proteomics maxquant fragpipe" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
+      <div class="skill-card bio-card" data-tags="proteomics maxquant fragpipe" data-license="Apache-2.0 AND MIT" data-version="1.3.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M4.46 8.71Q4.75 7.75 5.75 7.75L10.25 7.75Q11.25 7.75 11.54 8.71L12.96 13.29Q13.25 14.25 12.25 14.25L3.75 14.25Q2.75 14.25 3.04 13.29Z"/><path d="M2 5.75L14 5.75M8 5.75L8 7.75"/><path d="M8 12L8 11.25L9.25 10.25"/><path class="pi-f1 pi-n" d="M8.47 4.83A1.95 1.95 0 1 1 8.86 2.97A1.35 1.35 0 1 1 8.47 4.83Z"/></svg></div>
           <div class="skill-meta">
@@ -3468,7 +3468,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-restriction-analysis/restriction-analysis.zip" download="restriction-analysis.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="ribo-seq ribowaltz ribo-tish" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="ribo-seq ribowaltz ribo-tish" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M1.75 10.25L14.25 10.25"/><path d="M3.25 10.25A4.75 4.75 0 0 1 12.75 10.25"/><path d="M5 12.25L11 12.25"/><path d="M8 5.5L8 2.25"/></svg></div>
           <div class="skill-meta">
@@ -3513,7 +3513,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-rna-structure/rna-structure.zip" download="rna-structure.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="sequence-io biopython seqkit" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="sequence-io biopython seqkit" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M5.5 2.375L3 4.875L5.5 7.375"/><path d="M3 4.875L13 4.875"/><path d="M10.5 13.625L13 11.125L10.5 8.625"/><path d="M13 11.125L3 11.125"/></svg></div>
           <div class="skill-meta">
@@ -3528,7 +3528,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-sequence-io/sequence-io.zip" download="sequence-io.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="sequence-manipulation biopython emboss" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="sequence-manipulation biopython emboss" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M2.25 1.75C2.25 4.5 2.4 6.25 3.25 8M13.75 1.75C13.75 4.5 13.6 6.25 12.75 8"/><path d="M2.15 9.75A1.85 1.85 0 1 1 5.85 9.75A1.85 1.85 0 1 1 2.15 9.75Z"/><path d="M10.15 9.75A1.85 1.85 0 1 1 13.85 9.75A1.85 1.85 0 1 1 10.15 9.75Z"/><path class="pi-f1" d="M6.15 12.1A1.85 1.85 0 1 1 9.85 12.1A1.85 1.85 0 1 1 6.15 12.1Z"/></svg></div>
           <div class="skill-meta">
@@ -3543,7 +3543,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-sequence-manipulation/sequence-manipulation.zip" download="sequence-manipulation.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="single-cell scanpy seurat scvi" data-license="Apache-2.0 AND MIT" data-version="1.3.2">
+      <div class="skill-card bio-card" data-tags="single-cell scanpy seurat scvi" data-license="Apache-2.0 AND MIT" data-version="1.3.3">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M2 5.5A3 3 0 1 1 8 5.5A3 3 0 1 1 2 5.5Z"/><path d="M8.75 6.25A2.5 2.5 0 1 1 13.75 6.25A2.5 2.5 0 1 1 8.75 6.25Z"/><path d="M5.75 11.5A2.5 2.5 0 1 1 10.75 11.5A2.5 2.5 0 1 1 5.75 11.5Z"/></svg></div>
           <div class="skill-meta">
@@ -3558,7 +3558,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-single-cell/single-cell.zip" download="single-cell.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="small-rna-seq mirdeep2 isomirs" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="small-rna-seq mirdeep2 isomirs" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M1.75 3L10 3L10 6.75L6.75 6.75C4.25 6.75 2.5 5.5 1.75 3Z"/><path d="M10 3L14.25 3L14.25 5L10 5"/><path d="M1.75 11.5L4 11.5M7 11.5L9.25 11.5M12.25 11.5L14.25 11.5"/></svg></div>
           <div class="skill-meta">
@@ -3573,7 +3573,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-small-rna-seq/small-rna-seq.zip" download="small-rna-seq.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="spatial-transcriptomics visium squidpy" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
+      <div class="skill-card bio-card" data-tags="spatial-transcriptomics visium squidpy" data-license="Apache-2.0 AND MIT" data-version="1.3.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M2.75 4.25L13.25 4.25A1 1 0 0 1 14.25 5.25L14.25 10.75A1 1 0 0 1 13.25 11.75L2.75 11.75A1 1 0 0 1 1.75 10.75L1.75 5.25A1 1 0 0 1 2.75 4.25Z"/><path d="M4.5 4.25L4.5 11.75"/><path class="pi-f1 pi-n" d="M8.6 6.55C10 6.05 12.35 6.15 12.65 7.75C12.9 9.05 11.75 9.9 10.15 9.7C9.25 9.6 8.95 9.2 8.2 9.3C7.35 9.4 6.85 8.9 6.95 8.15C7.1 7.35 7.85 6.85 8.6 6.55Z"/></svg></div>
           <div class="skill-meta">
@@ -3603,7 +3603,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-structural-biology/structural-biology.zip" download="structural-biology.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="systems-biology cobrapy fba metabolic-modeling-cobrapy" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="systems-biology cobrapy fba metabolic-modeling-cobrapy" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M11.125 10.5L13.625 10.5A.625 .625 0 0 1 14.25 11.125L14.25 13.625A.625 .625 0 0 1 13.625 14.25L11.125 14.25A.625 .625 0 0 1 10.5 13.625L10.5 11.125A.625 .625 0 0 1 11.125 10.5Z"/><path d="M2.375 10.5L4.875 10.5A.625 .625 0 0 1 5.5 11.125L5.5 13.625A.625 .625 0 0 1 4.875 14.25L2.375 14.25A.625 .625 0 0 1 1.75 13.625L1.75 11.125A.625 .625 0 0 1 2.375 10.5Z"/><path d="M6.75 1.75L9.25 1.75A.625 .625 0 0 1 9.875 2.375L9.875 4.875A.625 .625 0 0 1 9.25 5.5L6.75 5.5A.625 .625 0 0 1 6.125 4.875L6.125 2.375A.625 .625 0 0 1 6.75 1.75Z"/><path d="M3.625 10.5L3.625 8.625A.625 .625 0 0 1 4.25 8L11.75 8A.625 .625 0 0 1 12.375 8.625L12.375 10.5"/><path d="M8 8L8 5.5"/></svg></div>
           <div class="skill-meta">
@@ -3618,7 +3618,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-systems-biology/systems-biology.zip" download="systems-biology.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="tcr-bcr-analysis mixcr scirpy" data-license="Apache-2.0 AND MIT" data-version="1.2.0">
+      <div class="skill-card bio-card" data-tags="tcr-bcr-analysis mixcr scirpy" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75" data-pi-accents="#ad7208"><svg viewBox="0 0 16 16"><path d="M7.68 12.9L5.95 13.74L5.45 13.87L5.05 13.73L4.74 13.33L1.9 7.49L1.77 6.99L1.9 6.59L2.31 6.28L5.19 4.88L5.5 4.8"/><path d="M8.32 12.9L6.4 12.9L5.9 12.8L5.6 12.5L5.5 12L5.5 5.5L5.6 5L5.9 4.7L6.4 4.6L9.6 4.6L9.92 4.66"/><path d="M9.61 5.29Q10.01 4.49 10.81 4.88L13.69 6.28Q14.5 6.68 14.1 7.49L11.26 13.33Q10.86 14.14 10.05 13.74L7.18 12.34Q6.37 11.95 6.76 11.14Z"/><path class="pi-f1 pi-n" d="M9.75 8.2A1.15 1.15 0 1 1 12.05 8.2A1.15 1.15 0 1 1 9.75 8.2Z"/></svg></div>
           <div class="skill-meta">
@@ -3648,7 +3648,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-temporal-genomics/temporal-genomics.zip" download="temporal-genomics.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="variant-calling gatk deepvariant manta" data-license="Apache-2.0 AND MIT" data-version="1.3.0">
+      <div class="skill-card bio-card" data-tags="variant-calling gatk deepvariant manta" data-license="Apache-2.0 AND MIT" data-version="1.3.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M1.75 4.5L5.5 4.5M10.5 4.5L14.25 4.5M1.75 8L5.5 8M10.5 8L14.25 8M1.75 11.5L5.5 11.5M10.5 11.5L14.25 11.5"/><path d="M8 2.5L8 2.5A1.25 1.25 0 0 1 9.25 3.75L9.25 12.25A1.25 1.25 0 0 1 8 13.5L8 13.5A1.25 1.25 0 0 1 6.75 12.25L6.75 3.75A1.25 1.25 0 0 1 8 2.5Z"/></svg></div>
           <div class="skill-meta">
@@ -3678,7 +3678,7 @@
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-workflow-management/workflow-management.zip" download="workflow-management.zip" class="skill-dl-btn"><svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip</a>
         </div>
       </div>
-      <div class="skill-card bio-card" data-tags="workflows pipelines end-to-end" data-license="Apache-2.0 AND MIT" data-version="1.2.1">
+      <div class="skill-card bio-card" data-tags="workflows pipelines end-to-end" data-license="Apache-2.0 AND MIT" data-version="1.2.2">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M1.75 8A1.5 1.5 0 1 1 4.75 8A1.5 1.5 0 1 1 1.75 8Z"/><path d="M7 6.25L9 6.25A.75 .75 0 0 1 9.75 7L9.75 9A.75 .75 0 0 1 9 9.75L7 9.75A.75 .75 0 0 1 6.25 9L6.25 7A.75 .75 0 0 1 7 6.25Z"/><path d="M11.25 8A1.5 1.5 0 1 1 14.25 8A1.5 1.5 0 1 1 11.25 8Z"/><path d="M4.75 8L6.25 8M9.75 8L11.25 8"/></svg></div>
           <div class="skill-meta">
@@ -3694,7 +3694,7 @@
         </div>
       </div>
 
-      <div class="skill-card bio-card" data-tags="cancer-genomics somatic mutational-signatures tmb msi gene-fusion star-fusion arriba driver-genes dndscv clonal-architecture pyclone-vi" data-license="Apache-2.0 AND MIT" data-version="1.0.0">
+      <div class="skill-card bio-card" data-tags="cancer-genomics somatic mutational-signatures tmb msi gene-fusion star-fusion arriba driver-genes dndscv clonal-architecture pyclone-vi" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
         <div class="skill-card-header">
           <div class="icon-tile icon-tile-sm" aria-hidden="true" data-pi="#2a7d75"><svg viewBox="0 0 16 16"><path d="M6.6 5.6C5.6 4 6.2 1.75 8 1.75C9.8 1.75 10.4 4 9.4 5.6L4.75 14.25M6.6 5.6L11.25 14.25"/></svg></div>
           <div class="skill-meta"><h3>Cancer Genomics</h3><div class="skill-type">6 skills · auto-applied</div></div>

@@ -58,7 +58,7 @@ window.BAAM_DETAILS = {
     ],
     tools: ['get_spoke_schema', 'resolve_entity', 'describe_node', 'find_path', 'query_spoke'],
     skills: ['spoke-knowledge-graph', 'spokeagent-query-jobs'],
-    needs: 'No passcode. UCSF network or VPN access: it connects through the SPOKE gateway with its shared public read-only account. uv and Python 3.11 or later.',
+    needs: 'UCSF network or VPN access and a gateway username and password from the Baranzini Lab, configured privately in the extension settings. Both credentials are temporarily required; there is no default-account fallback. uv and Python 3.11 or later.',
     sources: [
       'SPOKE knowledge graph (Neo4j, about 43 million nodes)',
       'Identifiers it resolves: DOID, Entrez, Ensembl, DrugBank, UMLS CUI, UBERON and GO'

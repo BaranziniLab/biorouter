@@ -5,9 +5,10 @@
  * port 9222 (enabled by ENABLE_PLAYWRIGHT=true → app.commandLine.appendSwitch).
  * PLAYWRIGHT_BRXT_FILE bypasses the native file dialog in main.ts.
  *
- * SPOKE 0.5.3 and later need no passcode: they connect through the SPOKE
- * gateway with a shared read-only account. The manifest declares only optional
- * settings, so the install needs nothing typed in.
+ * SPOKE 0.5.3 and 0.5.4 need no passcode: they connect through the SPOKE
+ * gateway with a shared read-only account. Their manifest declares only optional
+ * settings, so the install needs nothing typed in. From 0.5.5 the gateway
+ * username and password are required, so this test stays on the v0.5.4 asset.
  *
  * Prerequisites:
  *  - biorouterd backend running on port 3000 (start with: just debug-server)
