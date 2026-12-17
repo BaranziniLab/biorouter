@@ -2166,8 +2166,17 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn fat_export_compiler_probe_does_not_wait_for_descendant_stdout() {
+        use std::os::unix::fs::OpenOptionsExt;
         use std::sync::mpsc;
         use std::time::Duration;
+
+        // The script leaves a descendant that holds its stdout and reads a FIFO whose only
+        // writer is this test, so the descendant lives until `writer` is dropped. A probe
+        // that waits for that stdout cannot return while it lives, however fast or loaded
+        // the machine is. So the bounds only have to cover a loaded machine running a
+        // three line script; a passing run takes as long as the script does (it once used
+        // a 1 s deadline and failed under load).
+        const DEADLINE: Duration = Duration::from_secs(30);
 
         let dir = TempDir::new().unwrap();
         let compiler = dir.path().join("compiler-probe");
@@ -2175,10 +2184,24 @@ mod tests {
         let pid_file = dir.path().join("child-pid");
         let pipe_name = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(pipe_name.as_ptr(), 0o600) }, 0);
+        // With a reader open, the writer opens at once. Both close on exec, so no child
+        // inherits them, and dropping `writer` ends the descendant on every path.
+        let _reader = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&pipe)
+            .unwrap();
+        let writer = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&pipe)
+            .unwrap();
+        // `read` is a shell builtin: sibling tests swap `PATH`, and the descendant must
+        // not depend on it.
         crate::test_sandbox::write_executable(
             &compiler,
             format!(
-                "#!/bin/sh\ncat < '{}' &\nprintf '%s' \"$!\" > '{}'\nprintf '%s\\n' '{}'\n",
+                "#!/bin/sh\nread line < '{}' &\nprintf '%s' \"$!\" > '{}'\nprintf '%s\\n' '{}'\n",
                 pipe.display(),
                 pid_file.display(),
                 bundle::ESBUILD_VERSION
@@ -2188,17 +2211,25 @@ mod tests {
 
         let (completed, completion) = mpsc::channel();
         let probe = std::thread::spawn(move || {
-            let result = verify_esbuild_version(&compiler, Duration::from_secs(1));
+            let result = verify_esbuild_version(&compiler, DEADLINE);
             let _ = completed.send(());
             result
         });
-        let returned = completion.recv_timeout(Duration::from_secs(2)).is_ok();
-        let child: libc::pid_t = std::fs::read_to_string(pid_file).unwrap().parse().unwrap();
-        assert_eq!(unsafe { libc::kill(child, libc::SIGTERM) }, 0);
-        probe.join().unwrap().unwrap();
+        let returned = completion.recv_timeout(DEADLINE * 2).is_ok();
+        let descendant = std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|pid| pid.parse::<libc::pid_t>().ok())
+            .filter(|&pid| unsafe { libc::kill(pid, 0) } == 0);
+        drop(writer);
+        let result = probe.join().unwrap();
         assert!(
             returned,
-            "a descendant's stdout cannot outlive the probe deadline"
+            "the probe waited for its descendant's stdout to close"
+        );
+        result.unwrap();
+        assert!(
+            descendant.is_some(),
+            "the descendant must still hold the probe's stdout when the probe returns"
         );
     }
 
