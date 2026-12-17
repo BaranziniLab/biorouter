@@ -15,6 +15,8 @@ const MAX_ITEMS: usize = 10_001;
 const TOO_DEEP: &str = "A2UI Express exceeds the nesting limit.";
 const TOO_MANY: &str = "A2UI Express exceeds the collection size limit.";
 const BAD_ARGS: &str = "Unknown, duplicate or extra A2UI Express argument.";
+/// What a component name the catalog does not hold gets. It never repeats the name.
+pub(crate) const UNKNOWN_COMPONENT: &str = "Unknown A2UI Express component.";
 
 // Value::Object may sort keys. Read property names directly from the catalog's
 // token stream, preserving the positional signature on every build.
@@ -332,10 +334,7 @@ impl<'a> Parser<'a> {
         if self.count > MAX_COMPONENTS {
             return Err("Too many A2UI components.");
         }
-        let signature = SIGNATURES
-            .components
-            .get(name)
-            .ok_or("Unknown A2UI Express component.")?;
+        let signature = SIGNATURES.components.get(name).ok_or(UNKNOWN_COMPONENT)?;
         let positional: Vec<_> = signature.properties.iter().map(String::as_str).collect();
         let mut node = Component {
             fields: json!({"component": name}),

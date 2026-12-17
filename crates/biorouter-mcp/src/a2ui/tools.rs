@@ -1,5 +1,6 @@
 //! MCP transport for the embedded science catalog and the built-in figure renderers.
 
+use super::express::UNKNOWN_COMPONENT;
 use super::{answer, children, parse_messages, summarize, validate, CATALOG, CATALOG_ID, MIME};
 use crate::autovisualiser::look;
 use rmcp::{
@@ -46,6 +47,11 @@ const WAIT: Duration = Duration::from_secs(255);
 
 const SKIPPED: &str = "The person did not pick an answer here. If a message from them follows, that is the answer. If not, use the most reasonable answer and say which.";
 const NO_ANSWER: &str = "No answer yet. The question stays open. Finish what you can with the most reasonable answer, say which, then stop.";
+
+/// Added to an unknown component's refusal, so a model that reached for a figure finds the figure
+/// tool instead of leaving A2UI. The model's own name for the component is never repeated.
+const FIGURE_ROUTE: &str =
+    "For a figure, call `render_figure` with kind `plot`; `describe_catalog` lists the components.";
 
 #[derive(Clone)]
 pub struct A2uiRouter {
@@ -102,9 +108,7 @@ struct View {
 impl View {
     fn read(params: PresentSurfaceParams) -> Result<Self, ErrorData> {
         let messages = match (params.express, params.messages) {
-            (Some(source), None) => {
-                super::compile_express(&source).map_err(|e| ErrorData::invalid_params(e, None))?
-            }
+            (Some(source), None) => super::compile_express(&source).map_err(express_refusal)?,
             (None, Some(messages)) => messages.into_iter().map(Value::Object).collect(),
             _ => {
                 return Err(ErrorData::invalid_params(
@@ -193,6 +197,14 @@ impl View {
         };
         Ok(CallToolResult::success(vec![for_the_model(said)]))
     }
+}
+
+/// Why an Express source was refused. Every refusal is fixed text, never the source.
+fn express_refusal(error: String) -> ErrorData {
+    if error == UNKNOWN_COMPONENT {
+        return ErrorData::invalid_params(format!("{error} {FIGURE_ROUTE}"), None);
+    }
+    ErrorData::invalid_params(error, None)
 }
 
 /// How a question went. The person was there, so no surface shows them this.

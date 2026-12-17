@@ -481,3 +481,62 @@ fn a_native_figure_with_more_series_than_colors_says_which_share_the_gray() {
         );
     }
 }
+
+/// What `present_surface` answers a served client, through the real tool router.
+async fn present_over_mcp(express: &str) -> Result<rmcp::model::CallToolResult, String> {
+    use rmcp::{model::CallToolRequestParams, service::ServiceError, ServiceExt};
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    let (server, client) = tokio::join!(A2uiRouter::new().serve(server_io), ().serve(client_io));
+    let (_server, client) = (server.unwrap(), client.unwrap());
+    let arguments = json!({ "express": express }).as_object().unwrap().clone();
+    match client
+        .call_tool(CallToolRequestParams {
+            meta: None,
+            name: "present_surface".into(),
+            arguments: Some(arguments),
+            task: None,
+        })
+        .await
+    {
+        Ok(result) => Ok(result),
+        Err(ServiceError::McpError(error)) => {
+            assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+            Err(error.message.into_owned())
+        }
+        Err(other) => panic!("present_surface did not answer: {other}"),
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_component_points_to_the_figure_tool_without_repeating_its_name() {
+    const POINTER: &str =
+        "For a figure, call `render_figure` with kind `plot`; `describe_catalog` lists the components.";
+    for source in [
+        r#"root = Zebra(title="x")"#,
+        r#"root = Column([Zebra("x")])"#,
+    ] {
+        let said = present_over_mcp(source).await.unwrap_err();
+        assert_eq!(
+            said,
+            format!("{} {POINTER}", express::UNKNOWN_COMPONENT),
+            "{source}"
+        );
+        assert!(!said.contains("Zebra"), "{source}");
+    }
+    // One sentence more, held to its measured cost: 23 tokens in o200k.
+    let added = tiktoken_rs::o200k_base()
+        .unwrap()
+        .encode_ordinary(&format!(" {POINTER}"))
+        .len();
+    assert!(added <= 23, "the pointer costs {added} tokens");
+
+    // Every other refusal stays as it was, and so does a block in prose.
+    for source in [r#"root = Text("#, r#"root = Text(text="a", nope=1)"#] {
+        let said = present_over_mcp(source).await.unwrap_err();
+        assert!(!said.contains("render_figure"), "{source}: {said}");
+    }
+    let prose = project_text("<a2ui>\nroot = Zebra(title=\"x\")\n</a2ui>");
+    assert!(prose.contains("unavailable") && !prose.contains("render_figure"));
+    assert!(!prose.contains("Zebra"));
+    assert!(present_over_mcp(r#"root = Text("Ready")"#).await.is_ok());
+}
