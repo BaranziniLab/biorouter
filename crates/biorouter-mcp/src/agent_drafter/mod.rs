@@ -1840,7 +1840,11 @@ impl AgentDrafterServer {
             user sends a message, Biorouter runs the full agent loop (the app's own
             model, enabled capabilities, installed extensions, skills, and knowledge base) and streams the answer back
             into the app. The GUI presents a clickable preview and the CLI prints
-            a browser URL; apps are NOT shown in a chat iframe.
+            a browser URL; apps are NOT shown in a chat iframe. A figure, chart or
+            plot the person wants to see in this chat is not an application: draw
+            it in the answer with the figure tools. Build an application only when
+            they ask for one, or when it needs its own agent, saved data or several
+            screens.
 
             Two kinds:
             - "agentic" (default): a UI plus a live Biorouter agent + chat. Use this
@@ -3615,6 +3619,38 @@ mod tests {
             assert!(harness.contains(requirement), "missing: {requirement}");
         }
         assert!(!harness.contains("enforces three things"));
+    }
+
+    /// A figure the person wants to see in a chat is drawn in the answer, not built as an
+    /// application. In round 1 of the figure checks (Versa GPT-5.5), a figure with a slider was
+    /// built as a static application, because these instructions never said where the line is.
+    /// The sentence follows the one that says applications are not shown in a chat, and every
+    /// turn that carries the drafter pays for it, so it stays at 60 tokens or fewer.
+    #[test]
+    fn instructions_say_a_figure_in_the_chat_is_not_an_application() {
+        const BOUNDARY: &str = "A figure, chart or plot the person wants to see in this chat is \
+            not an application: draw it in the answer with the figure tools. Build an application \
+            only when they ask for one, or when it needs its own agent, saved data or several \
+            screens.";
+        let (_dir, server) = server();
+        let instructions = server
+            .get_info()
+            .instructions
+            .expect("Application Drafter must advertise authoring instructions");
+        let normalized = instructions
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            normalized.contains(&format!("apps are NOT shown in a chat iframe. {BOUNDARY}")),
+            "missing the figure boundary after the chat iframe sentence"
+        );
+        let tokens = tiktoken_rs::o200k_base()
+            .unwrap()
+            .encode_ordinary(BOUNDARY)
+            .len();
+        eprintln!("the figure boundary is {tokens} tokens");
+        assert!(tokens <= 60, "the figure boundary is {tokens} tokens");
     }
 
     fn text_of(result: &CallToolResult) -> String {

@@ -173,11 +173,13 @@ fn free_drawing_with_plot_is_the_first_route_for_a_figure() {
         ),
         "{kinds}"
     );
-    // Custom is for what is not a plot, not for a plot no kind covers.
+    // Custom is for what no plot can draw, not for a plot no kind covers. "For what is not a plot"
+    // let a model judge a gene track, a ridgeline and an oncoprint not to be plots (round 1).
     assert!(
-        kinds.contains("- custom: your own HTML, CSS and script, for what is not a plot"),
+        kinds.contains("- custom: your own HTML, CSS and script, for what no plot can draw"),
         "{kinds}"
     );
+    assert!(!kinds.contains("for what is not a plot"), "{kinds}");
     // The tool says the same: plot first, the other kinds are examples.
     assert!(
         RENDER_FIGURE.starts_with("Draw one figure in the answer. Most figures are kind `plot`"),
@@ -201,6 +203,44 @@ fn free_drawing_with_plot_is_the_first_route_for_a_figure() {
     assert!(
         PLOT_GUIDE.contains(".draw((pen) => ...) draws anything else"),
         "{PLOT_GUIDE}"
+    );
+}
+
+/// Round 1 of the figure checks (20 requests to Versa GPT-5.5) read three phrases the wrong way.
+/// Route 2 named sliders and nothing that moves, so an animated figure went to CSS keyframes in a
+/// file. Route 4 offered "a page the person wants as a file", read as "a figure is a file". And
+/// "never invent them" read as a ban on example data, so a plate map asked for data instead of
+/// drawing one.
+#[test]
+fn the_routes_name_frames_files_asked_for_and_example_data() {
+    let text = instructions();
+    // Route 2 names what a plot does that a model would otherwise send elsewhere.
+    assert!(
+        text.contains(
+            "2. Any other figure: `render_figure` with kind `plot`, your table and a short script \
+             of layers, panels, sliders and frames that play."
+        ),
+        "{text}"
+    );
+    // Route 4 is for a file the person asked for, of any type, not for a figure.
+    assert!(
+        text.contains(
+            "4. A file the person asked for (a page, an image, a script): write it with the file \
+             tools."
+        ),
+        "{text}"
+    );
+    assert!(
+        !text.contains("A page the person wants as a file"),
+        "{text}"
+    );
+    // With no data given, a figure is still drawn, and its example data is labeled as such.
+    assert!(
+        text.contains(
+            "and never invent them. With no data given, draw plausible example data and say so \
+             in the subtitle."
+        ),
+        "{text}"
     );
 }
 
