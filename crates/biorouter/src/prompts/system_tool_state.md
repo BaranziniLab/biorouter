@@ -22,6 +22,9 @@ earlier messages or tool calls.
 Effective module tools: {% for tool in capability.available_tools %}`{{tool}}`{% if not loop.last %}, {% endif %}{% endfor %}.
 {% if capability.directly_callable_tools %}
 Directly callable this turn: {% for tool in capability.directly_callable_tools %}`{{capability.name}}__{{tool}}`{% if not loop.last %}, {% endif %}{% endfor %}.
+{% if capability.module_only_tools %}
+Call {% for tool in capability.module_only_tools %}`{{tool}}`{% if not loop.last %}, {% endif %}{% endfor %} inside `code_execution__execute_code` by importing them from "{{capability.name}}".
+{% endif %}
 {% elif code_execution_mode and code_execute_available %}
 Call these tools inside `code_execution__execute_code` by importing from "{{capability.name}}".
 {% else %}
@@ -37,7 +40,7 @@ Resources can be accessed through the Extension Manager module tools `list_resou
 {% endif %}
 {% if capability.name|lower in ["a2ui", "autovisualiser", "autovisualizer"] and "present_surface" in capability.available_tools and ("present_surface" in capability.directly_callable_tools or (code_execution_mode and code_execute_available)) %}
 ### Interactive answers
-Lead with the finding in plain text. When a chart, a table or a choice helps, add one A2UI Express block in prose, each tag on its own line, without Markdown fences. Use actual values, labels and units. Shape only:
+Lead with the finding in plain text. When a simple chart, a table or a choice helps, add one A2UI Express block in prose, each tag on its own line, without Markdown fences. Use actual values, labels and units. Shape only:
 <a2ui>
 root = Question("Which patients next?", ["Stage II", "Stage III", "Both"])
 </a2ui>

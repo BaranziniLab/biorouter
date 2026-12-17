@@ -942,6 +942,13 @@ pub struct ExtensionInfo {
     pub available_tools: Vec<String>,
     /// Subset exposed directly to the provider on this turn.
     pub directly_callable_tools: Vec<String>,
+    /// The effective tools a Code Execution script imports because the model's own roster does
+    /// not carry them: `available_tools` minus `directly_callable_tools`, sorted. Filled by the
+    /// prompt builder only while Code Execution is on and `execute_code` is reachable, so a
+    /// capability that is partly direct names the tools it imports (A2UI keeps only
+    /// `present_surface` direct, and without this no model found `render_figure`). Empty
+    /// everywhere else.
+    pub module_only_tools: Vec<String>,
     /// True when the context budget shortened or removed this entry's prose.
     /// The tool roster remains exact, but the model must be told that the
     /// attached operating guidance is incomplete rather than treating silence
@@ -991,6 +998,7 @@ impl ExtensionInfo {
             tool_roster_known: false,
             available_tools: Vec::new(),
             directly_callable_tools: Vec::new(),
+            module_only_tools: Vec::new(),
             instructions_degraded: false,
             withheld_note: None,
         }

@@ -240,6 +240,16 @@ struct SystemPromptContext {
     code_execution_wait_for_available: bool,
     code_execution_watch_job_available: bool,
     code_execute_available: bool,
+    /// The A2UI capability's `render_figure` is reachable this turn, by a known roster: directly,
+    /// or from a Code Execution script. Gates Tool Routing's one figure bullet, the only place
+    /// the routing default for a figure is written.
+    answer_figures_available: bool,
+    /// `render_figure` is on the model's own tool list, so the bullet names the direct call;
+    /// otherwise it names the script import.
+    answer_figures_direct: bool,
+    /// The A2UI capability's name as the roster spells it: the module a script imports from,
+    /// and the prefix of the direct call.
+    answer_figures_module: String,
     current_date_time: String,
     biorouter_mode: BioRouterMode,
     is_autonomous: bool,
@@ -615,6 +625,55 @@ fn capability_has_direct_tool(
     })
 }
 
+/// The capability names the Interactive answers block treats as A2UI (`system_tool_state.md`),
+/// compared as the template compares them: lowercased.
+const A2UI_CAPABILITY_NAMES: [&str; 3] = ["a2ui", "autovisualiser", "autovisualizer"];
+
+/// Give each capability with a known roster the tools a script imports because the model's own
+/// list does not carry them, sorted. Call only while Code Execution is on and `execute_code` is
+/// reachable: elsewhere a tool missing from the direct list is not reachable at all.
+fn mark_module_only_tools(capabilities: &mut [ExtensionInfo]) {
+    for info in capabilities
+        .iter_mut()
+        .filter(|info| info.tool_roster_known)
+    {
+        let mut tools: Vec<String> = info
+            .available_tools
+            .iter()
+            .filter(|tool| !info.directly_callable_tools.contains(tool))
+            .cloned()
+            .collect();
+        tools.sort();
+        info.module_only_tools = tools;
+    }
+}
+
+/// The A2UI capability whose `render_figure` this turn reaches, by a known roster, and whether
+/// the model calls it directly. `scripts_reach_modules` is Code Execution on with `execute_code`
+/// reachable.
+fn answer_figures(
+    capabilities: &[ExtensionInfo],
+    scripts_reach_modules: bool,
+) -> Option<(&ExtensionInfo, bool)> {
+    capabilities.iter().find_map(|info| {
+        if !info.tool_roster_known
+            || info.withheld_note.is_some()
+            || !A2UI_CAPABILITY_NAMES.contains(&info.name.to_lowercase().as_str())
+            || !info
+                .available_tools
+                .iter()
+                .any(|tool| tool == "render_figure")
+        {
+            return None;
+        }
+        let direct = info
+            .directly_callable_tools
+            .iter()
+            .any(|tool| tool == "render_figure");
+        (direct || scripts_reach_modules).then_some((info, direct))
+    })
+}
+
 fn build_system_prompt_context(
     manager: &PromptManager,
     extensions_info: Vec<ExtensionInfo>,
@@ -623,9 +682,21 @@ fn build_system_prompt_context(
     code_execution_mode: bool,
     live_clock: String,
 ) -> SystemPromptContext {
-    let (capabilities, extensions): (Vec<_>, Vec<_>) = extensions_info
+    let (mut capabilities, extensions): (Vec<_>, Vec<_>) = extensions_info
         .into_iter()
         .partition(|info| info.classification == ExtensionClassification::Capability);
+    let code_execute_available =
+        capability_has_tool(&capabilities, "codeexecution", "execute_code");
+    let scripts_reach_modules = code_execution_mode && code_execute_available;
+    if scripts_reach_modules {
+        mark_module_only_tools(&mut capabilities);
+    }
+    let figures = answer_figures(&capabilities, scripts_reach_modules);
+    let answer_figures_available = figures.is_some();
+    let answer_figures_direct = figures.is_some_and(|(_, direct)| direct);
+    let answer_figures_module = figures
+        .map(|(info, _)| info.name.clone())
+        .unwrap_or_default();
     let installed_extension_discovery_available = capability_has_tool(
         &capabilities,
         "extensionmanager",
@@ -700,7 +771,10 @@ fn build_system_prompt_context(
             "codeexecution",
             "watch_job",
         ),
-        code_execute_available: capability_has_tool(&capabilities, "codeexecution", "execute_code"),
+        code_execute_available,
+        answer_figures_available,
+        answer_figures_direct,
+        answer_figures_module,
         capabilities,
         extensions,
         installed_extension_discovery_available,
@@ -2076,6 +2150,7 @@ mod tests {
         let length = section.chars().count() + end.chars().count();
         assert!(length <= 1_200, "{length} characters");
         for said in [
+            "When a simple chart, a table or a choice helps, add one A2UI Express block",
             "Ask only when the answer changes the work and you cannot find it or assume it safely.",
             "`Form` asks up to three, each filled with the value you would use.",
             "Put the question last, then stop. Use `present_surface` with `wait: true` only when",
@@ -2090,6 +2165,277 @@ mod tests {
         let asks = biorouter_mcp::a2ui::answer::plain(&view);
         assert_eq!(asks.len(), 1);
         assert!(asks[0].picks());
+    }
+
+    /// A2UI's five tools. In Code Execution mode only `present_surface` stays on the model's own
+    /// list (`reply_parts::survives_code_execution_filter`); the other four are imported.
+    const A2UI_TOOLS: [&str; 5] = [
+        "describe_catalog",
+        "describe_figure",
+        "present_surface",
+        "render_dashboard",
+        "render_figure",
+    ];
+
+    /// The Knowledge capability's tools. Only `kb_delete_base` stays direct in Code Execution
+    /// mode, because deleting a base needs its approval card.
+    const KNOWLEDGE_TOOLS: [&str; 24] = [
+        "kb_abort_txn",
+        "kb_add_raw_source",
+        "kb_append_log",
+        "kb_begin_txn",
+        "kb_commit_txn",
+        "kb_create_base",
+        "kb_delete_base",
+        "kb_export",
+        "kb_get_active",
+        "kb_get_graph",
+        "kb_import",
+        "kb_lint",
+        "kb_list_bases",
+        "kb_list_history",
+        "kb_list_pages",
+        "kb_merge",
+        "kb_merge_preview",
+        "kb_read_page",
+        "kb_restore_state",
+        "kb_search",
+        "kb_search_raw_sources",
+        "kb_set_active",
+        "kb_validate_page",
+        "kb_write_page",
+    ];
+
+    /// The line a2ui reads in Code Execution mode after "Directly callable this turn".
+    const A2UI_IMPORTS: &str = "Call `describe_catalog`, `describe_figure`, `render_dashboard`, \
+        `render_figure` inside `code_execution__execute_code` by importing them from \"a2ui\".";
+
+    /// A capability with a known roster of `tools`, of which only `direct` is on the model's own list.
+    fn partly_direct(name: &str, tools: &[&str], direct: &[&str]) -> ExtensionInfo {
+        let mut info = capability_with_tools(name, tools);
+        info.directly_callable_tools = direct.iter().map(|tool| (*tool).to_string()).collect();
+        info
+    }
+
+    fn code_execution() -> ExtensionInfo {
+        partly_direct(
+            "code_execution",
+            &["execute_code", "read_module", "search_modules"],
+            &["execute_code", "read_module", "search_modules"],
+        )
+    }
+
+    fn prompt_with(extensions: Vec<ExtensionInfo>, code_execution_mode: bool) -> String {
+        PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap())
+            .builder()
+            .with_extensions(extensions.into_iter())
+            .with_code_execution_mode(code_execution_mode)
+            .build()
+    }
+
+    /// One capability's roster lines: everything after its heading up to the closing
+    /// "Do not call or claim" line.
+    fn roster_lines<'a>(prompt: &'a str, name: &str) -> &'a str {
+        let heading = format!("\n## {name}\n");
+        let start = prompt.find(&heading).expect("the capability's heading") + heading.len();
+        let rest = &prompt[start..];
+        let end = rest
+            .find("Do not call or claim")
+            .expect("the roster's closing line");
+        rest[..end].trim()
+    }
+
+    /// Tool Routing's figure bullet, as rendered, or `None` when the prompt has none.
+    fn figure_bullet(prompt: &str) -> Option<&str> {
+        let start = prompt.find("- A figure, chart or plot the person asks to see")?;
+        let end = "or an application.";
+        let length = prompt[start..].find(end)? + end.len();
+        Some(&prompt[start..start + length])
+    }
+
+    fn one_line(text: &str) -> String {
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// Round 1 of the figure acceptance: in Code Execution mode the a2ui line named only
+    /// `present_surface`, and nothing said `render_figure` could be imported, so no model found it.
+    #[tokio::test]
+    async fn a_partly_direct_capability_names_the_tools_it_imports() {
+        let a2ui = partly_direct("a2ui", &A2UI_TOOLS, &["present_surface"]);
+        let prompt = prompt_with(vec![a2ui, code_execution()], true);
+        let roster = roster_lines(&prompt, "a2ui");
+        assert!(
+            roster.contains("Directly callable this turn: `a2ui__present_surface`."),
+            "{roster}"
+        );
+        assert!(roster.contains(A2UI_IMPORTS), "{roster}");
+        assert_eq!(
+            roster.matches("by importing them from").count(),
+            1,
+            "{roster}"
+        );
+        let (_, capabilities) = prompt.split_once("# Enabled Capabilities").unwrap();
+        let (capabilities, _) = capabilities.split_once("# Loaded Extensions").unwrap();
+        assert!(!capabilities.contains("()"), "{capabilities}");
+        assert!(!capabilities.contains("Call  inside"), "{capabilities}");
+
+        let counter = crate::token_counter::create_token_counter()
+            .await
+            .expect("the tokenizer");
+        let tokens = counter.count_tokens(A2UI_IMPORTS);
+        assert!(tokens <= 40, "the a2ui import sentence is {tokens} tokens");
+    }
+
+    #[test]
+    fn knowledge_roster_lines_under_code_execution() {
+        let knowledge = partly_direct("knowledge", &KNOWLEDGE_TOOLS, &["kb_delete_base"]);
+        let prompt = prompt_with(vec![knowledge, code_execution()], true);
+        assert_snapshot!(roster_lines(&prompt, "knowledge"));
+    }
+
+    #[test]
+    fn decisions_roster_lines_under_code_execution() {
+        let tools = ["decide", "decision_models"];
+        let decisions = partly_direct("decisions", &tools, &tools);
+        let prompt = prompt_with(vec![decisions, code_execution()], true);
+        assert_snapshot!(roster_lines(&prompt, "decisions"));
+    }
+
+    #[test]
+    fn only_a_partly_direct_known_roster_under_code_execution_names_imports() {
+        let imports = "by importing them from";
+        // Every tool direct: nothing is imported.
+        let direct = capability_with_tools("a2ui", &A2UI_TOOLS);
+        assert!(!prompt_with(vec![direct, code_execution()], true).contains(imports));
+        // An unknown roster reads its instructions only.
+        let mut unknown = ExtensionInfo::capability("a2ui", "a2ui guidance", false);
+        unknown.available_tools = A2UI_TOOLS.iter().map(|tool| (*tool).to_string()).collect();
+        unknown.directly_callable_tools = vec!["present_surface".into()];
+        assert!(!prompt_with(vec![unknown, code_execution()], true).contains(imports));
+        // Without Code Execution, or without `execute_code`, a tool off the direct list is
+        // reachable nowhere, so it is never called an import.
+        let a2ui = partly_direct("a2ui", &A2UI_TOOLS, &["present_surface"]);
+        assert!(!prompt_with(vec![a2ui.clone(), code_execution()], false).contains(imports));
+        let inspection_only = partly_direct(
+            "code_execution",
+            &["read_module", "search_modules"],
+            &["read_module", "search_modules"],
+        );
+        assert!(!prompt_with(vec![a2ui, inspection_only], true).contains(imports));
+    }
+
+    #[tokio::test]
+    async fn the_figure_bullet_follows_where_render_figure_is_reachable() {
+        let counter = crate::token_counter::create_token_counter()
+            .await
+            .expect("the tokenizer");
+        let yields = "The default yields to any explicit request from the person, a skill or a \
+            workflow for a file, a language, a library or an application.";
+
+        let scripted = prompt_with(
+            vec![
+                partly_direct("a2ui", &A2UI_TOOLS, &["present_surface"]),
+                code_execution(),
+            ],
+            true,
+        );
+        let bullet = figure_bullet(&scripted).expect("the Code Execution form");
+        assert_eq!(
+            one_line(bullet),
+            format!(
+                "- A figure, chart or plot the person asks to see goes in your answer: by default \
+                 draw it with `render_figure`, kind `plot`, imported from \"a2ui\" in \
+                 `code_execution__execute_code`; with data in a file, read it and draw in that \
+                 same script, passing a summary when it is large. {yields}"
+            )
+        );
+        let tokens = counter.count_tokens(bullet);
+        assert!(tokens <= 100, "the Code Execution form is {tokens} tokens");
+
+        let direct = prompt_with(vec![capability_with_tools("a2ui", &A2UI_TOOLS)], false);
+        let bullet = figure_bullet(&direct).expect("the direct form");
+        assert_eq!(
+            one_line(bullet),
+            format!(
+                "- A figure, chart or plot the person asks to see goes in your answer: by default \
+                 draw it with `a2ui__render_figure`, kind `plot`. {yields}"
+            )
+        );
+        let tokens = counter.count_tokens(bullet);
+        assert!(tokens <= 100, "the direct form is {tokens} tokens");
+
+        // The yield names every explicit request it gives way to.
+        let bullet = one_line(bullet);
+        assert!(
+            bullet.contains("yields to any explicit request"),
+            "{bullet}"
+        );
+        for named in ["a file", "a language", "a library", "a skill", "a workflow"] {
+            assert!(bullet.contains(named), "{named}: {bullet}");
+        }
+
+        // The name the roster spells is the one the bullet calls.
+        let legacy = prompt_with(
+            vec![capability_with_tools("autovisualiser", &A2UI_TOOLS)],
+            false,
+        );
+        assert!(
+            figure_bullet(&legacy).is_some_and(|b| b.contains("`autovisualiser__render_figure`")),
+            "{legacy}"
+        );
+
+        // The bullet only where `render_figure` is reachable, by a known roster.
+        let mut unknown = ExtensionInfo::capability("a2ui", "a2ui guidance", false);
+        unknown.available_tools = A2UI_TOOLS.iter().map(|tool| (*tool).to_string()).collect();
+        unknown
+            .directly_callable_tools
+            .clone_from(&unknown.available_tools);
+        let mut withheld_note = capability_with_tools("a2ui", &A2UI_TOOLS);
+        withheld_note.withheld_note = Some("A2UI is not offered in this chat.".into());
+        let mut external = ExtensionInfo::new("a2ui", "a third-party server", false);
+        external.tool_roster_known = true;
+        external.available_tools = A2UI_TOOLS.iter().map(|tool| (*tool).to_string()).collect();
+        external
+            .directly_callable_tools
+            .clone_from(&external.available_tools);
+        let without_figures = ["describe_catalog", "present_surface"];
+        let absent = [
+            ("no a2ui", prompt_with(vec![code_execution()], true)),
+            ("an unknown roster", prompt_with(vec![unknown], false)),
+            (
+                "a withheld capability",
+                prompt_with(vec![withheld_note], false),
+            ),
+            (
+                "an extension, not the capability",
+                prompt_with(vec![external], false),
+            ),
+            (
+                "render_figure withheld",
+                prompt_with(vec![capability_with_tools("a2ui", &without_figures)], false),
+            ),
+            (
+                "render_figure withheld under Code Execution",
+                prompt_with(
+                    vec![
+                        partly_direct("a2ui", &without_figures, &["present_surface"]),
+                        code_execution(),
+                    ],
+                    true,
+                ),
+            ),
+            (
+                "an import with no script to run it",
+                prompt_with(
+                    vec![partly_direct("a2ui", &A2UI_TOOLS, &["present_surface"])],
+                    true,
+                ),
+            ),
+        ];
+        for (case, prompt) in absent {
+            assert!(figure_bullet(&prompt).is_none(), "{case}: {prompt}");
+            assert!(!prompt.contains("render_figure`, kind"), "{case}");
+        }
     }
 
     #[test]
