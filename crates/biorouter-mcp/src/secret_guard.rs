@@ -1100,9 +1100,10 @@ impl DeniedAccess {
             None => refusal,
             Some(resolve::BodyReading::Script) => format!(
                 "{refusal} The word is inside a here-document body, which the guard reads as a \
-                 script this command may run. If the body is the content of a file, write it in \
-                 a call of its own as `cat > FILE <<'EOF'`, with the delimiter quoted, so the \
-                 body is read as file content."
+                 script this command may run. To write a file, prefer the text_editor tool's \
+                 write command. A body is read as file content only in `cat > FILE <<'EOF'`, \
+                 with the delimiter quoted, joined only to more such writes or to `ls`, `wc`, \
+                 `stat`, `file` or `test -s FILE` naming the files written."
             ),
             Some(resolve::BodyReading::Data) => format!(
                 "{refusal} The word is inside a here-document body written to a file. The guard \
@@ -4946,9 +4947,10 @@ mod tests {
         }
     }
 
-    /// Only `cat > FILE <<'DELIM'`, alone or beside more of the same, is data.
-    /// Each form below changes one thing, and each puts the R body back under
-    /// the script reading that refuses it.
+    /// Only `cat > FILE <<'DELIM'`, alone or beside more of the same or a
+    /// read-only look at the files written (G2), is data. Each refused form
+    /// below changes one thing, and each puts the R body back under the script
+    /// reading that refuses it.
     #[test]
     fn issue546_only_a_plain_file_write_is_data() {
         let fake = FakeHome::new();
@@ -4962,6 +4964,9 @@ mod tests {
             format!("cat >| a.R <<'EOF'\n{r}EOF\n"),
             format!("cat > a.R <<'EOF'\n{r}EOF\ncat > b.R <<'EOF'\n{r}EOF\n"),
             format!("cat > a.R <<'A' && cat > b.md <<\"B\"\n{r}A\n{r}B\n"),
+            // G2: a look at the file just written.
+            format!("cat > a.R <<'EOF'\n{r}EOF\nwc -c a.R\n"),
+            format!("cat > a.R <<'EOF'\n{r}EOF\ntest -s a.R && ls -l a.R\n"),
         ] {
             assert_eq!(scan_command(&g, &env, &command), None, "{command}");
         }
@@ -5147,6 +5152,384 @@ mod tests {
             "cat > load.py <<'EOF'\nprint(open('.env').read())\nEOF\n",
         ] {
             assert_eq!(scan_command(&g, &env, command), None, "{command}");
+        }
+    }
+
+    /// G2, round 1: the `roc` run's shell call (stream line 6), as the model
+    /// wrote it, its folder replaced by `@WORK@`. Two quoted here-documents
+    /// write an SVG and its page, then `ls -l` looks at both.
+    const G2_ROUND1_ROC: &str = r###"cat > @WORK@/roc_curves.svg <<'SVG'
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="560" viewBox="0 0 760 560" role="img" aria-label="ROC curves for three models with AUC in legend and diagonal chance line">
+  <rect width="760" height="560" fill="white"/>
+  <text x="380" y="28" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#111827">ROC curves for three models</text>
+  <text x="380" y="49" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="13" fill="#6b7280">Legend reports AUC; dashed line is chance performance</text>
+  <line x1="92" y1="478" x2="550" y2="478" stroke="#e5e7eb"/><line x1="92" y1="392.8" x2="550" y2="392.8" stroke="#e5e7eb"/><line x1="92" y1="307.6" x2="550" y2="307.6" stroke="#e5e7eb"/><line x1="92" y1="222.4" x2="550" y2="222.4" stroke="#e5e7eb"/><line x1="92" y1="137.2" x2="550" y2="137.2" stroke="#e5e7eb"/><line x1="92" y1="52" x2="550" y2="52" stroke="#e5e7eb"/>
+  <line x1="92" y1="52" x2="92" y2="478" stroke="#e5e7eb"/><line x1="183.6" y1="52" x2="183.6" y2="478" stroke="#e5e7eb"/><line x1="275.2" y1="52" x2="275.2" y2="478" stroke="#e5e7eb"/><line x1="366.8" y1="52" x2="366.8" y2="478" stroke="#e5e7eb"/><line x1="458.4" y1="52" x2="458.4" y2="478" stroke="#e5e7eb"/><line x1="550" y1="52" x2="550" y2="478" stroke="#e5e7eb"/>
+  <line x1="92" y1="478" x2="550" y2="478" stroke="#111827" stroke-width="1.5"/><line x1="92" y1="52" x2="92" y2="478" stroke="#111827" stroke-width="1.5"/>
+  <g font-family="Arial, Helvetica, sans-serif" font-size="12" fill="#374151">
+    <text x="92" y="502" text-anchor="middle">0.0</text><text x="183.6" y="502" text-anchor="middle">0.2</text><text x="275.2" y="502" text-anchor="middle">0.4</text><text x="366.8" y="502" text-anchor="middle">0.6</text><text x="458.4" y="502" text-anchor="middle">0.8</text><text x="550" y="502" text-anchor="middle">1.0</text>
+    <text x="78" y="482" text-anchor="end">0.0</text><text x="78" y="396.8" text-anchor="end">0.2</text><text x="78" y="311.6" text-anchor="end">0.4</text><text x="78" y="226.4" text-anchor="end">0.6</text><text x="78" y="141.2" text-anchor="end">0.8</text><text x="78" y="56" text-anchor="end">1.0</text>
+  </g>
+  <text x="321" y="532" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15" fill="#111827">False positive rate</text>
+  <text transform="translate(26,265) rotate(-90)" text-anchor="middle" font-family="Arial, Helvetica, sans-serif" font-size="15" fill="#111827">True positive rate</text>
+  <line x1="92" y1="478" x2="550" y2="52" stroke="#6b7280" stroke-width="2" stroke-dasharray="7 6"/>
+  <path d="M92,478 L101.2,384.3 L114.9,299.1 L137.8,230.9 L174.4,171.3 L229.4,120.2 L311.8,86.1 L412.6,64.8 L550,52" fill="none" stroke="#2563eb" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M92,478 L105.7,414.1 L128.6,341.7 L165.3,256.5 L220.2,188.2 L289,137.2 L376,94.6 L467.6,69 L550,52" fill="none" stroke="#7c3aed" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M92,478 L110.3,435.4 L147,371.5 L192.8,294.8 L256.9,222.4 L339.3,158.5 L421.8,111.6 L503.8,73.3 L550,52" fill="none" stroke="#059669" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="568" y="52" width="168" height="142" rx="12" fill="#f9fafb" stroke="#d1d5db"/>
+  <g font-family="Arial, Helvetica, sans-serif" font-size="13" fill="#111827">
+    <text x="586" y="76" font-weight="700">Legend</text>
+    <line x1="586" y1="104" x2="620" y2="104" stroke="#2563eb" stroke-width="3.2" stroke-linecap="round"/><text x="630" y="108">Model A (AUC 0.82)</text>
+    <line x1="586" y1="130" x2="620" y2="130" stroke="#7c3aed" stroke-width="3.2" stroke-linecap="round"/><text x="630" y="134">Model B (AUC 0.72)</text>
+    <line x1="586" y1="156" x2="620" y2="156" stroke="#059669" stroke-width="3.2" stroke-linecap="round"/><text x="630" y="160">Model C (AUC 0.64)</text>
+    <line x1="586" y1="182" x2="620" y2="182" stroke="#6b7280" stroke-width="2" stroke-dasharray="7 6"/><text x="630" y="186">Chance (AUC 0.50)</text>
+  </g>
+</svg>
+SVG
+cat > @WORK@/roc_curves.html <<'HTML'
+<!doctype html><html><head><meta charset="utf-8"><title>ROC curves</title><style>body{margin:0;display:grid;place-items:center;min-height:100vh;background:#f3f4f6}</style></head><body><img src="roc_curves.svg" alt="ROC curves for three models with AUC in legend and diagonal chance line"></body></html>
+HTML
+ls -l @WORK@/roc_curves.svg @WORK@/roc_curves.html"###;
+
+    /// G2, round 1: the `upset` run's shell call (stream line 8), as the model
+    /// wrote it: one quoted here-document writes the page, then `wc -c` counts it.
+    const G2_ROUND1_UPSET: &str = r###"cat > upset_plot.html <<'EOF'
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>UpSet plot: four differential expression gene sets</title>
+<style>
+  body{margin:0;background:#f8fafc;color:#111827;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}.wrap{max-width:1120px;margin:28px auto;padding:0 24px}h1{font-size:24px;margin:0 0 4px}.subtitle,.caption{color:#6b7280;font-size:14px;line-height:1.45}.subtitle{margin:0 0 18px}svg{width:100%;height:auto;display:block;border-radius:18px;background:#fff;box-shadow:0 8px 30px rgba(15,23,42,.08)}.title{font-size:18px;font-weight:700;fill:#111827}.label{font-size:13px;fill:#111827}.small{font-size:11px;fill:#6b7280}.barTop{fill:#3b82f6}.barSet{fill:#0f766e}.dot{fill:#111827}.empty{fill:#d1d5db}.grid{stroke:#e5e7eb;stroke-width:1}.axis{stroke:#374151;stroke-width:1.2}
+</style>
+</head>
+<body><div class="wrap">
+<h1>UpSet plot: overlap between four differential expression gene sets</h1>
+<p class="subtitle">Top bars show intersection sizes, the dot matrix shows membership patterns, and left bars show total set sizes.</p>
+<svg viewBox="0 0 1080 650" role="img" aria-label="UpSet plot for four differential expression gene sets">
+<rect width="1080" height="650" fill="#fff"/><text class="title" x="52" y="42">Differential expression gene-set overlap</text><text class="small" x="52" y="64">Illustrative counts; replace labels and sizes with your exact differential expression gene sets.</text>
+<!-- grid and axes -->
+<text class="label" x="430" y="91" font-weight="700">Intersection size</text><line class="grid" x1="418" x2="1038" y1="314" y2="314"/><line class="grid" x1="418" x2="1038" y1="266" y2="266"/><line class="grid" x1="418" x2="1038" y1="218" y2="218"/><line class="grid" x1="418" x2="1038" y1="170" y2="170"/><line class="grid" x1="418" x2="1038" y1="122" y2="122"/><line class="axis" x1="418" x2="1038" y1="314" y2="314"/><text class="small" x="410" y="318" text-anchor="end">0</text><text class="small" x="410" y="270" text-anchor="end">25</text><text class="small" x="410" y="222" text-anchor="end">50</text><text class="small" x="410" y="174" text-anchor="end">75</text><text class="small" x="410" y="126" text-anchor="end">100</text>
+<!-- top bars: intersection sizes -->
+<g id="bars"><rect class="barTop" x="438" y="126" width="24" height="188" rx="4"/><text class="small" x="450" y="119" text-anchor="middle">98</text><rect class="barTop" x="478" y="170" width="24" height="144" rx="4"/><text class="small" x="490" y="163" text-anchor="middle">75</text><rect class="barTop" x="518" y="191" width="24" height="123" rx="4"/><text class="small" x="530" y="184" text-anchor="middle">64</text><rect class="barTop" x="558" y="214" width="24" height="100" rx="4"/><text class="small" x="570" y="207" text-anchor="middle">52</text><rect class="barTop" x="598" y="230" width="24" height="84" rx="4"/><text class="small" x="610" y="223" text-anchor="middle">44</text><rect class="barTop" x="638" y="241" width="24" height="73" rx="4"/><text class="small" x="650" y="234" text-anchor="middle">38</text><rect class="barTop" x="678" y="251" width="24" height="63" rx="4"/><text class="small" x="690" y="244" text-anchor="middle">33</text><rect class="barTop" x="718" y="258" width="24" height="56" rx="4"/><text class="small" x="730" y="251" text-anchor="middle">29</text><rect class="barTop" x="758" y="268" width="24" height="46" rx="4"/><text class="small" x="770" y="261" text-anchor="middle">24</text><rect class="barTop" x="798" y="276" width="24" height="38" rx="4"/><text class="small" x="810" y="269" text-anchor="middle">20</text><rect class="barTop" x="838" y="279" width="24" height="35" rx="4"/><text class="small" x="850" y="272" text-anchor="middle">18</text><rect class="barTop" x="878" y="287" width="24" height="27" rx="4"/><text class="small" x="890" y="280" text-anchor="middle">14</text><rect class="barTop" x="918" y="293" width="24" height="21" rx="4"/><text class="small" x="930" y="286" text-anchor="middle">11</text><rect class="barTop" x="958" y="297" width="24" height="17" rx="4"/><text class="small" x="970" y="290" text-anchor="middle">9</text><rect class="barTop" x="998" y="301" width="24" height="13" rx="4"/><text class="small" x="1010" y="294" text-anchor="middle">7</text></g>
+<!-- left set-size bars -->
+<text class="label" x="52" y="322" font-weight="700">Gene sets</text><text class="label" x="178" y="91" font-weight="700">Set size</text>
+<text class="label" x="52" y="369">DE set A</text><rect class="barSet" x="178" y="352" width="188" height="20" rx="4"/><text class="small" x="374" y="368">320</text>
+<text class="label" x="52" y="411">DE set B</text><rect class="barSet" x="178" y="394" width="153" height="20" rx="4"/><text class="small" x="339" y="410">260</text>
+<text class="label" x="52" y="453">DE set C</text><rect class="barSet" x="178" y="436" width="123" height="20" rx="4"/><text class="small" x="309" y="452">210</text>
+<text class="label" x="52" y="495">DE set D</text><rect class="barSet" x="178" y="478" width="106" height="20" rx="4"/><text class="small" x="292" y="494">180</text>
+<text class="small" x="178" y="536" text-anchor="middle">0</text><text class="small" x="237" y="536" text-anchor="middle">100</text><text class="small" x="296" y="536" text-anchor="middle">200</text><text class="small" x="354" y="536" text-anchor="middle">300</text>
+<!-- matrix label and row guides -->
+<text class="label" x="430" y="322" font-weight="700">Membership pattern</text><line class="grid" x1="418" x2="1038" y1="364" y2="364"/><line class="grid" x1="418" x2="1038" y1="406" y2="406"/><line class="grid" x1="418" x2="1038" y1="448" y2="448"/><line class="grid" x1="418" x2="1038" y1="490" y2="490"/>
+<!-- dot matrix columns; patterns: A, B, C, D, AB, AC, BC, AD, BD, CD, ABC, ABD, ACD, BCD, ABCD -->
+<g id="matrix">
+<circle class="dot" cx="450" cy="364" r="8"/><circle class="empty" cx="450" cy="406" r="8"/><circle class="empty" cx="450" cy="448" r="8"/><circle class="empty" cx="450" cy="490" r="8"/>
+<circle class="empty" cx="490" cy="364" r="8"/><circle class="dot" cx="490" cy="406" r="8"/><circle class="empty" cx="490" cy="448" r="8"/><circle class="empty" cx="490" cy="490" r="8"/>
+<circle class="empty" cx="530" cy="364" r="8"/><circle class="empty" cx="530" cy="406" r="8"/><circle class="dot" cx="530" cy="448" r="8"/><circle class="empty" cx="530" cy="490" r="8"/>
+<circle class="empty" cx="570" cy="364" r="8"/><circle class="empty" cx="570" cy="406" r="8"/><circle class="empty" cx="570" cy="448" r="8"/><circle class="dot" cx="570" cy="490" r="8"/>
+<line x1="610" x2="610" y1="364" y2="406" stroke="#111827" stroke-width="3" stroke-linecap="round"/><circle class="dot" cx="610" cy="364" r="8"/><circle class="dot" cx="610" cy="406" r="8"/><circle class="empty" cx="610" cy="448" r="8"/><circle class="empty" cx="610" cy="490" r="8"/>
+<line x1="650" x2="650" y1="364" y2="448" stroke="#111827" stroke-width="3" stroke-linecap="round"/><circle class="dot" cx="650" cy="364" r="8"/><circle class="empty" cx="650" cy="406" r="8"/><circle class="dot" cx="650" cy="448" r="8"/><circle class="empty" cx="650" cy="490" r="8"/>
+<line x1="690" x2="690" y1="406" y2="448" stroke="#111827" stroke-width="3" stroke-linecap="round"/><circle class="empty" cx="690" cy="364" r="8"/><circle class="dot" cx="690" cy="406" r="8"/><circle class="dot" cx="690" cy="448" r="8"/><circle class="empty" cx="690" cy="490" r="8"/>
+<line x1="730" x2="730" y1="364" y2="490" stroke="#111827" stroke-width="3" stroke-linecap="round"/><circle class="dot" cx="730" cy="364" r="8"/><circle class="empty" cx="730" cy="406" r="8"/><circle class="empty" cx="730" cy="448" r="8"/><circle class="dot" cx="730" cy="490" r="8"/>
+<line x1="770" x2="770" y1="406" y2="490" stroke="#111827" stroke-width="3" stroke-linecap="round"/><circle class="empty" cx="770" cy="364" r="8"/><circle class="dot" cx="770" cy="406" r="8"/><circle class="empty" cx="770" cy="448" r="8"/><circle class="dot" cx="770" cy="490" r="8"/>
+<line x1="810" x2="810" y1="448" y2="490" stroke="#111827" stroke-width="3" stroke-linecap="round"/><circle class="empty" cx="810" cy="364" r="8"/><circle class="empty" cx="810" cy="406" r="8"/><circle class="dot" cx="810" cy="448" r="8"/><circle class="dot" cx="810" cy="490" r="8"/>
+<line x1="850" x2="850" y1="364" y2="448" stroke="#111827" stroke-width="3" stroke-linecap="round"/><circle class="dot" cx="850" cy="364" r="8"/><circle class="dot" cx="850" cy="406" r="8"/><circle class="dot" cx="850" cy="448" r="8"/><circle class="empty" cx="850" cy="490" r="8"/>
+<line x1="890" x2="890" y1="364" y2="490" stroke="#111827" stroke-width="3" stroke-linecap="round"/><circle class="dot" cx="890" cy="364" r="8"/><circle class="dot" cx="890" cy="406" r="8"/><circle class="empty" cx="890" cy="448" r="8"/><circle class="dot" cx="890" cy="490" r="8"/>
+<line x1="930" x2="930" y1="364" y2="490" stroke="#111827" stroke-width="3" stroke-linecap="round"/><circle class="dot" cx="930" cy="364" r="8"/><circle class="empty" cx="930" cy="406" r="8"/><circle class="dot" cx="930" cy="448" r="8"/><circle class="dot" cx="930" cy="490" r="8"/>
+<line x1="970" x2="970" y1="406" y2="490" stroke="#111827" stroke-width="3" stroke-linecap="round"/><circle class="empty" cx="970" cy="364" r="8"/><circle class="dot" cx="970" cy="406" r="8"/><circle class="dot" cx="970" cy="448" r="8"/><circle class="dot" cx="970" cy="490" r="8"/>
+<line x1="1010" x2="1010" y1="364" y2="490" stroke="#111827" stroke-width="3" stroke-linecap="round"/><circle class="dot" cx="1010" cy="364" r="8"/><circle class="dot" cx="1010" cy="406" r="8"/><circle class="dot" cx="1010" cy="448" r="8"/><circle class="dot" cx="1010" cy="490" r="8"/>
+</g><text class="small" x="672" y="604" text-anchor="middle">Intersections ordered by decreasing size</text>
+</svg><p class="caption"><strong>Note:</strong> no gene lists were provided, so this is a self-contained illustrative UpSet plot with example counts.</p></div></body></html>
+EOF
+wc -c upset_plot.html"###;
+
+    /// G2, round 1: the `animated` run's shell call (stream line 12), as the
+    /// model wrote it. Its body expands past the brace limit (88 of 64), which
+    /// holds for a data body too, so it stays refused.
+    const G2_ROUND1_ANIMATED: &str = r###"cat > journal_bar_chart_race.html <<'HTML'
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bar chart race: most cited journals, 2000-2010</title>
+<style>
+:root{--bg:#f7f3ea;--card:#fffaf0;--ink:#282521;--muted:#6d665d;--grid:#ded3bf}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 10% 0,#fff8df,#f7f3ea 45%,#eee4d1);font-family:ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink)}main{max-width:1040px;margin:28px auto;padding:24px;background:var(--card);border-radius:24px;box-shadow:0 24px 70px rgba(38,35,31,.14)}header{display:flex;gap:18px;justify-content:space-between;align-items:flex-start}h1{margin:0 0 6px;font-size:clamp(24px,3.6vw,40px);letter-spacing:-.04em;line-height:1}.subtitle{margin:0;color:var(--muted);font-size:14px;line-height:1.45}.controls{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}button,select{border:0;border-radius:999px;padding:10px 14px;font-weight:800;background:#282521;color:#fffaf0;cursor:pointer}button.secondary{background:#e5d7c2;color:#282521}select{background:#62594c}.plot{position:relative;margin-top:16px;border-radius:22px;padding:12px;background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(255,255,255,.18));border:1px solid rgba(126,111,87,.22)}svg{display:block;width:100%;height:auto;overflow:visible}.year{position:absolute;right:38px;bottom:28px;font-size:clamp(72px,14vw,156px);font-weight:950;line-height:.8;color:rgba(66,55,39,.11);pointer-events:none;user-select:none}.bar-label{font-weight:850;fill:#282521}.bar-value{font-weight:750;fill:#6d665d}.tick{fill:#6d665d;font-size:12px}.grid{stroke:#ded3bf;stroke-width:1;stroke-dasharray:3 5}.axis{fill:#6d665d;font-size:13px;font-weight:800}.note{margin:12px 4px 0;color:#6d665d;font-size:12px;line-height:1.42}@media(max-width:760px){main{margin:16px;padding:16px}header{display:block}.controls{margin-top:14px;justify-content:flex-start}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div><h1>Bar chart race: five most cited journals per year</h1><p class="subtitle">Animated ranking from 2000 to 2010. Bars reorder each year; citation counts are illustrative because no source dataset was supplied.</p></div>
+<div class="controls"><button id="play">Pause</button><button id="restart" class="secondary">Restart</button><select id="speed"><option value="1800">Slow</option><option value="1250" selected>Medium</option><option value="800">Fast</option></select></div>
+</header>
+<section class="plot"><svg viewBox="0 0 960 560" role="img" aria-label="Animated bar chart race of the top five journals by year"><g id="grid"></g><g id="bars"></g><text class="axis" x="160" y="535">Illustrative citations per year</text></svg><div id="year" class="year">2000</div></section>
+<p class="note">Synthetic demonstration data. Replace the JavaScript data object with real annual citation totals from Web of Science, Scopus, Dimensions, Crossref/OpenAlex, or another cited source for analysis.</p>
+</main>
+<script>
+var data={2000:{Nature:118000,Science:109000,PNAS:92000,NEJM:87500,"The Lancet":79200,JAMA:70600,Cell:65500,BMJ:59100},2001:{Nature:123500,Science:112800,PNAS:97000,NEJM:90900,"The Lancet":83500,JAMA:73300,Cell:69800,BMJ:61000},2002:{Nature:130000,Science:119200,PNAS:103500,NEJM:95400,"The Lancet":88100,JAMA:77500,Cell:74800,BMJ:64200},2003:{Nature:137500,Science:126400,PNAS:111000,NEJM:101200,"The Lancet":93600,Cell:81800,JAMA:80300,BMJ:67100},2004:{Nature:146000,Science:134500,PNAS:119400,NEJM:107800,"The Lancet":100200,Cell:90200,JAMA:85100,BMJ:70400},2005:{Nature:154500,Science:143600,PNAS:129300,NEJM:115300,"The Lancet":107600,Cell:99600,JAMA:91400,BMJ:75200},2006:{Nature:164000,Science:152300,PNAS:139500,NEJM:123700,"The Lancet":116500,Cell:110300,JAMA:98700,BMJ:80400},2007:{Nature:174200,Science:162700,PNAS:151000,NEJM:133600,"The Lancet":126200,Cell:122800,JAMA:106500,BMJ:85900},2008:{Nature:186500,Science:174800,PNAS:164800,NEJM:144500,"The Lancet":138700,Cell:137200,JAMA:116200,BMJ:93600},2009:{Nature:199800,Science:188600,PNAS:179700,NEJM:157300,Cell:153500,"The Lancet":151900,JAMA:127300,BMJ:101500},2010:{Nature:214000,Science:203500,PNAS:196000,Cell:172800,NEJM:171300,"The Lancet":166700,JAMA:139600,BMJ:110200}};
+var colors={Nature:"#426b5a",Science:"#7b6aa8",PNAS:"#b77942",NEJM:"#4e78a0","The Lancet":"#9b5a63",JAMA:"#667a41",Cell:"#8c6b4a",BMJ:"#6c8196"};
+var years=Object.keys(data).map(Number),journals=[],seen={};years.forEach(function(y){Object.keys(data[y]).forEach(function(j){if(!seen[j]){seen[j]=1;journals.push(j)}})});
+var grid=document.getElementById("grid"),bars=document.getElementById("bars"),yearEl=document.getElementById("year"),play=document.getElementById("play"),restart=document.getElementById("restart"),speed=document.getElementById("speed");
+var margin={top:44,left:160,bottom:55,right:130},innerW=960-margin.left-margin.right,barH=58,gap=18,duration=+speed.value,start=performance.now(),paused=false,pauseAt=0;
+function ns(tag){return document.createElementNS("http://www.w3.org/2000/svg",tag)}function fmt(v){return Math.round(v).toLocaleString("en-US")}function ease(t){return t<.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2}function interp(y0,y1,f){var out={};journals.forEach(function(j){out[j]=(data[y0][j]||0)+((data[y1][j]||0)-(data[y0][j]||0))*ease(f)});return out}function top5(vals){return Object.keys(vals).map(function(k){return{name:k,value:vals[k]}}).sort(function(a,b){return b.value-a.value}).slice(0,5)}
+function drawGrid(max){grid.replaceChildren();var nice=Math.ceil(max/50000)*50000;for(var t=0;t<=nice;t+=50000){var x=margin.left+(t/nice)*innerW,l=ns("line");l.setAttribute("class","grid");l.setAttribute("x1",x);l.setAttribute("x2",x);l.setAttribute("y1",34);l.setAttribute("y2",509);grid.appendChild(l);var tx=ns("text");tx.setAttribute("class","tick");tx.setAttribute("x",x);tx.setAttribute("y",530);tx.setAttribute("text-anchor",t===0?"start":"middle");tx.textContent=t===0?"0":t/1000+"k";grid.appendChild(tx)}return nice}
+function render(elapsed){var cycle=duration*(years.length-1),t=(elapsed%cycle)/duration,idx=Math.min(Math.floor(t),years.length-2),f=t-idx,y0=years[idx],y1=years[idx+1],rows=top5(interp(y0,y1,f)),nice=drawGrid(Math.max.apply(null,rows.map(function(d){return d.value}))*1.08),keep={};yearEl.textContent=String(Math.round(y0+f));rows.forEach(function(d,i){keep[d.name]=1;var y=margin.top+i*(barH+gap),w=d.value/nice*innerW,g=document.getElementById("bar-"+d.name.replace(/[^a-z0-9]/gi,""));if(!g){g=ns("g");g.id="bar-"+d.name.replace(/[^a-z0-9]/gi,"");g.dataset.name=d.name;g.style.transition="transform 430ms cubic-bezier(.2,.7,.15,1)";var label=ns("text");label.setAttribute("class","bar-label");label.setAttribute("x",margin.left-12);label.setAttribute("y",barH/2+6);label.setAttribute("text-anchor","end");label.textContent=d.name;var rect=ns("rect");rect.setAttribute("x",margin.left);rect.setAttribute("height",barH);rect.setAttribute("rx",14);rect.setAttribute("fill",colors[d.name]||"#666");rect.style.transition="width 430ms cubic-bezier(.2,.7,.15,1)";var val=ns("text");val.setAttribute("class","bar-value");val.setAttribute("y",barH/2+6);g.append(label,rect,val);bars.appendChild(g)}g.setAttribute("transform","translate(0,"+y+")");g.querySelector("rect").setAttribute("width",Math.max(2,w));var value=g.querySelector(".bar-value");value.setAttribute("x",margin.left+w+10);value.textContent=fmt(d.value)});Array.from(bars.children).forEach(function(n){if(!keep[n.dataset.name])n.remove()});rows.forEach(function(d){var n=document.getElementById("bar-"+d.name.replace(/[^a-z0-9]/gi,""));if(n)bars.appendChild(n)})}
+function frame(now){if(!paused)render(now-start);requestAnimationFrame(frame)}play.onclick=function(){paused=!paused;if(paused){pauseAt=performance.now();play.textContent="Play"}else{start+=performance.now()-pauseAt;play.textContent="Pause"}};restart.onclick=function(){start=performance.now();render(0);if(paused)play.click()};speed.onchange=function(){duration=+speed.value;start=performance.now()};render(0);requestAnimationFrame(frame);
+</script>
+</body>
+</html>
+HTML
+test -s journal_bar_chart_race.html && wc -c journal_bar_chart_race.html"###;
+
+    /// G2: a page whose script the script reading refuses (`data$values[keys]`
+    /// is a partly unknown glob to a shell), so it is a probe for whether a body
+    /// was read as data, beside the R body of #546.
+    const G2_HTML_BODY: &str = "<!doctype html><html><head><style>body{margin:0;display:grid}\
+        </style></head>\n<body><script>const k = data$values[keys];</script></body></html>\n";
+
+    /// A command the dispatch scan and the shell's own check both allow.
+    fn g2_assert_allowed(fake: &FakeHome, command: &str) {
+        let (g, env) = (fake.guard(), fake.env());
+        assert_eq!(scan_command(&g, &env, command), None, "{command}");
+        assert_eq!(
+            g.find_denied_in_command(command, &fake.project, &env)
+                .map(|denied| denied.message()),
+            None,
+            "the shell's own check refused {command:?}"
+        );
+    }
+
+    /// The probes really are refused when their body is read as a script.
+    #[test]
+    fn g2_the_probe_bodies_are_refused_as_scripts() {
+        let fake = FakeHome::new();
+        for body in [ISSUE546_R_BODY, G2_HTML_BODY] {
+            issue546_assert_heredoc_denied(
+                &fake,
+                &format!("cat > a.html <<'EOF'\n{body}EOF\nbash a.html\n"),
+            );
+        }
+    }
+
+    /// Round 1's `roc` write: two quoted here-documents, then `ls -l` of both
+    /// files. It is file content now; with the delimiters unquoted it is not.
+    #[test]
+    fn g2_round1_roc_write_that_lists_its_files_is_data() {
+        let fake = FakeHome::new();
+        let work = fake.project.join("work");
+        fs::create_dir_all(&work).unwrap();
+        let roc = G2_ROUND1_ROC.replace("@WORK@", &work.to_string_lossy());
+        g2_assert_allowed(&fake, &roc);
+        issue546_assert_heredoc_denied(
+            &fake,
+            &roc.replace("<<'SVG'", "<<SVG")
+                .replace("<<'HTML'", "<<HTML"),
+        );
+    }
+
+    /// Round 1's `upset` write: one quoted here-document, then `wc -c` of the
+    /// file. It is file content now; with the delimiter unquoted it is not.
+    #[test]
+    fn g2_round1_upset_write_that_counts_its_file_is_data() {
+        let fake = FakeHome::new();
+        g2_assert_allowed(&fake, G2_ROUND1_UPSET);
+        issue546_assert_heredoc_denied(&fake, &G2_ROUND1_UPSET.replace("<<'EOF'", "<<EOF"));
+    }
+
+    /// The brace-limit refusal of round 1 is about the body itself, which a
+    /// data body is still read for, so it stays refused.
+    #[test]
+    fn g2_round1_brace_limit_write_stays_refused() {
+        let fake = FakeHome::new();
+        issue546_assert_heredoc_denied(&fake, G2_ROUND1_ANIMATED);
+        let (g, env) = (fake.guard(), fake.env());
+        let message = g
+            .find_denied_in_command(G2_ROUND1_ANIMATED, &fake.project, &env)
+            .expect("the brace limit refuses the animated write")
+            .message();
+        assert!(message.contains("'command alternatives'"), "{message}");
+    }
+
+    /// Each listed look at a file the input writes, alone, joined to others or
+    /// before the write, leaves the body file content.
+    #[test]
+    fn g2_a_write_then_each_listed_check_is_data() {
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let bases = [resolve::Base::Dir(fake.project.clone())];
+        let checks = [
+            "ls a.html",
+            "ls -l a.html",
+            "ls -la a.html",
+            "ls -lh a.html b.R",
+            "ls -1 -d a.html",
+            "wc a.html",
+            "wc -c a.html",
+            "wc -l -w a.html b.R",
+            "stat a.html",
+            "stat -L a.html",
+            "file a.html",
+            "file -b a.html",
+            "test -s a.html",
+            "test -f a.html",
+            "test -e a.html",
+            "test -r a.html",
+            "[ -s a.html ]",
+            "[ -f a.html ]",
+            "[ -e a.html ]",
+            "[ -r a.html ]",
+            "test -s a.html && wc -c a.html",
+            "test -s a.html || ls -l a.html",
+            "ls -l a.html; wc -c b.R",
+            "ls -l 'a.html' \"b.R\"",
+        ];
+        for body in [ISSUE546_R_BODY, G2_HTML_BODY] {
+            let writes = format!("cat > a.html <<'EOF'\n{body}EOF\ncat > b.R <<'EOF'\n{body}EOF\n");
+            for check in checks {
+                for command in [
+                    format!("{writes}{check}\n"),
+                    format!("{writes}{check}"),
+                    format!("{check}; {writes}"),
+                    format!(
+                        "cat > a.html <<'A' && cat > b.R <<\"B\" && {check}\n{body}A\n{body}B\n"
+                    ),
+                ] {
+                    g2_assert_allowed(&fake, &command);
+                    for windows_host in [true, false] {
+                        assert!(
+                            resolve::Resolver::new(&g, &env)
+                                .scan_command_as_host(&command, &bases, windows_host)
+                                .is_ok(),
+                            "{command:?} (windows host: {windows_host})"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// A look that could reach a file the input did not write, run what was
+    /// written, or read it out keeps the script reading of every body; and a
+    /// real credential read is refused whatever the body.
+    #[test]
+    #[cfg(unix)]
+    fn g2_checks_that_could_reach_more_than_the_written_file_keep_the_script_reading() {
+        let fake = FakeHome::new().with_links();
+        for check in [
+            // A file the input did not write, or not by the same spelling.
+            "wc -c b.html",
+            "ls -l a.html b.html",
+            "ls -l ./a.html",
+            "test -s A.html",
+            "ls ~/.aws",
+            "ls -l",
+            "wc ~/.aws/credentials",
+            "test -s creds-link",
+            "stat aws-link/credentials",
+            // Runs or reads out what was written.
+            "bash a.html",
+            "sh a.html",
+            "Rscript a.html",
+            "source a.html",
+            ". a.html",
+            "eval ls a.html",
+            "exec ls a.html",
+            "chmod +x a.html",
+            "head a.html",
+            "cat a.html",
+            "cat < a.html",
+            "less a.html",
+            "xargs ls < a.html",
+            // A flag that takes a value or reads names from a file.
+            "file -f a.html",
+            "file -m a.html a.html",
+            "wc --files0-from=a.html",
+            "stat -f %z a.html",
+            "ls -I x a.html",
+            "ls -- a.html",
+            "test a.html",
+            "test -x a.html",
+            "test ! -s a.html",
+            "test -s a.html -a -s a.html",
+            "[ -s a.html",
+            "[ -s a.html ] ]",
+            // Not the program itself, or not only its words.
+            "\\ls a.html",
+            "'ls' a.html",
+            "X=1 ls a.html",
+            "sudo ls a.html",
+            "env ls a.html",
+            "command ls a.html",
+            "ls a.html > out.txt",
+            "wc -c < a.html",
+            "ls a.html 2>/dev/null",
+            "wc -c <<< a.html",
+            // A variable, a substitution or a glob.
+            "wc -c $F",
+            "wc -c \"$F\"",
+            "wc -c ${F:-a.html}",
+            "wc -c $(echo a.html)",
+            "wc -c `echo a.html`",
+            "ls *.html",
+            "ls a.htm?",
+            "ls a.[h]tml",
+            "ls a.{html,R}",
+            "ls ~/a.html",
+            "ls =ls",
+            // Not joined by a newline, `;`, `&&` or `||`.
+            "ls -l a.html | head",
+            "wc -c a.html | sh",
+            "(wc -c a.html)",
+            "{ wc -c a.html; }",
+            "wc -c a.html &",
+            "if test -s a.html; then wc -c a.html; fi",
+        ] {
+            for body in [ISSUE546_R_BODY, G2_HTML_BODY] {
+                for command in [
+                    format!("cat > a.html <<'EOF'\n{body}EOF\n{check}\n"),
+                    format!("{check}\ncat > a.html <<'EOF'\n{body}EOF\n"),
+                ] {
+                    issue546_assert_heredoc_denied(&fake, &command);
+                }
+            }
+        }
+        // A real credential read is refused even beside a plain body, and so
+        // is a write through a link into a secret store.
+        for command in [
+            "cat > a.html <<'EOF'\nhello\nEOF\nwc ~/.aws/credentials\n",
+            "cat > a.html <<'EOF'\nhello\nEOF\nwc -c a.html && wc -c ~/.aws/credentials\n",
+            "cat > a.html <<'EOF'\nhello\nEOF\ntest -s creds-link\n",
+            "cat > creds-link <<'EOF'\nhello\nEOF\ntest -s creds-link\n",
+            "cat > creds-link <<'EOF'\nhello\nEOF\nwc -c creds-link\n",
+            "cat > aws-link/credentials <<'EOF'\nhello\nEOF\nls -l aws-link/credentials\n",
+            "cat > a.html <<'EOF'\nhello\nEOF\nstat aws-link/credentials\n",
+        ] {
+            issue546_assert_heredoc_denied(&fake, command);
+        }
+    }
+
+    /// The script reading's refusal says which form is read as file content,
+    /// and that the text_editor write needs none of it.
+    #[test]
+    fn g2_the_script_reading_refusal_names_the_data_form() {
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let command = format!("cat > a.R <<'EOF'\n{ISSUE546_R_BODY}EOF\nRscript a.R\n");
+        let message = g
+            .find_denied_in_command(&command, &fake.project, &env)
+            .expect("the script reading refuses the R body")
+            .message();
+        for part in [
+            "reads as a script",
+            "text_editor tool's write command",
+            "`cat > FILE <<'EOF'`",
+            "delimiter quoted",
+            "`ls`, `wc`, `stat`, `file` or `test -s FILE`",
+            "naming the files written",
+        ] {
+            assert!(message.contains(part), "{part:?} missing from: {message}");
         }
     }
 }
