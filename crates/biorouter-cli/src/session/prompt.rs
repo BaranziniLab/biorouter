@@ -10,12 +10,14 @@ font, so keep responses short and skip decorative formatting; a one-line answer 
 /// answer them, and a reply with no tool call ends the turn. It says "your turn
 /// ends", not "the run ends at the first reply", because a reply cut at the
 /// length limit, a workflow's final output tool and the opt-in done gate can
-/// each send the model back to work.
+/// each send the model back to work. The file check applies only when files
+/// were asked for: models read an unconditional one as "the answer is a file",
+/// and wrote a figure to disk instead of drawing it (figure acceptance, round 1).
 const HEADLESS_PROMPT: &str =
     "This run is non-interactive: nobody can answer questions or approve actions. \
 Your turn ends when you reply without a tool call, so keep working until the task is complete, \
 and work around a failed step instead of stopping. \
-Before your final reply, verify with a tool call that each requested file exists and is not empty. \
+If files were asked for, verify with a tool call before your final reply that each requested file exists and is not empty. \
 Never claim a file was written unless a tool call wrote it. \
 Brevity applies to chat replies, not to files you are asked to produce.";
 
@@ -144,7 +146,7 @@ mod tests {
             "Your turn ends when you reply without a tool call",
             "keep working until the task is complete",
             "work around a failed step",
-            "verify with a tool call that each requested file exists and is not empty",
+            "If files were asked for, verify with a tool call before your final reply that each requested file exists and is not empty",
             "Never claim a file was written unless a tool call wrote it",
             "Brevity applies to chat replies, not to files you are asked to produce",
         ] {

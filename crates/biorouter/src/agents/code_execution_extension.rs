@@ -5462,30 +5462,52 @@ impl McpClientTrait for CodeExecutionClient {
             servers.insert(&tool.server_name);
         }
 
-        let server_list: Vec<_> = servers.into_iter().collect();
+        let server_list: Vec<&str> = servers.into_iter().collect();
 
-        // Keep only the live module inventory here; the batching rule now lives
-        // in system.md's "# Tool Use" so it holds regardless of mode. See BR-4.
-        Some(format!(
-            indoc::indoc! {r#"
-                Modules: {}
-
-                Those are the only importable modules: there is no Node.js or browser standard library
-                (no "fs", "path", "os", "child_process", "http"); use `import {{ shell, text_editor }} from "developer"`
-                for files and commands. Names are case-sensitive.
-                A tool call returns a parsed object or array when its result is a JSON object or array,
-                and its text as a string otherwise: a command that prints 120 returns "120\n".
-                String.raw does NOT make ${{...}} literal: a ${{...}} or backtick inside an embedded
-                shell/markdown payload still breaks the parse; write such payloads to a file instead.
-
-                For an unfamiliar task, call search_modules once. Its results contain complete imports and signatures.
-                Use read_module only when you know the module but the needed tool was not in the search results.
-                Call the top-level code_execution__search_modules and code_execution__read_module tools
-                outside execute_code. They are not JavaScript globals, and code_execution is not importable.
-            "#},
-            server_list.join(", ")
-        ))
+        Some(modules_message(&server_list))
     }
+}
+
+/// The per-turn module message (MOIM) for the live module list, as a pure
+/// function of that list so its wording and size are tested without an
+/// extension manager.
+///
+/// The import example is generic. The one it used to give,
+/// `import { shell, text_editor } from "developer"`, was the only import a
+/// model saw on every turn, and in round 1 of the figure acceptance runs the
+/// models started in Developer and never opened the a2ui module. It also named
+/// `text_editor` where the roster withheld it. Developer is named only when it
+/// is importable here, the rule [`module_not_found_message`] follows, because
+/// the two extensions are switched on and off separately.
+///
+/// Keep only the live module inventory here; the batching rule lives in
+/// system.md's "# Tool Use" so it holds regardless of mode. See BR-4.
+fn modules_message(servers: &[&str]) -> String {
+    let developer = if servers.contains(&"developer") {
+        "; use \"developer\" for files and commands"
+    } else {
+        ""
+    };
+    format!(
+        indoc::indoc! {r#"
+            Modules: {modules}
+
+            Those are the only importable modules: there is no Node.js or browser standard library
+            (no "fs", "path", "os", "child_process", "http").
+            Import each tool from its module, as `import {{ name }} from "module"`{developer}. Names are case-sensitive.
+            A tool call returns a parsed object or array when its result is a JSON object or array,
+            and its text as a string otherwise: a command that prints 120 returns "120\n".
+            String.raw does NOT make ${{...}} literal: a ${{...}} or backtick inside an embedded
+            shell/markdown payload still breaks the parse; write such payloads to a file instead.
+
+            For an unfamiliar task, call search_modules once. Its results contain complete imports and signatures.
+            Use read_module only when you know the module but the needed tool was not in the search results.
+            Call the top-level code_execution__search_modules and code_execution__read_module tools
+            outside execute_code. They are not JavaScript globals, and code_execution is not importable.
+        "#},
+        modules = servers.join(", "),
+        developer = developer,
+    )
 }
 
 #[cfg(test)]
@@ -9457,6 +9479,135 @@ record_result(out.stdout);"#,
             !without_developer.contains(r#"from "developer""#),
             "must not send the model at a module it cannot import, got: {without_developer}"
         );
+    }
+
+    const GENERIC_IMPORT: &str =
+        "Import each tool from its module, as `import { name } from \"module\"`";
+    const DEVELOPER_CLAUSE: &str = "; use \"developer\" for files and commands.";
+
+    /// Round 1 of the figure acceptance runs: the module message's one import
+    /// example was Developer's, and the models never opened the a2ui module.
+    /// The example is generic, and Developer is named only where it is
+    /// importable.
+    #[test]
+    fn the_module_message_gives_a_generic_import_and_names_developer_only_when_importable() {
+        let with_developer = modules_message(&["a2ui", "developer"]);
+        assert!(
+            with_developer.starts_with("Modules: a2ui, developer\n"),
+            "{with_developer}"
+        );
+        assert!(
+            with_developer.contains(&format!("{GENERIC_IMPORT}{DEVELOPER_CLAUSE}")),
+            "{with_developer}"
+        );
+
+        let without_developer = modules_message(&["a2ui"]);
+        assert!(
+            without_developer.contains(&format!("{GENERIC_IMPORT}. Names are case-sensitive.")),
+            "{without_developer}"
+        );
+        assert!(
+            !without_developer.contains("developer"),
+            "must not name a module this chat cannot import: {without_developer}"
+        );
+
+        for message in [&with_developer, &without_developer] {
+            // No concrete tool names: `text_editor` may be withheld from the roster.
+            assert!(!message.contains("import { shell"), "{message}");
+            assert!(!message.contains("text_editor"), "{message}");
+            // The other lines stay.
+            for kept in [
+                "Those are the only importable modules",
+                "(no \"fs\", \"path\", \"os\", \"child_process\", \"http\")",
+                "Names are case-sensitive.",
+                "a command that prints 120 returns \"120\\n\"",
+                "String.raw does NOT make ${...} literal",
+                "For an unfamiliar task, call search_modules once.",
+                "Use read_module only when you know the module",
+                "code_execution is not importable.",
+            ] {
+                assert!(message.contains(kept), "lacks {kept:?}: {message}");
+            }
+        }
+    }
+
+    /// The message before the generic import, measured with the bundled o200k
+    /// counter for `["a2ui", "developer"]`: 217 tokens. The new wording may add
+    /// at most 10, on every turn of every chat with Code Execution on.
+    #[tokio::test]
+    async fn the_module_message_grows_by_at_most_ten_tokens() {
+        const BEFORE: usize = 217;
+        let counter = crate::token_counter::create_token_counter()
+            .await
+            .expect("the bundled tokenizer loads");
+        for servers in [&["a2ui", "developer"][..], &["a2ui"][..]] {
+            let tokens = counter.count_tokens(&modules_message(servers));
+            assert!(
+                tokens <= BEFORE + 10,
+                "{servers:?}: {tokens} tokens, at most {}",
+                BEFORE + 10
+            );
+        }
+    }
+
+    /// `get_moim` sends [`modules_message`] for the modules the chat really
+    /// has, so the Developer clause follows the live roster.
+    #[tokio::test]
+    async fn get_moim_sends_the_module_message_for_the_live_modules() {
+        for servers in [vec!["a2ui", "developer"], vec!["a2ui"]] {
+            let temp = tempfile::tempdir().unwrap();
+            let session_manager = Arc::new(crate::session::SessionManager::new(
+                temp.path().to_path_buf(),
+            ));
+            let session = session_manager
+                .create_session(
+                    temp.path().to_path_buf(),
+                    "module message wiring".into(),
+                    crate::session::SessionType::User,
+                )
+                .await
+                .unwrap();
+            let manager = Arc::new(crate::agents::ExtensionManager::new(
+                Arc::new(Mutex::new(None)),
+                Arc::clone(&session_manager),
+            ));
+            for server in &servers {
+                manager
+                    .add_client(
+                        (*server).into(),
+                        crate::agents::extension::ExtensionConfig::Platform {
+                            name: (*server).into(),
+                            description: "Synthetic module".into(),
+                            bundled: Some(true),
+                            available_tools: Vec::new(),
+                        },
+                        Arc::new(ToolResultClient {
+                            tool_name: "run".into(),
+                            result: CallToolResult::success(vec![Content::text("ok")]),
+                        }),
+                        None,
+                        None,
+                    )
+                    .await;
+            }
+            let client = CodeExecutionClient::new(PlatformExtensionContext {
+                extension_manager: Some(Arc::downgrade(&manager)),
+                session_manager,
+            })
+            .unwrap();
+
+            let moim = client
+                .get_moim(&session.id)
+                .await
+                .expect("a chat with modules gets the module message");
+            assert_eq!(moim, modules_message(&servers), "{servers:?}");
+            assert_eq!(
+                moim.contains(DEVELOPER_CLAUSE),
+                servers.contains(&"developer"),
+                "{servers:?}: {moim}"
+            );
+            assert!(moim.contains(GENERIC_IMPORT), "{servers:?}: {moim}");
+        }
     }
 
     /// A registered module must still resolve — the improved miss path must not
