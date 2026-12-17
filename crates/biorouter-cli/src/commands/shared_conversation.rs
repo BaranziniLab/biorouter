@@ -2297,7 +2297,23 @@ impl DictateLine {
     /// Runs it and hands back the terminal's event reader (a new one when it left raw
     /// mode). The chord adds its transcript after what is typed; a command, whose line the
     /// caller emptied, writes the prompt again and puts its transcript there.
+    ///
+    /// The work is boxed. A capture, an install or a dictionary scan is a future of about
+    /// 25 KiB, and every prompt holds this one. Inline, a turn's approval prompt carried it
+    /// several times over on the stack of the thread polling the turn, which overflowed a
+    /// 2 MiB test thread (`a_turn_with_an_approval_prompt_fits_a_small_stack`).
     async fn run(
+        self,
+        events: EventStream,
+        prompt: &str,
+        limit: usize,
+        value: &mut Zeroizing<String>,
+        dictation: &TerminalDictation<'_>,
+    ) -> Result<EventStream> {
+        Box::pin(self.work(events, prompt, limit, value, dictation)).await
+    }
+
+    async fn work(
         self,
         events: EventStream,
         prompt: &str,
@@ -3882,13 +3898,49 @@ mod tests {
         #[tokio::test]
         #[serial]
         async fn an_approval_prompt_stops_at_its_cards_end_frame() {
+            if !crate::test_sandbox::in_a_process_of_its_own() {
+                return;
+            }
+            approval_prompt_stops_at_its_cards_end_frame().await;
+        }
+
+        /// The stack the turn above gets in [`a_turn_with_an_approval_prompt_fits_a_small_stack`]:
+        /// half of the 2 MiB libtest gives a test thread. Measured on macOS arm64 in a debug
+        /// build (2026-12-17), the turn needs between 1.9 and 2 MiB with dictation's work
+        /// inline in the prompt, and about 340 KiB with it boxed.
+        const SMALL_STACK: usize = 1024 * 1024;
+
+        /// The same turn, polled on a thread with a small stack. A turn reads its stream, its
+        /// card and the person's answer one future inside the next, and in a debug build each
+        /// level's frame holds its child future whole. When the terminal prompt carried
+        /// dictation's work inline, this turn overflowed libtest's 2 MiB on Linux. A stack
+        /// overflow aborts the process, so this runs in a process of its own and fails there.
+        #[test]
+        #[serial]
+        fn a_turn_with_an_approval_prompt_fits_a_small_stack() {
+            if !crate::test_sandbox::in_a_process_of_its_own() {
+                return;
+            }
+            let turn = std::thread::Builder::new()
+                .name("a turn on a small stack".into())
+                .stack_size(SMALL_STACK)
+                .spawn(|| {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("a runtime on the small thread")
+                        .block_on(approval_prompt_stops_at_its_cards_end_frame());
+                })
+                .expect("start the small thread");
+            turn.join()
+                .expect("the turn ran to its end on the small stack");
+        }
+
+        async fn approval_prompt_stops_at_its_cards_end_frame() {
             use biorouter::conversation::message::{Message, MessageContent};
             use std::sync::atomic::{AtomicBool, Ordering};
             use std::time::Duration;
 
-            if !crate::test_sandbox::in_a_process_of_its_own() {
-                return;
-            }
             let daemon = FakeDaemon::start(StatusCode::OK, json!({})).await;
             let mut conversation = conversation(daemon.client(), true);
             let dropped = Arc::new(AtomicBool::new(false));
