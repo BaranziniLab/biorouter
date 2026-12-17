@@ -147,12 +147,12 @@ describe('ExtensionLoadFailureNotice', () => {
     expect(screen.getByText(COPY.failedToLoad(shown))).toBeInTheDocument();
   });
 
-  it('reads an unlisted key as words, the one place the key is still capitalised', () => {
+  it('reads an unlisted key as words, with the letters it was written with', () => {
     recordExtensionLoadResults([{ name: 'my-lab_tool', success: false, error: 'spawn ENOENT' }]);
 
     render(<ExtensionLoadFailureNotice />);
 
-    expect(screen.getByText(COPY.failedToLoad('My Lab Tool'))).toBeInTheDocument();
+    expect(screen.getByText(COPY.failedToLoad('my lab tool'))).toBeInTheDocument();
   });
 
   it('offers something actionable, not just the bad news', () => {

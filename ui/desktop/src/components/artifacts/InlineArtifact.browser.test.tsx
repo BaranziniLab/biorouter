@@ -981,7 +981,7 @@ describe('figures in an answer', () => {
     expect(await tab.getByText('could not be displayed').count()).toBe(0);
     // A page with no title of its own in the answer keeps the one it prints.
     expect(await blocks.nth(1).getAttribute('data-own-title')).toBe('');
-    await expect.poll(() => blocks.nth(1).locator('figcaption').innerText()).toBe('From Lab');
+    await expect.poll(() => blocks.nth(1).locator('figcaption').innerText()).toBe('From lab');
   });
 
   it('reports a figure that cannot draw once, with the figure it is', async (ctx) => {

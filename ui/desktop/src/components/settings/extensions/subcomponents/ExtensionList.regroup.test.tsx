@@ -61,14 +61,14 @@ describe('ExtensionList: a toggle moves its row to the other group', () => {
     const user = userEvent.setup({ delay: null });
     render(<Harness initial={initial()} />);
 
-    const bravo = screen.getByRole('switch', { name: 'Bravo' });
+    const bravo = screen.getByRole('switch', { name: 'bravo' });
     bravo.focus();
     await user.keyboard(' ');
 
     // No pointer is in the list, so the row moves at once.
     await waitFor(() => expect(heading(/^Enabled 2$/)).toBeVisible());
     expect(heading(/^Available 1$/)).toBeVisible();
-    const after = screen.getByRole('switch', { name: 'Bravo' });
+    const after = screen.getByRole('switch', { name: 'bravo' });
     expect(after).toHaveAttribute('aria-checked', 'true');
     expect(after).toHaveFocus();
   });
@@ -80,11 +80,11 @@ describe('ExtensionList: a toggle moves its row to the other group', () => {
     const user = userEvent.setup({ delay: null });
     render(<Harness initial={initial()} />);
 
-    await user.click(screen.getByRole('switch', { name: 'Bravo' }));
+    await user.click(screen.getByRole('switch', { name: 'bravo' }));
 
     // The switch answers at once; the groups, and their counts, wait.
     await waitFor(() =>
-      expect(screen.getByRole('switch', { name: 'Bravo' })).toHaveAttribute('aria-checked', 'true')
+      expect(screen.getByRole('switch', { name: 'bravo' })).toHaveAttribute('aria-checked', 'true')
     );
     expect(heading(/^Enabled 1$/)).toBeVisible();
     expect(heading(/^Available 2$/)).toBeVisible();
@@ -93,7 +93,7 @@ describe('ExtensionList: a toggle moves its row to the other group', () => {
     await user.pointer({ target: document.body });
     await waitFor(() => expect(heading(/^Enabled 2$/)).toBeVisible());
     expect(heading(/^Available 1$/)).toBeVisible();
-    const moved = screen.getByRole('switch', { name: 'Bravo' });
+    const moved = screen.getByRole('switch', { name: 'bravo' });
     expect(moved).toHaveAttribute('aria-checked', 'true');
     // The switch the person clicked keeps focus through the move.
     expect(moved).toHaveFocus();
@@ -109,21 +109,21 @@ describe('ExtensionList: a toggle moves its row to the other group', () => {
     });
     render(<Harness initial={initial()} gate={gate} />);
 
-    screen.getByRole('switch', { name: 'Bravo' }).focus();
+    screen.getByRole('switch', { name: 'bravo' }).focus();
     await user.keyboard(' ');
-    const charlie = screen.getByRole('switch', { name: 'Charlie' });
+    const charlie = screen.getByRole('switch', { name: 'charlie' });
     charlie.focus();
 
     release();
     await waitFor(() => expect(heading(/^Enabled 2$/)).toBeVisible());
-    expect(screen.getByRole('switch', { name: 'Charlie' })).toHaveFocus();
+    expect(screen.getByRole('switch', { name: 'charlie' })).toHaveFocus();
   });
 
   it('moves nothing and takes nothing when the toggle fails, and does not remember it later', async () => {
     const user = userEvent.setup({ delay: null });
     const { rerender } = render(<Harness initial={initial()} fail />);
 
-    const bravo = screen.getByRole('switch', { name: 'Bravo' });
+    const bravo = screen.getByRole('switch', { name: 'bravo' });
     bravo.focus();
     await user.keyboard(' ');
     await waitFor(() => expect(bravo).not.toBeDisabled());
@@ -158,7 +158,7 @@ describe('ExtensionList: a toggle moves its row to the other group', () => {
     );
     await user.pointer({ target: document.querySelector('[data-slot="info-tip-content"]')! });
 
-    const bravo = screen.getByRole('switch', { name: 'Bravo' });
+    const bravo = screen.getByRole('switch', { name: 'bravo' });
     bravo.focus();
     await user.keyboard(' ');
 

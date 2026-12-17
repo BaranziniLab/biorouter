@@ -235,7 +235,7 @@ describe('BottomMenuExtensionSelection', () => {
     expect(trigger).not.toHaveAttribute('title');
     fireEvent.click(trigger);
 
-    const toggle = await screen.findByRole('option', { name: 'Example' });
+    const toggle = await screen.findByRole('option', { name: 'example' });
     expect(toggle).toHaveAttribute('aria-selected', 'false');
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle).toHaveAttribute('aria-selected', 'true'));
@@ -244,7 +244,7 @@ describe('BottomMenuExtensionSelection', () => {
     await waitFor(() => expect(screen.queryByRole('option')).not.toBeInTheDocument());
     fireEvent.click(trigger);
 
-    const reopenedToggle = await screen.findByRole('option', { name: 'Example' });
+    const reopenedToggle = await screen.findByRole('option', { name: 'example' });
     expect(reopenedToggle).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(reopenedToggle);
     await waitFor(() => expect(reopenedToggle).toHaveAttribute('aria-selected', 'false'));
@@ -445,7 +445,7 @@ describe('BottomMenuExtensionSelection', () => {
     );
 
     toggleList();
-    fireEvent.click(await screen.findByRole('option', { name: 'Example' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'example' }));
 
     await waitFor(() =>
       expect(screen.getByLabelText('Manage extensions (2 added)')).toBeInTheDocument()
@@ -480,7 +480,7 @@ describe('BottomMenuExtensionSelection', () => {
     render(<BottomMenuExtensionSelection sessionId="session-1" />);
     toggleList();
 
-    const example = await screen.findByRole('option', { name: 'Example' });
+    const example = await screen.findByRole('option', { name: 'example' });
     expect(example).toHaveAttribute('aria-selected', 'false');
     await waitFor(() => expect(mocks.getSessionExtensions).toHaveBeenCalledTimes(2));
     const callsBeforeChange = mocks.getSessionExtensions.mock.calls.length;
@@ -629,7 +629,7 @@ describe('BottomMenuExtensionSelection', () => {
     const { toastService } = await import('../../toasts');
     render(<BottomMenuExtensionSelection sessionId="session-1" />);
     toggleList();
-    fireEvent.click(await screen.findByRole('option', { name: 'Example' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'example' }));
     await waitFor(() => expect(mocks.addToAgent).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole('button', { name: /^(Enable|Disable) all/ }));
     await waitFor(() => expect(mocks.getSessionExtensions).toHaveBeenCalled());
@@ -645,7 +645,7 @@ describe('BottomMenuExtensionSelection', () => {
   it('describes a row without renaming it', async () => {
     render(<BottomMenuExtensionSelection sessionId="session-1" />);
     toggleList();
-    const example = await screen.findByRole('option', { name: 'Example' });
+    const example = await screen.findByRole('option', { name: 'example' });
     expect(example).toHaveAttribute('aria-description', 'Example extension');
     expect(example.querySelector('[title]')).toBeNull();
     expect(example).not.toHaveAttribute('title');
@@ -662,7 +662,7 @@ describe('BottomMenuExtensionSelection', () => {
     const rows = await screen.findAllByRole('option');
     expect(screen.queryAllByRole('switch')).toHaveLength(0);
     expect(screen.getAllByRole('switch', { hidden: true })).toHaveLength(rows.length);
-    for (const name of ['Example', 'SPOKE Knowledge Graph']) {
+    for (const name of ['example', 'SPOKE Knowledge Graph']) {
       const row = screen.getByRole('option', { name });
       const picture = screen.getByRole('switch', { name, hidden: true });
       expect(row).toContainElement(picture);
@@ -670,9 +670,9 @@ describe('BottomMenuExtensionSelection', () => {
     }
 
     // The row is still what a click toggles, and the named switch follows it.
-    fireEvent.click(screen.getByRole('option', { name: 'Example' }));
+    fireEvent.click(screen.getByRole('option', { name: 'example' }));
     await waitFor(() =>
-      expect(screen.getByRole('switch', { name: 'Example', hidden: true })).toHaveAttribute(
+      expect(screen.getByRole('switch', { name: 'example', hidden: true })).toHaveAttribute(
         'aria-checked',
         'true'
       )
@@ -707,9 +707,9 @@ describe('BottomMenuExtensionSelection', () => {
     fireEvent.click(trigger);
 
     expect(await screen.findAllByRole('option')).toHaveLength(3);
-    expect(screen.getByText('Example')).toBeInTheDocument();
+    expect(screen.getByText('example')).toBeInTheDocument();
     expect(screen.getByText('SPOKE Knowledge Graph')).toBeInTheDocument();
-    expect(screen.getByText('Notetaker')).toBeInTheDocument();
+    expect(screen.getByText('notetaker')).toBeInTheDocument();
     expect(screen.queryByText('a2ui')).not.toBeInTheDocument();
     expect(screen.queryByText('code_execution')).not.toBeInTheDocument();
     expect(screen.queryByText('chatrecall')).not.toBeInTheDocument();
@@ -724,7 +724,7 @@ describe('BottomMenuExtensionSelection', () => {
     render(<BottomMenuExtensionSelection sessionId="session-1" />);
     toggleList();
 
-    const toggle = await screen.findByRole('option', { name: 'Example' });
+    const toggle = await screen.findByRole('option', { name: 'example' });
     fireEvent.click(toggle);
     await waitFor(() => expect(toggle).toHaveAttribute('aria-selected', 'true'));
     fireEvent.click(toggle);
@@ -767,8 +767,8 @@ describe('BottomMenuExtensionSelection', () => {
         await screen.findByRole('option', { name: 'UCSF Clinical Data Warehouse' })
       ).toBeInTheDocument();
       expect(screen.getByRole('option', { name: 'UCSF OMOP' })).toBeInTheDocument();
-      // Nothing the catalogue does not know is guessed at: the key read as words.
-      expect(screen.getByRole('option', { name: 'My Lab Tool' })).toBeInTheDocument();
+      // Nothing the catalogue does not know is guessed at: the key read as words, as written.
+      expect(screen.getByRole('option', { name: 'my lab tool' })).toBeInTheDocument();
       expect(screen.queryByText('Cdwagent')).not.toBeInTheDocument();
       expect(screen.queryByText('Ucsfomopagent')).not.toBeInTheDocument();
     });
@@ -821,7 +821,7 @@ describe('BottomMenuExtensionSelection', () => {
       const order = screen.getAllByRole('option').map((row) => row.textContent);
       expect(order.indexOf('Playwright for Biorouter')).toBeGreaterThanOrEqual(0);
       expect(order.indexOf('Playwright for Biorouter')).toBeLessThan(
-        order.indexOf('Playwrightaardvark')
+        order.indexOf('playwrightaardvark')
       );
     });
   });

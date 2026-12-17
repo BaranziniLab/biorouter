@@ -92,6 +92,6 @@ describe('a History row names its extensions as the catalogue does (V3-R2-6)', (
     // Copilot, so it is not called that. This is why the row passes the entry and not its name.
     const cell = await extensionsCell([{ type: 'stdio', name: 'computercontroller' }]);
     expect(cell).not.toMatch(/Biorouter Copilot/);
-    expect(cell).toMatch(/Computercontroller/);
+    expect(cell).toMatch(/computercontroller/);
   });
 });

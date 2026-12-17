@@ -500,7 +500,7 @@ describe('built-in tool views', () => {
     // Its page prints the title, so the block's own is for a screen reader alone.
     expect(container.querySelector('[data-figure-block] h3')).toHaveClass('sr-only');
     rerender(response({ name: 'lab__plot', content: [chart] }));
-    expect(container.querySelector('figcaption')).toHaveTextContent('From Lab');
+    expect(container.querySelector('figcaption')).toHaveTextContent('From lab');
   });
 
   it('keeps the card of an application, and gives no page to words that are not a figure’s', () => {

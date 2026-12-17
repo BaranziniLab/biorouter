@@ -161,7 +161,7 @@ describe('BottomMenuExtensionSelection — the pairing, not the extension', () =
     render(<BottomMenuExtensionSelection sessionId="s1" privacyTier="public" />);
     await openMenu();
 
-    const item = screen.getByText('Example').closest('[role="option"]')!;
+    const item = screen.getByText('example').closest('[role="option"]')!;
     expect(item).not.toHaveAttribute('aria-disabled', 'true');
     expect(item).not.toHaveTextContent(/public model/i);
   });

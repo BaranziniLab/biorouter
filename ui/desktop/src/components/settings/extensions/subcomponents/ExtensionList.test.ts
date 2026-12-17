@@ -4,7 +4,8 @@ import { formatExtensionName } from './ExtensionList';
 describe('formatExtensionName', () => {
   it('formats ordinary extension identifiers', () => {
     expect(formatExtensionName('code_execution')).toBe('Code Execution');
-    expect(formatExtensionName('auto-visualiser')).toBe('Auto Visualiser');
+    // An unknown key is read as words, with the letters it was written with.
+    expect(formatExtensionName('auto-visualiser')).toBe('auto visualiser');
   });
 
   it('uses the proper display name for Chat Recall', () => {

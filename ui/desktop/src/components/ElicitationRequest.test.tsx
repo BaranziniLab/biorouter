@@ -76,7 +76,8 @@ describe('a question of another extension, while its call waits', () => {
     const user = userEvent.setup();
     render(chat.inChat(<ElicitationRequest request={form} />, 'waiting'));
     expect(screen.getByRole('group', { name: 'Choose a display.' })).toBeVisible();
-    expect(screen.getByText(/^Asked by the GitHub extension$/i)).toBeVisible();
+    // Exactly as written: the `github` key once read "Asked by the Github extension".
+    expect(screen.getByText('Asked by the GitHub extension')).toBeVisible();
     expect(button('Send')).toBeDisabled();
     await user.type(screen.getByRole('textbox', { name: 'Label' }), 'Example');
     await user.click(screen.getByRole('radio', { name: 'Vertical' }));
