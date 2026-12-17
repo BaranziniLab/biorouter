@@ -216,6 +216,12 @@ describe('chat markdown', () => {
     expect(table).toContain('background-color: transparent;');
     expect(ruleBody(chat + ' .br-md-table-scroll')).toContain('border-radius: 0;');
   });
+
+  // The shared recipe's tabular-nums also widens Schibsted's points and commas ("5 . 5"),
+  // so an answer's table turns it off and only a numeric cell takes the digits-only face.
+  it('lines up only the digits in an answer table', () => {
+    expect(ruleBody(chat + ' .br-md-table')).toContain('font-variant-numeric: lining-nums;');
+  });
 });
 
 describe('the transcript rhythm', () => {

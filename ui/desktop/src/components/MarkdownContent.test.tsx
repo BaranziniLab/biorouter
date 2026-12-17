@@ -1275,6 +1275,16 @@ Another very long URL: https://www.example.com/very/long/path/with/many/segments
         expect(screen.getByRole('cell', { name: '5.809e-04' })).toHaveStyle({ textAlign: 'right' });
         expect(screen.getByRole('cell', { name: 'Ready' })).toHaveStyle({ textAlign: 'center' });
         expect(screen.getByRole('cell', { name: '1234567890.012345' })).toBeInTheDocument();
+        // The alignment arrives as a style, never as `align`, so `data-numeric` is what
+        // puts a right-aligned column in the digits-only face (main.css, figures.css).
+        expect(screen.getByRole('cell', { name: '5.809e-04' })).toHaveAttribute(
+          'data-numeric',
+          'true'
+        );
+        expect(screen.getByRole('cell', { name: 'Ready' })).not.toHaveAttribute('data-numeric');
+        expect(screen.getByRole('cell', { name: 'α coefficient' })).not.toHaveAttribute(
+          'data-numeric'
+        );
       }
     );
 
