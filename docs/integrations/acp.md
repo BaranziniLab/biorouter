@@ -88,6 +88,8 @@ Plain-text choices are numbered. Reply in the conversation with your choice or f
 
 If a running MCP tool needs an ordinary form answer, the ACP connection has no supported way to collect it. Biorouter cancels that live request and suggests trying again in the desktop app. It does not send the form or its fields to the client. Loading a saved session does not cancel or repeat a request. Tool permissions still use ACP's permission flow.
 
+How a question reaches each surface, ACP included, is in [asking with questions, forms and controls](../a2ui/asking.md#over-acp).
+
 To render the local Biorouter science catalog, include this offer in `initialize` on each connection. It can share `_meta` with the independent title option.
 
 ```json

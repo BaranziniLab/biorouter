@@ -201,6 +201,13 @@ stamp of its own, because the turn's message and token writes move the chat alre
 token ledger (`apply_usage_event`) still stamps. See
 [Usage and billing](../agent-loop/decision-models.md#usage-and-billing).
 
+And a figure's look never moves a chat. Picking a quick look for a figure (Larger text, Fewer
+labels, Other colors) changes how the chat is shown, not what is in it. `agents/figure_looks.rs`
+keeps the choice in the chat's extension data inside `biorouter::session::activity::viewing`, the
+same scope as `opening` under a third name, and so does the write that takes those looks into the
+figure when the model draws it again. See
+[changing how a figure looks](../extensions/built-in/auto-visualiser.md#changing-how-a-figure-looks).
+
 The tests: the store's `opening_is_not_activity_tests` (`session/session_manager.rs`, including the
 same-model rebind, a switch, the housekeeping save, and the writes behind the composer toggles,
 `workspace_set_tools` and a Crew grant), `saving_a_chats_monitors_is_activity` and
@@ -214,7 +221,8 @@ private chat, then a rename; a same-model `update_provider`, a model switch, and
 extension toggle on and off), `opening_is_not_activity_app_tests` (`routes/apps.rs`, the connect,
 and pages loaded and closed over the real socket), `pruning_an_uninstalled_extension_moves_no_chat`
 (`agents/extension_manager_extension.rs`), `removing_a_stub_pins_a_sub_agents_copy_and_moves_no_chat`
-(`agents/skill_redirects.rs`), the resume cases in
+(`agents/skill_redirects.rs`), `a_look_does_not_move_the_chat` (`agents/figure_looks.rs`), the
+resume cases in
 `biorouter-cli/tests/non_interactive.rs`, `test_acp_load_session_is_not_activity` in
 `biorouter-acp/tests/server_test.rs`, and in the renderer
 `useSidebarSessions.renameActivity.test.tsx` and `SessionListView.renameActivity.test.tsx` (a rename

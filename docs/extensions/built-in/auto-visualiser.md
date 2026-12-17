@@ -11,7 +11,7 @@ Try asking “North has four available desks and South has seven. Compare the fl
 - **Read the finding first.** For example, South has three more available desks than North. In a text terminal, the CLI and TUI give a readable summary. Machine-readable output preserves the structured content.
 - **Inspect the evidence.** Sort a table by its column headings, filter or select rows, or zoom and pan across a plot. You can explore a preview while the agent continues writing. A completed view becomes available for questions before the rest of the answer finishes.
 - **Ask about one part.** Right-click selected text, a data cell or a plotted point. Choose **Ask about it** to keep that context with your question, or **Copy** for the text alone. The question can include the original row, point, sort order or zoom level you were looking at. Review the included values and edit or remove any of them. You can also use **Ask** on the figure or **Ask about caption**.
-- **Choose where to continue.** In the question box, **Add to draft** keeps the question in the composer. **Send** uses the chat’s usual checks and queue. If a draft or attachment is already there, check the combined draft in the composer before sending. Form answers and choices start as drafts. Changing the view, selecting a value or typing a question sends nothing.
+- **Choose where to continue.** In the question box, **Add to draft** keeps the question in the composer. **Send** uses the chat’s usual checks and queue. If a draft or attachment is already there, check the combined draft in the composer before sending. Nothing in a question or form is sent until you press **Send** or one of a short question's answer buttons; changing the view, moving a control or typing a question sends nothing. See [asking with questions, forms and controls](../../a2ui/asking.md).
 - **Keep approvals separate.** Only Biorouter’s own permission and input requests can resolve a pending runtime request. A decision shown in an answer cannot grant access, execute code or approve work.
 - **Revisit an answer.** Each view belongs to its original message. Reopening a transcript does not replay actions or re-run a tool. Unfinished blocks and read-only transcripts cannot send a follow-up. If a view is unsupported or incomplete, use the accompanying text.
 
@@ -44,7 +44,7 @@ root = BarChart(title="Available desks by floor", caption="South has three more 
 
 ### Offer a choice
 
-Ask one thing with two to twelve answers. Biorouter draws the buttons, **Something else** and **Send**, and the answer is the person’s next message.
+Ask one thing with two to twelve answers. Biorouter draws the buttons, **Something else** and **Send**, and the answer is the person’s next message. To hold the turn until the person answers, call `a2ui__present_surface` with `wait: true`. [Asking with questions, forms and controls](../../a2ui/asking.md) covers `Form` and `Controls`, waiting questions, Skip, and who can answer on each surface.
 
 ```text
 <a2ui>
@@ -63,7 +63,7 @@ Use the tools exposed for this turn. `a2ui__describe_catalog` with no arguments 
 
 [ACP clients](../../integrations/acp.md#optional-a2ui-displays) receive a text projection. Clients that advertise A2UI 1.0 with `biorouter:science:v1` in their supported catalogs can also receive structured views through `org.biorouter/a2ui` metadata. Display negotiation grants no additional authority.
 
-On the CLI, TUI or a text-only ACP client, type a reply using the numbered option or label. A field summary includes its type, whether it is required, any default and any numeric bounds. If the text ends with “More content omitted”, ask for a shorter list. The summary fits within 4,096 characters and 64 lines.
+On the CLI, TUI or a text-only ACP client, type a reply using the numbered option or label ([the terminal's keys](../../a2ui/asking.md#in-the-terminal)). A field summary includes its type, whether it is required, any default and any numeric bounds. If the text ends with “More content omitted”, ask for a shorter list. The summary fits within 4,096 characters and 64 lines.
 
 ### Older JSON messages
 
@@ -111,9 +111,40 @@ Use `a2ui__render_dashboard` for a report with multiple panels. The built-in ren
 | Geography | `map`, `choropleth` |
 | A view of your own, in HTML, CSS and script | `custom` |
 
+### Error bars and numbers at risk
+
+A `chart` takes error bars in each dataset: `error`, one number for each value, or `low` and `high`, where each bar ends. `error_is` says what the bars show, such as `"SD"`, `"SEM"` or `"95% CI"`, and `points` holds the raw values, one list for each label. Given raw points alone, Biorouter works out each mean and the SD, SEM or SE that `error_is` names, and the result says what it worked out ([`spread.rs`](../../../crates/biorouter-mcp/src/autovisualiser/spread.rs)). A worked example is [`chart_error_bars.json`](../../../crates/biorouter-mcp/tests/fixtures/figures/chart_error_bars.json).
+
+A `kaplan_meier` figure takes `at_risk`, the numbers at risk printed under the plot, such as `{"times": [0, 12, 24], "rows": {"Arm A": [120, 98, 60]}}`. Give each group as one time and one event for each subject instead of a curve, and Biorouter works out the curve, its 95% interval and the numbers at risk; `"at_risk": false` leaves the table out ([`survival.rs`](../../../crates/biorouter-mcp/src/autovisualiser/survival.rs), `render_kaplan_meier` in `tools_d3.rs`). A worked example is [`kaplan_meier_at_risk.json`](../../../crates/biorouter-mcp/tests/fixtures/figures/kaplan_meier_at_risk.json).
+
+## Changing how a figure looks
+
+Ask for the change in words, such as “make the text larger” or “black and white for print”. Every figure in a chat has an id, which its result gives the agent. To change only how it looks, the agent calls `a2ui__render_figure` with that `id` and a `look`, and sends no data: Biorouter finds the figure in this chat and draws it again ([`figure_source.rs`](../../../crates/biorouter/src/agents/figure_source.rs), `render_figure` in [`tools_dashboard.rs`](../../../crates/biorouter-mcp/src/autovisualiser/tools_dashboard.rs)). To change its data, the agent sends `kind` and `data` with the id.
+
+```json
+{"id": "fig-7k2m9q", "look": {"preset": "print", "rules": [{"marks": "TP53", "size": "larger", "label": true}]}}
+```
+
+- **Ids belong to one chat.** A figure of another chat is not found, and the agent is told “No figure fig-7k2m9q in this chat; send kind and data.”
+- **What a look can set.** `text`, `width`, `height`, `gap`, `palette`, `legend`, `grid`, `labels`, `font`, `x`, `y`, `shapes`, `bars`, `only` and `rules`, plus `preset` (`poster`, `slide`, `print`, `grey` or `colorblind`) and `reset`. The palettes include `okabe-ito`, `tol-muted`, `tol-bright`, `grey`, `viridis` and `cividis`. A rule picks marks by name, by group, by a condition such as `p < 0.01` or as the top few, and sets their color, size, shape, label and more ([`look-words.json`](../../../crates/biorouter-mcp/src/autovisualiser/figure/look-words.json)). `a2ui__describe_figure` with a kind and `look: true` lists every word that kind takes.
+- **Looks add up.** A new look is laid over the figure's earlier one. A setting named again replaces its old value, a word that compares, such as `larger`, steps on from the old one, axis settings merge, and rules are added (`merge` in [`look.rs`](../../../crates/biorouter-mcp/src/autovisualiser/look.rs)).
+- **Reset.** `"reset": true` takes the figure back to its default look. `"reset": ["palette"]`, or a setting given as `"default"`, takes back only that setting.
+- **A look never breaks a figure.** What a figure cannot take is said in one line in the result, and the default stays in its place (`look.rs`). A color that would be hard to see on the light or dark ground is moved, in its own hue, until it reads, and the result says so. Two different colors given as `{"light": …, "dark": …}` are drawn as given in each mode, and the result says when one is hard to see (`paint_own` in `look/marks.rs`, `reach` in `look/color.rs`).
+- **Reports.** `a2ui__render_dashboard` takes a `look` for every figure in the report, and a figure's own look wins. To change one figure, the agent sends the report's `id` with `"panels": {"2": {"look": {…}}}`, naming the figure by the number the report prints; `2`, `panel 2`, `Figure 2` and `panel-2` all name figure 2 (`panel_number` in `tools_dashboard.rs`).
+- **Custom figures.** `a2ui__describe_figure` with a kind and `source: true` returns that kind's drawing script, to start a `custom` figure from. A custom figure's `input` can be `{"from": "fig-7k2m9q"}`, which draws from that figure's data in this chat. A custom script follows a look when it starts with `const look = V.useLook('custom')` and draws with `look.colors` and `look.style`. Without that call, the result names the settings the script does not follow (`unread` in `look.rs`, [`custom-guide.md`](../../../crates/biorouter-mcp/src/autovisualiser/figure/custom-guide.md)).
+- **Where a figure's data is kept.** A figure keeps its kind, data and own look in its result's `_meta`, which no model reads. A figure whose kept data would pass 512 KiB keeps none, and the agent then sends its data again with the look (`MAX_FIGURE_SOURCE` in `tools_dashboard.rs`). A custom figure's `input` has the same 512 KiB limit (`tools_custom.rs`).
+- **Text size.** A figure's words follow Biorouter's Text size setting (`frameDocument.ts`).
+
+### Quick looks
+
+After **Ask about it** on a figure, the message box starts with “About” and the figure's title, and buttons stand above it: **Explain it**, which writes the question for you, and **Larger text**, **Fewer labels** and **Other colors** where they change something in that figure. A table offers **As a chart**, **Summarize it** and **Explain it** (`FigureChips` in `ArtifactActions.tsx`, `quickStarts` in `composerDraft.ts`). A quick look redraws the figure at once and sends nothing.
+
+A quick look stays with the chat, so the figure has it when the chat is opened again ([`figureLooks.ts`](../../../ui/desktop/src/a2ui/figureLooks.ts)). The agent is told of it in one line, and when the agent next changes the figure, its quick looks become part of the figure's own look ([`figure_looks.rs`](../../../crates/biorouter/src/agents/figure_looks.rs)). Picking one does not move the chat in the sidebar. If the chat could not keep a look, the figure says “This look was not saved with the chat.” A chart drawn from an A2UI block has no id, so it keeps its quick looks only while it is on screen.
+
 ## Related documentation
 
 - [Plot figures](plot-figures.md): the reference for kind `plot`
+- [Asking with questions, forms and controls](../../a2ui/asking.md): how a person answers a `Question`, a `Form` or `Controls`
 - [Extensions and skills guide](../extensions-and-skills-guide.md)
 - [Figure libraries and offline display](../../desktop-ui/artifact-cdn-assets.md)
 - [Environment variables](../../configuration/environment-variables.md) for `BIOROUTER_AUTOVIS_CDN` and `BIOROUTER_AUTOVIS_DEBUG`

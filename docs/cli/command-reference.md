@@ -1559,7 +1559,9 @@ Execute commands from an instruction file or stdin.
 - **`--provider`**: Specify the provider to use for this session (overrides environment variable)
 - **`--model`**: Specify the model to use for this session (overrides environment variable)
 
-**What `--explain` prints.** The Supervision section names each decision model by its alias and
+#### What `--explain` prints
+
+The Supervision section names each decision model by its alias and
 where it runs (`joey-1 · Baseten`, `tev1:0.8b · this computer`), or "the chat's default decision
 model" when the workflow names none. It has the default decision model, one line per monitor
 saying when it is checked, which model it asks and its question, when it fires, what it does and
@@ -2307,6 +2309,17 @@ are **classic CLI only**; start it with `BIOROUTER_CLI_CLASSIC=1 biorouter sessi
 - `/workflow [file.yaml]` — export the current conversation as a workflow.
 - `/t [light|dark|ansi]` — cycle or set the terminal theme.
 - `/r` — toggle full, untruncated tool output.
+
+### Questions in terminal chats
+
+When the agent waits for your answer, `biorouter session` asks the question at the terminal, one
+part at a time, with each choice numbered. Answer with a number, several numbers such as `1,3`, a
+choice's label, or your own words. Enter on an empty line keeps the value shown, `s` skips, and
+Ctrl+C stops the question and the turn with it. In the terminal interface Esc skips too. When an
+answer ends with one question that picks, a reply of `2`, `1,3` or a choice's label is sent as that
+answer's words. A run without a terminal cancels another extension's question and says so on
+stderr. The prompt and its keys are in
+[asking with questions, forms and controls](../a2ui/asking.md#in-the-terminal).
 
 ### Dictation in terminal chats
 
