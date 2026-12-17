@@ -1,78 +1,78 @@
 {
-  "commit": "ddb57f06e2e3810793160e11be50de220abb8ba9",
+  "commit": "17b2d69824e1bb8eca41b86921b88aeccf764d96",
   "skills": {
     "scientific-research": {
-      "version": "1.2.1",
+      "version": "1.2.2",
       "members": [],
       "path": "scientific-research"
     },
     "empirical-research-router": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "empirical-research-router"
     },
     "causal-identification-gates": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "causal-identification-gates"
     },
     "replication-package-audit": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "replication-package-audit"
     },
     "claim-evidence-integrity": {
-      "version": "1.3.1",
+      "version": "1.3.2",
       "members": [],
       "path": "claim-evidence-integrity"
     },
     "empirical-benchmark-harness": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "empirical-benchmark-harness"
     },
     "scientific-artifacts": {
-      "version": "1.3.2",
+      "version": "1.3.3",
       "members": [],
       "path": "scientific-artifacts"
     },
     "scientific-data-engineering": {
-      "version": "1.1.1",
+      "version": "1.1.2",
       "members": [],
       "path": "scientific-data-engineering"
     },
     "statistical-modeling-bayes": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "statistical-modeling-bayes"
     },
     "scientific-machine-learning": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "scientific-machine-learning"
     },
     "geospatial-science": {
-      "version": "1.1.2",
+      "version": "1.1.3",
       "members": [],
       "path": "geospatial-science"
     },
     "neurophysiology-analysis": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "neurophysiology-analysis"
     },
     "quantum-scientific-computing": {
-      "version": "1.1.1",
+      "version": "1.1.2",
       "members": [],
       "path": "quantum-scientific-computing"
     },
     "materials-informatics": {
-      "version": "1.1.1",
+      "version": "1.1.2",
       "members": [],
       "path": "materials-informatics"
     },
     "biomedical-imaging-pathology": {
-      "version": "1.1.1",
+      "version": "1.1.2",
       "members": [],
       "path": "biomedical-imaging-pathology"
     },
@@ -87,87 +87,87 @@
       "path": "laboratory-automation-planning"
     },
     "econometrics-toolkit": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "econometrics-toolkit"
     },
     "systematic-review-prisma": {
-      "version": "1.2.1",
+      "version": "1.2.2",
       "members": [],
       "path": "systematic-review-prisma"
     },
     "simulation-optimization": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "simulation-optimization"
     },
     "physical-science-computing": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "physical-science-computing"
     },
     "clinical-decision-support-review": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "clinical-decision-support-review"
     },
     "grant-funding-strategy": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "grant-funding-strategy"
     },
     "regulatory-quality-systems": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "regulatory-quality-systems"
     },
     "gpu-compute-optimization": {
-      "version": "1.1.1",
+      "version": "1.1.2",
       "members": [],
       "path": "gpu-compute-optimization"
     },
     "research-evaluation-venues": {
-      "version": "1.2.1",
+      "version": "1.2.2",
       "members": [],
       "path": "research-evaluation-venues"
     },
     "qualitative-thematic-analysis": {
-      "version": "1.2.1",
+      "version": "1.2.2",
       "members": [],
       "path": "qualitative-thematic-analysis"
     },
     "survey-weights-complex-samples": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "survey-weights-complex-samples"
     },
     "psychometrics-sem-measurement": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "psychometrics-sem-measurement"
     },
     "social-science-text-as-data": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "social-science-text-as-data"
     },
     "empirical-paper-submission-rr": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "empirical-paper-submission-rr"
     },
     "causal-heterogeneity-policy-learning": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "causal-heterogeneity-policy-learning"
     },
     "autoskill-workflow-discovery": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "autoskill-workflow-discovery"
     },
     "arbor-optimization": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "arbor-optimization"
     },
@@ -177,52 +177,52 @@
       "path": "hugging-science-resource-discovery"
     },
     "molecular-dynamics": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "molecular-dynamics"
     },
     "general-time-series-forecasting": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "general-time-series-forecasting"
     },
     "bids-neuroimaging": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "bids-neuroimaging"
     },
     "clinical-ai-modeling": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "clinical-ai-modeling"
     },
     "computational-fluid-dynamics": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "computational-fluid-dynamics"
     },
     "anti-ai-writing": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "anti-ai-writing"
     },
     "ggplot-visualization": {
-      "version": "1.1.2",
+      "version": "1.1.3",
       "members": [],
       "path": "ggplot-visualization"
     },
     "r-scripting": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "r-scripting"
     },
     "python-scripting": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "python-scripting"
     },
     "ralph": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "ralph"
     },
@@ -251,7 +251,7 @@
       "path": "ucsf-hpc"
     },
     "code-review": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "code-review"
     },
@@ -261,7 +261,7 @@
       "path": "skill-package-security-audit"
     },
     "code-simplifier": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "code-simplifier"
     },
@@ -276,17 +276,17 @@
       "path": "hookify"
     },
     "code-modernization": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "code-modernization"
     },
     "playground": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [],
       "path": "playground"
     },
     "frontend-design": {
-      "version": "1.1.1",
+      "version": "1.1.2",
       "members": [],
       "path": "frontend-design"
     },
@@ -320,7 +320,7 @@
       "path": "bio-skills/alignment-files"
     },
     "alternative-splicing": {
-      "version": "1.2.1",
+      "version": "1.2.2",
       "members": [
         "differential-splicing",
         "isoform-switching",
@@ -336,7 +336,7 @@
       "path": "bio-skills/alternative-splicing"
     },
     "atac-seq": {
-      "version": "1.2.1",
+      "version": "1.2.2",
       "members": [
         "atac-seq-atac-peak-calling",
         "atac-seq-atac-qc",
@@ -373,7 +373,7 @@
       "path": "bio-skills/causal-genomics"
     },
     "chemoinformatics": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "admet-prediction",
         "conformer-generation",
@@ -406,7 +406,7 @@
       "path": "bio-skills/chemoinformatics"
     },
     "chip-seq": {
-      "version": "1.2.1",
+      "version": "1.2.2",
       "members": [
         "chipseq-allele-specific-binding",
         "chipseq-chip-deep-learning",
@@ -425,7 +425,7 @@
       "path": "bio-skills/chip-seq"
     },
     "clinical-biostatistics": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "clinical-biostatistics-adaptive-designs",
         "clinical-biostatistics-analyze-stats",
@@ -447,7 +447,7 @@
       "path": "bio-skills/clinical-biostatistics"
     },
     "clinical-databases": {
-      "version": "1.2.1",
+      "version": "1.2.2",
       "members": [
         "clinical-databases-acmg-classification",
         "clinical-databases-clinvar-lookup",
@@ -460,7 +460,7 @@
       "path": "bio-skills/clinical-databases"
     },
     "clip-seq": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "clip-seq-ago-clip-mirna-targets",
         "clip-seq-binding-site-annotation",
@@ -497,7 +497,7 @@
       "path": "bio-skills/comparative-genomics"
     },
     "copy-number": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "copy-number-allele-specific-copy-number",
         "copy-number-cnv-annotation",
@@ -515,7 +515,7 @@
       "path": "bio-skills/copy-number"
     },
     "crispr-screens": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "crispr-screens-bagel-essentiality",
         "crispr-screens-base-editing-analysis",
@@ -560,7 +560,7 @@
       "path": "bio-skills/data-visualization"
     },
     "database-access": {
-      "version": "1.3.0",
+      "version": "1.3.1",
       "members": [
         "database-access-archive-samplesheets",
         "batch-downloads",
@@ -589,7 +589,7 @@
       "path": "bio-skills/database-access"
     },
     "differential-expression": {
-      "version": "1.3.0",
+      "version": "1.3.1",
       "members": [
         "differential-expression-batch-correction",
         "de-results",
@@ -605,7 +605,7 @@
       "path": "bio-skills/differential-expression"
     },
     "ecological-genomics": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "ecological-genomics-biodiversity-metrics",
         "ecological-genomics-community-ecology",
@@ -618,7 +618,7 @@
       "path": "bio-skills/ecological-genomics"
     },
     "epidemiological-genomics": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "epidemiological-genomics-amr-surveillance",
         "epidemiological-genomics-pathogen-typing",
@@ -630,7 +630,7 @@
       "path": "bio-skills/epidemiological-genomics"
     },
     "epitranscriptomics": {
-      "version": "1.3.0",
+      "version": "1.3.1",
       "members": [
         "epitranscriptomics-m6a-differential",
         "epitranscriptomics-m6a-peak-calling",
@@ -673,7 +673,7 @@
       "path": "bio-skills/expression-matrix"
     },
     "flow-cytometry": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "flow-cytometry-bead-normalization",
         "flow-cytometry-clustering-phenotyping",
@@ -730,7 +730,7 @@
       "path": "bio-skills/genome-assembly"
     },
     "genome-engineering": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "genome-engineering-base-editing-design",
         "genome-engineering-grna-design",
@@ -743,7 +743,7 @@
       "path": "bio-skills/genome-engineering"
     },
     "genome-intervals": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "genome-intervals-bed-file-basics",
         "genome-intervals-bigwig-tracks",
@@ -757,7 +757,7 @@
       "path": "bio-skills/genome-intervals"
     },
     "hi-c-analysis": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "hi-c-analysis-compartment-analysis",
         "hi-c-analysis-contact-pairs",
@@ -773,7 +773,7 @@
       "path": "bio-skills/hi-c-analysis"
     },
     "imaging-mass-cytometry": {
-      "version": "1.2.1",
+      "version": "1.2.2",
       "members": [
         "imaging-mass-cytometry-cell-segmentation",
         "imaging-mass-cytometry-data-preprocessing",
@@ -788,7 +788,7 @@
       "path": "bio-skills/imaging-mass-cytometry"
     },
     "immunoinformatics": {
-      "version": "1.3.0",
+      "version": "1.3.1",
       "members": [
         "immunoinformatics-epitope-prediction",
         "immunoinformatics-immunogenicity-scoring",
@@ -801,7 +801,7 @@
       "path": "bio-skills/immunoinformatics"
     },
     "liquid-biopsy": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "liquid-biopsy-analytical-validation",
         "liquid-biopsy-cfdna-preprocessing",
@@ -815,7 +815,7 @@
       "path": "bio-skills/liquid-biopsy"
     },
     "long-read-sequencing": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "long-read-sequencing-clair3-variants",
         "long-read-sequencing-haplotype-phasing",
@@ -831,7 +831,7 @@
       "path": "bio-skills/long-read-sequencing"
     },
     "machine-learning": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "machine-learning-biomarker-discovery",
         "machine-learning-model-validation",
@@ -843,7 +843,7 @@
       "path": "bio-skills/machine-learning"
     },
     "metabolomics": {
-      "version": "1.3.0",
+      "version": "1.3.1",
       "members": [
         "metabolomics-isotope-tracing",
         "metabolomics-lipidomics",
@@ -861,7 +861,7 @@
       "path": "bio-skills/metabolomics"
     },
     "metagenomics": {
-      "version": "1.3.1",
+      "version": "1.3.2",
       "members": [
         "metagenomics-abundance",
         "metagenomics-amr-detection",
@@ -879,7 +879,7 @@
       "path": "bio-skills/metagenomics"
     },
     "methylation-analysis": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "methylation-array-preprocessing",
         "methylation-array-qc-filtering",
@@ -896,7 +896,7 @@
       "path": "bio-skills/methylation-analysis"
     },
     "microbiome": {
-      "version": "1.3.0",
+      "version": "1.3.1",
       "members": [
         "microbiome-amplicon-processing",
         "microbiome-differential-abundance",
@@ -910,7 +910,7 @@
       "path": "bio-skills/microbiome"
     },
     "multi-omics-integration": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "multi-omics-data-harmonization",
         "multi-omics-integration-design",
@@ -922,7 +922,7 @@
       "path": "bio-skills/multi-omics-integration"
     },
     "pathway-analysis": {
-      "version": "1.3.0",
+      "version": "1.3.1",
       "members": [
         "pathway-activity-inference",
         "pathway-enrichment-visualization",
@@ -964,7 +964,7 @@
       "path": "bio-skills/phylogenetics"
     },
     "population-genetics": {
-      "version": "1.3.0",
+      "version": "1.3.1",
       "members": [
         "population-genetics-association-testing",
         "population-genetics-linkage-disequilibrium",
@@ -983,7 +983,7 @@
       "path": "bio-skills/population-genetics"
     },
     "primer-design": {
-      "version": "1.2.1",
+      "version": "1.2.2",
       "members": [
         "primer-design-primer-basics",
         "primer-design-primer-specificity",
@@ -995,7 +995,7 @@
       "path": "bio-skills/primer-design"
     },
     "proteomics": {
-      "version": "1.3.0",
+      "version": "1.3.1",
       "members": [
         "proteomics-affinity-proteomics",
         "proteomics-data-import",
@@ -1035,7 +1035,7 @@
       "path": "bio-skills/read-qc"
     },
     "reporting": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "reporting-automated-qc-reports",
         "reporting-jupyter-notebook",
@@ -1059,7 +1059,7 @@
       "path": "bio-skills/restriction-analysis"
     },
     "ribo-seq": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "ribo-seq-initiation-site-mapping",
         "ribo-seq-orf-detection",
@@ -1090,7 +1090,7 @@
       "path": "bio-skills/rna-structure"
     },
     "sequence-io": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "sequence-io-batch-processing",
         "sequence-io-compressed-files",
@@ -1105,7 +1105,7 @@
       "path": "bio-skills/sequence-io"
     },
     "sequence-manipulation": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "sequence-manipulation-codon-usage",
         "sequence-manipulation-motif-search",
@@ -1118,7 +1118,7 @@
       "path": "bio-skills/sequence-manipulation"
     },
     "single-cell": {
-      "version": "1.3.2",
+      "version": "1.3.3",
       "members": [
         "single-cell-batch-integration",
         "single-cell-cell-annotation",
@@ -1144,7 +1144,7 @@
       "path": "bio-skills/single-cell"
     },
     "small-rna-seq": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "small-rna-seq-differential-mirna",
         "small-rna-seq-mirdeep2-analysis",
@@ -1157,7 +1157,7 @@
       "path": "bio-skills/small-rna-seq"
     },
     "spatial-transcriptomics": {
-      "version": "1.3.0",
+      "version": "1.3.1",
       "members": [
         "spatial-transcriptomics-high-resolution-binning",
         "spatial-transcriptomics-image-analysis",
@@ -1196,7 +1196,7 @@
       "path": "bio-skills/structural-biology"
     },
     "systems-biology": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "systems-biology-community-metabolic-modeling",
         "systems-biology-context-specific-models",
@@ -1210,7 +1210,7 @@
       "path": "bio-skills/systems-biology"
     },
     "tcr-bcr-analysis": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "members": [
         "tcr-bcr-analysis-immcantation-analysis",
         "tcr-bcr-analysis-mixcr-analysis",
@@ -1235,7 +1235,7 @@
       "path": "bio-skills/temporal-genomics"
     },
     "variant-calling": {
-      "version": "1.3.0",
+      "version": "1.3.1",
       "members": [
         "variant-calling-deepvariant",
         "variant-calling-filtering-best-practices",
@@ -1269,7 +1269,7 @@
       "path": "bio-skills/workflow-management"
     },
     "workflows": {
-      "version": "1.2.1",
+      "version": "1.2.2",
       "members": [
         "workflows-genome-annotation-pipeline",
         "workflows-genome-assembly-pipeline",
@@ -1283,17 +1283,17 @@
       "path": "bio-skills/workflows"
     },
     "exploratory-data-analysis": {
-      "version": "1.1.0",
+      "version": "1.1.1",
       "members": [],
       "path": "exploratory-data-analysis"
     },
     "figure-qa": {
-      "version": "1.1.0",
+      "version": "1.1.1",
       "members": [],
       "path": "figure-qa"
     },
     "high-performance-r": {
-      "version": "1.1.0",
+      "version": "1.1.1",
       "members": [],
       "path": "high-performance-r"
     },
@@ -1309,7 +1309,7 @@
       "path": "interactive-dashboards"
     },
     "julia-development": {
-      "version": "1.1.2",
+      "version": "1.1.3",
       "members": [
         "julia-docs",
         "julia-freshen-aqua",
@@ -1334,12 +1334,12 @@
       "path": "manuscript-peer-review"
     },
     "microscopy-image-analysis": {
-      "version": "1.1.0",
+      "version": "1.1.1",
       "members": [],
       "path": "microscopy-image-analysis"
     },
     "python-visualization": {
-      "version": "1.1.0",
+      "version": "1.1.1",
       "members": [],
       "path": "python-visualization"
     },
@@ -1361,7 +1361,7 @@
       "path": "r-package-development"
     },
     "research-code-hardening": {
-      "version": "1.1.0",
+      "version": "1.1.1",
       "members": [],
       "path": "research-code-hardening"
     },
@@ -1385,17 +1385,17 @@
       "path": "science-superpowers"
     },
     "scientific-manuscript-writing": {
-      "version": "1.1.1",
+      "version": "1.1.2",
       "members": [],
       "path": "scientific-manuscript-writing"
     },
     "scientific-problem-selection": {
-      "version": "1.1.0",
+      "version": "1.1.1",
       "members": [],
       "path": "scientific-problem-selection"
     },
     "scientific-prose-review": {
-      "version": "1.1.0",
+      "version": "1.1.1",
       "members": [],
       "path": "scientific-prose-review"
     },
@@ -1413,117 +1413,117 @@
       "path": "scientific-python-development"
     },
     "phi-deidentification": {
-      "version": "1.0.2",
+      "version": "1.0.3",
       "members": [],
       "path": "phi-deidentification"
     },
     "untrusted-content-reading": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "untrusted-content-reading"
     },
     "human-subjects-research-protocols": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "human-subjects-research-protocols"
     },
     "pharmacometrics-pkpd": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "pharmacometrics-pkpd"
     },
     "independent-review-loop": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "independent-review-loop"
     },
     "robustness-and-sensitivity-analysis": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "robustness-and-sensitivity-analysis"
     },
     "scientific-translation": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "scientific-translation"
     },
     "audio-transcription": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "audio-transcription"
     },
     "bench-assay-analysis": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "bench-assay-analysis"
     },
     "animal-research-protocols": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "animal-research-protocols"
     },
     "neuropsychological-assessment": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "neuropsychological-assessment"
     },
     "high-performance-python": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "high-performance-python"
     },
     "bibliometric-science-mapping": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "bibliometric-science-mapping"
     },
     "network-analysis": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "network-analysis"
     },
     "security-threat-model": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "security-threat-model"
     },
     "ml-experiment-campaign": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "ml-experiment-campaign"
     },
     "mechanistic-dynamic-modeling": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "mechanistic-dynamic-modeling"
     },
     "health-economic-evaluation": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "health-economic-evaluation"
     },
     "neuroimaging-analysis": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "neuroimaging-analysis"
     },
     "plain-language-science-communication": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "plain-language-science-communication"
     },
     "patent-drafting": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "patent-drafting"
     },
     "mathematical-derivation-and-proof": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "mathematical-derivation-and-proof"
     },
     "cancer-genomics": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [
         "cancer-genomics-somatic-signatures",
         "cancer-genomics-tumor-mutational-burden",
@@ -1535,87 +1535,87 @@
       "path": "bio-skills/cancer-genomics"
     },
     "research-data-cleaning": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "research-data-cleaning"
     },
     "pdf-pii-redaction": {
-      "version": "1.0.1",
+      "version": "1.0.2",
       "members": [],
       "path": "pdf-pii-redaction"
     },
     "remote-compute-runs": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "remote-compute-runs"
     },
     "health-equity-analysis": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "health-equity-analysis"
     },
     "biosecurity-dual-use-screening": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "biosecurity-dual-use-screening"
     },
     "email-inbox-triage": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "email-inbox-triage"
     },
     "cloud-account-hygiene": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "cloud-account-hygiene"
     },
     "manuscript-docx-typesetting": {
-      "version": "1.0.1",
+      "version": "1.0.2",
       "members": [],
       "path": "manuscript-docx-typesetting"
     },
     "spreadsheet-audit": {
-      "version": "1.0.1",
+      "version": "1.0.2",
       "members": [],
       "path": "spreadsheet-audit"
     },
     "latex-manuscript-workbench": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "latex-manuscript-workbench"
     },
     "clinical-trial-protocol-drafting": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "clinical-trial-protocol-drafting"
     },
     "protein-design": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "protein-design"
     },
     "cloning-construct-planning": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "cloning-construct-planning"
     },
     "drug-safety-pharmacovigilance": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "drug-safety-pharmacovigilance"
     },
     "target-and-indication-dossier": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "target-and-indication-dossier"
     },
     "lab-protocol-sop-writing": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "lab-protocol-sop-writing"
     },
     "pdf-accessibility": {
-      "version": "1.0.1",
+      "version": "1.0.2",
       "members": [],
       "path": "pdf-accessibility"
     },
@@ -1625,67 +1625,67 @@
       "path": "repo-sensitive-data-hygiene"
     },
     "researcher-profile-management": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "researcher-profile-management"
     },
     "target-trial-emulation": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "target-trial-emulation"
     },
     "data-management-sharing-plan": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "data-management-sharing-plan"
     },
     "research-environments-and-ci": {
-      "version": "1.0.1",
+      "version": "1.0.2",
       "members": ["research-ci", "research-containers", "research-environment-decision"],
       "path": "research-environments-and-ci"
     },
     "evidence-argument-map": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "evidence-argument-map"
     },
     "paper-reading-and-appraisal": {
-      "version": "1.0.1",
+      "version": "1.0.2",
       "members": [],
       "path": "paper-reading-and-appraisal"
     },
     "social-presence-manager": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "social-presence-manager"
     },
     "research-meeting-notes": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "research-meeting-notes"
     },
     "research-integrity-forensics": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "research-integrity-forensics"
     },
     "literature-landscape-review": {
-      "version": "1.0.1",
+      "version": "1.0.2",
       "members": [],
       "path": "literature-landscape-review"
     },
     "biomedical-ai-evaluation": {
-      "version": "1.0.3",
+      "version": "1.0.4",
       "members": [],
       "path": "biomedical-ai-evaluation"
     },
     "sql-duckdb-analytics": {
-      "version": "1.0.1",
+      "version": "1.0.2",
       "members": [],
       "path": "sql-duckdb-analytics"
     },
     "office-toolkit": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "members": [],
       "path": "office-toolkit"
     }
