@@ -184,7 +184,8 @@ describe('the receipt at the page text sizes', () => {
   const sentences = (name: string, size: number) => dry(name, () => size).problems;
   it.each([
     ['01-bars-sem', [], []],
-    ['C2a', ['0.88 (0.70 to 1.11)'], ['"No effect"']],
+    // Where the forest's numbers find a clear place at 360 depends on the size: five find none at 15 px, one at 20 px.
+    ['C2a', ['"0.61 (0.46 to 0.80)"'], ['"0.74 (0.63 to 0.87)"']],
     // Names on points are placed at the scene's size: at 20 px two more of the volcano's have no room at 360.
     ['09-volcano-slider', ['"163 up"', 'ISG15, CXCL10, CCNB1'], ['At 360px 1 name']],
   ] as const)('%s', (name, onlyAt20, goneAbove15) => {
@@ -1068,5 +1069,361 @@ describe('the twenty requests of the plot preflight', () => {
     expect(ticks).toContain('40,000');
     expect(ticks).toContain('20%');
     expect(ticks.filter((t) => t.endsWith(',d') || t.endsWith('%%'))).toEqual([]);
+  });
+});
+
+/**
+ * Round 3 of the figure acceptance: what models wrote in round 2. Words a script places were set where
+ * the model said, on curves, arrows and their own baselines; a band's name was written twice; and
+ * words another library uses for the same thing were refused.
+ */
+describe('words a script places', () => {
+  type Data = { table: unknown; script: string; controls?: unknown };
+  const at = (data: Data, width: number, look: Look = L) => {
+    const { fig } = kit.settled(data, run);
+    const sc = kit.scene(fig, { width, size: C.textSize(width), L: look });
+    return { sc, said: kit.check(fig, sc).said.join(' ') };
+  };
+  const both = (data: Data) => [760, 360].map((width) => ({ width, ...at(data, width) }));
+  const textOf = (w: Word) => [w.text].flat().join(' ');
+
+  it('stand clear of the curve they label', () => {
+    const data = {
+      table: 'dose,v\n1,97\n3,91\n10,75\n30,50\n100,23\n300,9\n1000,3',
+      script:
+        'plot({x: "dose", y: "v"}).line().points().x({log: true}).text([{dose: 30, v: 50, t: "IC50 = 30 nM"}], {x: "dose", y: "v", text: "t"})',
+    };
+    for (const { width, said } of both(data))
+      expect(said, `${width}px`).not.toMatch(/sits? on points or lines/);
+  });
+
+  it("stand past an arrow's tip, not on the arrow", () => {
+    const data = {
+      table: {
+        pts: 'pc1,pc2\n-0.4,0.3\n0.2,-0.5\n0.5,0.4\n-0.3,-0.2\n0.1,0.1',
+        load: 'name,x,y\nIL6,0.8,0.6\nTNF,-0.7,0.7\nALB,-0.6,-0.6\nCRP,0.9,-0.2',
+      },
+      script:
+        'plot(TABLE.pts, {x: "pc1", y: "pc2", aspect: 1}).points().links(TABLE.load.map((l) => ({x0: 0, y0: 0, x1: l.x, y1: l.y})), {x: ["x0", "x1"], y: ["y0", "y1"], arrow: true}).text(TABLE.load, {x: "x", y: "y", text: "name"})',
+    };
+    for (const { width, said } of both(data)) {
+      expect(said, `${width}px`).not.toMatch(/sits? on points or lines/);
+      expect(said, `${width}px`).not.toContain('axis line');
+    }
+  });
+
+  it('keep a ridge name off its own baseline', () => {
+    const data = {
+      table:
+        'g,x,y\nT cells,0,2\nT cells,2,2.9\nT cells,4,2.1\nT cells,6,2\nB cells,0,1\nB cells,2,1.2\nB cells,4,1.9\nB cells,6,1\nNK,0,0\nNK,2,0.7\nNK,4,0.2\nNK,6,0',
+      script:
+        'const names = [{g: "T cells", b: 2}, {g: "B cells", b: 1}, {g: "NK", b: 0}];\nplot({x: "x", y: "y", color: "g", legend: false}).area({series: "g"}).text(names, {x: () => 0, y: "b", text: "g", anchor: "start"}).y({hide: true})',
+    };
+    for (const { width, said, sc } of both(data)) {
+      expect(said, `${width}px`).not.toMatch(/sits? on points or lines/);
+      expect(said, `${width}px`).not.toContain('axis line');
+      // Each name stands above its own ridge: the order down the page is the order of the baselines.
+      const names = sc.words.filter((w) => w.role === 'name');
+      expect(names.sort((a, b) => a.box[1] - b.box[1]).map(textOf)).toEqual([
+        'T cells',
+        'B cells',
+        'NK',
+      ]);
+    }
+  });
+
+  it('write a band or rule name once when a text layer already prints it', () => {
+    const dosing = {
+      table: {
+        conc: 'day,c\n0,10\n1,7\n2,5\n3,3.5\n4,2.5\n5,9.8\n6,7\n7,5\n8,3.5\n9,2.4',
+        doses: 'start,end,label,lx,ly\n0,0.4,dose,0.2,11\n5,5.4,dose,5.2,11',
+      },
+      script:
+        'plot(TABLE.conc, {x: "day", y: "c"}).band(TABLE.doses, {x: ["start", "end"], name: "dose"}).line().text(TABLE.doses, {x: "lx", y: "ly", text: "label"})',
+    };
+    const bias = {
+      table: 'm,d\n80,2\n100,-3\n120,5\n150,1\n180,7\n200,-1\n230,3\n250,4',
+      script:
+        'plot({x: "m", y: "d"}).points().rule({y: 2.4, name: "Bias 2.4"}).text([{m: 250, d: 2.4, t: "Bias 2.4"}], {x: "m", y: "d", text: "t", anchor: "end", dy: -4})',
+    };
+    for (const width of [760, 360]) {
+      const words = (data: Data, text: string) =>
+        at(data, width).sc.words.filter((w) => textOf(w) === text).length;
+      expect(words(dosing, 'dose'), `${width}px`).toBe(2);
+      expect(words(bias, 'Bias 2.4'), `${width}px`).toBe(1);
+    }
+    // Bands of one name with no text of their own carry the name once, where it fits best.
+    const named = {
+      table: 'x,y\n0,1\n9,2',
+      script:
+        'plot({x: "x", y: "y"}).line().band({x: [1, 2], name: "dose"}).band({x: [5, 6], name: "dose"})',
+    };
+    expect(at(named, 760).sc.words.filter((w) => textOf(w) === 'dose').length).toBe(1);
+  });
+
+  it('read anchor "left" and "right" as start and end, and move a word off the axis line', () => {
+    const data = (anchor: string) => ({
+      table: 'day,c\n0,10\n5,2\n9,8',
+      script: `plot({x: "day", y: "c"}).line().text([{day: 0, c: 6, t: "dose"}], {x: "day", y: "c", text: "t", anchor: "${anchor}"})`,
+    });
+    expect(kit.dry(data('left'), run, { L }).receipt).toBe(
+      kit.dry(data('start'), run, { L }).receipt
+    );
+    expect(kit.dry(data('center'), run, { L }).receipt).toBe('Drawn: 1 line, 1 word.');
+    expect(kit.dry(data('right'), run, { L }).receipt).toBe(
+      kit.dry(data('end'), run, { L }).receipt
+    );
+    expect(kit.dry(data('top'), run, { L }).receipt).toMatch(
+      /text: anchor is "start", "middle" or "end", not "top"/
+    );
+  });
+
+  it('hold a dark word color to reading contrast on a dark ground', () => {
+    const dark = C.look('parchment', 'dark');
+    const data = {
+      table: 'x,y\n1,2\n2,3\n3,1',
+      script:
+        'plot({x: "x", y: "y"}).points().text([{x: 2, y: 1.5, t: "Pooled"}], {x: "x", y: "y", text: "t", color: "#202733"})',
+    };
+    const word = at(data, 760, dark).sc.words.find((w) => textOf(w) === 'Pooled') as Word & {
+      color: string;
+    };
+    expect(C.contrast(word.color, dark.ground)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe('a plot laid out from what a model asked', () => {
+  const said = (table: string, script: string) => kit.dry({ table, script }, run, { L }).receipt;
+
+  it('keeps a plot tall enough to read when its aspect would flatten it, and says so', () => {
+    const table = 'm,d\n80,-6\n100,-3\n120,5\n150,1\n180,7\n200,-1\n230,3\n250,10';
+    const receipt = said(table, 'plot({x: "m", y: "d", aspect: 1.4}).points()');
+    expect(receipt).toContain('plot: aspect 1.4 would make the plot');
+    expect(receipt).toContain('too short to read');
+    expect(receipt).toContain("for the plot's height give height, as plot({height: 300}).");
+  });
+
+  it('turns a y title on the main plot that would eat a quarter of its width', () => {
+    const { fig } = kit.settled(
+      {
+        table: 'm,d\n80,-6\n100,-3\n120,5\n150,1\n180,7\n200,-1\n230,3\n250,10',
+        script:
+          'plot({x: "m", y: "d", aspect: 1.4}).points().y("Difference, Meter B − Meter A (mg/dL)")',
+      },
+      run
+    );
+    for (const width of [760, 360]) {
+      const sc = kit.scene(fig, { width, size: C.textSize(width), L });
+      const title = sc.words.filter(
+        (w) => w.role === 'axis' && [w.text].flat().join(' ').includes('Meter')
+      );
+      expect(title.length, `${width}px`).toBeGreaterThan(0);
+      expect(
+        title.every((w) => w.turned),
+        `${width}px`
+      ).toBe(true);
+    }
+  });
+
+  it('says when a domain the script set cuts a line or an area', () => {
+    const table = 'x,y\n0,1\n1,2\n2,3\n3,4\n4,5';
+    expect(said(table, 'plot({x: "x", y: "y"}).line().x({domain: [0, 3]})')).toBe(
+      'Drawn: 1 line. line: 1 point of 5 lies outside the x domain [0, 3], so the line is cut there. Widen the domain or leave it out.'
+    );
+    expect(said(table, 'plot({x: "x", y: "y"}).area().y({domain: [0, 3]})')).toContain(
+      'area: 2 points of 5 lie outside the y domain [0, 3], so the area is cut there.'
+    );
+    expect(said(table, 'plot({x: "x", y: "y"}).line().x({domain: [0, 10]})')).toBe(
+      'Drawn: 1 line.'
+    );
+  });
+
+  it('reads any CSS color a script writes, and names one it cannot read', () => {
+    const table = 'x,y,g\n1,2,A\n2,3,B\n3,1,A';
+    const { fig } = kit.settled(
+      {
+        table,
+        script:
+          'plot({x: "x", y: "y", color: "g"}).points().line({color: "hsl(20, 60%, 50%)"}).colors({A: "rgb(59, 111, 182)", B: "var(--fig-series-2)"})',
+      },
+      run
+    );
+    const sc = kit.scene(fig, { width: 760, size: 18, L });
+    // hsl() is a color, not a group named "hsl(20, 60%, 50%)" with a name at its end.
+    expect(sc.words.filter((w) => w.role === 'end')).toEqual([]);
+    expect(said(table, 'plot({x: "x", y: "y"}).points({color: "rgb(59 111 182 / 50%)"})')).toBe(
+      'Drawn: 3 points.'
+    );
+    expect(said(table, 'plot({x: "x", y: "y"}).points().rule({y: 2.5, color: "blurple"})')).toBe(
+      'Drawn: 3 points, 1 reference line. The color "blurple" is not a color here, so it is drawn in ink. Give a word, as "steelblue", a hex, as "#3b6fb6", or rgb(59, 111, 182).'
+    );
+  });
+});
+
+describe('words other libraries use for the same thing', () => {
+  const TABLE = 'x,y,g,lo,hi\n1,2,A,1,3\n2,3,A,2,4\n3,1,B,0,2\n4,4,B,3,5\n5,2,C,1,3';
+  const drawn = (script: string) => {
+    const data = { table: TABLE, script };
+    const { fig } = kit.settled(data, run);
+    const sc = kit.scene(fig, { width: 760, size: 18, L }) as Scene & {
+      drawnBy: Map<unknown, number>;
+    };
+    return JSON.stringify({ ...sc, drawnBy: [...sc.drawnBy.values()] });
+  };
+  it.each([
+    ['plot({x: "x", y: "y"}).line({strokeWidth: 5.5})', 'plot({x: "x", y: "y"}).line({weight: 2})'],
+    ['plot({x: "x", y: "y"}).line({linewidth: 5.5})', 'plot({x: "x", y: "y"}).line({weight: 2})'],
+    ['plot({x: "x", y: "y"}).line({lwd: 5.5})', 'plot({x: "x", y: "y"}).line({weight: 2})'],
+    ['plot({x: "x", y: "y"}).line({width: 5.5})', 'plot({x: "x", y: "y"}).line({weight: 2})'],
+    ['plot({x: "x", y: "y"}).line({alpha: 0.5})', 'plot({x: "x", y: "y"}).line({opacity: 0.5})'],
+    ['plot({x: "x", y: "y", group: "g"}).line()', 'plot({x: "x", y: "y"}).line({series: "g"})'],
+    [
+      'plot({x: "x", y: "y", hover: ["g"]}).points()',
+      'plot({x: "x", y: "y"}).points({hover: ["g"]})',
+    ],
+    [
+      'plot({x: "x", y: "y"}).points({filter: (r) => r.g === "A"})',
+      'plot({x: "x", y: "y"}).points(TABLE.filter((r) => r.g === "A"))',
+    ],
+    [
+      'plot({x: "x", y: "y"}).points({filter: {g: ["A", "B"]}})',
+      'plot({x: "x", y: "y"}).points(TABLE.filter((r) => r.g !== "C"))',
+    ],
+    ['plot({x: "x", y: "y"}).points({jitter: 0.2})', 'plot({x: "x", y: "y"}).points()'],
+    ['plot({x: "x", y: "y"}).line({curve: "linear"})', 'plot({x: "x", y: "y"}).line()'],
+    [
+      'plot({x: "x", y: "y"}).line({curve: "stepAfter"})',
+      'plot({x: "x", y: "y"}).line({step: true})',
+    ],
+    ['plot({x: "g", y: "y"}).box({outliers: false})', 'plot({x: "g", y: "y"}).box()'],
+    [
+      'plot({x: "g", y: "y"}).bars({of: "mean", orientation: "vertical"})',
+      'plot({x: "g", y: "y"}).bars({of: "mean"})',
+    ],
+    [
+      'plot({x: "g", y: "y"}).bars({of: "mean", sort: false})',
+      'plot({x: "g", y: "y"}).bars({of: "mean"})',
+    ],
+    ['plot({x: "x", y: "y"}).text({label: "g"})', 'plot({x: "x", y: "y"}).text({text: "g"})'],
+    [
+      'plot({x: "x", y: "y"}).points().scale({x: {type: "log"}})',
+      'plot({x: "x", y: "y"}).points().x({log: true})',
+    ],
+    ['plot({x: "x", y: "y"}).points().xLog10()', 'plot({x: "x", y: "y"}).points().x({log: true})'],
+    [
+      'plot({x: "x", y: "y"}).points().x({tickFormat: ".1f"})',
+      'plot({x: "x", y: "y"}).points().x({format: ".1f"})',
+    ],
+    [
+      'plot({x: "x", y: "y"}).points().layer("line", {dash: true})',
+      'plot({x: "x", y: "y"}).points().line({dash: true})',
+    ],
+    [
+      'plot({x: "x", y: "y", color: "g"}).points().scaleColor({domain: ["A", "B"], range: ["steelblue", "orange"]})',
+      'plot({x: "x", y: "y", color: "g"}).points().colors({A: "steelblue", B: "orange"})',
+    ],
+    [
+      'plot({x: "x", y: "y"}).points().band([{start: 1, end: 2, label: "dose"}])',
+      'plot({x: "x", y: "y"}).points().band({x: [1, 2], name: "dose"})',
+    ],
+    [
+      'plot({x: "x", y: "y"}).points().band({xmin: 1, xmax: 2, label: "dose"})',
+      'plot({x: "x", y: "y"}).points().band({x: [1, 2], name: "dose"})',
+    ],
+    [
+      'plot({x: "x", y: "y"}).points().band({x1: 1, x2: 2})',
+      'plot({x: "x", y: "y"}).points().band({x: [1, 2]})',
+    ],
+  ])('%s draws what %s draws', (theirs, ours) => {
+    expect(drawn(theirs)).toBe(drawn(ours));
+  });
+
+  it.each([
+    [
+      'plot("points", {x: "x", y: "y"})',
+      'plot takes the options first and the layers after, as plot({x: "x", y: "y"}).points().',
+    ],
+    [
+      'plot({x: "x", y: "y", dash: true}).line()',
+      'plot has no option "dash"; give it to a layer, as .line({dash: true}).',
+    ],
+    [
+      'plot({x: "x", y: "y", frame: "g"}).points()',
+      'plot has no option "frame". For one picture for each "g", give data a control',
+    ],
+    [
+      'plot({x: "x", y: "y", panel: "g"}).points()',
+      'plot has no option "panel". For one panel for each "g", use facet, as facet(TABLE, "g", (rows, name) =>',
+    ],
+    [
+      'plot({x: "x", y: "y"}).points().facet("g")',
+      'For one panel for each value, use facet in place of plot',
+    ],
+    [
+      'plot({x: "x", y: "y"}).filter((r) => r.g === "A").points()',
+      'Give the layer its rows, as .points(TABLE.filter((r) => r.group === "A"))',
+    ],
+    [
+      'plot({x: "x", y: "y"}).points().rects([{x: 1, x2: 2}])',
+      'For a shaded range across the plot use .band({x: [1, 2], name: "Dose"})',
+    ],
+    [
+      'plot({x: "x", y: "y"}).points().marginalX()',
+      'A plot beside the main one goes on a side, as .above(plot({x: "x"}).hist(), {size: 0.25}).',
+    ],
+    ['plot({x: "x", y: "y"}).points().color("g")', 'Did you mean plot({color: "g"})?'],
+    ['plot({x: "x", y: "y"}).points().color("red")', 'Did you mean .points({color: "red"})?'],
+    [
+      'row(plot({x: "x", y: "y"}).points(), plot({x: "x", y: "y"}).line()).title("Two")',
+      'row() takes no .title(). The figure\'s title goes in data beside the script, as "title": "Two"',
+    ],
+    [
+      'plot({x: "x", y: "y"}).line({curve: "monotone"})',
+      'line: curve "monotone" bends the line between its points; a line here joins them straight, or in steps with step: true.',
+    ],
+    [
+      'plot({x: "x", y: "y"}).line({arrow: true})',
+      'line has no arrow; an arrow is a link from one place to another, as .links({',
+    ],
+    [
+      'plot({x: "g", y: "y"}).bars({sort: "descending"})',
+      "bars: names follow the rows' order, so sort the rows first, as .bars(TABLE.slice().sort((a, b) => b.value - a.value)).",
+    ],
+    [
+      'plot({x: "g", y: "y"}).box({outliers: true})',
+      'box draws no single points past its whiskers; to show every value add points, as .box().points().',
+    ],
+    [
+      'plot({x: "g", y: "y"}).box({position: 0.02})',
+      'box: position is "dodge" or "identity"; to move the marks off their place give shift, as shift: 0.02.',
+    ],
+    [
+      'plot({x: "g", y: "y"}).bars({of: "mean", orientation: "horizontal"})',
+      'bars: orientation "horizontal" puts the names on y, but they are on x. Give the names to the other axis, as .bars({x: "y", y: "g"}).',
+    ],
+    [
+      'plot({x: "x", y: "y"}).points().band([{a: 1, b: 2}])',
+      'band: give its rows a start and an end, as .band(rows, {x: ["start", "end"], name: "label"})',
+    ],
+    [
+      'plot({x: "x", y: "y"}).points().axis({x: {labels: true}})',
+      'axis: its labels are the values themselves',
+    ],
+  ])('%s is refused with the form that works', (script, form) => {
+    expect(kit.dry({ table: TABLE, script }, run, { L }).receipt).toContain(form);
+  });
+
+  it("writes a text layer's numbers in the format it gives", () => {
+    const { fig } = kit.settled(
+      {
+        table: 'x,y\n1,0.123\n2,0.456',
+        script: 'plot({x: "x", y: "y"}).text({text: "y", format: ".1f", dy: -12})',
+      },
+      run
+    );
+    const sc = kit.scene(fig, { width: 760, size: 18, L });
+    expect(sc.words.filter((w) => w.role === 'name').map((w) => [w.text].flat().join(' '))).toEqual(
+      ['0.1', '0.5']
+    );
   });
 });

@@ -655,6 +655,113 @@ describe('figure colors', () => {
   });
 });
 
+// Round 3 of the figure acceptance: two custom views threw "h.slice is not a function" when a model
+// gave the color helpers rgb(), a CSS name or a figure variable, and the figure drew nothing.
+describe('a color a script writes', () => {
+  const blue = '#3B6FB6';
+  it.each([
+    ['#3b6fb6', blue],
+    ['#3B6FB680', blue],
+    ['#abc', '#AABBCC'],
+    ['#abcd', '#AABBCC'],
+    ['rgb(59, 111, 182)', blue],
+    ['rgba(59,111,182,0.5)', blue],
+    ['rgb(59 111 182 / 50%)', blue],
+    ['rgb(23% 43.5% 71.4%)', blue],
+    ['hsl(210, 50%, 40%)', '#336699'],
+    ['hsla(210 50% 40% / 0.3)', '#336699'],
+    ['hsl(0.5833turn 50% 40%)', '#336699'],
+    ['steelblue', '#4682B4'],
+    ['SteelBlue', '#4682B4'],
+    ['dark-slate-grey', '#2F4F4F'],
+    ['lightgrey', '#D3D3D3'],
+    [[59, 111, 182], blue],
+    [[59, 111, 182, 0.5], blue],
+    [0x3b6fb6, blue],
+    [{ fill: '#3b6fb6', stroke: '#000000' }, blue],
+    ['var(--missing, #3b6fb6)', blue],
+  ] as const)('reads %j as one #RRGGBB', (given, hex) => {
+    expect(C.colorOf(given as never)).toBe(hex);
+  });
+
+  it('reads a figure variable as the look it is drawn in', () => {
+    for (const family of FAMILIES)
+      for (const mode of MODES) {
+        const L = C.look(family, mode);
+        expect(L.colorOf('var(--fig-series-1)'), `${family} ${mode}`).toBe(C.colorOf(L.series[0]));
+        expect(L.colorOf('var(--fig-series-2)')).toBe(C.colorOf(L.series[1]));
+        expect(L.colorOf('var(--fig-ink)')).toBe(C.colorOf(L.ink));
+        expect(L.colorOf('currentColor')).toBe(C.colorOf(L.ink));
+      }
+  });
+
+  it('keeps the transparency apart, from 0 to 1', () => {
+    expect(C.alphaOf('#3b6fb680')).toBeCloseTo(0.5, 2);
+    expect(C.alphaOf('#abc8')).toBeCloseTo(0.53, 2);
+    expect(C.alphaOf('rgba(59, 111, 182, 0.25)')).toBe(0.25);
+    expect(C.alphaOf('hsl(210 50% 40% / 40%)')).toBe(0.4);
+    expect(C.alphaOf([59, 111, 182, 0.7])).toBe(0.7);
+    for (const solid of ['#3b6fb6', 'steelblue', 'rgb(1, 2, 3)', null, 'nonsense'])
+      expect(C.alphaOf(solid as never)).toBe(1);
+  });
+
+  it('answers null for what is no color, and every helper draws it in ink without throwing', () => {
+    const cycle: Record<string, unknown> = {};
+    cycle.fill = cycle;
+    const odd: unknown[] = [
+      'blurple',
+      '',
+      'rgb(1, 2)',
+      'hsl(red)',
+      '#12345',
+      null,
+      undefined,
+      Number.NaN,
+      -1,
+      0x1000000,
+      [1, 2],
+      ['a', 'b', 'c'],
+      {},
+      cycle,
+      () => '#000000',
+      Symbol('blue'),
+      10n,
+      true,
+    ];
+    for (const mode of MODES) {
+      const L = C.look('parchment', mode);
+      for (const v of odd) {
+        const c = v as never;
+        expect(C.colorOf(c), String(typeof v)).toBeNull();
+        expect(L.edgeOf(c)).toBe(L.edgeOf(L.ink));
+        expect(L.lineOf(c)).toBe(L.lineOf(L.ink));
+        expect(L.wordOf(c)).toBe(L.wordOf(L.ink));
+        expect(L.body(c)).toEqual(L.body(L.ink));
+        expect(L.dot(c)).toEqual(L.dot(L.ink));
+        expect(L.inkOn(c)).toBe(L.inkOn(L.ink));
+        expect(C.mix(c, '#FFFFFF', 0.5)).toBe(C.mix(L.ink, '#FFFFFF', 0.5));
+        expect(Number.isFinite(C.contrast(c, L.ground))).toBe(true);
+      }
+    }
+  });
+
+  it('names each value it could not read, as written, once', () => {
+    const fresh = figureCore(S, measure);
+    const L = fresh.look('parchment', 'light');
+    expect(fresh.strays()).toEqual([]);
+    L.body('rgb(59, 111, 182)');
+    L.dot('steelblue');
+    expect(fresh.strays()).toEqual([]);
+    L.body('blurple');
+    L.edgeOf('blurple');
+    fresh.mix(['a', 'b', 'c'] as never, '#FFFFFF', 0.5);
+    const cycle: Record<string, unknown> = {};
+    cycle.fill = cycle;
+    L.dot(cycle as never);
+    expect(fresh.strays()).toEqual(['"blurple"', '["a","b","c"]', '[object Object]']);
+  });
+});
+
 // Live check, 2026-12-15: series seven and eight were both the Other gray, so Eta and Theta looked
 // alike and shared one entry in the key.
 describe('ten series', () => {

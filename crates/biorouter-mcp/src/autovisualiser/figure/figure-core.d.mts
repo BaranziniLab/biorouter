@@ -15,15 +15,19 @@ export interface Ticks { values: number[]; step: number; text: (string | string[
 export interface AxisLayout { plot: Plot; line: number; needs: number; grow: number; /** How far turned names push the plot in past its own numbers. */ inset: number; xTitle: string[]; yTitle: string[]; xTicks: Ticks; yTicks: Ticks; grid: boolean; band: number; x(v: number): number; y(v: number): number }
 /** SVG attributes for a filled mark: the fill a step nearer the ground, and a thin edge of its own hue. */
 export interface Body { fill: string; stroke: string; 'stroke-width': number }
+/** Any colour a script writes: #rgb, #rrggbb (with an alpha or not), rgb(), hsl(), a CSS name, var(--fig-...), {fill, stroke}, [r, g, b] or 0xRRGGBB. */
+export type AnyColor = string | number | number[] | { fill?: unknown; color?: unknown; stroke?: unknown } | null | undefined;
 export interface Look {
   ground: string; panel: string; ink: string; muted: string; hairline: string; fill: string; low: string; zero: string; focus: string; font: string; edge: string;
   series: string[]; lines: string[]; other: string; otherPoint: string; otherArea: string; link: string;
   up: string; down: string; high: string; negative: string; positive: string; onFill: string[];
-  colors(names: string[]): string[]; ramp(t: number): string; diverge(t: number): string; inkOn(hex: string): string;
-  /** The thin edge of a filled mark of colour `hex`. */ edgeOf(hex: string): string;
-  /** The line value of a series colour, which reaches 3:1 on the ground by itself. */ lineOf(hex: string): string;
-  dot(color: string): { fill: string; stroke: string };
-  /** A bar (`wide` false) or a slice or stacked layer (`wide` true, a further step nearer the ground). */ body(color: string, wide?: boolean): Body;
+  colors(names: string[]): string[]; ramp(t: number): string; diverge(t: number): string; inkOn(hex: AnyColor): string;
+  /** The thin edge of a filled mark of colour `hex`. */ edgeOf(hex: AnyColor): string;
+  /** The line value of a series colour, which reaches 3:1 on the ground by itself. */ lineOf(hex: AnyColor): string;
+  /** Words in a series' colour, moved toward the ink until they read as text. */ wordOf(hex: AnyColor): string;
+  dot(color: AnyColor): { fill: string; stroke: string };
+  /** A bar (`wide` false) or a slice or stacked layer (`wide` true, a further step nearer the ground). */ body(color: AnyColor, wide?: boolean): Body;
+  /** A script's colour read in this look (var(--fig-series-2) is its second series), or null when it is no colour. */ colorOf(c: AnyColor): string | null;
 }
 /** A mark the pointer and the keys reach: a point {x, y, r}, a bar or cell {box}, or a shape with its own `inside` test. */
 /** `label`: [cx, cy, r] of an empty middle (a ring's hole), where the reading is printed instead of beside the mark. */
@@ -39,7 +43,11 @@ export interface FigureCore {
   format(n: number, step?: number): string; ticks(min: number, max: number, length: number, every: number, room?: (text: string) => number): Ticks; domain(values: Iterable<number>, zero?: boolean): [number, number]; places(values: (number | null)[]): number;
   /** Text and title sizes step with the width (`type.text`, `type.title`; one number in the answer, from `places.chat`); one size for everything in a plot. */
   textSize(width: number): number; titleSize(width: number): number; height(width: number): number; diameter(count: number, width?: number): number;
-  mix(from: string, to: string, t: number): string; contrast(a: string, b: string): number; isQuiet(name: string): boolean;
+  /** Neither throws: a value that is no colour is drawn in the house ink and kept in `strays()`. */
+  mix(from: AnyColor, to: AnyColor, t: number): string; contrast(a: AnyColor, b: AnyColor): number; isQuiet(name: string): boolean;
+  /** A colour as #RRGGBB (in the last look made, for var(--fig-...)), or null. */ colorOf(c: AnyColor): string | null;
+  /** The transparency a colour was written with, from 0 to 1; 1 when it says none. */ alphaOf(c: AnyColor): number;
+  /** Every value a helper was given that is no colour, as written (cut at 40 characters). */ strays(): string[];
   /** One dash a line for `n` series: the style's own, then the dashed ones in turn for the gray lines past them. */
   dashes(n: number): string[];
   look(family: string, mode: Mode, place?: Place): Look;

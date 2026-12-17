@@ -108,9 +108,69 @@ export const figureCore = (S, measure) => {
   const diameter = (count, width = 720) => P.points.find((p) => count <= (p.upTo ?? Infinity)).diameter * (count > 300 && width < 480 ? P.narrowDense : 1);
 
   // Colour. Ramps are a straight line in OKLab; a label on a cell takes whichever of the two label inks reads better.
+  // A script writes colour in many forms, and every one is read as #RRGGBB: #rgb, #rgba, #rrggbb and #rrggbbaa (the alpha
+  // set aside, see `alphaOf`), rgb() and hsl() with commas or spaces, a CSS name, a figure variable (var(--fig-series-2),
+  // whose value is the look's), what body() and dot() answer ({fill, stroke}), [r, g, b] (0 to 255, or 0 to 1) and a number
+  // 0xRRGGBB. `colorOf` answers null for anything else; the helpers below never throw on one: they draw it in the house ink
+  // and keep it in `strays()`, so a figure can say which colour it did not read.
+  const CSS = Object.fromEntries('aliceblue f0f8ff antiquewhite faebd7 aqua 00ffff aquamarine 7fffd4 azure f0ffff beige f5f5dc bisque ffe4c4 black 000000 blanchedalmond ffebcd blue 0000ff blueviolet 8a2be2 brown a52a2a burlywood deb887 cadetblue 5f9ea0 chartreuse 7fff00 chocolate d2691e coral ff7f50 cornflowerblue 6495ed cornsilk fff8dc crimson dc143c cyan 00ffff darkblue 00008b darkcyan 008b8b darkgoldenrod b8860b darkgray a9a9a9 darkgreen 006400 darkkhaki bdb76b darkmagenta 8b008b darkolivegreen 556b2f darkorange ff8c00 darkorchid 9932cc darkred 8b0000 darksalmon e9967a darkseagreen 8fbc8f darkslateblue 483d8b darkslategray 2f4f4f darkturquoise 00ced1 darkviolet 9400d3 deeppink ff1493 deepskyblue 00bfff dimgray 696969 dodgerblue 1e90ff firebrick b22222 floralwhite fffaf0 forestgreen 228b22 fuchsia ff00ff gainsboro dcdcdc ghostwhite f8f8ff gold ffd700 goldenrod daa520 gray 808080 green 008000 greenyellow adff2f honeydew f0fff0 hotpink ff69b4 indianred cd5c5c indigo 4b0082 ivory fffff0 khaki f0e68c lavender e6e6fa lavenderblush fff0f5 lawngreen 7cfc00 lemonchiffon fffacd lightblue add8e6 lightcoral f08080 lightcyan e0ffff lightgoldenrodyellow fafad2 lightgray d3d3d3 lightgreen 90ee90 lightpink ffb6c1 lightsalmon ffa07a lightseagreen 20b2aa lightskyblue 87cefa lightslategray 778899 lightsteelblue b0c4de lightyellow ffffe0 lime 00ff00 limegreen 32cd32 linen faf0e6 magenta ff00ff maroon 800000 mediumaquamarine 66cdaa mediumblue 0000cd mediumorchid ba55d3 mediumpurple 9370db mediumseagreen 3cb371 mediumslateblue 7b68ee mediumspringgreen 00fa9a mediumturquoise 48d1cc mediumvioletred c71585 midnightblue 191970 mintcream f5fffa mistyrose ffe4e1 moccasin ffe4b5 navajowhite ffdead navy 000080 oldlace fdf5e6 olive 808000 olivedrab 6b8e23 orange ffa500 orangered ff4500 orchid da70d6 palegoldenrod eee8aa palegreen 98fb98 paleturquoise afeeee palevioletred db7093 papayawhip ffefd5 peachpuff ffdab9 peru cd853f pink ffc0cb plum dda0dd powderblue b0e0e6 purple 800080 rebeccapurple 663399 red ff0000 rosybrown bc8f8f royalblue 4169e1 saddlebrown 8b4513 salmon fa8072 sandybrown f4a460 seagreen 2e8b57 seashell fff5ee sienna a0522d silver c0c0c0 skyblue 87ceeb slateblue 6a5acd slategray 708090 snow fffafa springgreen 00ff7f steelblue 4682b4 tan d2b48c teal 008080 thistle d8bfd8 tomato ff6347 turquoise 40e0d0 violet ee82ee wheat f5deb3 white ffffff whitesmoke f5f5f5 yellow ffff00 yellowgreen 9acd32'.match(/\S+ \S+/g).map((p) => p.split(' ')));
+  const HEX6 = /^#[0-9a-f]{6}$/i, house = { vars: {}, ink: Object.values(S.families)[0]?.light?.ink ?? '#000000' }, strayed = new Set();
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const asHex = (rgb) => '#' + rgb.map((v) => Math.round(clamp(v, 0, 255)).toString(16).padStart(2, '0')).join('').toUpperCase();
+  const argsOf = (t) => t.split(/[\s,/]+/).filter(Boolean);
+  const hslHex = ([h, s, l]) => {
+    const a = s * Math.min(l, 1 - l), f = (n) => { const k = (n + h / 30) % 12; return 255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))); };
+    return asHex([f(0), f(8), f(4)]);
+  };
+  const colorOf = (c, vars = house.vars, depth = 0) => {
+    if (c == null || depth > 3) return null;
+    if (typeof c === 'number') return Number.isInteger(c) && c >= 0 && c <= 0xffffff ? asHex([c >> 16, (c >> 8) & 255, c & 255]) : null;
+    if (Array.isArray(c)) {
+      const v = c.slice(0, 3);
+      if (c.length < 3 || c.length > 4 || !v.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
+      return asHex(v.every((n) => n >= 0 && n <= 1) ? v.map((n) => n * 255) : v);
+    }
+    if (typeof c === 'object') { for (const k of ['fill', 'color', 'stroke']) { const h = colorOf(c[k], vars, depth + 1); if (h) return h; } return null; }
+    if (typeof c !== 'string') return null;
+    const s = c.trim().toLowerCase();
+    let m = /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(s);
+    if (m) return '#' + (m[1].length <= 4 ? [...m[1].slice(0, 3)].map((d) => d + d).join('') : m[1].slice(0, 6)).toUpperCase();
+    if ((m = /^var\(\s*(--[\w-]+)\s*(?:,(.*))?\)$/.exec(s))) return colorOf(vars[m[1]], vars, depth + 1) ?? colorOf(m[2], vars, depth + 1);
+    if ((m = /^rgba?\((.*)\)$/.exec(s))) {
+      const v = argsOf(m[1]).slice(0, 3).map((t) => (t.endsWith('%') ? parseFloat(t) * 2.55 : parseFloat(t)));
+      return v.length === 3 && v.every(Number.isFinite) ? asHex(v) : null;
+    }
+    if ((m = /^hsla?\((.*)\)$/.exec(s))) {
+      const [h, sat, l] = argsOf(m[1]), turn = { turn: 360, rad: 180 / Math.PI, grad: 0.9 }[/[a-z]+$/.exec(h ?? '')?.[0]] ?? 1;
+      const v = [((parseFloat(h) * turn) % 360 + 360) % 360, parseFloat(sat) / 100, parseFloat(l) / 100];
+      return v.every(Number.isFinite) ? hslHex([v[0], clamp(v[1], 0, 1), clamp(v[2], 0, 1)]) : null;
+    }
+    const w = s.replace(/[\s_-]/g, '').replace(/grey/g, 'gray');
+    return CSS[w] ? '#' + CSS[w].toUpperCase() : ['currentcolor', 'inherit', 'ink'].includes(w) ? colorOf(vars['--fig-ink'] ?? house.ink, {}, depth + 1) : null;
+  };
+  // The transparency a colour was written with (#3b6fb680, rgba(...)), from 0 to 1; 1 when it says none.
+  const alphaOf = (c) => {
+    if (typeof c !== 'string') return Array.isArray(c) && c.length === 4 && c[3] >= 0 && c[3] <= 1 ? c[3] : 1;
+    const s = c.trim().toLowerCase(), h = /^#(?:[0-9a-f]{3}([0-9a-f])|[0-9a-f]{6}([0-9a-f]{2}))$/.exec(s);
+    if (h) return parseInt(h[1] ? h[1] + h[1] : h[2], 16) / 255;
+    const m = /^(?:rgb|hsl)a?\((.*)\)$/.exec(s), a = m && argsOf(m[1])[3];
+    const v = a == null ? NaN : a.endsWith('%') ? parseFloat(a) / 100 : parseFloat(a);
+    return Number.isFinite(v) ? clamp(v, 0, 1) : 1;
+  };
+  // A colour as #RRGGBB, or the house ink for one that is not a colour, kept so the figure can name it.
+  const toneOf = (c, vars = house.vars, ink = house.ink) => {
+    if (typeof c === 'string' && HEX6.test(c)) return c;
+    const h = colorOf(c, vars);
+    if (h) return h;
+    let said;
+    try { said = typeof c === 'function' ? 'a function' : JSON.stringify(c) ?? String(c); } catch { said = Object.prototype.toString.call(c); } // a cycle or a BigInt
+    strayed.add(said.slice(0, 40));
+    return ink;
+  };
+  const strays = () => [...strayed];
   const dec = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
   const enc = (v) => (v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055);
-  const linear = (h) => [1, 3, 5].map((i) => dec(parseInt(h.slice(i, i + 2), 16) / 255));
+  const linear = (c) => { const h = toneOf(c); return [1, 3, 5].map((i) => dec(parseInt(h.slice(i, i + 2), 16) / 255)); };
   const luminance = (h) => linear(h).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
   const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
   const lab = (h) => {
@@ -119,7 +179,7 @@ export const figureCore = (S, measure) => {
     return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
   };
   const mix = (from, to, t) => {
-    const a = lab(from), b = lab(to), [L, M, N] = a.map((v, i) => v + (b[i] - v) * t);
+    const a = lab(from), b = lab(to), [L, M, N] = a.map((v, i) => v + (b[i] - v) * (Number.isFinite(t) ? t : 0));
     const l = (L + 0.3963377774 * M + 0.2158037573 * N) ** 3, m = (L - 0.1055613458 * M - 0.0638541728 * N) ** 3, s = (L - 0.0894841775 * M - 1.291485548 * N) ** 3;
     return '#' + [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s]
       .map((v) => Math.round(255 * enc(Math.min(1, Math.max(0, v)))).toString(16).padStart(2, '0')).join('').toUpperCase();
@@ -135,27 +195,37 @@ export const figureCore = (S, measure) => {
   const look = (family, mode, place = 'chat') => {
     const M = S.modes[mode], own = S.families[family] ?? S.families.parchment, F = own[mode];
     const ground = place === 'panel' ? F.panel : F.ground, same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+    // The figure's variables, as the page sets them (--fig-ink, --fig-series-1...), so var(--fig-series-2) reads as this look's.
+    const vars = Object.fromEntries([
+      ...Object.entries({ ...F, ...M, ground }).filter(([k, v]) => typeof v === 'string' && ['ground', 'ink', 'muted', 'hairline', 'fill', 'focus', 'other', 'up', 'down'].includes(k)).map(([k, v]) => ['--fig-' + k, v]),
+      ...M.series.map((c, i) => [`--fig-series-${i + 1}`, c]),
+    ]);
+    Object.assign(house, { vars, ink: F.ink });
+    // Every helper below reads any colour a script writes in this look; one that is no colour is drawn in the ink.
+    const tone = (c) => toneOf(c, vars, F.ink);
     const at = (hex) => M.series.findIndex((c) => same(c, hex));
     // The thin edge of a filled mark: its own hue, a step nearer the ink in light and the ground in dark.
-    const edgeOf = (hex) => (same(hex, M.other) || same(hex, M.otherPoint) || same(hex, M.otherArea) ? (mode === 'light' ? M.other : ground) : mix(hex, mode === 'light' ? F.ink : ground, P.edge[mode]));
+    const edgeOf = (c) => { const hex = tone(c); return same(hex, M.other) || same(hex, M.otherPoint) || same(hex, M.otherArea) ? (mode === 'light' ? M.other : ground) : mix(hex, mode === 'light' ? F.ink : ground, P.edge[mode]); };
     // A line or a stroke of colour has no edge, so it takes the series' line value, which reaches 3:1 itself.
-    const lineOf = (hex) => { const i = at(hex); return i >= 0 ? M.lines?.[i] ?? hex : same(hex, M.up) ? M.upLine ?? hex : same(hex, M.down) ? M.downLine ?? hex : hex; };
+    const lineOf = (c) => { const hex = tone(c), i = at(hex); return i >= 0 ? M.lines?.[i] ?? hex : same(hex, M.up) ? M.upLine ?? hex : same(hex, M.down) ? M.downLine ?? hex : hex; };
     return {
       ...F, ...M, ground, font: own.font,
       edge: mode === 'light' ? F.ink : ground,
       edgeOf, lineOf,
       // Words in a series' colour: its line value, moved toward the ink until it reads as text.
-      wordOf: (hex) => { let c = lineOf(hex); for (let t = 1; contrast(c, ground) < 4.5 && t <= 10; t++) c = mix(lineOf(hex), F.ink, t / 10); return c; },
+      wordOf: (hex) => { const own = lineOf(hex); let c = own; for (let t = 1; contrast(c, ground) < 4.5 && t <= 10; t++) c = mix(own, F.ink, t / 10); return c; },
       // A quiet name never uses up a colour, so the group being shown is always the first one.
       colors: (names) => { let i = 0; return names.map((n) => (isQuiet(n) || i >= M.series.length ? M.other : M.series[i++])); }, // past the tenth, gray: a repeated hue would name two series alike
       ramp: (t) => mix(F.low, M.high, Math.min(1, Math.max(0, t))),
       diverge: (t) => mix(F.zero, t < 0 ? M.negative : M.positive, Math.min(1, Math.abs(t))),
-      inkOn: (hex) => (contrast(M.onFill[0], hex) >= contrast(M.onFill[1], hex) ? M.onFill[0] : M.onFill[1]),
+      inkOn: (c) => { const hex = tone(c); return contrast(M.onFill[0], hex) >= contrast(M.onFill[1], hex) ? M.onFill[0] : M.onFill[1]; },
       // A point: its colour with the thin edge. The grey background group gets a lighter body and a grey edge.
-      dot: (color) => (same(color, M.other) ? { fill: M.otherPoint, stroke: mode === 'light' ? M.other : ground } : { fill: color, stroke: edgeOf(color) }),
+      dot: (c) => { const color = tone(c); return same(color, M.other) ? { fill: M.otherPoint, stroke: mode === 'light' ? M.other : ground } : { fill: color, stroke: edgeOf(color) }; },
       // A bar: the hue a step nearer the ground, so a block is never louder than a line, and its edge. A slice or a
       // stacked layer (`wide`) is a field, a further step nearer, since it fills much of the plot.
-      body: (color, wide = false) => (same(color, M.other) ? { fill: M.otherArea, stroke: edgeOf(M.other), 'stroke-width': P.areaEdge } : { fill: mix(ground, color, (wide ? P.region ?? P.area : P.area)[mode]), stroke: edgeOf(color), 'stroke-width': P.areaEdge }),
+      body: (c, wide = false) => { const color = tone(c); return same(color, M.other) ? { fill: M.otherArea, stroke: edgeOf(M.other), 'stroke-width': P.areaEdge } : { fill: mix(ground, color, (wide ? P.region ?? P.area : P.area)[mode]), stroke: edgeOf(color), 'stroke-width': P.areaEdge }; },
+      // The same reading for a script's own colour: #RRGGBB in this look, or null.
+      colorOf: (c) => colorOf(c, vars),
     };
   };
 
@@ -197,6 +267,7 @@ export const figureCore = (S, measure) => {
   };
   // Does a box [x0, y0, x1, y1] touch a segment? Tested along it, close enough for a label `pad` px off a line.
   const crosses = (b, [p, q], pad = 3) => {
+    if (Math.max(p.x, q.x) <= b[0] - pad || Math.min(p.x, q.x) >= b[2] + pad || Math.max(p.y, q.y) <= b[1] - pad || Math.min(p.y, q.y) >= b[3] + pad) return false;
     const n = Math.max(2, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) / 3));
     for (let i = 0; i <= n; i++) { const x = p.x + ((q.x - p.x) * i) / n, y = p.y + ((q.y - p.y) * i) / n; if (x > b[0] - pad && x < b[2] + pad && y > b[1] - pad && y < b[3] + pad) return true; }
     return false;
@@ -348,5 +419,5 @@ export const figureCore = (S, measure) => {
     return `Tell me about ${what}:\n${some.map(told).join('\n')}${inside.length > 20 ? `\nand ${format(inside.length - 20, 1)} more` : ''}`.slice(0, 1900);
   };
 
-  return { parts, widthOf, wrap, namesFit, turnOf, namesStand, printedEvery, runOf, format, ticks, domain, places, textSize, titleSize, height, diameter, mix, contrast, isQuiet, dashes, look, box, swarm, spread, crosses, placeNames, layout, nearest, told, placeLabel, within, rangeWords, question };
+  return { parts, widthOf, wrap, namesFit, turnOf, namesStand, printedEvery, runOf, format, ticks, domain, places, textSize, titleSize, height, diameter, mix, contrast, colorOf, alphaOf, strays, isQuiet, dashes, look, box, swarm, spread, crosses, placeNames, layout, nearest, told, placeLabel, within, rangeWords, question };
 };

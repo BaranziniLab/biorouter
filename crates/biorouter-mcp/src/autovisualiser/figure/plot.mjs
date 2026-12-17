@@ -228,8 +228,9 @@ export const plotKit = (C, S, LW) => {
     plot: 'plot takes no opacity; give it to a layer, as .points({opacity: 0.5}).',
   };
   // Other libraries' words for an option that has another name here, offered as "Did you mean".
-  const MEANT = { alpha: 'opacity', transparency: 'opacity' };
+  const MEANT = { transparency: 'opacity' };
   const ALIAS = {
+    alpha: 'opacity',
     colour: 'color',
     fill: 'color',
     stroke: 'color',
@@ -257,7 +258,75 @@ export const plotKit = (C, S, LW) => {
   const ALIAS_ON = {
     rule: { label: 'name', text: 'name', xintercept: 'x', yintercept: 'y' },
     band: { label: 'name', text: 'name' },
+    text: { label: 'text' },
+    axis: { tickFormat: 'format', tickformat: 'format', label: 'title' },
   };
+  // A line's width in pixels (strokeWidth, linewidth, lwd) is a weight here: times the layer's usual width.
+  const PX_WIDTH = ['strokeWidth', 'stroke_width', 'strokewidth', 'lineWidth', 'linewidth', 'line_width', 'lwd', 'width'];
+  const BASE_WIDTH = { line: M.line, links: M.boxLine, errors: M.boxLine, ellipse: M.line * 0.75 };
+  // The words another library gives where a layer has none, each said back with what does the job here.
+  const NOT_HERE = {
+    curve: [
+      ['line', 'area'],
+      (who, v) =>
+        `${who}: curve ${quoted(v)} bends the line between its points; a line here joins them straight, or in steps with step: true. Leave curve out.`,
+    ],
+    arrow: [
+      ['line', 'area'],
+      (who) =>
+        `${who} has no arrow; an arrow is a link from one place to another, as .links({x: "x0", y: "y0", x2: "x1", y2: "y1", arrow: true}).`,
+    ],
+    sort: [
+      ['bars', 'points', 'box'],
+      (who) => `${who}: names follow the rows' order, so sort the rows first, as .${who}(TABLE.slice().sort((a, b) => b.value - a.value)).`,
+    ],
+    outliers: [['box'], () => 'box draws no single points past its whiskers; to show every value add points, as .box().points().'],
+    labels: [
+      ['axis'],
+      () => 'axis: its labels are the values themselves; give names: ["A", "B"] for the order of names, or format for numbers, as format: "%".',
+    ],
+    frame: [
+      ['plot'],
+      (who, v) =>
+        `plot has no option "frame". For one picture for each ${quoted(v)}, give data a control, as controls: [{name: "frame", type: "frames", values: [...]}], and draw the rows of VALUE.frame, as plot(TABLE.filter((r) => r[${quoted(v)}] === VALUE.frame), {...}).`,
+    ],
+    panel: [
+      ['plot'],
+      (who, v) =>
+        `plot has no option "panel". For one panel for each ${quoted(v)}, use facet, as facet(TABLE, ${quoted(v)}, (rows, name) => plot(rows, {x: "x", y: "y"}).points()).`,
+    ],
+  };
+  NOT_HERE.frames = NOT_HERE.animate = NOT_HERE.frame;
+  NOT_HERE.facet = NOT_HERE.facets = NOT_HERE.panels = NOT_HERE.panel;
+  // Another library's two ends of a range, read as one range on that axis: {xmin: 1, xmax: 2} is {x: [1, 2]}.
+  const SPANS = [
+    ['x1', 'x2', 'x'],
+    ['xmin', 'xmax', 'x'],
+    ['x0', 'x1', 'x'],
+    ['xstart', 'xend', 'x'],
+    ['start', 'end', 'x'],
+    ['from', 'to', 'x'],
+    ['x', 'x2', 'x'],
+    ['y1', 'y2', 'y'],
+    ['ymin', 'ymax', 'y'],
+    ['y0', 'y1', 'y'],
+    ['y', 'y2', 'y'],
+  ];
+  const spans = (o) => {
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return o;
+    const out = { ...o };
+    for (const [a, b, k] of SPANS)
+      if (out[a] != null && out[b] != null && !Array.isArray(out[a]) && !Array.isArray(out[k])) {
+        const v = [out[a], out[b]];
+        delete out[a];
+        delete out[b];
+        out[k] = v;
+      }
+    return out;
+  };
+  const FILTER = Symbol('filter'),
+    ORIENT = Symbol('orientation');
+  const LAYERS = ['points', 'line', 'area', 'bars', 'errors', 'box', 'density', 'hist', 'tiles', 'text', 'links', 'fit', 'ellipse'];
   // A value a refusal says back, cut at 40 characters so a long one cannot fill the message.
   const quoted = (v) => {
     const s = typeof v === 'function' ? 'a function' : (JSON.stringify(v) ?? String(v)),
@@ -295,6 +364,72 @@ export const plotKit = (C, S, LW) => {
     const out = {},
       takes = TAKES[who];
     for (let [k, v] of Object.entries(given ?? {})) {
+      // A plot's group and hover are its layers' own, as each layer that takes them inherits them.
+      if (who === 'plot' && ['group', 'series', 'hover'].includes(k)) {
+        out[k === 'hover' ? 'hover' : 'series'] = v;
+        continue;
+      }
+      // An ellipse is a line too, and takes a line's weight.
+      if (k === 'weight' && who === 'ellipse') {
+        if (!(typeof v === 'number' && v > 0))
+          stop(`ellipse: weight is a number above 0, times the usual width; it is ${JSON.stringify(v)}.`);
+        out.weight = v;
+        continue;
+      }
+      if (PX_WIDTH.includes(k) && !takes.includes(k) && BASE_WIDTH[who]) {
+        if (!(typeof v === 'number' && v > 0)) stop(`${who}: ${k} is a width in pixels, as 2; it is ${quoted(v)}.`);
+        out.weight = Math.round((v / BASE_WIDTH[who]) * 100) / 100;
+        continue;
+      }
+      // A layer's filter keeps the rows it is true of, as giving the layer TABLE.filter(...) does.
+      if (k === 'filter' && LAYERS.includes(who)) {
+        if (typeof v !== 'function' && !(v && typeof v === 'object' && !Array.isArray(v)))
+          stop(`${who}: filter is a function of a row, as filter: (r) => r.group === "A"; it is ${quoted(v)}.`);
+        out[FILTER] = v;
+        continue;
+      }
+      // Which way bars or clouds stand comes from the axis of names; a script that says so is read against it.
+      if (k === 'orientation' && ['bars', 'box', 'density', 'hist'].includes(who)) {
+        const w = lower(String(v));
+        out[ORIENT] = ['v', 'vertical', 'x', 'columns'].includes(w)
+          ? 'vertical'
+          : ['h', 'horizontal', 'y', 'rows'].includes(w)
+            ? 'horizontal'
+            : stop(`${who}: orientation is "vertical" or "horizontal", not ${quoted(v)}.`);
+        continue;
+      }
+      // Points on an axis of names spread by themselves, never at random; jitter asks for that.
+      if (k === 'jitter' && who === 'points') continue;
+      if (k === 'outliers' && who === 'box' && [false, 'false', 'none', 'hide'].includes(v)) continue;
+      if (k === 'sort' && who === 'bars' && [false, 'none', 'given'].includes(v)) continue;
+      if (k === 'curve' && ['line', 'area'].includes(who)) {
+        const w = lower(String(v)).replace(/[-_ ]/g, '');
+        if (['linear', 'straight', 'curvelinear'].includes(w)) continue;
+        if (['step', 'stepafter', 'hv', 'curvestepafter'].includes(w)) {
+          out.step = true;
+          continue;
+        }
+      }
+      // A text layer's number format is the axis's: a d3 format (".1f"), a unit to follow each number, or a function.
+      if (k === 'format' && who === 'text') {
+        out.format =
+          typeof v === 'function'
+            ? v
+            : typeof v === 'string' && /[$,.~]/.test(v) && NUMBER_FORMAT.test(v)
+              ? numberFormat('text', v)
+              : typeof v === 'string'
+                ? (n) => `${n}${v}`
+                : stop(`text: format is a unit, as "%", a number format, as ".1f", or a function; it is ${quoted(v)}.`);
+        continue;
+      }
+      if (k === 'anchor' && who === 'text') {
+        const w = lower(String(v)).trim();
+        const a = { start: 'start', left: 'start', end: 'end', right: 'end', middle: 'middle', center: 'middle', centre: 'middle' }[w];
+        if (!a) stop(`text: anchor is "start", "middle" or "end", not ${quoted(v)}.`);
+        out.anchor = a;
+        continue;
+      }
+      if (NOT_HERE[k]?.[0].includes(who) && !takes.includes(k)) stop(NOT_HERE[k][1](who, v));
       // A bar starts at zero; another library's baseline of zero says so, and any other baseline is a bar with two ends.
       if (who === 'bars' && ['baseline', 'base', 'y0'].includes(k)) {
         if (v === 0 || v === '0') continue;
@@ -313,6 +448,8 @@ export const plotKit = (C, S, LW) => {
           out.dodge = false;
           continue;
         }
+        if (typeof v === 'number')
+          stop(`${who}: position is "dodge" or "identity"; to move the marks off their place give shift, as shift: ${v}.`);
         if (['stack', 'fill'].includes(w) && takes.includes('stack')) {
           out.stack = w === 'fill' ? 'share' : true;
           continue;
@@ -343,7 +480,10 @@ export const plotKit = (C, S, LW) => {
           : takes.includes(ALIAS[k])
             ? ALIAS[k]
             : null;
-      if (!to && k === 'opacity' && NO_OPACITY[who]) stop(NO_OPACITY[who]);
+      if (!to && (k === 'opacity' || ALIAS[k] === 'opacity') && NO_OPACITY[who]) stop(NO_OPACITY[who]);
+      // A layer's word in plot() goes to the layer, as the refusal writes it.
+      const theirs = !to && who === 'plot' && ['line', 'points', 'bars', 'links', 'area'].find((n) => TAKES[n].includes(k));
+      if (theirs) stop(`plot has no option "${k}"; give it to a layer, as .${theirs}({${k}: ${quoted(v)}}).`);
       if (to === 'dash' && (k === 'linetype' || k === 'lty')) v = lineType(who, k, v);
       if (!to) {
         const meant = takes.includes(MEANT[k]) ? MEANT[k] : near(k, takes);
@@ -539,6 +679,34 @@ export const plotKit = (C, S, LW) => {
       if (w.title != null) o.title(w.title);
       return o.plot.api;
     },
+    // .scale({x: {type: "log"}}) and .axis({y: {label}}) name the axis inside; each axis is read as .x() and .y() read it.
+    scale: (o, name, spec) => {
+      if (!spec || typeof spec !== 'object' || (spec.x == null && spec.y == null))
+        stop(`.${name}() takes each axis by name, as .${name}({x: {type: "log"}}); here that is .x({log: true}).`);
+      for (const k of ['x', 'y']) if (spec[k] != null) scaled(k)(o, name, spec[k]);
+      return o.plot.api;
+    },
+    xlog10: scale('x', { log: true }),
+    ylog10: scale('y', { log: true }),
+    // Another library's color scale for the groups is .colors(): {A: "red"}, or a domain and a range side by side.
+    scalecolor: (o, name, v) => {
+      const m =
+        v && Array.isArray(v.domain) && Array.isArray(v.range)
+          ? Object.fromEntries(v.domain.map((d, i) => [d, v.range[i % v.range.length]]))
+          : v && typeof v.values === 'object' && !Array.isArray(v.values)
+            ? v.values
+            : v && typeof v === 'object' && !Array.isArray(v)
+              ? v
+              : stop(`.${name}() is .colors() here, with each group's color, as .colors({A: "steelblue", B: "orange"}).`);
+      return o.colors(m);
+    },
+    // .layer("line", {...}) is the layer by its name.
+    layer: (o, name, type, ...a) => {
+      const t = typeof type === 'string' ? (SAME[lower(type)] ?? lower(type)) : null;
+      if (!LAYERS.includes(t))
+        stop(`.${name}() takes a layer's name, as .${name}("line"), which is .line(); ${quoted(type)} is not one.`);
+      return o[t](...a);
+    },
     // .legend(false) is plot({legend: false}): every layer that does not say otherwise stays out of the key.
     legend: (o, name, v) => {
       const w = typeof v === 'string' ? lower(v) : v,
@@ -551,8 +719,22 @@ export const plotKit = (C, S, LW) => {
       return p.api;
     },
   };
+  ADAPT.axis = ADAPT.axes = ADAPT.scales = ADAPT.scale;
+  ADAPT.xlog = ADAPT.xlog10;
+  ADAPT.ylog = ADAPT.ylog10;
+  for (const n of ['colorscale', 'scalecolour', 'scale_color_manual', 'scale_colour_manual', 'scale_fill_manual'])
+    ADAPT[n] = ADAPT.scalecolor;
+  // .color("group") colors by a column, which plot() says; .color("red") is one color for a layer.
+  FORMS.color = FORMS.colour = (v) =>
+    typeof v === 'string' && !literal(v) ? `plot({color: ${q(v)}})` : `.points({color: ${q(v ?? 'steelblue')}})`;
   // Look-alikes that mean something else: Observable Plot's X forms run along the other axis. The refusal writes ours.
   const NOT_SAME = {
+    filter: 'Give the layer its rows, as .points(TABLE.filter((r) => r.group === "A")), or filter in its options, as .points({filter: (r) => r.group === "A"}).',
+    facet: 'For one panel for each value, use facet in place of plot, as facet(TABLE, "group", (rows, name) => plot(rows, {x: "x", y: "y"}).points()).',
+    rects:
+      'For a shaded range across the plot use .band({x: [1, 2], name: "Dose"}); for boxes from data give bars both ends, as .bars({x: ["start", "end"], y: "name"}).',
+    marginalx: 'A plot beside the main one goes on a side, as .above(plot({x: "x"}).hist(), {size: 0.25}).',
+    marginaly: 'A plot beside the main one goes on a side, as .right(plot({y: "y"}).hist(), {size: 0.25}).',
     barx: 'For bars along x, give x the numbers and y the names: .bars({x: "value", y: "name"}).',
     linex:
       'A line here joins its points in x order; to join them in y order, sort the rows by y and give order: "given", as .line({x: "value", y: "depth", order: "given"}).',
@@ -560,6 +742,9 @@ export const plotKit = (C, S, LW) => {
       'An area here runs along x and fills from zero up to y, as .area({x: "day", y: "count"}); for an area between two lines give it y and y2.',
     textx: 'Give text both places, as .text({x: "value", y: "name", text: "label"}).',
   };
+  NOT_SAME.facet_wrap = NOT_SAME.facet_grid = NOT_SAME.panel = NOT_SAME.panels = NOT_SAME.facet;
+  NOT_SAME.xhistogram = NOT_SAME.marginal = NOT_SAME.marginalx;
+  NOT_SAME.yhistogram = NOT_SAME.marginaly;
   const HUES = { blue: 0, orange: 1, terracotta: 1, green: 2, purple: 3, rose: 4, pink: 4, brown: 5, gold: 5 };
   // A color word is one the look layer knows (its hues: navy, teal, terracotta...), or one of the short list when it is absent.
   const WORD = (c) => {
@@ -569,12 +754,16 @@ export const plotKit = (C, S, LW) => {
   // #444 is #444444, as CSS reads it.
   const full = (c) =>
     typeof c === 'string' && /^#[0-9a-f]{3}$/i.test(c) ? '#' + [...c.slice(1)].map((h) => h + h).join('') : c;
+  // A figure variable (var(--fig-series-2)) is a color too; its value comes with the look, at drawing time.
+  const FIG_VAR = /^\s*var\(\s*--fig-[\w-]+\s*(,.*)?\)\s*$/i;
   const literal = (c) =>
     typeof c === 'string' &&
     (/^#[0-9a-f]{6}$/i.test(full(c)) ||
       Object.hasOwn(HUES, lower(c)) ||
       !!WORD(c) ||
-      ['ink', 'black', 'muted', 'gray', 'grey', 'light'].includes(lower(c)));
+      ['ink', 'black', 'muted', 'gray', 'grey', 'light'].includes(lower(c)) ||
+      FIG_VAR.test(c) ||
+      (C.colorOf(c) != null && !/^\s*(currentcolor|inherit)\s*$/i.test(c)));
   const SHAPE_WORDS = [
     'circle',
     'square',
@@ -789,13 +978,28 @@ export const plotKit = (C, S, LW) => {
       const who = type,
         fn = typeof args[0] === 'function' ? args.shift() : null,
         own = args.length && isTable(args[0]) ? args.shift() : undefined;
-      const opt = words(type, args[0]),
-        given = fn ? null : (own ?? p.given);
+      const opt = words(type, args[0]);
+      let given = fn ? null : (own ?? p.given);
       // plot({legend: false}) keeps every layer's groups out of the key, unless a layer says otherwise.
       if (opt.legend === undefined && p.base.legend === false) opt.legend = false;
+      // A group or hover given to plot() is its layers' own.
+      for (const k of ['series', 'hover'])
+        if (opt[k] === undefined && p.base[k] !== undefined && TAKES[type].includes(k)) opt[k] = p.base[k];
+      if (opt[FILTER] && !fn) {
+        const f = opt[FILTER],
+          t0 = table(given, who);
+        if (typeof f !== 'function')
+          for (const c of Object.keys(f)) if (!t0.names.includes(c)) stop(`${who}: filter: no column "${c}". ${columnsOf(t0)}`);
+        const keep =
+          typeof f === 'function'
+            ? f
+            : (r) => Object.entries(f).every(([c, want]) => (Array.isArray(want) ? want.includes(r[c]) : r[c] === want));
+        given = t0.rows.filter((r, i) => keep(r, i));
+        if (!given.length) note(`${who}: filter kept no rows, so it draws nothing.`);
+      }
       if (!fn) countRows(p, type, opt, given);
       const t = fn ? null : table(given, who),
-        l = { type, p, t, fn, opt, as: opt.as, from: own === undefined ? 'plot' : 'own' };
+        l = { type, p, t, fn, opt, as: opt.as, from: own === undefined ? 'plot' : 'own', orient: opt[ORIENT] };
       for (const k of ['x', 'y']) {
         const inherited = opt[k] === undefined,
           spec0 = inherited ? p.base[k] : opt[k],
@@ -873,6 +1077,20 @@ export const plotKit = (C, S, LW) => {
     };
 
     const plot = (...args) => {
+      // A layer's name first, as plot("points", {x, y}), is the plot and then that layer.
+      if (typeof args[0] === 'string' && !isTable(args[0])) {
+        const n = lower(args[0]).replace(/^(geom_|mark_)/, ''),
+          t = SAME[n] ?? n,
+          o = args[1] && typeof args[1] === 'object' ? args[1] : {},
+          written = `{${Object.entries(o)
+            .map(([k, v]) => `${k}: ${quoted(v)}`)
+            .join(', ')}}`;
+        stop(
+          LAYERS.includes(t)
+            ? `plot takes the options first and the layers after, as plot(${written}).${t}().`
+            : `plot takes a table, then options, as plot(TABLE, {x: "x", y: "y"}); ${quoted(args[0])} is neither.`
+        );
+      }
       const given = args.length && isTable(args[0]) ? args.shift() : input,
         base = words('plot', args[0]);
       const p = {
@@ -989,8 +1207,20 @@ export const plotKit = (C, S, LW) => {
           return p.api;
         },
         band: (...args) => {
+          // Rows of ranges alone, as .band([{start: 1, end: 2, label: "Dose"}]), are its own table with their columns.
+          const first = Array.isArray(args[0]) && args[0][0] && typeof args[0][0] === 'object' ? args[0][0] : null;
+          if (args.length === 1 && first) {
+            const k = Object.keys(first),
+              pair = SPANS.find(([a, b]) => k.includes(a) && k.includes(b)),
+              name = ['name', 'label', 'text'].find((n) => k.includes(n));
+            if (!pair)
+              stop(
+                `band: give its rows a start and an end, as .band(rows, {x: ["start", "end"], name: "label"}); these rows have ${listed(k.map((c) => `"${c}"`))}.`
+              );
+            args = [args[0], { [pair[2]]: [pair[0], pair[1]], ...(name && { name }) }];
+          }
           const own = args.length > 1 && isTable(args[0]) ? args.shift() : undefined,
-            w = words('band', args[0]),
+            w = words('band', spans(args[0])),
             k = w.x != null ? 'x' : 'y',
             r = w[k];
           if (!Array.isArray(r) || r.length !== 2) stop('band: give it a range, as .band({x: [2, 5], name: "IC50"}).');
@@ -1083,6 +1313,11 @@ export const plotKit = (C, S, LW) => {
       (...kids) => {
         const o = kids.length && !kids.at(-1)?.plot && !kids.at(-1)?.dir ? kids.pop() : {},
           node = { dir, kids: kids.flat().map((k) => k?.plot ?? (k?.dir ? k : stop(`${dir}: give it plots.`))), ...o };
+        // The figure's title is data's; a panel's is its plot's.
+        node.title ??= (t) =>
+          stop(
+            `${dir === 'row' ? 'row' : 'column'}() takes no .title(). The figure's title goes in data beside the script, as "title": ${quoted(t)}; a panel's goes on its plot, as plot({...}).points().title("A").`
+          );
         node.kids.forEach((k) => placed.add(k));
         made.push(node);
         return node;
@@ -1173,6 +1408,9 @@ export const plotKit = (C, S, LW) => {
           high: at(l.height, row, i),
         }));
         l.lit = typeof l.color?.fixed === 'string' && literal(l.color.fixed) ? l.color.fixed : null;
+        // A color written with its transparency (#3b6fb680, rgba(...)) gives the layer that opacity, unless it says its own.
+        const clear = l.lit ? C.alphaOf(l.lit) : 1;
+        if (clear < 1 && TAKES[l.type]?.includes('opacity') && l.opt.opacity == null) l.opt.opacity = Math.round(clear * 100) / 100;
       }
     for (const p of all)
       for (const l of p.layers)
@@ -1438,6 +1676,14 @@ export const plotKit = (C, S, LW) => {
         flat = X.kind !== 'names' && Y.kind === 'names'; // flat: the bars lie on their side
       p.flat = flat;
       p.cat = X.kind === 'names' ? 'x' : Y.kind === 'names' ? 'y' : null;
+      // orientation is read against the axis of names: vertical bars stand on names along x.
+      for (const l of p.layers)
+        if (l.orient && p.cat && p.cat !== (l.orient === 'vertical' ? 'x' : 'y')) {
+          const [a, b] = [l.x?.col ?? p.base.x, l.y?.col ?? p.base.y].map(quoted);
+          stop(
+            `${l.type}: orientation "${l.orient}" puts the names on ${p.cat === 'x' ? 'y' : 'x'}, but they are on ${p.cat}. Give the names to the other axis, as .${l.type}({x: ${b}, y: ${a}}).`
+          );
+        }
       const cat = p.cat,
         val = cat === 'x' ? 'y' : cat === 'y' ? 'x' : null;
       const seat = (it) => `${cat ? it[cat] : it.x}|${it.g ?? ''}`;
@@ -2115,17 +2361,23 @@ export const plotKit = (C, S, LW) => {
     const tickStyle = look.on ? look.style('tick', null, { size, color: L.ink }) : { size, color: L.ink },
       ts = tickStyle.size;
 
-    // Colors: the groups in order; a script's colors() may say a word or a hex; a look lies over both.
-    const hue = (c) =>
-      c == null
-        ? null
-        : /^#/.test(c)
-          ? full(c)
-          : Object.hasOwn(HUES, lower(c))
-            ? L.series[HUES[lower(c)]]
-            : WORD(c)
-              ? wordTone(WORD(c))
-              : ({ ink: L.ink, black: L.ink, muted: L.muted, light: L.otherArea }[lower(c)] ?? L.other);
+    // Colors: the groups in order; a script's colors() may say a word, a hex, rgb(), hsl(), a figure variable or [r, g, b];
+    // a look lies over all of them. One that is no color is drawn in ink, and the receipt names it.
+    const hue = (c) => {
+      if (c == null) return null;
+      if (typeof c === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c.trim())) return full(c.trim());
+      const w = typeof c === 'string' ? lower(c).trim() : null;
+      if (w != null && Object.hasOwn(HUES, w)) return L.series[HUES[w]];
+      if (w != null && WORD(c)) return wordTone(WORD(c));
+      const named = w == null ? null : { ink: L.ink, black: L.ink, muted: L.muted, light: L.otherArea, gray: L.other, grey: L.other }[w];
+      if (named) return named;
+      const h = L.colorOf ? L.colorOf(c) : C.colorOf(c);
+      if (h) return h;
+      note(
+        `The color ${quoted(c)} is not a color here, so it is drawn in ink. Give a word, as "steelblue", a hex, as "#3b6fb6", or rgb(59, 111, 182).`
+      );
+      return L.ink;
+    };
     // A hue word is the palette's own color of that hue when one is near (navy is not; blue is), else that hue made at the
     // palette's lightness and moved until it reads 3:1 on the ground. A CSS name is kept as given.
     const readable = (h) => {
@@ -2381,14 +2633,14 @@ export const plotKit = (C, S, LW) => {
             ).map(textW)
           ),
           yt0 = !hideY && titled(Y);
-        // A title longer than its plot is tall is written flat beside it. On a short side plot a flat title wider than a
-        // quarter of the figure would take the plot's room, so there it is turned, in up to three lines that fit the side.
+        // A title longer than its plot is tall is written flat beside it. A flat title wider than a quarter of the figure
+        // would take the plot's room, so it is turned instead, in up to three lines that fit the side.
         const flat = yt0 ? C.widthOf(yt0, size) : 0,
           turned = yt0 ? C.wrap(yt0, H + 40, size).lines : [];
         p.flatY =
           !!yt0 &&
           flat > H + 24 &&
-          !(p.sideOf && flat > width * 0.25 && turned.length <= 3 && turned.every((t) => C.widthOf(t, size) <= H + 40));
+          !(flat > width * 0.25 && turned.length <= 3 && turned.every((t) => C.widthOf(t, size) <= H + 40));
         p.tickW = tw;
         m.l = hideY
           ? A.tick
@@ -2530,12 +2782,18 @@ export const plotKit = (C, S, LW) => {
             `plot: aspect is a number above 0, one unit on y over one unit on x; it is ${JSON.stringify(p.base.aspect)}.`
           );
         if (X.kind === 'names' || Y.kind === 'names') stop('plot: aspect needs number axes on both sides.');
-        const want = w * a * ((Y.domain[1] - Y.domain[0]) / (X.domain[1] - X.domain[0]));
+        const want = w * a * ((Y.domain[1] - Y.domain[0]) / (X.domain[1] - X.domain[0])),
+          // A plot too short to read its points and its names is drawn taller: a quarter of its width, 140 px at least.
+          least = Math.min(w * 1.4, Math.max(140, w * 0.25));
         if (want > w * 1.4)
           note(
             `plot: aspect ${a} would make the plot ${(want / w).toFixed(1)} times as tall as wide; it is drawn 1.4 times, so y is shortened.`
           );
-        return Math.max(80, Math.min(w * 1.4, want));
+        if (want < least)
+          note(
+            `plot: aspect ${a} would make the plot ${Math.round(want)} px tall, too short to read; it is drawn ${Math.round(least)} px tall, so y is stretched. aspect is one unit on y over one unit on x; for the plot's height give height, as plot({height: 300}).`
+          );
+        return Math.max(least, Math.min(w * 1.4, want));
       }
       return own == null ? usual : own > 10 ? own : usual * own;
     };
@@ -3061,6 +3319,14 @@ export const plotKit = (C, S, LW) => {
         );
       const own = [],
         segments = [],
+        // The edges of areas, curves and ellipses, and the ends of links with the way each points, for the placer below.
+        edges = [],
+        tips = [],
+        chain = (pts) =>
+          pts.slice(1).map((q, i) => [
+            { x: pts[i][0], y: pts[i][1] },
+            { x: q[0], y: q[1] },
+          ]),
         seats = new Map(),
         outside = new Map(),
         flat = new Map(),
@@ -3069,11 +3335,120 @@ export const plotKit = (C, S, LW) => {
           o.n++;
           o[k]++;
         },
-        boxes = [];
+        boxes = [],
+        // A line or area runs past a domain the script set: the part past it is cut, and the receipt says so.
+        cutBy = (l, pts) => {
+          for (const [px, py] of pts)
+            if (!inX(px) && p.ax.x.spec.domain) lost(l, 'x');
+            else if (!inY(py) && p.ax.y.spec.domain) lost(l, 'y');
+        };
       const mark = (m) => {
         m.axes = axesInfo;
         own.push(m);
         return m;
+      };
+      // The placer. A word a script or a rule places stands where it crosses nothing: no drawn point, line, edge of an area
+      // or curve, and no other word. Points and lines go in a grid the first time a word asks, once every layer is drawn.
+      const CELL = 32;
+      let grid = null;
+      const cellsOf = (b, f) => {
+        for (let i = Math.floor(b[0] / CELL); i <= Math.floor(b[2] / CELL); i++)
+          for (let j = Math.floor(b[1] / CELL); j <= Math.floor(b[3] / CELL); j++) f(i + ',' + j);
+      };
+      const gridOf = () => {
+        if (grid) return grid;
+        grid = new Map();
+        const add = (b, v) => cellsOf(b, (k) => (grid.get(k) ?? grid.set(k, []).get(k)).push(v));
+        for (const m of own)
+          if (!m.box && !m.soft && Number.isFinite(m.x) && Number.isFinite(m.y)) {
+            const r = m.r ?? 3;
+            add([m.x - r, m.y - r, m.x + r, m.y + r], m);
+          }
+        for (const q of [...segments, ...edges])
+          if (q.every((v) => Number.isFinite(v.x) && Number.isFinite(v.y)))
+            add(
+              [Math.min(q[0].x, q[1].x), Math.min(q[0].y, q[1].y), Math.max(q[0].x, q[1].x), Math.max(q[0].y, q[1].y)],
+              q
+            );
+        return grid;
+      };
+      // How many points and lines a box crosses, kept `gap` px from lines and `near` px from points.
+      // A line through a word strikes it out, so a line counts for more than a point behind it when nothing is clear.
+      const crossing = (b, gap = 2, near = gap, lineCost = 1) => {
+        const seen = new Set();
+        let n = 0;
+        cellsOf([b[0] - gap, b[1] - gap, b[2] + gap, b[3] + gap], (k) => {
+          for (const v of gridOf().get(k) ?? []) {
+            if (seen.has(v)) continue;
+            seen.add(v);
+            const r = (v.r ?? 3) + near;
+            if (Array.isArray(v)) n += C.crosses(b, v, gap) ? lineCost : 0;
+            else if (v.x + r > b[0] && v.x - r < b[2] && v.y + r > b[1] && v.y - r < b[3]) n++;
+          }
+        });
+        return n;
+      };
+      // Inside the plot, off its axis lines; a word may reach into the margin on the right where no side plot stands.
+      const roomRight = (p.sides ?? []).some((q) => q.where === 'right') ? 0 : Math.max(0, (o.r ?? 0) - 2),
+        inPlot = (b) =>
+          b[0] >= plot.left + 2 &&
+          b[2] <= plot.right + roomRight - 1 &&
+          b[1] >= plot.top - 2 &&
+          b[3] <= plot.bottom - 2 &&
+          !(at.reserved ?? []).some((q) => meets(q, b));
+      // The places a word may take around its point (ax, ay), three steps out in eight directions, nearest to where the
+      // script put it (its center gx, gy) first. Below counts as farther, unless the script moved the word down: a word
+      // under its point reads as the name of what is under it. A word at the end of a link stands past its tip, along it.
+      const DIRS = [
+        [0, -1],
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+        [1, -1],
+        [-1, -1],
+        [1, 1],
+        [-1, 1],
+      ];
+      const placesAround = (ax, ay, w, s, [gx, gy] = [ax, ay], down = false) => {
+        // A place that would cross the plot's side is slid back inside it.
+        const h = s * 1.05,
+          lo = plot.left + 2 + w / 2,
+          hi = plot.right + roomRight - 1 - w / 2,
+          at = (x0, cy) => {
+            const cx = lo <= hi ? Math.min(hi, Math.max(lo, x0)) : x0;
+            return {
+              x: cx,
+              y: cy - h / 2 + s * 0.82,
+              anchor: 'middle',
+              size: s,
+              box: [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2],
+            };
+          },
+          dot = own.find((m) => !m.box && !m.soft && Math.abs(m.x - ax) < 1 && Math.abs(m.y - ay) < 1),
+          r = dot ? (dot.r ?? 3) : 0,
+          out = [];
+        const tip = tips.find((t) => Math.abs(t.x - ax) < 1.5 && Math.abs(t.y - ay) < 1.5);
+        if (tip) {
+          const d = 4 + (tip.head ? s * 0.4 : 0) + (Math.abs(tip.ux) * w) / 2 + (Math.abs(tip.uy) * h) / 2;
+          out.push(at(ax + tip.ux * d, ay + tip.uy * d));
+        }
+        const ring = [];
+        for (const g of [4, 4 + s / 2, 4 + s])
+          for (const [ux, uy] of DIRS) {
+            const cx = ux ? ax + ux * (g + r + w / 2) : gx,
+              cy = uy ? ay + uy * (g + r + h / 2) : gy,
+              far = (uy > 0) !== down && uy !== 0 ? 1.2 * s : 0;
+            ring.push([Math.hypot(cx - gx, cy - gy) + far, at(cx, cy)]);
+          }
+        // Then a line or two farther above or below, for a long word where every near place crosses a curve.
+        const farther = [];
+        for (const g of [4 + 2 * s, 4 + 3 * s])
+          for (const uy of [-1, 1]) {
+            const cy = ay + uy * (g + r + h / 2);
+            farther.push([Math.abs(cy - gy) + ((uy > 0) !== down ? 1.2 * s : 0), at(gx, cy)]);
+          }
+        const near = (q) => q.sort((a, b) => a[0] - b[0]).map((v) => v[1]);
+        return [...out, ...near(ring), ...near(farther)];
       };
       // A layer's own opacity is where its marks start; a look may change it from there.
       const faded = (l, base) => (l.opt?.opacity != null ? { ...base, opacity: l.opt.opacity } : base);
@@ -3132,7 +3507,7 @@ export const plotKit = (C, S, LW) => {
         drawing = l;
         const k = l.x ? 'x' : 'y',
           [a, b] = l[k].map((v) => (k === 'x' ? x : y)(tidy(v))).sort((q, r) => q - r),
-          c = l.color ? (literal(l.color) ? hue(l.color) : (toneOf.get(l.color) ?? L.ink)) : L.ink;
+          c = l.color ? (literal(l.color) ? hue(l.color) : (toneOf.get(l.color) ?? hue(l.color))) : L.ink;
         const gone = l[k].find((v) => !Number.isFinite((k === 'x' ? x : y)(tidy(v))));
         if (gone !== undefined) {
           unplaced(l, k, gone);
@@ -3179,6 +3554,7 @@ export const plotKit = (C, S, LW) => {
                   : [x(it.x), y(it.y)]
               );
               raw = sorted;
+              cutBy(l, pts);
             }
             if (l.opt.step) pts = stepped(pts);
             const color = l.fn
@@ -3216,6 +3592,7 @@ export const plotKit = (C, S, LW) => {
                   { x: q[0], y: q[1] },
                 ])
               );
+            else edges.push(...chain(pts));
             if (!l.fn) {
               const silent =
                 l.series || (dots && p.layers.some((q) => q.type === 'points' && q.items?.length && q.t === l.t));
@@ -3258,6 +3635,10 @@ export const plotKit = (C, S, LW) => {
               color = colorOf(l, items[0]),
               st = look.on ? look.style('area', l.units.get(g), faded(l, { color })) : faded(l, { color });
             if (st.hidden) continue;
+            cutBy(
+              l,
+              sorted.map((it) => [x(it.x), y(range ? it.y[1] : (it.span?.[1] ?? it.y))])
+            );
             let hi = sorted.map((it) => [x(it.x), hold(y(range ? it.y[1] : (it.span?.[1] ?? it.y)))]),
               lo = sorted.map((it) => [
                 x(it.x),
@@ -3267,6 +3648,7 @@ export const plotKit = (C, S, LW) => {
               hi = stepped(hi);
               lo = stepped(lo);
             }
+            edges.push(...chain(hi), ...(range ? chain(lo) : []));
             ops.push({
               op: range ? 'wash' : l.opt.stack ? 'region' : 'field',
               d: path([...hi, ...lo.reverse()]) + 'Z',
@@ -3515,6 +3897,7 @@ export const plotKit = (C, S, LW) => {
                     ];
               d = path([...pts, ...foot]) + 'Z';
             }
+            edges.push(...chain(pts));
             // Over a histogram a density is its outline only, in ink (or its group's line color), so the bars stay seen.
             if (l.counts && !cat) {
               ops.push({
@@ -3548,6 +3931,7 @@ export const plotKit = (C, S, LW) => {
                 : faded(l, { color, width: M.line });
             if (st.hidden) continue;
             const pts = it.curve.map((c) => [x(c[0]), y(c[1])]);
+            edges.push(...chain(pts));
             ops.push(
               {
                 op: 'wash',
@@ -3841,11 +4225,13 @@ export const plotKit = (C, S, LW) => {
             const color = colorOf(l, it),
               st = styled(l, it, { color, width: M.line * 0.75 });
             if (st.hidden) continue;
+            const ring = it.ring.map(([a, b]) => [x(a), y(b)]);
+            edges.push(...chain([...ring, ring[0]]));
             ops.push({
               op: 'line',
               d: path(it.ring.map(([a, b]) => [x(a), y(b)])) + 'Z',
               stroke: L.lineOf(st.color),
-              width: st.width ?? M.line * 0.75,
+              width: (st.width ?? M.line * 0.75) * Math.min(3, l.opt.weight ?? 1),
               dash: st.dash ?? dashOf(l.dash?.fixed, 'ellipse'),
               opacity: st.opacity,
               s: s0(it),
@@ -3867,7 +4253,12 @@ export const plotKit = (C, S, LW) => {
               continue;
             }
             const arrow = l.arrow?.get(it.row, it.i),
-              wide = (st.width ?? M.boxLine) * (l.opt.weight ?? 1);
+              wide = (st.width ?? M.boxLine) * (l.opt.weight ?? 1),
+              run = Math.hypot(b[0] - a[0], b[1] - a[1]);
+            if (run > 0) {
+              const [ux, uy] = [(b[0] - a[0]) / run, (b[1] - a[1]) / run];
+              tips.push({ x: b[0], y: b[1], ux, uy, head: !!arrow }, { x: a[0], y: a[1], ux: -ux, uy: -uy });
+            }
             let d = `M${a[0]} ${a[1]}L${b[0]} ${b[1]}`;
             if (arrow) {
               const back = arrow === '-' || arrow === -1 || arrow === 'start',
@@ -3910,11 +4301,13 @@ export const plotKit = (C, S, LW) => {
             // Each word with its place in data units, and the bar it stands on when it is written at a bar's top.
             const entries = [];
             for (const it of l.items) {
-              const t = String(l.text ? (tidy(l.text.get(it.row, it.i)) ?? '') : (it.name ?? ''));
+              const raw = l.text ? tidy(l.text.get(it.row, it.i)) : it.name,
+                t = String(typeof raw === 'number' && l.opt.format ? l.opt.format(raw) : (raw ?? ''));
               if (!t) continue;
               const st = styled(l, it, {
                 size,
-                color: it.g !== undefined ? L.wordOf(colorOf(l, it)) : l.lit ? hue(l.lit) : L.ink,
+                // A word's own color is held to reading contrast on this ground, as a group's is: dark ink stays readable in dark.
+                color: it.g !== undefined ? L.wordOf(colorOf(l, it)) : l.lit ? L.wordOf(hue(l.lit)) : L.ink,
               });
               if (st.hidden) continue;
               const q0 = cat && l.dodged ? slot(l, it).c : null,
@@ -3940,7 +4333,7 @@ export const plotKit = (C, S, LW) => {
                 lost(l, inX(cx) ? 'y' : 'x');
                 continue;
               }
-              entries.push({ it, t, st, cx, cy, bar: bar || null });
+              entries.push({ it, t, st, cx, cy, ax: cx - (l.opt.dx ?? 0), ay: cy - (l.opt.dy ?? 0), bar: bar || null });
             }
             // A word at a bar's top sits on it, or just inside when there is no room above. Turned, it reads upward from
             // the bar's top, or downward inside a bar tall enough to hold it. Above the plot there is the room the margins
@@ -4054,7 +4447,35 @@ export const plotKit = (C, S, LW) => {
                   !(e.bar && bars.some((b) => b !== e.bar && meets(b.box, s.box, 0.5)))
                 );
               };
+              // A word on no bar stands where the script put it when that crosses nothing, or at the first place around its
+              // point that does. With none, it keeps a place clear of other words, over a line or a point if it must (the
+              // check names it), and where the script put it last of all.
+              const clearOfWords = (s) => !words.some((q) => meets(q.box, s.box, -2));
               for (const e of entries) {
+                if (!e.bar) {
+                  const given = spot(e, level),
+                    w = C.widthOf(e.t, e.st.size),
+                    middle = given ? [(given.box[0] + given.box[2]) / 2, (given.box[1] + given.box[3]) / 2] : [e.cx, e.cy],
+                    around = placesAround(e.ax, e.ay, w, e.st.size, middle, (l.opt.dy ?? 0) > 0),
+                    all = [given, ...around].filter(Boolean),
+                    // The script's own place may stand outside the plot, but not on an axis line.
+                    onAxis = (b) =>
+                      (inkY0 && b[0] < plot.left + 1 && b[2] > plot.left - 1) ||
+                      (inkX0 && b[1] < plot.bottom + 1 && b[3] > plot.bottom - 3),
+                    may = (q) => free(q, e) && (q === given ? !onAxis(q.box) : inPlot(q.box));
+                  // The first place that crosses nothing, else the one that crosses least.
+                  const open = all.filter((q) => may(q) && clearOfWords(q)),
+                    costs = open.map((q) => crossing(q.box, 2, 2, 3)),
+                    least = costs.length ? costs.indexOf(Math.min(...costs)) : -1;
+                  const s = least >= 0 ? open[least] : given && free(given, e) ? given : null;
+                  if (!s) {
+                    dropped.push(e);
+                    continue;
+                  }
+                  put.push(s.box);
+                  placed.push({ e, s });
+                  continue;
+                }
                 let s = spot(e, level);
                 // A count that has no room turned may still stand flat at the same size (the tallest bar's, above it).
                 if (level.turn && e.bar && !(s && free(s, e))) {
@@ -4150,13 +4571,13 @@ export const plotKit = (C, S, LW) => {
             v = (k === 'x' ? x : y)(tidy(l[k])),
             st = look.on
               ? look.style('rule', null, {
-                  color: l.color ? (literal(l.color) ? hue(l.color) : toneOf.get(String(l.color))) : L.ink,
+                  color: l.color ? (literal(l.color) ? hue(l.color) : (toneOf.get(String(l.color)) ?? hue(l.color))) : L.ink,
                   width: M.rule,
                   dash:
                     l.dash === false ? null : l.dash == null || l.dash === true ? M.ruleDash : dashOf(l.dash, 'rule'),
                 })
               : {
-                  color: l.color ? (literal(l.color) ? hue(l.color) : (toneOf.get(String(l.color)) ?? L.ink)) : L.ink,
+                  color: l.color ? (literal(l.color) ? hue(l.color) : (toneOf.get(String(l.color)) ?? hue(l.color))) : L.ink,
                   width: M.rule,
                   dash:
                     l.dash === false ? null : l.dash == null || l.dash === true ? M.ruleDash : dashOf(l.dash, 'rule'),
@@ -4189,25 +4610,31 @@ export const plotKit = (C, S, LW) => {
                 ]
           );
           if (l.name)
-            (at.later ??= []).push(() =>
-              settleWord(
-                l.name,
-                k === 'x'
-                  ? [
-                      [v + 6, plot.top + size * 0.8, 'start'],
-                      [v - 6, plot.top + size * 0.8, 'end'],
-                      [v + 6, plot.bottom - size * 0.6, 'start'],
-                      [v - 6, plot.bottom - size * 0.6, 'end'],
-                    ]
-                  : [
-                      [plot.right, v - 6, 'end'],
-                      [plot.left + 6, v - 6, 'start'],
-                      [plot.right, v + size, 'end'],
-                      [plot.left + 6, v + size, 'start'],
-                    ],
-                l.color ? L.wordOf(st.color) : L.ink,
-                'rule'
-              )
+            (at.later ??= []).push(
+              () =>
+                printed(l.name) ||
+                settleWord(
+                  l.name,
+                  k === 'x'
+                    ? [
+                        [v + 6, plot.top + size * 0.8, 'start'],
+                        [v - 6, plot.top + size * 0.8, 'end'],
+                        [v + 6, plot.bottom - size * 0.6, 'start'],
+                        [v - 6, plot.bottom - size * 0.6, 'end'],
+                        [v + 6, (plot.top + plot.bottom) / 2 + size * 0.3, 'start'],
+                        [v - 6, (plot.top + plot.bottom) / 2 + size * 0.3, 'end'],
+                      ]
+                    : [
+                        [plot.right, v - 6, 'end'],
+                        [plot.left + 6, v - 6, 'start'],
+                        [plot.right, v + size, 'end'],
+                        [plot.left + 6, v + size, 'start'],
+                        [(plot.left + plot.right) / 2, v - 6, 'middle'],
+                        [(plot.left + plot.right) / 2, v + size, 'middle'],
+                      ],
+                  l.color ? L.wordOf(st.color) : L.ink,
+                  'rule'
+                )
             );
         } else if (l.type === 'draw') {
           const pen = {
@@ -4283,6 +4710,8 @@ export const plotKit = (C, S, LW) => {
         }
       }
       drawing = null;
+      // A rule's or a band's name takes the first of its places that crosses nothing (the placer's points, lines and edges,
+      // the bars, the words, the room kept for a figure's key), else the one that crosses least.
       const settleWord = (text, spots, color, role) => {
         const w = C.widthOf(text, size),
           box = ([a, b, t]) => {
@@ -4290,30 +4719,26 @@ export const plotKit = (C, S, LW) => {
             return [l, b - size * 0.85, l + w, b + size * 0.25];
           };
         const hits = (b) =>
-          own.filter((m) =>
-            m.box
-              ? m.box[0] < b[2] && m.box[2] > b[0] && m.box[1] < b[3] && m.box[3] > b[1]
-              : m.x + (m.r ?? 3) > b[0] && m.x - (m.r ?? 3) < b[2] && m.y + (m.r ?? 3) > b[1] && m.y - (m.r ?? 3) < b[3]
-          ).length +
+          own.filter((m) => m.box && m.box[0] < b[2] && m.box[2] > b[0] && m.box[1] < b[3] && m.box[3] > b[1]).length +
+          crossing(b, 1, 0) +
           40 *
             words.filter((q) => q.box[0] < b[2] + 2 && q.box[2] > b[0] - 2 && q.box[1] < b[3] && q.box[3] > b[1])
               .length +
-          segments.filter((q) => C.crosses(b, q, 1)).length +
           (b[0] < 0 || b[2] > width ? 50 : 0) +
+          // Past the plot's sides a name crosses the axis line or the key.
+          (b[0] < plot.left + 1 || b[2] > Math.max(plot.right, width) - 1 ? 5 : 0) +
           (at.reserved?.filter((q) => q[0] < b[2] && q[2] > b[0] && q[1] < b[3] && q[3] > b[1]).length ?? 0) * 4;
-        const best = spots.map((s, i) => [hits(box(s)) * 10 + i, s]).sort((a, b) => a[0] - b[0])[0][1];
+        const ok = spots.filter((q) => Number.isFinite(q[0]) && Number.isFinite(q[1]));
+        if (!ok.length) return;
+        const best = ok.map((q, i) => [hits(box(q)) * 10 + i, q]).sort((a, b) => a[0] - b[0])[0][1];
         word({ text, x: best[0], y: best[1], anchor: best[2], size, color, role, placed: 1 });
       };
+      // A name a text layer of this plot already prints is printed once: the script's own word says it.
+      const printed = (name) => words.slice(w0).some((q) => q.layered && [q.text].flat().join(' ') === String(name));
       for (const f of at.first ?? []) f();
       drawing = null;
-      for (const l of p.layers.filter((q) => q.type === 'band' && q.name)) {
-        const k = l.x ? 'x' : 'y',
-          [a, b] = l[k].map((v) => (k === 'x' ? x : y)(tidy(v))).sort((q, r) => q - r),
-          c = l.color ? L.wordOf(literal(l.color) ? hue(l.color) : (toneOf.get(l.color) ?? L.ink)) : L.ink;
-        (at.later ??= []).push(() =>
-          settleWord(
-            l.name,
-            k === 'x'
+      const bandSpots = (l, k, a, b) =>
+        k === 'x'
               ? [
                   ...(b - a > C.widthOf(l.name, size)
                     ? [
@@ -4332,11 +4757,23 @@ export const plotKit = (C, S, LW) => {
                   [plot.right - 4, a + size, 'end'],
                   [plot.left + 6, a + size, 'start'],
                   [plot.right - 4, b - 6, 'end'],
-                ],
-            c,
-            'rule'
-          )
-        );
+                ];
+      // Bands that share a name (one band for each row of a table) are named once, at the first of their places that is free.
+      const byName = new Map();
+      for (const l of p.layers.filter((q) => q.type === 'band' && q.name)) {
+        const n = String(l.name);
+        if (!byName.has(n)) byName.set(n, []);
+        byName.get(n).push(l);
+      }
+      for (const [, same] of byName) {
+        const l = same[0],
+          c = l.color ? L.wordOf(literal(l.color) ? hue(l.color) : (toneOf.get(l.color) ?? hue(l.color))) : L.ink,
+          spots = same.flatMap((l) => {
+            const k = l.x ? 'x' : 'y',
+              [a, b] = l[k].map((v) => (k === 'x' ? x : y)(tidy(v))).sort((q, r) => q - r);
+            return !Number.isFinite(a) || !Number.isFinite(b) ? [] : bandSpots(l, k, a, b);
+          });
+        (at.later ??= []).push(() => printed(l.name) || settleWord(l.name, spots, c, 'rule'));
       }
       for (const q of placedBraces) {
         drawing = q.b;
@@ -4561,8 +4998,11 @@ export const plotKit = (C, S, LW) => {
               ax?.kind === 'names' && ax.why
                 ? ` ${k} is an axis of names (${listed(ax.names, 3)}) because ${ax.why} is text; give that layer numbers there, or leave it out.`
                 : ' Widen the domain or leave it out.';
+          const cut = ['line', 'area'].includes(l.type);
           note(
-            `${l.type}: ${n === all2 ? (n === 1 ? 'it lies' : `all ${n} lie`) : `${n} of ${all2} lie`} outside ${where}, so ${n === 1 ? 'it is' : 'they are'} not drawn.${why}`
+            cut
+              ? `${l.type}: ${n === 1 ? '1 point' : `${n} points`} of ${all2} ${n === 1 ? 'lies' : 'lie'} outside ${where}, so the ${l.type} is cut there.${why}`
+              : `${l.type}: ${n === all2 ? (n === 1 ? 'it lies' : `all ${n} lie`) : `${n} of ${all2} lie`} outside ${where}, so ${n === 1 ? 'it is' : 'they are'} not drawn.${why}`
           );
         }
       for (const [l, { k, n }] of flat) {
