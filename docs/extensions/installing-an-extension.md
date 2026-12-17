@@ -136,7 +136,7 @@ When the extension will show the plain mark, the daemon's install answer (`/head
                                             ├─ declared secret → OS credential store
                                             ├─ ordinary setting → config.yaml
                                             └─ release the install with the NAMES
- install ◀──── configuredKeys: ["SPOKEAGENT_PASSCODE"] ─────┘
+ install ◀──── configuredKeys: ["MY_SERVICE_TOKEN"] ────────┘
 ```
 
 ### Why the obvious implementation is wrong
@@ -179,7 +179,7 @@ Choose **Extensions → Add extension → Install from file (.brxt)**. This path
 ### CLI
 
 ```bash
-biorouter extension install ./spokeagent-0.4.1.brxt
+biorouter extension install ./my-service-1.0.0.brxt
 ```
 
 At a terminal, missing values are prompted for with **echo off** for anything the manifest declares secret. Unattended, the install stops with a non-zero exit naming the keys it needs and registers nothing.
@@ -189,7 +189,7 @@ At a terminal, missing values are prompted for with **echo off** for anything th
 For unattended runs:
 
 ```bash
-printf '%s\n' 'SPOKEAGENT_PASSCODE=…' | biorouter extension install ./bundle.brxt --secret-stdin
+printf '%s\n' 'MY_SERVICE_TOKEN=…' | biorouter extension install ./my-service-1.0.0.brxt --secret-stdin
 ```
 
 `--secret KEY=VALUE` still works and now says out loud that the value is in your shell history and visible to `ps`. Do not put a credential in a command-line argument.
@@ -197,7 +197,7 @@ printf '%s\n' 'SPOKEAGENT_PASSCODE=…' | biorouter extension install ./bundle.b
 To re-enter credentials later without reinstalling:
 
 ```bash
-biorouter extension configure spokeagent
+biorouter extension configure my-service
 ```
 
 Already-configured keys are listed **by name** and never read back to pre-fill a field — reading one back would put it on screen, which is the one thing an echo-off prompt exists to prevent.

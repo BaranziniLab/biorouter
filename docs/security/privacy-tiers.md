@@ -2562,6 +2562,10 @@ extension a later registry drops stays private on the machine that installed it.
 | in-process app servers: `appcontrol`, `datasql`, `files`, `compute`, `evidence` | n/a | PUBLIC | per-app sandbox |
 | anything hand-installed | no | PUBLIC | R11(ii) |
 
+> **Note.** The `spokeagent` row records version 0.4.1. Since 0.5.3, SPOKE (now `spoke`) connects
+> through its gateway with a shared public read-only account and needs no passcode. It is still
+> public (`landing/catalog/extensions.json`).
+
 **The private set is exactly two strings.**
 
 `Frontend` extensions are public by construction — `Agent::add_extension` intercepts them before
