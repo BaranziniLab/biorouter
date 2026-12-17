@@ -71,7 +71,7 @@ folder** on Windows and Linux) and **Copy path** (`fileActions` in `viewers/view
 | Folder, a file that cannot be read, a file that cannot be previewed | none | none | the file items |
 | Figure or report | none | Copy picture or Copy text | Open in browser (desktop only), Zoom out, Actual size, Zoom in |
 | Website | none | Copy address | Open in default browser, Find in page, Zoom out, Actual size, Zoom in, Add bookmark or Remove bookmark, Show downloads, Import from Chrome…, Clear this site's data |
-| Application | none | none | Open in browser; while a field in it has the keyboard, Dictate into this application and Include private terms |
+| Application | none | none | Open in browser; while a field in it has the keyboard, Dictate into this application, and Include my private terms where private terms may be used |
 | A link not opened yet | none | Copy address | Open in default browser |
 
 Sources: `viewers/TextFile.tsx`, `NotebookPreview.tsx`, `viewers/ImageFile.tsx`,

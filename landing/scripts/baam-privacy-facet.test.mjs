@@ -757,6 +757,47 @@ if (!existsSync(PLAYWRIGHT)) {
     await page.close();
   });
 
+  test('an opened row names its bundled skills in a sentence that fits their count', async () => {
+    // The line used to end in "skill." whatever the count, so SPOKE's two
+    // skills read "Comes with the a, b skill.". Each case opens a different
+    // card, because a row builds its panel once, on its first opening.
+    const page = await shelfPage();
+    const ids = await page.evaluate(() => {
+      const details = window.BAAM_DETAILS || {};
+      return [...document.querySelectorAll('#ext-featured .ext-card, #ext-primary .ext-card')]
+        .map((card) => card.dataset.registryId)
+        .filter((id) => id && id !== 'spoke' && details[id]?.tools?.length)
+        .slice(0, 3);
+    });
+    assert.equal(ids.length, 3, `only ${ids.length} rows list tools, so the skills line has nowhere to show`);
+
+    const skillsLine = async (id) => {
+      const card = page.locator(`#extensions-section .ext-card[data-registry-id="${id}"]`);
+      await card.locator(':scope > .row-toggle').click();
+      return card.evaluate((c) =>
+        [...c.querySelectorAll(':scope > .row-detail p.fine')]
+          .map((p) => p.textContent)
+          .filter((text) => text.startsWith('Comes with'))
+      );
+    };
+    const cases = [
+      [['first'], 'Comes with the first skill.'],
+      [['first', 'second'], 'Comes with the first and second skills.'],
+      [['first', 'second', 'third'], 'Comes with the first, second and third skills.'],
+    ];
+    for (const [i, [skills, want]] of cases.entries()) {
+      await page.evaluate(([id, list]) => {
+        window.BAAM_DETAILS[id] = { ...window.BAAM_DETAILS[id], skills: list };
+      }, [ids[i], skills]);
+      assert.deepEqual(await skillsLine(ids[i]), [want], `${skills.length} skills on ${ids[i]}`);
+    }
+    // And the real row, as baam-details.js lists it.
+    const spoke = await page.evaluate(() => window.BAAM_DETAILS.spoke?.skills ?? []);
+    assert.equal(spoke.length, 2, 'SPOKE no longer lists two skills: pick another real row with two');
+    assert.deepEqual(await skillsLine('spoke'), [`Comes with the ${spoke[0]} and ${spoke[1]} skills.`]);
+    await page.close();
+  });
+
   test('a well-formed registry still renders', async () => {
     // Without this, "refuse to render" is satisfiable by never rendering, and
     // every other test in this file would be reading static markup.

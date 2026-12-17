@@ -997,6 +997,15 @@
     return !!(d && d.needs && /secret|PASSWORD|PASSCODE|_KEY\b|TOKEN/.test(d.needs));
   }
 
+  // "Comes with the A skill.", "the A and B skills.", "the A, B and C skills.":
+  // the page's own lists put no comma before "and".
+  function skillsLine(skills) {
+    const names = skills.map(s => `<code>${escapeHtml(s)}</code>`);
+    const last = names.pop();
+    const list = names.length ? names.join(', ') + ' and ' + last : last;
+    return `Comes with the ${list} ${names.length ? 'skills' : 'skill'}.`;
+  }
+
   function extDetailHtml(card) {
     const id = extIdOf(card);
     const d = detailsFor(id);
@@ -1016,9 +1025,7 @@
     if (d && d.tools && d.tools.length) {
       let html = `<p class="tools">${d.tools.map(t => `<code>${escapeHtml(t)}</code>`).join('')}</p>`;
       if (d.toolsNote) html += `<p class="fine">${escapeHtml(d.toolsNote)}</p>`;
-      if (d.skills && d.skills.length) {
-        html += `<p class="fine">Comes with the ${d.skills.map(s => `<code>${escapeHtml(s)}</code>`).join(', ')} skill.</p>`;
-      }
+      if (d.skills && d.skills.length) html += `<p class="fine">${skillsLine(d.skills)}</p>`;
       rows.push(row('Main tools', html));
     }
     if (d && d.needs) rows.push(row('Requirements', `<p>${escapeHtml(d.needs)}</p>`));
