@@ -69,8 +69,8 @@
       ]
     },
     "alternative-splicing": {
-      "version": "1.2.1",
-      "sha256": "e10d4e57efbedcf728ffad3ece595eed5ffd9faf928c3c2c4f210eddd5851258",
+      "version": "1.2.2",
+      "sha256": "9d4b4db1b4e5a8cecb955d065e0e05cb62849dbf7678284efae68793fc16f9fc",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -87,26 +87,26 @@
       ]
     },
     "animal-research-protocols": {
-      "version": "1.0.0",
-      "sha256": "3a0f149eafef8d5e7d13eea8d252df2beda02b60121c6c09d2e9b920ee1afafb",
+      "version": "1.0.1",
+      "sha256": "79ef19b9148dc4788a6b4607dc291510bd798ccfe2fcec386b97c9689157f5bf",
       "kind": "skill",
       "status": "active"
     },
     "anti-ai-writing": {
-      "version": "1.2.0",
-      "sha256": "7899b8b0626a629e13787bc4916e76e9af922b5047b092c0e11585ff8756a5e2",
+      "version": "1.2.1",
+      "sha256": "d731fafaa79c7f2b2a0c4f6c77c1b53fc1e4fd77cdf194c4c8c9f7679a604a91",
       "kind": "skill",
       "status": "active"
     },
     "arbor-optimization": {
-      "version": "1.2.0",
-      "sha256": "3a0a6a8b5840ddab711b9d65ee211625ecd2647043eca8252e03bbaf9c6b519d",
+      "version": "1.2.1",
+      "sha256": "19efe43082e393b9ec5b4ce54e1519474d09f1cc33ef0fa9d97ab2703909d616",
       "kind": "skill",
       "status": "active"
     },
     "atac-seq": {
-      "version": "1.2.1",
-      "sha256": "7111f260b8b8d1d5aaa245907ec38741c1c23fdf5e235a2b325d0e8fee20c456",
+      "version": "1.2.2",
+      "sha256": "bd5fb41e8c185c4a7d7e1f30747ec45dcbbd99a6169d1d408ad23afcb01dcb76",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -126,56 +126,56 @@
       ]
     },
     "audio-transcription": {
-      "version": "1.0.0",
-      "sha256": "a449f79b135f97f2b2e1ba1cdc511a0f45b6f1bbcd9f613f17f9ecffa2577761",
+      "version": "1.0.1",
+      "sha256": "40348c729e6501c76768f2237d64181f491d10b2e52a6a8b45e7d2de322ea6da",
       "kind": "skill",
       "status": "active"
     },
     "autoskill-workflow-discovery": {
-      "version": "1.2.0",
-      "sha256": "4dc9d3177de6a0822d4ab1c08d8747453ae71b28bb2cf64048a3e6a7b3ab2d4b",
+      "version": "1.2.1",
+      "sha256": "e9bd0e2bbe6e786e97531cee6296109376c6d430df7cd93a7fce05704111f20a",
       "kind": "skill",
       "status": "active"
     },
     "bench-assay-analysis": {
-      "version": "1.0.0",
-      "sha256": "e038aa02c1ea430cc7698544ab29dc055ddb20f0afbb1d9e7397bbe89546e61a",
+      "version": "1.0.1",
+      "sha256": "262f9ec1b9639c4b1b7951688c3e1979cf5af1df7ab4014d8103b5f3de0f5737",
       "kind": "skill",
       "status": "active"
     },
     "bibliometric-science-mapping": {
-      "version": "1.0.0",
-      "sha256": "ae9633d8003bc60657b6976846d9caf4774016dd7074427fe6dfcb2d5131177a",
+      "version": "1.0.1",
+      "sha256": "e88cf1a83785dd22a08ea258201b753c90622251a5ead1e866ad25f6fdcb52e4",
       "kind": "skill",
       "status": "active"
     },
     "bids-neuroimaging": {
-      "version": "1.2.0",
-      "sha256": "26b5d4840d680d8dd0b7cb2a43bacbcfa6e46da1fc3d5d51cd1a244320183307",
+      "version": "1.2.1",
+      "sha256": "529beba2a8b0ca64524c85ffada137c06e71121c95fd82093a1ba84e7fcfe3cc",
       "kind": "skill",
       "status": "active"
     },
     "biomedical-ai-evaluation": {
-      "version": "1.0.3",
-      "sha256": "4a4bd778d74e61b1779601f1ed787c628b82b08241a0182099b6f9dd8410aa9d",
+      "version": "1.0.4",
+      "sha256": "7c83853b2a3ad7ca9a27011e58a9fad2ab47e2707dea0d0424be8fa4e6f0d309",
       "kind": "skill",
       "status": "active"
     },
     "biomedical-imaging-pathology": {
-      "version": "1.1.1",
-      "sha256": "2cdece21f2fb905357951d208f85387ef0be3018e139887bb60c4ead04531483",
+      "version": "1.1.2",
+      "sha256": "205690bdcdc252cbcdf5671e2cb039f22378d25132a52cd916e9f9f1a3b850d1",
       "kind": "skill",
       "status": "active"
     },
     "biosecurity-dual-use-screening": {
-      "version": "1.0.0",
-      "sha256": "fe6280f61356de7b6e8a242429ac1e2806757531b0f47f6eb6e152d28eb07149",
+      "version": "1.0.1",
+      "sha256": "d215f11c64021c3a560bc8056d871cd0b85262d7a62e74801c656d93da362935",
       "kind": "skill",
       "status": "active"
     },
     "cancer-genomics": {
-      "version": "1.0.0",
-      "sha256": "882b46d873ec516fae61beb6db3e4b92d3b08625ff516778679354768c0fb6e0",
+      "version": "1.0.1",
+      "sha256": "638461aeeb52050eab70b3d6ba08b38a083f8c6d647d5d3f9485367258e638ac",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -210,20 +210,20 @@
       ]
     },
     "causal-heterogeneity-policy-learning": {
-      "version": "1.2.0",
-      "sha256": "ed078aefb03221786eb04fadcf5b3c97a3496d2ec70dd5256fc087914be9af1e",
+      "version": "1.2.1",
+      "sha256": "7e3f13a441a4f9d013d724d1cc439c6e52c6f9337f9fc9dfea7dba0860df0e1f",
       "kind": "skill",
       "status": "active"
     },
     "causal-identification-gates": {
-      "version": "1.2.0",
-      "sha256": "5c3cfa4035aa65acc6bb14686693a788fb99c2ffa0f0bdb7f4881ed9b6693f3f",
+      "version": "1.2.1",
+      "sha256": "7b6927307e5bdd3f9a8bbc19c7057c71f7950763bce87920f220a163be23b5bb",
       "kind": "skill",
       "status": "active"
     },
     "chemoinformatics": {
-      "version": "1.2.0",
-      "sha256": "4e5f5c9ff2cd804bff192ca6f0d690fc47745f50db58e77f6e536a4ca2b01802",
+      "version": "1.2.1",
+      "sha256": "68fb941fca55d8bf4fe5e04085672e1ea5ddbdc20c5a485776cde5e9b6ef02a6",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -259,8 +259,8 @@
       ]
     },
     "chip-seq": {
-      "version": "1.2.1",
-      "sha256": "56b65ca94950af4e4fafb18d598b6793d06fba7da7bd13b6500e5760b102198e",
+      "version": "1.2.2",
+      "sha256": "565804ccaf28b6eb50441b6f7dc350f6742c542c49c72fad2beee24ca0c56258",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -293,20 +293,20 @@
       "replacement": "claim-evidence-integrity"
     },
     "claim-evidence-integrity": {
-      "version": "1.3.1",
-      "sha256": "31c511e810c29d3b1a4a89c2aacb22f5d3b37fc50d27ee7fa60bb2277c706ffa",
+      "version": "1.3.2",
+      "sha256": "642cd18200bd69e6ce012b393fde2225062f39a905e290a8be2d88bbbc206ad1",
       "kind": "skill",
       "status": "active"
     },
     "clinical-ai-modeling": {
-      "version": "1.2.0",
-      "sha256": "6923373a7e398ce09b11650a476fb4763e24867ffa38129c143a54dd4ea07f3b",
+      "version": "1.2.1",
+      "sha256": "6e5d30eeee380e17725a3ca2d0e75530c004baba2287f6ee6bb56aabb183d47d",
       "kind": "skill",
       "status": "active"
     },
     "clinical-biostatistics": {
-      "version": "1.2.0",
-      "sha256": "cdcd43eafe3ce416f3fe7a26434550ec6e1206c1a6ddb62589be10e881ac81b4",
+      "version": "1.2.1",
+      "sha256": "baabc30e7e82c6115f318c90e15d678dc1eeaa0d33d1b83ea2e402be8cc231b7",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -329,8 +329,8 @@
       ]
     },
     "clinical-databases": {
-      "version": "1.2.1",
-      "sha256": "19eda05f8d4a7237e7096b4c930cd0a6e8d2a406a61a120dd8198db7115fa32a",
+      "version": "1.2.2",
+      "sha256": "6e4e0586c18aaad721087f7a795cfc8f3fbbd450661e7634f6ae42ae4a28add7",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -349,8 +349,8 @@
       ]
     },
     "clinical-decision-support-review": {
-      "version": "1.2.0",
-      "sha256": "9a7e1d5d2a94c84bbd1695c7f403101d6c786125d0084d02a7bd5999ce7865f3",
+      "version": "1.2.1",
+      "sha256": "990c872c928b19db55e76903d7d523402dcdc7620637abca69f02eae40e11414",
       "kind": "skill",
       "status": "active"
     },
@@ -361,14 +361,14 @@
       "status": "retired"
     },
     "clinical-trial-protocol-drafting": {
-      "version": "1.0.0",
-      "sha256": "30a118ee3a75093b54fa9eff019033567722500fb58fb8fde93b0b123d61ea67",
+      "version": "1.0.1",
+      "sha256": "3de7c96b48a97ed4627665a63b6d5ace571ac85fa3b4ea079fea72af5c1925a6",
       "kind": "skill",
       "status": "active"
     },
     "clip-seq": {
-      "version": "1.2.0",
-      "sha256": "312d77eb018a87bb27a310fd87ac72ba91951b2adc952aacd6b91eb64921fff0",
+      "version": "1.2.1",
+      "sha256": "3e81ddfe49c5a5d50614fa357622e60e45f19f94eeebdba258c48a5151bb7888",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -388,32 +388,32 @@
       ]
     },
     "cloning-construct-planning": {
-      "version": "1.0.0",
-      "sha256": "3627176b02fc727cdf194e64c7797bba658b26ed5b15f6fba7f79068465d9521",
+      "version": "1.0.1",
+      "sha256": "6385f776e6395efdd73c804fb372d151ab2ba1d08971916a9a99da1a8e0e9c94",
       "kind": "skill",
       "status": "active"
     },
     "cloud-account-hygiene": {
-      "version": "1.0.0",
-      "sha256": "09bae9639d8722c1ea3f7c41549e00bfef4591dcd1f73a50edab164c4d831646",
+      "version": "1.0.1",
+      "sha256": "433c8d5f1b5f1255b6970f7fc799fde3c2693d377646ce6250bd1b5a442f4233",
       "kind": "skill",
       "status": "active"
     },
     "code-modernization": {
-      "version": "1.2.0",
-      "sha256": "b690459b740fe139c6a44403f1c7d71fb46ffb95254fef20fd6c2f312c36c9e9",
+      "version": "1.2.1",
+      "sha256": "237bcf88962adc85cd69afe83a2f606041cf5cfa03d4348fa2696d309d5efc71",
       "kind": "skill",
       "status": "active"
     },
     "code-review": {
-      "version": "1.2.0",
-      "sha256": "f3ef30d450ce9dbfddc3faa8acd3c5c8b53220094a66b081b2a6e419d3bc1bb7",
+      "version": "1.2.1",
+      "sha256": "f8637b66203ccea9943b3e5e1d4b338b792d98dea6d9e76a387ebcd7721dc447",
       "kind": "skill",
       "status": "active"
     },
     "code-simplifier": {
-      "version": "1.2.0",
-      "sha256": "4d939218e6b38b3912dc315403b30abc48f4ca979356176d388a6a02c479fd2a",
+      "version": "1.2.1",
+      "sha256": "d7a949093bc61624f744d026884729664247f03d7e84c3f37c74d78296c7a016",
       "kind": "skill",
       "status": "active"
     },
@@ -445,14 +445,14 @@
       ]
     },
     "computational-fluid-dynamics": {
-      "version": "1.2.0",
-      "sha256": "cd7eb673ea912596e9691c053a99b09e993772bd0c057d0620fb5b6b20b44a38",
+      "version": "1.2.1",
+      "sha256": "8e20acb61186cc808332e4aaeac763bb58a2c481a478ac9b4fc89ea4c0b42230",
       "kind": "skill",
       "status": "active"
     },
     "copy-number": {
-      "version": "1.2.0",
-      "sha256": "f2ed2e29692f3bd4e02149b5987af95a372e64818ebc49ccf294300ae9082e14",
+      "version": "1.2.1",
+      "sha256": "15b280bd524ccaf7c8a0d45dbbedb6d657f0af588374e93a2845d8ba9ae7ce91",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -471,8 +471,8 @@
       ]
     },
     "crispr-screens": {
-      "version": "1.2.0",
-      "sha256": "51889f5532a6b3e51eb2757a03da7e47e83de77d62b7e963163f2f8f094538fa",
+      "version": "1.2.1",
+      "sha256": "c1f55d9fa6e6eddaea59b48b5c823197175458f67f8a369c3166590f35cdfe8c",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -495,8 +495,8 @@
       ]
     },
     "data-management-sharing-plan": {
-      "version": "1.0.0",
-      "sha256": "07d63139d51925164e4c186acec2a8cc2352984b0af045f267c59336ca1d658a",
+      "version": "1.0.1",
+      "sha256": "b00c528a4f047bf4ef694951e3a36339263040c2afab25c2cdf9750686a4e967",
       "kind": "skill",
       "status": "active"
     },
@@ -533,8 +533,8 @@
       ]
     },
     "database-access": {
-      "version": "1.3.0",
-      "sha256": "d1591e1f1e0d4656ff302828566184b0f2a0fc65a299f0c7158fdc086f5c4536",
+      "version": "1.3.1",
+      "sha256": "a46a9a67fe4247716b7471c12a48257682d3f0ae09a4f32ae106a75dc3745e2c",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -572,8 +572,8 @@
       "status": "retired"
     },
     "differential-expression": {
-      "version": "1.3.0",
-      "sha256": "14839e3e050adf506c721eb868efd57c8d95c28dd63cf1a2cdbf33fada302bdb",
+      "version": "1.3.1",
+      "sha256": "66dcc5cc84a4ca603aa7a1244cae494d90d010d9f8fc3400ace19ad2ba1a0998",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -597,14 +597,14 @@
       "replacement": "chemoinformatics"
     },
     "drug-safety-pharmacovigilance": {
-      "version": "1.0.0",
-      "sha256": "50d210dc80e2b61d01726b327c316d6c502b344823e0c5f32bb9d6314d9d8ddb",
+      "version": "1.0.1",
+      "sha256": "7225d233a9431de71b02049b4d83c61f6740f827787696fe3b7baab4d762aa64",
       "kind": "skill",
       "status": "active"
     },
     "ecological-genomics": {
-      "version": "1.2.0",
-      "sha256": "142745f903fc627b51b9f32efeabeed1c7165c7764a4734f60e4a16082be26d5",
+      "version": "1.2.1",
+      "sha256": "7834de90de01674f68b5da8d6273f29ceee228ebd0802855226fd1188ce4e752",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -625,38 +625,38 @@
       "replacement": "econometrics-toolkit"
     },
     "econometrics-toolkit": {
-      "version": "1.2.0",
-      "sha256": "7e050e9b646b0687432438fe31806ffef39bec1f6a8e021d8917f9b6d90e3168",
+      "version": "1.2.1",
+      "sha256": "555a3ed07cccc99e826165aa573529849c7a27755f6ea3e07b229d2bc2750263",
       "kind": "skill",
       "status": "active"
     },
     "email-inbox-triage": {
-      "version": "1.0.0",
-      "sha256": "c9a6232c1a0ac7efde3dfc194f1ed76197de993ddd2180e344e3a4869d909f3a",
+      "version": "1.0.1",
+      "sha256": "f9e9ea69d9f35b2d7122b42b93815b2f729a7a18f531f25b059e099ba618c276",
       "kind": "skill",
       "status": "active"
     },
     "empirical-benchmark-harness": {
-      "version": "1.2.0",
-      "sha256": "af68cdfcad3abd6c8655a2e3127822151af6966b1922e03e07040491c7121a87",
+      "version": "1.2.1",
+      "sha256": "100942408e92d9dfe0634af41a800679e656027d87e0bd3b778a632e86010bcf",
       "kind": "skill",
       "status": "active"
     },
     "empirical-paper-submission-rr": {
-      "version": "1.2.0",
-      "sha256": "b3957730548a74e85d9cb16192cf5fd5e1fa2d010b1a7e81f6183b3f470ea65f",
+      "version": "1.2.1",
+      "sha256": "900e5ef16c7c7f048c6633de7bd4c20176905a7d8ebe88699814926b621b66a7",
       "kind": "skill",
       "status": "active"
     },
     "empirical-research-router": {
-      "version": "1.2.0",
-      "sha256": "6863424b23fb62dc82593a194dcef776b356f9bf043054ac282b46ac219a2ebf",
+      "version": "1.2.1",
+      "sha256": "8fedcd68c56ec1d7093065e8798e86dae94d6d6b17ea9de1bf9946a82ff909c8",
       "kind": "skill",
       "status": "active"
     },
     "epidemiological-genomics": {
-      "version": "1.2.0",
-      "sha256": "4cb28a7bfeb4db087ebfcdd138a0fceabebc88eae05e3c3d668258607e954b8b",
+      "version": "1.2.1",
+      "sha256": "1dc6da20050c92e990eff4751aacfcaab84581562eaf2b267ad8466cab958162",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -669,8 +669,8 @@
       ]
     },
     "epitranscriptomics": {
-      "version": "1.3.0",
-      "sha256": "146923d42d91c1095c060025d2e59fb8f4a7e3e23cd048e23d834f9fbb58de73",
+      "version": "1.3.1",
+      "sha256": "81cbb5713658d0814b8313166c70b767456146bc5c712eb05fc78ad590068308",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -685,8 +685,8 @@
       ]
     },
     "evidence-argument-map": {
-      "version": "1.0.0",
-      "sha256": "a8ae24f3caa40114e69824f5cabdec4e8deabcb17ca61627618e7b82307086a6",
+      "version": "1.0.1",
+      "sha256": "2314dd31ab1a05bc7eb2cda76d84181beebebb3c4f785cbc07f0bc63df165f2c",
       "kind": "skill",
       "status": "active"
     },
@@ -708,8 +708,8 @@
       ]
     },
     "exploratory-data-analysis": {
-      "version": "1.1.0",
-      "sha256": "5e769d5acb822b048175bf1c8bafa84dfb610d3715380fcdb33b378e9e0fa1ff",
+      "version": "1.1.1",
+      "sha256": "f3e9dd85ffd56292b9aa4b87c666b609b159bc9aa195e17c8f8cb374cc0c7c02",
       "kind": "skill",
       "status": "active"
     },
@@ -731,8 +731,8 @@
       ]
     },
     "figure-qa": {
-      "version": "1.1.0",
-      "sha256": "b277e96595f2de8a86ea31f8bc85f4c8a410e557159f0427e66f3c10f71a8a3c",
+      "version": "1.1.1",
+      "sha256": "9a2b7d92796a0c95a390e3cc3018269e9a82dbc376b900baa12268b6f78803fd",
       "kind": "skill",
       "status": "active"
     },
@@ -744,8 +744,8 @@
       "replacement": "econometrics-toolkit"
     },
     "flow-cytometry": {
-      "version": "1.2.0",
-      "sha256": "0968781e91c83c2e0a356b86d1b4616b24c14613ecd974f0047f1d3065a5bd9a",
+      "version": "1.2.1",
+      "sha256": "3eb1ef7c110c6230f6f57bbe23263333db470935186c7ea7f5047157880ed70c",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -761,8 +761,8 @@
       ]
     },
     "frontend-design": {
-      "version": "1.1.1",
-      "sha256": "087de20c5e85c8d939680751027d60cee3c74aa0553643720038ee8266031101",
+      "version": "1.1.2",
+      "sha256": "a53a5ced73cda524c285555ff62241502fae2834f833a9825ef94a47e0cfc9c2",
       "kind": "skill",
       "status": "active"
     },
@@ -781,8 +781,8 @@
       ]
     },
     "general-time-series-forecasting": {
-      "version": "1.2.0",
-      "sha256": "a9c81a1387d7290695ed9d0b49294becb296b8a70ccfed058d974633d2d2a012",
+      "version": "1.2.1",
+      "sha256": "e9defa76dd2022c2b3e79f9f14daa42a29db183fed4de0997e8010c31bdd7ddd",
       "kind": "skill",
       "status": "active"
     },
@@ -821,8 +821,8 @@
       ]
     },
     "genome-engineering": {
-      "version": "1.2.0",
-      "sha256": "2f2030527e884c37d96343537f190730e9c74e4b39c20654d6cb5f4e83f097dd",
+      "version": "1.2.1",
+      "sha256": "552b0f33441a1f0a143d50cde7174d3fa952c35df1cb510165e5cf2811ce428c",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -836,8 +836,8 @@
       ]
     },
     "genome-intervals": {
-      "version": "1.2.0",
-      "sha256": "3115a00b3214725346e98f867061b832cc0350eeb47996c99e6c35e5349b5a56",
+      "version": "1.2.1",
+      "sha256": "8c7b8bd733516586b1554daf1b4a631538f4d27b5e6e18122af2fc0dc0f2ef67",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -853,44 +853,44 @@
       ]
     },
     "geospatial-science": {
-      "version": "1.1.2",
-      "sha256": "5e6a1fd387f05cdb0220e9f1a3f720e1ab4c38aade0428806bf588a8000ba4ba",
+      "version": "1.1.3",
+      "sha256": "c7530b1528423c4d05a4e8ac69b64f462e9d0eea7b94ef330fe82dfe3e7a821b",
       "kind": "skill",
       "status": "active"
     },
     "ggplot-visualization": {
-      "version": "1.1.2",
-      "sha256": "f0264bd86dfae4af3db2dc775fa9bf6f7ede97d15cd77be9d578b40561aba6e1",
+      "version": "1.1.3",
+      "sha256": "d3ea5f4275b49b476f2b21d3596dbf36a884e86db4a2bad8af12a8c5ab1c8094",
       "kind": "skill",
       "status": "active"
     },
     "gpu-compute-optimization": {
-      "version": "1.1.1",
-      "sha256": "ac22a79b026d6acf423a15aa0fa4fb71571da168000d703dd06395a00f4fa0da",
+      "version": "1.1.2",
+      "sha256": "76855b1385b5237e4b064a7e556bd180aa6b4ac087b054e21062deed13b58de0",
       "kind": "skill",
       "status": "active"
     },
     "grant-funding-strategy": {
-      "version": "1.2.0",
-      "sha256": "744c4ec4e236d1802d4aaf55865a36034f5108729efee7a99b26c313c7ca447a",
+      "version": "1.2.1",
+      "sha256": "ba6a41bde6049e5c0035914b9c1b9c950f782955fcdbc06d65ef2542cc716b14",
       "kind": "skill",
       "status": "active"
     },
     "health-economic-evaluation": {
-      "version": "1.0.0",
-      "sha256": "95ef23b0035fbdab9a519656e097684bf930730d6c294be782941fa98513a125",
+      "version": "1.0.1",
+      "sha256": "21fc058a21f5b07aa17841c4290dafd97eca3019281a69251df02e83c6cddf0a",
       "kind": "skill",
       "status": "active"
     },
     "health-equity-analysis": {
-      "version": "1.0.0",
-      "sha256": "a71e535914383930f05d07ad5cb18341adbf6a650e20e98ab3cc28457c39be13",
+      "version": "1.0.1",
+      "sha256": "1ed637fa33df5ff0ec9153bb26a0e8baffef25e72c31b9bd3f7277122e0a2116",
       "kind": "skill",
       "status": "active"
     },
     "hi-c-analysis": {
-      "version": "1.2.0",
-      "sha256": "56c61c9d1006728603da9ac3354d493f470227f1e972939bb5cdf7c91b06fc77",
+      "version": "1.2.1",
+      "sha256": "2f180c16056bd1918a3ff38fe9fbb6e120e06f28ed1ef9cd1c08dc8bbdf5ee30",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -907,14 +907,14 @@
       ]
     },
     "high-performance-python": {
-      "version": "1.0.0",
-      "sha256": "ce5772800ba9988cdf4bcefa0f2987766ad78ef715759734bda2e7a5b5c6b23a",
+      "version": "1.0.1",
+      "sha256": "b3b7139e867ecf4fc1b8fcd71ecc8cb5e1914324c61162616ba5212b9390dacc",
       "kind": "skill",
       "status": "active"
     },
     "high-performance-r": {
-      "version": "1.1.0",
-      "sha256": "0ba4c5dbc464b04a1230a5b5ef107cdae331fdcdc7571518dbd2eb4128b7b46a",
+      "version": "1.1.1",
+      "sha256": "cdf66ead2d157f4441feac51b1a48c538f6edcea7dbf2a333cb7d727e631013f",
       "kind": "skill",
       "status": "active"
     },
@@ -931,14 +931,14 @@
       "status": "active"
     },
     "human-subjects-research-protocols": {
-      "version": "1.0.0",
-      "sha256": "dab13d4aacc4166a8be03dbc06f7750e04bc5333df910d016b68d1ee1144c7f5",
+      "version": "1.0.1",
+      "sha256": "34188637b3be690e49a38432e408f0c9a792c4dc7f21428a684cd772254a3a57",
       "kind": "skill",
       "status": "active"
     },
     "imaging-mass-cytometry": {
-      "version": "1.2.1",
-      "sha256": "a74e4e35dca13fdc24cbf136f2aa88c4a0d821f272981a4c386bb964ac83ddf7",
+      "version": "1.2.2",
+      "sha256": "538a22bfdc1fdb2159e5d9f6ebe4590042ada4b1118b456f50ee64d274195cf9",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -954,8 +954,8 @@
       ]
     },
     "immunoinformatics": {
-      "version": "1.3.0",
-      "sha256": "eb0671dc317f8344d8aabedf3d6fe6cd90862bc33e77e384f3204d00eccd17f1",
+      "version": "1.3.1",
+      "sha256": "c1c18facb6dac526419eeb911b41ae026bfc97a51c9ec3aba6837194af8f90d5",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -970,8 +970,8 @@
       ]
     },
     "independent-review-loop": {
-      "version": "1.0.0",
-      "sha256": "4f5f80948d5e168c15f04d2ab739fe96cb264f37bbfc85ce8b4a4aeda561ec04",
+      "version": "1.0.1",
+      "sha256": "e311d3695159220a2938c0d4520f30728ea929f0a448cf3366f26fcdc9dcbdb4",
       "kind": "skill",
       "status": "active"
     },
@@ -989,8 +989,8 @@
       ]
     },
     "julia-development": {
-      "version": "1.1.2",
-      "sha256": "986fab2d38f568e9c3afbf01ce95ec1cd4d38ee458b8f89674ef4b4b61faeacc",
+      "version": "1.1.3",
+      "sha256": "27435e66301faabb586cd050fc3d1db1ebcc8ca154eddfda60cac31848e22f8d",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1011,8 +1011,8 @@
       ]
     },
     "lab-protocol-sop-writing": {
-      "version": "1.0.0",
-      "sha256": "34acdf2a50b70a20223b8c17b9d9bea2df63bc689c1ccbc48e7278223f7e641d",
+      "version": "1.0.1",
+      "sha256": "9aa9a87ce28a5436ed6ff74536c2b55b2d620ea94c6ef8c2745bf7a4d3cac1f2",
       "kind": "skill",
       "status": "active"
     },
@@ -1023,14 +1023,14 @@
       "status": "active"
     },
     "latex-manuscript-workbench": {
-      "version": "1.0.0",
-      "sha256": "02b5e029efff5f899a24a674faf4508223d25cb2b15672bb622f9c3460f9c92e",
+      "version": "1.0.1",
+      "sha256": "704949c5ea25d4c6799ba426eca00de70bbe93b67e6ce07d21a89b770388da6b",
       "kind": "skill",
       "status": "active"
     },
     "liquid-biopsy": {
-      "version": "1.2.0",
-      "sha256": "1f979a4576b253a77346416a08b669b99cdf6b6027aa0886bb15352ce829a72f",
+      "version": "1.2.1",
+      "sha256": "53780254b165f765babfab0b134c603250ee23683b9cfba2a1478adfd4bcfcb0",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1052,14 +1052,14 @@
       ]
     },
     "literature-landscape-review": {
-      "version": "1.0.1",
-      "sha256": "06628927a0299661104fad151ccf3958f3abea30519b06e3bb58982e57363244",
+      "version": "1.0.2",
+      "sha256": "62e173f65dafbb0a4dba7308b8368be9d1a5b8865ca4b9742c779aa67a904ad2",
       "kind": "skill",
       "status": "active"
     },
     "long-read-sequencing": {
-      "version": "1.2.0",
-      "sha256": "9b578f7f1dc9c0ca8766d8d4317a9b24aa0f851e0cac4a384941d786ac7f7d8f",
+      "version": "1.2.1",
+      "sha256": "73d739948cd83fc32c95f1c63d8a8de95be6e280acc4f97bcaff7ea1f20d9319",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1077,8 +1077,8 @@
       ]
     },
     "machine-learning": {
-      "version": "1.2.0",
-      "sha256": "b2518306db0d2b1ba8dbc9331865682826d8b059d69a5e978282c1b31ad696c2",
+      "version": "1.2.1",
+      "sha256": "5e94c4e257e8445abfcaaef7d49a5e05d7d5641588de05861a1a013dd7ceb96d",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1094,8 +1094,8 @@
       ]
     },
     "manuscript-docx-typesetting": {
-      "version": "1.0.1",
-      "sha256": "d94ff3c9f181ee64a53050c08d35d55bc1c8ac674fb8aa9fd9d6a515110109f8",
+      "version": "1.0.2",
+      "sha256": "b092e97bce66d7c8897555a3ffce03d504066f1c5516510819ab6df12a7f16a6",
       "kind": "skill",
       "status": "active"
     },
@@ -1106,20 +1106,20 @@
       "status": "active"
     },
     "materials-informatics": {
-      "version": "1.1.1",
-      "sha256": "8fcd137147154b932ec85c6dc666841471daaa0c23bef63b0ba822fcc319a540",
+      "version": "1.1.2",
+      "sha256": "6ca85f756070c69700abb595b1d5ad59aaab96b570e9c6940a26a5e712ecba8b",
       "kind": "skill",
       "status": "active"
     },
     "mathematical-derivation-and-proof": {
-      "version": "1.0.0",
-      "sha256": "fe7cde41c18a054cb87b54d6889ecf1e0b0a3770f05b01c4a945c327b7d9cc7d",
+      "version": "1.0.1",
+      "sha256": "c8ba2350b49533d90995a1746a57fa2b8d1d3c37b35be1c4c322d211e26466d2",
       "kind": "skill",
       "status": "active"
     },
     "mechanistic-dynamic-modeling": {
-      "version": "1.0.0",
-      "sha256": "c7f9c66373c5700eafdfc2a1909a462517160665f3467604a450e3b7450ba6df",
+      "version": "1.0.1",
+      "sha256": "8fcec18436ca833334be3922e59f298910095580bc8fba70006acce074a7c04d",
       "kind": "skill",
       "status": "active"
     },
@@ -1131,8 +1131,8 @@
       "replacement": "systems-biology"
     },
     "metabolomics": {
-      "version": "1.3.0",
-      "sha256": "ecbd35af756d15663882bb089a78d04127ba1136c7cb69dc1e078553c6a0594a",
+      "version": "1.3.1",
+      "sha256": "7b2e98be2d2674ce54af6a65941b962eaafdc225fcb264fdb61cba4fce97931d",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1151,8 +1151,8 @@
       ]
     },
     "metagenomics": {
-      "version": "1.3.1",
-      "sha256": "40c4052a87972736ba7c5f317a77e241ad22d537ece76d5081b71f53291d0de9",
+      "version": "1.3.2",
+      "sha256": "bdb1e987aed79c93728e5a7095198d13b0997d418bbe71a04aa8f0653cb2e496",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1171,8 +1171,8 @@
       ]
     },
     "methylation-analysis": {
-      "version": "1.2.0",
-      "sha256": "a67c2a97493249236459088bc81252ec557c1d951583b8669463dcb8b76c75c3",
+      "version": "1.2.1",
+      "sha256": "f7af886ad6b463be7dd26b18e578ffe40ba62f7efe6206709d809019e99d3f66",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1190,8 +1190,8 @@
       ]
     },
     "microbiome": {
-      "version": "1.3.0",
-      "sha256": "ec035ac7036cc7a78f0b3f8f053f506612b2c2058b88b086f7f8c1044928e23a",
+      "version": "1.3.1",
+      "sha256": "272e50dcad13065be827f4149b2ecf892ef683e6ec165e34d3bda42d81607d9c",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1206,26 +1206,26 @@
       ]
     },
     "microscopy-image-analysis": {
-      "version": "1.1.0",
-      "sha256": "6758621f80d6518e20a7db1806e7e00a89fb653a1bd78ce84eeed5830ab09b2b",
+      "version": "1.1.1",
+      "sha256": "339de70b34c07294fcb059474ba8812b2f6cd36ee7b16131c3ff318226a7fb72",
       "kind": "skill",
       "status": "active"
     },
     "ml-experiment-campaign": {
-      "version": "1.0.0",
-      "sha256": "684b40265c057e6f337a0fb7ac6d31e656f29345b793f2f68c79ad90bb30215d",
+      "version": "1.0.1",
+      "sha256": "c493d74d3538a556cbdb0cab65fab368a531e206c944e1b2ae13e562fed0ed3d",
       "kind": "skill",
       "status": "active"
     },
     "molecular-dynamics": {
-      "version": "1.2.0",
-      "sha256": "9929c2d30a141181727f659ad6ec437c31b9294fb8a01b9fbdb1d6ce933ec854",
+      "version": "1.2.1",
+      "sha256": "fd36bae27d7cc2e1e51c5b608aa2bdeb01f63875b491b8357433c3cb3a513e9a",
       "kind": "skill",
       "status": "active"
     },
     "multi-omics-integration": {
-      "version": "1.2.0",
-      "sha256": "cdb0220adbb0dac1ecca7e08195a8a93b88b28c2252c63f2bf0a0e254a226ad7",
+      "version": "1.2.1",
+      "sha256": "9de942d4df39581b0369f823cfb911d3aeaf0489b61a4c4febaaf2d5a3d4052a",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1238,32 +1238,32 @@
       ]
     },
     "network-analysis": {
-      "version": "1.0.0",
-      "sha256": "40662fe99c104ab1643514169352daa645243b927f5a1d129adb46a536ba3582",
+      "version": "1.0.1",
+      "sha256": "947c6c1c1495e632961e2bd2d3ba1e42eca66a98490fb4810016b73be111a5c3",
       "kind": "skill",
       "status": "active"
     },
     "neuroimaging-analysis": {
-      "version": "1.0.0",
-      "sha256": "df45574f9cd068681c9420217dc44922e5535b00459457cf6d2484a822cd6422",
+      "version": "1.0.1",
+      "sha256": "ecaec5e19979a9e90f99de25c05cee16b32c98b76dfd1b582725e37bfdd10c3b",
       "kind": "skill",
       "status": "active"
     },
     "neurophysiology-analysis": {
-      "version": "1.2.0",
-      "sha256": "b48ad8e871ae4645b1a564a403ffa8972500cdb6fca1b5f6dfd190464379f13c",
+      "version": "1.2.1",
+      "sha256": "24ae59f6853ff9737c1cd87a719ed6af7a5a9ddc2a3b88a0fa6f8f0c9d829dab",
       "kind": "skill",
       "status": "active"
     },
     "neuropsychological-assessment": {
-      "version": "1.0.0",
-      "sha256": "74cce82409dd1dbf953513903b5eb560d4992188ab00727de752cb742380c205",
+      "version": "1.0.1",
+      "sha256": "16bd8156f5b97332ff1c724e4b8a0d6edab1a509fa3f500fd48fae84c5883069",
       "kind": "skill",
       "status": "active"
     },
     "office-toolkit": {
-      "version": "1.0.0",
-      "sha256": "5bda00176db8e2af1edb965ed3c6c803284460c92249c38ac25fdaf3d811d10d",
+      "version": "1.0.1",
+      "sha256": "04f25267d53ae467ba1153098073d7cee5cd0db84c763d3d0cec3442c9ba90f5",
       "kind": "skill",
       "status": "active"
     },
@@ -1275,20 +1275,20 @@
       "replacement": "replication-package-audit"
     },
     "paper-reading-and-appraisal": {
-      "version": "1.0.1",
-      "sha256": "3140a09e3934049d90445e35433e7ed5b89867511ddb0e3e37beb40df05f7aec",
+      "version": "1.0.2",
+      "sha256": "77fa1af9f7eb41d8aaa5bcd3f0f57762d2e88fc8f93ecdeb1499b9c234e698d2",
       "kind": "skill",
       "status": "active"
     },
     "patent-drafting": {
-      "version": "1.0.0",
-      "sha256": "4971b5807b385fe8f832e94cd897a337e579976c08a9e6c99e5b12a6326778c7",
+      "version": "1.0.1",
+      "sha256": "4d6ff1f234ac3e5b74e53b500b647edc1bd45b5994a5fdee95fc1bd05c072cf8",
       "kind": "skill",
       "status": "active"
     },
     "pathway-analysis": {
-      "version": "1.3.0",
-      "sha256": "2c1b798b3bc0d7fe33e1f64b51e7c8900b16ce4418a08590df4ab5fa74bb828d",
+      "version": "1.3.1",
+      "sha256": "b280a2126ce2055de6a20b3e39272debf9ad17107c7adf11e77144e68c172d0e",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1306,20 +1306,20 @@
       ]
     },
     "pdf-accessibility": {
-      "version": "1.0.1",
-      "sha256": "ecfe606d2edc3b5461c78e98aa8ef8b90e5da33a483fa7d86506cba92d2dac7e",
+      "version": "1.0.2",
+      "sha256": "e7c3a1c8e66d0bc03545e2ad2a3585a44dd880dd7cd838a8ef0d2932541a5a6d",
       "kind": "skill",
       "status": "active"
     },
     "pdf-pii-redaction": {
-      "version": "1.0.1",
-      "sha256": "a4d8a80c59dc0bbadce9ff748ad38e7b93d0dabf8dbae6e998b6495e0f9d9a4c",
+      "version": "1.0.2",
+      "sha256": "a3fe161726a7c8fdc4c62b9ac9557906d271554579786ec3c73843e4e76e188c",
       "kind": "skill",
       "status": "active"
     },
     "pharmacometrics-pkpd": {
-      "version": "1.0.0",
-      "sha256": "b94f471dc1b0f883ddbc4c194847ddb4e1c8871788caa4b49fe230c9bf79fb5e",
+      "version": "1.0.1",
+      "sha256": "c3a16ee3e9d9961c0581c77515e98efb5c7d12de4989c9a1ba7f4a23d72f518c",
       "kind": "skill",
       "status": "active"
     },
@@ -1336,8 +1336,8 @@
       ]
     },
     "phi-deidentification": {
-      "version": "1.0.2",
-      "sha256": "5b4bed48c33913088493fb982acd995deec03117332559027fac93da8765912e",
+      "version": "1.0.3",
+      "sha256": "fe2ea977e2642d9c09d70dd8ea393beb67928ba6684d7ccfdd56ba6db479b858",
       "kind": "skill",
       "status": "active"
     },
@@ -1359,26 +1359,26 @@
       ]
     },
     "physical-science-computing": {
-      "version": "1.2.0",
-      "sha256": "ff5e5d763491371c50c0088bfe4f930dcf3d16d858d7f485fb016528835fceb8",
+      "version": "1.2.1",
+      "sha256": "e7e894fd85b84d8c1ee46280cdaced4b298ebd88258483ccacce0c867faf7670",
       "kind": "skill",
       "status": "active"
     },
     "plain-language-science-communication": {
-      "version": "1.0.0",
-      "sha256": "43351c0b61125fdb070f1d4c8ce2e90659fccb9c901f5622c62e9ef99e0e6d0d",
+      "version": "1.0.1",
+      "sha256": "8cc7ea3eef2424a0bd1f9110656992f56c58982a5f344c17519bde867da63d07",
       "kind": "skill",
       "status": "active"
     },
     "playground": {
-      "version": "1.2.0",
-      "sha256": "03fee3498469800cac1c43b984e6058a989f9314a633b73ec20661d662d9bbe0",
+      "version": "1.2.1",
+      "sha256": "e15f3abccc83ba0455b4d0fe7f1c4bd4049f2fe3448c165f225c395269b2518e",
       "kind": "skill",
       "status": "active"
     },
     "population-genetics": {
-      "version": "1.3.0",
-      "sha256": "9f911b0ecc53a562c78014f798d76197d6a7792cb9dc7db2dc0081dc3b8a21a2",
+      "version": "1.3.1",
+      "sha256": "7b44e6d9b3b9dd92ac79222ae72f53b1fd0b4caa854bdc0b054dfcaf024fa1ff",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1398,8 +1398,8 @@
       ]
     },
     "primer-design": {
-      "version": "1.2.1",
-      "sha256": "794786923dec5e50dbcea36933cb3d19714a00b335e1eb698c2acde36b2112d8",
+      "version": "1.2.2",
+      "sha256": "f0dc840559104bf5bdf3a129ecbcc11b290f7cd8af260543a888e5bebbfa7f8f",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1412,14 +1412,14 @@
       ]
     },
     "protein-design": {
-      "version": "1.0.0",
-      "sha256": "8f1662f4eb314fc4e54df65595836b76c593b1b4a88ee48e062c5d6b7f5e01be",
+      "version": "1.0.1",
+      "sha256": "8ddaff29bf5161ae4f6a5617f9479e8ecbaa8c214cdb6e48b0943520528bec56",
       "kind": "skill",
       "status": "active"
     },
     "proteomics": {
-      "version": "1.3.0",
-      "sha256": "905340df4794539472d48d6c5e1e22d40be70e5e191e8b9763ec9bf40553a5cc",
+      "version": "1.3.1",
+      "sha256": "4f622004402bfa62826feb9ea7db5d2af4b4113d0b3d512ab852778ebb82d684",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1437,32 +1437,32 @@
       ]
     },
     "psychometrics-sem-measurement": {
-      "version": "1.2.0",
-      "sha256": "ab35d5ecbf5277f5d520c969f920c2b8e7028bfcf6615265d9b56932a9ede0fb",
+      "version": "1.2.1",
+      "sha256": "7e09e1b521594b4122310e0d187b7d04d446121a8bdc78003a3ceec6408d6944",
       "kind": "skill",
       "status": "active"
     },
     "python-scripting": {
-      "version": "1.2.0",
-      "sha256": "2cc0d4888455fb15ce238095666d3403155c100d06971a2bb440d2a8549cf4c1",
+      "version": "1.2.1",
+      "sha256": "78116d9f5207fa96bc2fc065d93ce6c2ea253b303944d8b948683bd27ec25bbd",
       "kind": "skill",
       "status": "active"
     },
     "python-visualization": {
-      "version": "1.1.0",
-      "sha256": "8f73b055f5651082fce58e93c798ce0f29e644c311114cb0126b458837a5fbf5",
+      "version": "1.1.1",
+      "sha256": "079fdaa42b23b58171737d2249c18538d8d7fbd4df0052fb60d1993992a06f68",
       "kind": "skill",
       "status": "active"
     },
     "qualitative-thematic-analysis": {
-      "version": "1.2.1",
-      "sha256": "e8e7e63d2a3b650909e17683fe49239d7aaf5e59135a214ed27c0bfd80bf5fa6",
+      "version": "1.2.2",
+      "sha256": "517c9192054a8b6ab0c98f634d9de019ada1ccdac28b2ec0fc978aa56bd5f0a9",
       "kind": "skill",
       "status": "active"
     },
     "quantum-scientific-computing": {
-      "version": "1.1.1",
-      "sha256": "6e658e377d2638c46adae14a158870fe92dc37ef913c6ee33d50b167348c99c5",
+      "version": "1.1.2",
+      "sha256": "31a4eaf7d865ee96c8018aa4b887d3c666fc6d61a1b527fcb812c91caa1ab33f",
       "kind": "skill",
       "status": "active"
     },
@@ -1486,14 +1486,14 @@
       ]
     },
     "r-scripting": {
-      "version": "1.2.0",
-      "sha256": "2a221fc69c3490d12f57325176737a0e48df9e8921d28a47daf5e7df4aa3cc9c",
+      "version": "1.2.1",
+      "sha256": "48cd30583a9a2f266b162d735f2c1fe24bc054ffa97b19bf1cc9b21ffabc42b2",
       "kind": "skill",
       "status": "active"
     },
     "ralph": {
-      "version": "1.2.0",
-      "sha256": "0a5501dbf1eb4cbf344155de844134c984743dd33ab03f550739f58985c53baf",
+      "version": "1.2.1",
+      "sha256": "7dca3abea9301ab4e92ee78eb0c1f1d7bfa0985314afc77e41bd05e58745b652",
       "kind": "skill",
       "status": "active"
     },
@@ -1525,20 +1525,20 @@
       ]
     },
     "regulatory-quality-systems": {
-      "version": "1.2.0",
-      "sha256": "b1cb557a2c8ac7bdf5aaa5515438ea114278fe26dfd367f94cbf9a3de95efb3f",
+      "version": "1.2.1",
+      "sha256": "026f67e648815d2b0ea617988cbe455173c76e77ef3b978438de28ec972a1016",
       "kind": "skill",
       "status": "active"
     },
     "remote-compute-runs": {
-      "version": "1.0.0",
-      "sha256": "959ae369187a0ac4ccf1aa3a7eaf6d34e95d0ea5e396c5ce0a3cb2d2c7554535",
+      "version": "1.0.1",
+      "sha256": "aace42a764d6a9e569bd105334be67b2db9425911cad2aa73bc484c6a98dfb05",
       "kind": "skill",
       "status": "active"
     },
     "replication-package-audit": {
-      "version": "1.2.0",
-      "sha256": "9fc5be51dd5b1343b0f06551a84661863257d8308efb50e850677bf4678f42b6",
+      "version": "1.2.1",
+      "sha256": "a5ce3befb3327f4a6b6d4adec02f2f0a17d712bec644ff49b61d1f2b84f8c19f",
       "kind": "skill",
       "status": "active"
     },
@@ -1549,8 +1549,8 @@
       "status": "active"
     },
     "reporting": {
-      "version": "1.2.0",
-      "sha256": "3a64096c9cad2137e8d4f1d7a149dd65e4fb0ac3db1422da6ea78fa72d64057f",
+      "version": "1.2.1",
+      "sha256": "33ac0418c4a7481914b44b8a3b2b2cccf0152ef3134c23a7d54343568ff32c48",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1568,20 +1568,20 @@
       ]
     },
     "research-code-hardening": {
-      "version": "1.1.0",
-      "sha256": "e7369b8a5a4e7b8b0459ff56496ae98fd6a64922da8f4130e607da65262a0c74",
+      "version": "1.1.1",
+      "sha256": "2f73513eb96b433882c8955f44923e82a510a7a87cb1e256142eec3e8e2566c6",
       "kind": "skill",
       "status": "active"
     },
     "research-data-cleaning": {
-      "version": "1.0.0",
-      "sha256": "db37bf8fc857086c23cc169cf4774eaf1573577d426643ffe74d128e9bf045e2",
+      "version": "1.0.1",
+      "sha256": "f033830dbd47bd904ce09139ef4bcadb62ef1c94064b32052bf992a55038415b",
       "kind": "skill",
       "status": "active"
     },
     "research-environments-and-ci": {
-      "version": "1.0.1",
-      "sha256": "703ae60976dc927d7228b49eb7aaa36221882a4c81c583bc3758df70313fe071",
+      "version": "1.0.2",
+      "sha256": "aac5baf581e0b0dff7e4b71168852a07619638a378e563da33517d3659860cea",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1591,26 +1591,26 @@
       ]
     },
     "research-evaluation-venues": {
-      "version": "1.2.1",
-      "sha256": "0f417cc333fcb17b2f7fa6306ac273f3efacf6148d6c6dbe23fb948e213d3598",
+      "version": "1.2.2",
+      "sha256": "7355314b9908f3eec3e851afb9591663f3716b8447832e16dd4dbc99ab92925f",
       "kind": "skill",
       "status": "active"
     },
     "research-integrity-forensics": {
-      "version": "1.0.0",
-      "sha256": "64763188221cb59538c4e2496386c5ddd15cf2db837fddd054b2821c5ec1b38f",
+      "version": "1.0.1",
+      "sha256": "1e1bc3751e0adada50be21f422b6ee5166b1c26f6469cdaea0c53436afe09d70",
       "kind": "skill",
       "status": "active"
     },
     "research-meeting-notes": {
-      "version": "1.0.0",
-      "sha256": "e3bdf5fe8b0506d3bf47352cd6493c0f7268bc4c7383749a8b7430c143017130",
+      "version": "1.0.1",
+      "sha256": "5171ddd23d97b3aa4b536e4fb6fcd30297f4033e2a180149d2e3dbbeb38ae534",
       "kind": "skill",
       "status": "active"
     },
     "researcher-profile-management": {
-      "version": "1.0.0",
-      "sha256": "a7117991eea6e96e7a9be4e5b9ce80a061e6a239eb0257c659ea186da418bdd9",
+      "version": "1.0.1",
+      "sha256": "53b6c52954ec395c94f97ed2ff6a366a4b16e1b7993c3e497d29083655e0adfc",
       "kind": "skill",
       "status": "active"
     },
@@ -1628,8 +1628,8 @@
       ]
     },
     "ribo-seq": {
-      "version": "1.2.0",
-      "sha256": "d06da92b7f9f1c001d777da597e82ff2ccadcec528d6d0f15941a29e49933c66",
+      "version": "1.2.1",
+      "sha256": "6f25dc4e1bae1c8ddabc3444991179a105f939291daa30415cde5b1e49cdf1cc",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1667,8 +1667,8 @@
       ]
     },
     "robustness-and-sensitivity-analysis": {
-      "version": "1.0.0",
-      "sha256": "f3428249aff15f8e27ea1350fa88ea1e421a0d7e09a16e31768a09b6eeb9bbe8",
+      "version": "1.0.1",
+      "sha256": "066ed7fd3376d276edea36efbc7b849c642be8dce32b32b5641a0861e4028af7",
       "kind": "skill",
       "status": "active"
     },
@@ -1694,38 +1694,38 @@
       ]
     },
     "scientific-artifacts": {
-      "version": "1.3.2",
-      "sha256": "cf1eeaf1502e8484aceff70a9a799a321e0bc6cd19190d191e11e3af0ee03183",
+      "version": "1.3.3",
+      "sha256": "e80650fbbb16d0509a2adaf0b47448aec912055394d2822650c225efdd9a86bb",
       "kind": "skill",
       "status": "active"
     },
     "scientific-data-engineering": {
-      "version": "1.1.1",
-      "sha256": "4b6833ce4d537ca9c40b999aaf45bbc43b92421c2a4a2e2d7c4526fced51c087",
+      "version": "1.1.2",
+      "sha256": "f3bb71168562e5b1aec2158d427a722a8bab356edc473610b81786c7a1a29f20",
       "kind": "skill",
       "status": "active"
     },
     "scientific-machine-learning": {
-      "version": "1.2.0",
-      "sha256": "9607c586a7a4ea8f0c9c79cbd78984467de480d060aee1f0bf1bbad9e7c5360b",
+      "version": "1.2.1",
+      "sha256": "51676835e7f326aeaf65074ed2be2502cb47236a6852177b9ba3e3600cbdf11f",
       "kind": "skill",
       "status": "active"
     },
     "scientific-manuscript-writing": {
-      "version": "1.1.1",
-      "sha256": "65d487030ddc1a201b15ba8a35da348c21bb9b8a2c94053255bbe620d3687866",
+      "version": "1.1.2",
+      "sha256": "1d93e18a862674f68e51d1ffeff19edd7ac87c330dc9812e6f6bbfade50d1f49",
       "kind": "skill",
       "status": "active"
     },
     "scientific-problem-selection": {
-      "version": "1.1.0",
-      "sha256": "6561a689d06f3c48741523ef0e035280538cfbc9940aacc0368aaf585fc9a1a1",
+      "version": "1.1.1",
+      "sha256": "ce00a5a241a9cdd87035ffe2e230dda3227088b87b89614ff09fbcf6508ed0fd",
       "kind": "skill",
       "status": "active"
     },
     "scientific-prose-review": {
-      "version": "1.1.0",
-      "sha256": "70c40a226f88237f46a918b9583ed4dcd2e3607261972a1cd47ad4490cf40dec",
+      "version": "1.1.1",
+      "sha256": "c44bb73616cf3091a16acb8606fcb47e0f7f62ef11f6927e7776be2697309fa7",
       "kind": "skill",
       "status": "active"
     },
@@ -1745,14 +1745,14 @@
       ]
     },
     "scientific-research": {
-      "version": "1.2.1",
-      "sha256": "61c4056264cfc40e2bb42b4f11baca1dc8b91d2f3b5ea727ad24e61cdf97c3f2",
+      "version": "1.2.2",
+      "sha256": "7c47d82115c9b65e9c762e7bee4b930a6ad359d291070850bc9e460efcc359d4",
       "kind": "skill",
       "status": "active"
     },
     "scientific-translation": {
-      "version": "1.0.0",
-      "sha256": "b3e2d933a9765e94d9dce7700a2bc9e99d71837eebeffd45fa0618181a65a811",
+      "version": "1.0.1",
+      "sha256": "cde854641e963b6ec83ea0b49971427d2e97c026520f9796b6e9ffcc447b4d6a",
       "kind": "skill",
       "status": "active"
     },
@@ -1764,14 +1764,14 @@
       "replacement": "scientific-artifacts"
     },
     "security-threat-model": {
-      "version": "1.0.0",
-      "sha256": "8b62e9fe31df085c830e3beb6bd15c44333b02edb2b76986ad416dc9cc64f6ad",
+      "version": "1.0.1",
+      "sha256": "bd4faf21c951f27ecf5bfedab1de0e0a06d24ffbfcbad8136cdf0f54e72f7dd8",
       "kind": "skill",
       "status": "active"
     },
     "sequence-io": {
-      "version": "1.2.0",
-      "sha256": "af9e24e3102a5f05c7e8033389ed1a3f4b8a0204e061c6065045e7421ebc1a0d",
+      "version": "1.2.1",
+      "sha256": "1799366d1e01d052bfdd23ed02f2429603a9da7fc95921c4e2a498bc2e08ee7f",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1796,8 +1796,8 @@
       ]
     },
     "sequence-manipulation": {
-      "version": "1.2.0",
-      "sha256": "c774c40adad9ac959d6c7729b267d7e06757553ef71267d8c634d5ee06cdc37e",
+      "version": "1.2.1",
+      "sha256": "df1b04c3de5149f4d8a4cb45059b63b10f2265718f4caa3d6c6cc100d43ce91d",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1818,14 +1818,14 @@
       ]
     },
     "simulation-optimization": {
-      "version": "1.2.0",
-      "sha256": "85e63e93e9f4d15e9bb669b36f58d0ade3a926ebaec195d3292d62f43afba69d",
+      "version": "1.2.1",
+      "sha256": "5c1e7b855e64d2990f60d784bbd933a1244282c32d878c58ae28bd87ed550547",
       "kind": "skill",
       "status": "active"
     },
     "single-cell": {
-      "version": "1.3.2",
-      "sha256": "b02a43a937aabd4415879be1c46e448f9c83ac3d593052028f9e9675c25316e7",
+      "version": "1.3.3",
+      "sha256": "d1e973c4f74fa7bee036ebbc4b21864c75db68612ce963451b0133e3c2f4f379",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1867,8 +1867,8 @@
       "status": "active"
     },
     "small-rna-seq": {
-      "version": "1.2.0",
-      "sha256": "06d94eceff97f19182b9944723c1add1db88f5b1b902b5d27d56e5538968edb2",
+      "version": "1.2.1",
+      "sha256": "ef8b6cf4250d9a38087c850be9f77b1cf248d2c81933a50f973ba3d2cc74924d",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1882,20 +1882,20 @@
       ]
     },
     "social-presence-manager": {
-      "version": "1.0.0",
-      "sha256": "ca4b458bcb215fe275338ebdafeaef60c91f95c00905b101b0dde4e2698a3154",
+      "version": "1.0.1",
+      "sha256": "b5c393d77c66ad3c0f34a73dda0e339fbf924efdc79094404f7b01349d7fa10d",
       "kind": "skill",
       "status": "active"
     },
     "social-science-text-as-data": {
-      "version": "1.2.0",
-      "sha256": "34ce698900a00915de07151b7b640d2d92d7a13edaa346a4943babc4ebc34aa1",
+      "version": "1.2.1",
+      "sha256": "7d875b46e6a1eb582760786fe696059d2ea642464253b1face1fc3cba465feee",
       "kind": "skill",
       "status": "active"
     },
     "spatial-transcriptomics": {
-      "version": "1.3.0",
-      "sha256": "156cacf6afc0e8c04b84c7ef2837cbb9f248caed6c1da70759db2cc70fb952ec",
+      "version": "1.3.1",
+      "sha256": "4bb717cdcd9e580420d1b59a30868dc592ab151807b2f8b6b7710c4bca7db37c",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -1917,14 +1917,14 @@
       ]
     },
     "spreadsheet-audit": {
-      "version": "1.0.1",
-      "sha256": "96a74a64f25372a5bfb507213a4ac3d9c0a1d3accae10d56d3a712600995afa3",
+      "version": "1.0.2",
+      "sha256": "c4ace0691d55cef74a1c7e120fa818ebd7dc0a6550d487359ac5df513b8e1824",
       "kind": "skill",
       "status": "active"
     },
     "sql-duckdb-analytics": {
-      "version": "1.0.1",
-      "sha256": "165142efab4f5c402b3a2ca5d25dbfe9a2d0cc2851a4d619b23d73c4af803e10",
+      "version": "1.0.2",
+      "sha256": "b0d37b6feba522aeb7e8e3311aaa17ddd1c1c45f70e7b673133d9ce1d5116685",
       "kind": "skill",
       "status": "active"
     },
@@ -1936,8 +1936,8 @@
       "replacement": "econometrics-toolkit"
     },
     "statistical-modeling-bayes": {
-      "version": "1.2.0",
-      "sha256": "cfe644299ec68e29509a5d7cfbd5913503c5643d516dfaf557072a6dbd60867b",
+      "version": "1.2.1",
+      "sha256": "250f4be86b8bd01fdfc1ee2a4bb947c3b9a800e09784c79e2bda622cb6fd7c8f",
       "kind": "skill",
       "status": "active"
     },
@@ -1991,20 +1991,20 @@
       ]
     },
     "survey-weights-complex-samples": {
-      "version": "1.2.0",
-      "sha256": "72062c466ef371c599e93e343d339f813d750aca4dae818a521ae1c11deb31e7",
+      "version": "1.2.1",
+      "sha256": "a6a41feb2ae6986e84d2f828ae6cf35dec281f5f7c0641db57684b1b8916c930",
       "kind": "skill",
       "status": "active"
     },
     "systematic-review-prisma": {
-      "version": "1.2.1",
-      "sha256": "971ba7a1c0a18fd2b2e738f212562316984fa8bc11172778b273814df311f34d",
+      "version": "1.2.2",
+      "sha256": "50f548226e9fdb6b6749f99cd11fc901f901662a47720484f6ab7c8784266f9c",
       "kind": "skill",
       "status": "active"
     },
     "systems-biology": {
-      "version": "1.2.0",
-      "sha256": "15449d1cc1320342c2f841ff5b5d152024eae4b2818bf458db191fd47a260b74",
+      "version": "1.2.1",
+      "sha256": "dfa8480ee945059789997bf66378fc92350bc8a52c94fa24f9dfbe028ccae974",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -2019,14 +2019,14 @@
       ]
     },
     "target-and-indication-dossier": {
-      "version": "1.0.0",
-      "sha256": "01d8d30b63d38ab2ef4afbb6b1c87882e7fac6626a9c910b143cf3a0aaf01b24",
+      "version": "1.0.1",
+      "sha256": "3fb1a072ad50dc73f8856a2d2b3a45a6a138234f02112982a42492dea5c4d12c",
       "kind": "skill",
       "status": "active"
     },
     "target-trial-emulation": {
-      "version": "1.0.0",
-      "sha256": "763d029536b619f00c3aaa72433a541264d42f2d7c169f349757799a2b9d8679",
+      "version": "1.0.1",
+      "sha256": "c964a98e1f7a62d7661f98962441b95b94649e38c9977175df73f3fcaef96a22",
       "kind": "skill",
       "status": "active"
     },
@@ -2038,8 +2038,8 @@
       "replacement": "frontend-design"
     },
     "tcr-bcr-analysis": {
-      "version": "1.2.0",
-      "sha256": "78339f7f7fdc7daf29ed63c4d034e00949394f2a6161f0a9ebc7d28ca23adb17",
+      "version": "1.2.1",
+      "sha256": "9443e815b2af5866ee92c3333b6c55e63039d070ef34f073d2e6b66cb7b05b0a",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -2073,14 +2073,14 @@
       "status": "active"
     },
     "untrusted-content-reading": {
-      "version": "1.0.0",
-      "sha256": "3bfaa15725d1147ab7b84e15d83ef436a4af9429d31df505aca70ee17f1d2e25",
+      "version": "1.0.1",
+      "sha256": "e69a7bdc0751f36a1feb8cb21e2549a4c5fc4027a96d65fb65161f693838c23d",
       "kind": "skill",
       "status": "active"
     },
     "variant-calling": {
-      "version": "1.3.0",
-      "sha256": "364999c999be4e8c35bd79b6e26109955f38497a0f4077e90f16500b9a77bae4",
+      "version": "1.3.1",
+      "sha256": "c8d64f0a2ac9326db6cd45dd515289d4e20a611f4034f7e6b1890256fc62ba5a",
       "kind": "bundle",
       "status": "active",
       "components": [
@@ -2127,8 +2127,8 @@
       ]
     },
     "workflows": {
-      "version": "1.2.1",
-      "sha256": "2775a3d8c9bf52f3384247389b8964aa3d4273a50859a8bc0c3aa1f70c38bf13",
+      "version": "1.2.2",
+      "sha256": "1d02bf5d5649d6e026edc6491e730f126bb17877271cebf258ce4cac4c8e5816",
       "kind": "bundle",
       "status": "active",
       "components": [
