@@ -1418,10 +1418,40 @@ pub(super) fn refuse_plugin_folder(
         .then(|| skill_catalog::plugin_folder_refusal(sanitized))
 }
 
+/// Why removing the folder `sanitized` from `root` is refused because it came
+/// with an installed extension, or `None`.
+///
+/// The catalog shows every skill and bundle under an extension's skills root
+/// with `removal: none`, and this asks the catalog's own record of that root
+/// (`SkillCatalog::extension_holding`), so the screen and the door cannot
+/// disagree. Biorouter's own root (`seeded_root`) is never an extension's,
+/// compared by real path as [`refuse_plugin_folder`] does. A name with nothing
+/// there is left for the removal, which says it is not installed.
+pub(super) fn refuse_extension_folder(
+    catalog: &skill_catalog::SkillCatalog,
+    seeded_root: &Path,
+    root: &Path,
+    sanitized: &str,
+) -> Option<String> {
+    use crate::agents::skill_bundles::{real_path, same_path};
+    if same_path(&real_path(root), &real_path(seeded_root))
+        || std::fs::symlink_metadata(root.join(sanitized)).is_err()
+    {
+        return None;
+    }
+    let extension = catalog.extension_holding(root)?;
+    Some(skill_catalog::extension_skill_refusal(
+        sanitized, &extension,
+    ))
+}
+
 /// Why removing `id` from the skills root `root` is refused, in the words
 /// every door answers with, or `None` when Remove may go ahead: the catalog's
 /// `removal: none` for a folder Biorouter does not delete, enforced.
 ///
+/// - a skill or bundle that came with an installed extension
+///   ([`refuse_extension_folder`]): it is part of the extension's own
+///   install folder;
 /// - one link of a links bundle: removing it would look like removing the
 ///   bundle and leave the rest;
 /// - a plugin folder outside Biorouter's own root ([`refuse_plugin_folder`]).
@@ -1436,10 +1466,15 @@ pub(super) fn refuse_plugin_folder(
 /// do before removing (the agent's approval card).
 pub fn removal_refusal(root: &Path, id: &str) -> Option<String> {
     let sanitized = super::sanitize_package_id(id)?;
-    if let Some(bundle) = skill_catalog::current().links_bundle_holding(root, &sanitized) {
+    let seeded_root = install_root();
+    let catalog = skill_catalog::current();
+    if let Some(refusal) = refuse_extension_folder(&catalog, &seeded_root, root, &sanitized) {
+        return Some(refusal);
+    }
+    if let Some(bundle) = catalog.links_bundle_holding(root, &sanitized) {
         return Some(skill_catalog::links_member_refusal(&sanitized, &bundle));
     }
-    refuse_plugin_folder(&install_root(), root, &sanitized)
+    refuse_plugin_folder(&seeded_root, root, &sanitized)
 }
 
 pub(super) fn nonce() -> String {

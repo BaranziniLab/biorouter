@@ -974,16 +974,14 @@ impl SkillCatalog {
         });
         let source = self.source_of(&skill.source_root);
         let builtin = skills_extension::is_builtin_skill_name(name);
-        let removal = if builtin
-            || source.kind == SkillSourceKind::Extension
-            || skill.bundle_name.is_some()
-        {
-            Removal::None
-        } else if is_link(&skill.directory) {
-            Removal::Link
-        } else {
-            Removal::Folder
-        };
+        let removal =
+            if builtin || shipped_by_extension(&source).is_some() || skill.bundle_name.is_some() {
+                Removal::None
+            } else if is_link(&skill.directory) {
+                Removal::Link
+            } else {
+                Removal::Folder
+            };
         CatalogSkill {
             name: name.clone(),
             description: skill.metadata.description.clone(),
@@ -1043,7 +1041,7 @@ impl SkillCatalog {
         let source = self.source_of(&record.source_root);
         let builtin = name == skills_extension::KNOWLEDGE_BUNDLE;
         let removal = if builtin
-            || source.kind == SkillSourceKind::Extension
+            || shipped_by_extension(&source).is_some()
             || record.kind == BundleKind::Links
             || (record.kind == BundleKind::Plugin && source.kind != SkillSourceKind::Biorouter)
         {
@@ -1215,6 +1213,23 @@ impl SkillCatalog {
             here.then(|| skill.bundle_name.clone()).flatten()
         })
     }
+
+    /// The installed extension whose skills folder `root` is, as this
+    /// catalog records its roots, or `None`. Every row under such a root has
+    /// `removal: none`, and every door refuses to remove a folder there
+    /// ([`extension_skill_refusal`]): both ask [`shipped_by_extension`] of the
+    /// same record, so the screen and the door cannot disagree.
+    pub fn extension_holding(&self, root: &Path) -> Option<String> {
+        shipped_by_extension(&self.source_of(root))
+    }
+}
+
+/// The extension a skills root with this provenance came with, or `None`
+/// for any other root. The one test behind a row's `removal: none` for an
+/// extension's skill or bundle and the door's refusal
+/// ([`SkillCatalog::extension_holding`]).
+fn shipped_by_extension(source: &SkillSource) -> Option<String> {
+    (source.kind == SkillSourceKind::Extension).then(|| source.label.clone())
 }
 
 /// The inputs of [`compose_state`] for one view of a set of skills, with every
@@ -1361,6 +1376,17 @@ pub fn plugin_folder_refusal(id: &str) -> String {
         "`{id}` is a plugin folder that Biorouter did not install. It is often a copy of a \
          repository with other files in it, so Biorouter does not delete it. Nothing was \
          removed; to stop using its skills, turn them off, or delete the folder yourself."
+    )
+}
+
+/// What every door answers when asked to remove a skill or bundle that came
+/// with an installed extension: the catalog's `removal: none` for it,
+/// enforced. The folder is part of the extension's own install folder.
+pub fn extension_skill_refusal(id: &str, extension: &str) -> String {
+    format!(
+        "`{id}` came with the extension `{extension}`, so Biorouter does not remove it on its \
+         own. Nothing was removed; to stop using it, turn it off, or remove the extension \
+         instead."
     )
 }
 
@@ -1954,6 +1980,57 @@ mod tests {
         assert_eq!(word.source.kind, SkillSourceKind::Extension);
         assert_eq!(word.source.extension.as_deref(), Some("BiorOffice"));
         assert_eq!(word.source.label, "BiorOffice");
+    }
+
+    /// An extension's skill and bundle offer no Remove, and the record the
+    /// door's refusal reads (`extension_holding`) names the same extension
+    /// for the same root and nothing for the person's own root: one test
+    /// behind both, so the screen and the door cannot disagree
+    /// (`an_extensions_skill_is_never_removed_by_the_skills_door` in
+    /// `skill_package/tests.rs`).
+    #[test]
+    fn an_extensions_rows_offer_no_removal_and_name_the_extension_for_the_door() {
+        let temp = TempDir::new().unwrap();
+        let user = temp.path().join("skills");
+        let extension = temp.path().join("extensions/BiorOffice/skills");
+        write_skill(&user, "mine", "mine", "User skill");
+        write_skill(&user, "kit/kit-a", "kit-a", "User bundle member");
+        write_skill(&extension, "word", "word", "Write a document");
+        write_skill(&extension, "sheets/sheets-a", "sheets-a", "Bundle member");
+
+        let catalog = SkillCatalog::scan(
+            vec![
+                root_at(&user, biorouter_root()),
+                root_at(
+                    &extension,
+                    SkillSource::new(SkillSourceKind::Extension, Some("BiorOffice".to_string())),
+                ),
+            ],
+            1,
+        );
+        let view = catalog.view(&SessionSkillOverride::default());
+        let removal_of = |name: &str| view.skills.iter().find(|s| s.name == name).unwrap().removal;
+        assert_eq!(removal_of("word"), Removal::None);
+        assert_eq!(removal_of("mine"), Removal::Folder);
+        let bundle = |name: &str| {
+            view.bundles
+                .iter()
+                .find(|b| b.name == name)
+                .unwrap()
+                .removal
+        };
+        assert_eq!(bundle("sheets"), Removal::None);
+        assert_eq!(bundle("kit"), Removal::Folder);
+
+        assert_eq!(
+            catalog.extension_holding(&extension).as_deref(),
+            Some("BiorOffice")
+        );
+        assert_eq!(catalog.extension_holding(&user), None);
+        assert_eq!(
+            catalog.extension_holding(&temp.path().join("not-a-root")),
+            None
+        );
     }
 
     #[test]

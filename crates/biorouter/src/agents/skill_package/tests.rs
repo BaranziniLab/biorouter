@@ -1363,6 +1363,145 @@ fn a_plugin_folder_outside_biorouters_root_is_never_removed() {
     assert_eq!(listing(&root), before);
 }
 
+/// The catalog shows every skill and bundle under an installed extension's
+/// skills root with `removal: none`, and every door that removes holds to it
+/// (`removal_refusal`, which `remove_keeping_choices` asks before anything
+/// else): each spelling of a name there is refused with the sentence that
+/// says to remove the extension, and nothing under the extension changes.
+/// The rule is the catalog's, no wider: a name with nothing there is left for
+/// the removal to call not installed, and a skill in Biorouter's own root is
+/// removed as before.
+///
+/// In a process of its own because the door reads the process-wide catalog,
+/// whose extension roots come from the sandbox's configuration folder.
+#[tokio::test(flavor = "current_thread")]
+async fn an_extensions_skill_is_never_removed_by_the_skills_door() {
+    use crate::agents::skill_catalog::{self, Removal};
+
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let home_text = home.to_str().unwrap();
+    let _env = crate::test_sandbox::relocate_path_root_and(
+        tmp.path().join("root").to_str().unwrap(),
+        [("HOME", Some(home_text)), ("USERPROFILE", Some(home_text))],
+    );
+    let config = crate::config::paths::Paths::config_dir();
+    let extension = config
+        .join("extensions")
+        .join("biorouter-office")
+        .join("skills");
+    let own = install::install_root();
+    for (dir, name) in [
+        (extension.join("word"), "word"),
+        (extension.join("sheets/sheets-a"), "sheets-a"),
+        (own.join("mine"), "mine"),
+    ] {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), skill_md(name, "x")).unwrap();
+    }
+    skill_catalog::invalidate();
+
+    // What the screens show, so the door below is held to the same answer.
+    let view = skill_catalog::current().view(&Default::default());
+    let word = view.skills.iter().find(|s| s.name == "word").unwrap();
+    assert_eq!(
+        (word.source_root.as_path(), word.removal),
+        (extension.as_path(), Removal::None)
+    );
+    let sheets = view.bundles.iter().find(|b| b.name == "sheets").unwrap();
+    assert_eq!(sheets.removal, Removal::None);
+
+    let before = listing(&extension);
+    for id in ["word", "Word", "word/", "sheets"] {
+        let refusal = install::removal_refusal(&extension, id)
+            .unwrap_or_else(|| panic!("`{id}` came with an extension and was not refused"));
+        assert!(
+            refusal.contains("came with the extension `biorouter-office`"),
+            "{id}: {refusal}"
+        );
+        assert!(
+            refusal.contains("remove the extension instead"),
+            "{id}: {refusal}"
+        );
+        assert!(refusal.contains("Nothing was removed"), "{id}: {refusal}");
+    }
+    let manager = crate::session::SessionManager::new(tmp.path().join("sessions"));
+    let skills = skill_catalog::current().skills();
+    for id in ["word", "sheets"] {
+        let error = super::remove_keeping_choices(id, &extension, &skills, &manager)
+            .await
+            .expect_err(&format!("`{id}` came with an extension and was removed"));
+        let refusal = error
+            .downcast_ref::<install::RemovalRefusal>()
+            .unwrap_or_else(|| panic!("`{id}`: not a RemovalRefusal: {error:#}"));
+        assert!(refusal.0.contains("biorouter-office"), "{}", refusal.0);
+    }
+    assert_eq!(
+        listing(&extension),
+        before,
+        "a refusal changes nothing under the extension"
+    );
+
+    // No wider than the catalog: nothing there is the removal's to answer,
+    // and Biorouter's own root keeps its Remove.
+    assert_eq!(install::removal_refusal(&extension, "absent"), None);
+    let missing = super::remove_keeping_choices("absent", &extension, &skills, &manager)
+        .await
+        .expect_err("nothing named `absent` is installed");
+    assert!(
+        format!("{missing:#}").contains("no package named `absent`"),
+        "{missing:#}"
+    );
+    assert_eq!(install::removal_refusal(&own, "mine"), None);
+    super::remove_keeping_choices("mine", &own, &skills, &manager)
+        .await
+        .expect("a skill in Biorouter's own root is removed");
+    assert!(!own.join("mine").exists());
+    assert_eq!(listing(&extension), before);
+    skill_catalog::invalidate();
+}
+
+/// The extension rule never reaches Biorouter's own root, even under a
+/// spelling of it the catalog records as an extension's, and leaves a name
+/// with nothing there to the removal. Stated with an explicit catalog and
+/// seeded root, so it needs no process of its own.
+#[test]
+fn the_extension_rule_never_reaches_biorouters_own_root() {
+    use crate::agents::skill_catalog::{SkillCatalog, SkillRoot, SkillSource, SkillSourceKind};
+
+    let tmp = TempDir::new().unwrap();
+    let seeded = tmp.path().join("seeded");
+    let extension = tmp.path().join("extensions").join("office").join("skills");
+    for dir in [seeded.join("word"), extension.join("word")] {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), skill_md("word", "x")).unwrap();
+    }
+    let as_extension = |path: &Path| SkillRoot {
+        path: path.to_path_buf(),
+        source: SkillSource::new(SkillSourceKind::Extension, Some("office".to_string())),
+    };
+    let catalog = SkillCatalog::scan(vec![as_extension(&extension)], 1);
+    let refusal = install::refuse_extension_folder(&catalog, &seeded, &extension, "word")
+        .expect("a folder under an extension's root is refused");
+    assert!(refusal.contains("`office`"), "{refusal}");
+    assert_eq!(
+        install::refuse_extension_folder(&catalog, &seeded, &extension, "absent"),
+        None,
+        "nothing there is the removal's to answer"
+    );
+
+    let catalog = SkillCatalog::scan(vec![as_extension(&seeded)], 2);
+    assert_eq!(
+        install::refuse_extension_folder(&catalog, &seeded, &seeded, "word"),
+        None,
+        "Biorouter's own root is never an extension's"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // J-P06: the doors around a redirect stub.
 // ---------------------------------------------------------------------------

@@ -232,10 +232,14 @@ Each row carries `removal`: `folder`, `link` or `none`. A shipped skill, an
 extension's skill, a skill inside a bundle, a links bundle, and a plugin folder
 outside Biorouter's own root have none. A folder that is itself a link is
 removed as a link, and only the link goes; a link whose folder is gone can be
-removed. Two of the `none` rows are also refused by every door that removes,
+removed. Three of the `none` rows are also refused by every door that removes,
 because a screen is not the only door and the route takes any skills root by
 name:
 
+- a skill or bundle in an installed extension's skills folder, with a sentence
+  that says to remove the extension instead (the rows and the door ask one
+  test of the catalog's record of its roots,
+  `skill_catalog::shipped_by_extension`);
 - one link of a links bundle, which would look like removing the bundle and
   leave the rest;
 - a plugin folder outside Biorouter's own root, which is usually someone's

@@ -625,8 +625,9 @@ mod tests {
     /// `.mcp.json` and a `.env`) showed `removal: none` on the screens while
     /// `POST /skills/packages/remove` deleted the whole folder. The route now
     /// answers 409 and leaves every file, under any spelling of the id that
-    /// the removal would read as that folder; one link of a links bundle the
-    /// same. The rule stays scoped: a plain skill beside the plugin, and a
+    /// the removal would read as that folder; one link of a links bundle, and
+    /// a skill that came with an installed extension, the same. The rule
+    /// stays scoped: a plain skill beside the plugin, and a
     /// plugin folder in Biorouter's own root, are still removed.
     #[tokio::test]
     async fn a_folder_biorouter_does_not_delete_is_refused_by_the_route() {
@@ -668,6 +669,11 @@ mod tests {
         write_plugin(&claude.join("plug"), "plug-notes");
         write_skill(&claude.join("solo"), "solo");
         write_plugin(&own.join("own-plug"), "own-plug-notes");
+        let extension = biorouter::config::paths::Paths::config_dir()
+            .join("extensions")
+            .join("biorouter-office")
+            .join("skills");
+        write_skill(&extension.join("word"), "word");
         #[cfg(unix)]
         let pen = {
             let pen = sandbox.path().join("pen");
@@ -739,6 +745,27 @@ mod tests {
             assert!(std::fs::symlink_metadata(claude.join("pen-mail")).is_ok());
             assert_eq!(tree_of(&pen), pen_before);
         }
+
+        // A skill that came with an installed extension: no Remove on the
+        // screens, and the route refuses it the same way.
+        let word = view
+            .skills
+            .iter()
+            .find(|skill| skill.name == "word" && skill.source_root == extension)
+            .expect("the extension's skill is in the catalog");
+        assert_eq!(word.removal, Removal::None);
+        let extension_before = tree_of(&extension);
+        for id in ["word", "Word"] {
+            let Err((status, text)) = remove(id, Some(&extension)).await else {
+                panic!("the extension's skill was removed as `{id}`");
+            };
+            assert_eq!(status, axum::http::StatusCode::CONFLICT, "{id}: {text}");
+            assert!(
+                text.contains("remove the extension instead"),
+                "{id}: {text}"
+            );
+        }
+        assert_eq!(tree_of(&extension), extension_before);
 
         // Scoped: a plain skill beside the plugin, and a plugin folder in
         // Biorouter's own root, are still removed.
@@ -1464,9 +1491,10 @@ pub async fn remove_skill_package(
             })?,
     };
     // What the catalog shows as `removal: none` for a folder Biorouter does not
-    // delete (one link of a links bundle, a plugin folder outside Biorouter's
-    // own root) is refused at this door too, not only on the screens: this
-    // route takes any skills root by name.
+    // delete (a skill that came with an installed extension, one link of a
+    // links bundle, a plugin folder outside Biorouter's own root) is refused at
+    // this door too, not only on the screens: this route takes any skills root
+    // by name.
     if let Some(refusal) = skill_package::removal_refusal(&root, &request.id) {
         return Err((StatusCode::CONFLICT, refusal));
     }
