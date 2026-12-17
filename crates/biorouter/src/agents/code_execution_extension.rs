@@ -928,11 +928,20 @@ thread_local! {
 }
 
 /// The kinds of value one tool's results reached a script as, in one run.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 struct ResultKinds {
     text: bool,
     parsed: bool,
+    /// Parsed into an object, and into an array: `parsed` is either.
+    object: bool,
+    array: bool,
+    /// The plain top-level field names of the first object, at most
+    /// [`MAX_NAMED_FIELDS`], so a hint can name a field that is there.
+    fields: Vec<String>,
 }
+
+/// How many of a parsed object's field names a hint repeats.
+const MAX_NAMED_FIELDS: usize = 6;
 
 /// The tools whose every result in this run reached the script as text.
 fn text_only_tools() -> BTreeSet<String> {
@@ -942,6 +951,35 @@ fn text_only_tools() -> BTreeSet<String> {
             .iter()
             .filter(|(_, kinds)| kinds.text && !kinds.parsed)
             .map(|(tool, _)| tool.clone())
+            .collect()
+    })
+}
+
+/// What every result one tool handed this run's script was, when all of them
+/// were the same kind of parsed JSON.
+#[derive(Debug, Clone, PartialEq)]
+enum ParsedResult {
+    /// An object, with the first one's plain field names.
+    Object(Vec<String>),
+    Array,
+}
+
+/// The tools whose every result in this run reached the script as a parsed
+/// object, or every one as a parsed array, never text.
+fn parsed_only_tools() -> BTreeMap<String, ParsedResult> {
+    RESULT_KINDS.with(|kinds| {
+        kinds
+            .borrow()
+            .iter()
+            .filter(|(_, kinds)| !kinds.text && kinds.object != kinds.array)
+            .map(|(tool, kinds)| {
+                let shape = if kinds.object {
+                    ParsedResult::Object(kinds.fields.clone())
+                } else {
+                    ParsedResult::Array
+                };
+                (tool.clone(), shape)
+            })
             .collect()
     })
 }
@@ -1105,6 +1143,10 @@ fn create_server_module(
 /// nor the call site, so on its own it is a dead end for the model.
 const BOA_NOT_CALLABLE: &str = "not a callable function";
 
+/// How an uncaught tool error reads in the script's rejection: a tool's
+/// failure is thrown as `Error("Tool error from <tool>: …")`.
+const TOOL_ERROR_DISPLAY: &str = "Error: Tool error from ";
+
 /// Attach a recovery hint to JS engine errors whose own text is too opaque to act on.
 ///
 /// Boa reports only that *something* was not callable. Two distinct mistakes are
@@ -1144,12 +1186,23 @@ fn annotate_opaque_js_error(message: &str) -> String {
 ///
 /// Any `TypeError` also gets [`string_result_member_hints`]: the property the
 /// script read off a tool's STRING result, which is `undefined` on a string.
+/// A call of a non-function also gets [`parsed_result_method_hints`]: the
+/// method the script called on a tool's PARSED result, which no JSON value has.
+///
+/// A tool's own error is the tool's to explain, so it passes as it is: a plot
+/// script's "not a callable function" or "console is not defined" is about the
+/// plot's script, and a hint about this script's callees or its `console`
+/// would send the model to the wrong code (round 3, pca-biplot-s2).
 fn annotate_js_error_for_script(
     code: &str,
     tools: &[ToolInfo],
     message: &str,
     string_results: &BTreeSet<String>,
+    parsed_results: &BTreeMap<String, ParsedResult>,
 ) -> String {
+    if message.starts_with(TOOL_ERROR_DISPLAY) {
+        return message.to_string();
+    }
     // F13 rerun (GLM 4.7 Flash, 2026-10-12): four scripts in one turn
     // reported their results with `console.log` and got only Boa's bare
     // "ReferenceError: console is not defined".
@@ -1169,7 +1222,8 @@ fn annotate_js_error_for_script(
     let annotated = if !message.contains(BOA_NOT_CALLABLE) {
         message.to_string()
     } else {
-        let hints = member_call_hints(code, tools);
+        let mut hints = member_call_hints(code, tools);
+        hints.extend(parsed_result_method_hints(code, tools, parsed_results));
         if hints.is_empty() {
             annotate_opaque_js_error(message)
         } else {
@@ -1283,42 +1337,17 @@ fn string_result_member_hints(
     tools: &[ToolInfo],
     string_results: &BTreeSet<String>,
 ) -> Vec<String> {
-    static ASSIGN: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     if string_results.is_empty() {
         return Vec::new();
     }
-    // `const out = shell(`, `let out = await dev.shell(`,
-    // `var out = developer["shell"](`.
-    let assign = ASSIGN.get_or_init(|| {
-        Regex::new(
-            r#"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?([A-Za-z_$][\w$]*)(?:\s*\.\s*([A-Za-z_$][\w$]*)|\s*\[\s*["']([^"']+)["']\s*\])?\s*\("#,
-        )
-        .expect("static regex compiles")
-    });
-    let bindings = script_bindings(code, tools);
-    if bindings.is_empty() {
-        return Vec::new();
-    }
     let mut hints: Vec<String> = Vec::new();
-    for caps in assign.captures_iter(code) {
-        let variable = &caps[1];
-        let member = caps.get(3).or_else(|| caps.get(4)).map(|m| m.as_str());
-        let info = match (bindings.get(&caps[2]), member) {
-            (Some(ScriptBinding::Tool(info)), None) => Some(*info),
-            (Some(ScriptBinding::Module(server)), Some(member)) => {
-                server_tool(tools, server, member)
-            }
-            _ => None,
-        };
-        let Some(info) = info.filter(|info| string_results.contains(&info.full_name)) else {
-            continue;
-        };
-        if assigned_more_than_once(code, variable) {
+    for (variable, info) in tool_result_variables(code, tools) {
+        if !string_results.contains(&info.full_name) {
             continue;
         }
         let Ok(reads) = Regex::new(&format!(
             r"(?:^|[^\w$.]){}\s*\??\.\s*([A-Za-z_$][\w$]*)",
-            regex::escape(variable)
+            regex::escape(&variable)
         )) else {
             continue;
         };
@@ -1343,6 +1372,209 @@ fn string_result_member_hints(
             "`{variable}` holds what `{}` returned, and in this run that was a string (the \
              tool's text output itself, not an object), so {subject} {verb} undefined. Use \
              the string directly, for example `{variable}.trim()`.",
+            info.tool_name
+        );
+        if !hints.contains(&hint) {
+            hints.push(hint);
+        }
+        if hints.len() == 3 {
+            break;
+        }
+    }
+    hints
+}
+
+/// Each variable the script declared ONCE, holding what one of its tools
+/// returned (`const out = shell(`, `let out = await dev.shell(`,
+/// `var out = developer["shell"](`), with that tool. A variable assigned
+/// again may hold anything afterwards, so it is left out.
+fn tool_result_variables<'a>(code: &str, tools: &'a [ToolInfo]) -> Vec<(String, &'a ToolInfo)> {
+    static ASSIGN: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let assign = ASSIGN.get_or_init(|| {
+        Regex::new(
+            r#"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?([A-Za-z_$][\w$]*)(?:\s*\.\s*([A-Za-z_$][\w$]*)|\s*\[\s*["']([^"']+)["']\s*\])?\s*\("#,
+        )
+        .expect("static regex compiles")
+    });
+    let bindings = script_bindings(code, tools);
+    if bindings.is_empty() {
+        return Vec::new();
+    }
+    let mut found: Vec<(String, &'a ToolInfo)> = Vec::new();
+    for caps in assign.captures_iter(code) {
+        let variable = &caps[1];
+        let member = caps.get(3).or_else(|| caps.get(4)).map(|m| m.as_str());
+        let info = match (bindings.get(&caps[2]), member) {
+            (Some(ScriptBinding::Tool(info)), None) => Some(*info),
+            (Some(ScriptBinding::Module(server)), Some(member)) => {
+                server_tool(tools, server, member)
+            }
+            _ => None,
+        };
+        let Some(info) = info else {
+            continue;
+        };
+        if assigned_more_than_once(code, variable) {
+            continue;
+        }
+        if !found.iter().any(|(seen, _)| seen == variable) {
+            found.push((variable.to_string(), info));
+        }
+    }
+    found
+}
+
+/// What every object has to call, from `Object.prototype`.
+const OBJECT_METHODS: &[&str] = &[
+    "constructor",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toLocaleString",
+    "toString",
+    "valueOf",
+    "__defineGetter__",
+    "__defineSetter__",
+    "__lookupGetter__",
+    "__lookupSetter__",
+];
+
+/// What an array has to call beyond [`OBJECT_METHODS`], from `Array.prototype`.
+const ARRAY_METHODS: &[&str] = &[
+    "at",
+    "concat",
+    "copyWithin",
+    "entries",
+    "every",
+    "fill",
+    "filter",
+    "find",
+    "findIndex",
+    "findLast",
+    "findLastIndex",
+    "flat",
+    "flatMap",
+    "forEach",
+    "includes",
+    "indexOf",
+    "join",
+    "keys",
+    "lastIndexOf",
+    "map",
+    "pop",
+    "push",
+    "reduce",
+    "reduceRight",
+    "reverse",
+    "shift",
+    "slice",
+    "some",
+    "sort",
+    "splice",
+    "toReversed",
+    "toSorted",
+    "toSpliced",
+    "unshift",
+    "values",
+    "with",
+];
+
+/// A sentence for each variable the script assigned a tool's result to and
+/// then CALLED a method of that the result cannot have — when EVERY result
+/// that tool handed this run's script was a parsed JSON object, or every one
+/// a parsed array ([`parsed_only_tools`]).
+///
+/// The twin of [`string_result_member_hints`]. A tool with no output schema is
+/// declared `: string` in its signature, and a model writes what that says:
+/// round 3 of the figure acceptance runs (2026-12-16, Versa gpt-5.5) read
+/// `describe_figure({kind: "custom"})` into a variable and called
+/// `.slice(0, 400)` on it in three of three scripts that asked for a kind
+/// other than `plot`. Its result is JSON, so the script held an object, and
+/// Boa said only "not a callable function". A JSON value is never a function,
+/// so a method no object (or array) has cannot be called on one wherever the
+/// call runs: each hint is a statement about the script, not a guess about
+/// which line threw. A method the script itself assigned onto the variable
+/// (`spec.slice = …`) is left out.
+fn parsed_result_method_hints(
+    code: &str,
+    tools: &[ToolInfo],
+    parsed_results: &BTreeMap<String, ParsedResult>,
+) -> Vec<String> {
+    if parsed_results.is_empty() {
+        return Vec::new();
+    }
+    let mut hints: Vec<String> = Vec::new();
+    for (variable, info) in tool_result_variables(code, tools) {
+        let Some(shape) = parsed_results.get(&info.full_name) else {
+            continue;
+        };
+        let Ok(calls) = Regex::new(&format!(
+            r"(?:^|[^\w$.]){}\s*\??\.\s*([A-Za-z_$][\w$]*)\s*(\(|=[^=>])",
+            regex::escape(&variable)
+        )) else {
+            continue;
+        };
+        let has = |method: &str| {
+            OBJECT_METHODS.contains(&method)
+                || (*shape == ParsedResult::Array && ARRAY_METHODS.contains(&method))
+        };
+        let mut assigned: Vec<String> = Vec::new();
+        let mut called: Vec<String> = Vec::new();
+        for access in calls.captures_iter(code) {
+            let method = access[1].to_string();
+            if access[2].starts_with('=') {
+                assigned.push(method);
+            } else if !has(&method) && !called.contains(&method) {
+                called.push(method);
+            }
+        }
+        called.retain(|method| !assigned.contains(method));
+        if called.is_empty() {
+            continue;
+        }
+        let text_method = called
+            .iter()
+            .find(|method| STRING_MEMBERS.contains(&method.as_str()))
+            .cloned();
+        let mut named: Vec<String> = called
+            .iter()
+            .map(|method| format!("`{variable}.{method}`"))
+            .collect();
+        let (subject, verb) = if named.len() == 1 {
+            (named[0].clone(), "is not a function")
+        } else {
+            let last = named.pop().unwrap_or_default();
+            (
+                format!("{} and {last}", named.join(", ")),
+                "are not functions",
+            )
+        };
+        let what = match shape {
+            ParsedResult::Object(fields) if !fields.is_empty() => {
+                format!(
+                    "an object read from its JSON (fields: {})",
+                    fields.join(", ")
+                )
+            }
+            ParsedResult::Object(_) => "an object read from its JSON".to_owned(),
+            ParsedResult::Array => "a list read from its JSON".to_owned(),
+        };
+        let read = match shape {
+            ParsedResult::Object(fields) => match fields.first() {
+                Some(field) => format!("Read a field, as `{variable}.{field}`"),
+                None => "Read its fields".to_owned(),
+            },
+            ParsedResult::Array => format!("Use it as a list, as `{variable}[0]`"),
+        };
+        let as_text = match &text_method {
+            Some(method) => {
+                format!(", or make it text first: `JSON.stringify({variable}).{method}(…)`")
+            }
+            None => String::new(),
+        };
+        let hint = format!(
+            "`{variable}` holds what `{}` returned, and in this run that was {what}, not \
+             text, so {subject} {verb}. {read}{as_text}.",
             info.tool_name
         );
         if !hints.contains(&hint) {
@@ -1959,6 +2191,25 @@ fn parse_result_to_js(result: &str, ctx: &mut Context) -> JsValue {
     }
 }
 
+/// The first [`MAX_NAMED_FIELDS`] own field names of a parsed result that a
+/// script can write as `value.name`, in the object's own order.
+fn plain_field_names(object: &JsObject, ctx: &mut Context) -> Vec<String> {
+    static PLAIN: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let plain = PLAIN
+        .get_or_init(|| Regex::new(r"^[A-Za-z_$][\w$]{0,39}$").expect("static regex compiles"));
+    let Ok(keys) = object.own_property_keys(ctx) else {
+        return Vec::new();
+    };
+    keys.iter()
+        .filter_map(|key| match key {
+            boa_engine::property::PropertyKey::String(name) => Some(name.to_std_string_escaped()),
+            _ => None,
+        })
+        .filter(|name| plain.is_match(name))
+        .take(MAX_NAMED_FIELDS)
+        .collect()
+}
+
 /// Where `value` holds `undefined`, the way `record_result` serialises it:
 /// `""` for the value itself, `outputN5` for a property, `out.stdout` and
 /// `items[0]` deeper down. An object's undefined property is left out of
@@ -2123,13 +2374,29 @@ fn create_tool_function(full_tool_name: String) -> NativeFunction {
                 .and_then(|r| r)
                 .map(|result| {
                     let value = parse_result_to_js(&result, ctx);
+                    let parsed = value.as_object().map(|object| {
+                        if object.is_array() {
+                            None
+                        } else {
+                            Some(plain_field_names(&object, ctx))
+                        }
+                    });
                     RESULT_KINDS.with(|kinds| {
                         let mut kinds = kinds.borrow_mut();
                         let kinds = kinds.entry(full_name.clone()).or_default();
-                        if value.is_string() {
-                            kinds.text = true;
-                        } else {
-                            kinds.parsed = true;
+                        match parsed {
+                            None => kinds.text = true,
+                            Some(None) => {
+                                kinds.parsed = true;
+                                kinds.array = true;
+                            }
+                            Some(Some(fields)) => {
+                                kinds.parsed = true;
+                                if !kinds.object {
+                                    kinds.fields = fields;
+                                }
+                                kinds.object = true;
+                            }
                         }
                     });
                     value
@@ -2564,7 +2831,8 @@ fn run_js_module_inner(code: &str, tools: &[ToolInfo]) -> Result<ScriptOutput, S
                     code,
                     tools,
                     &err.display().to_string(),
-                    &text_only_tools()
+                    &text_only_tools(),
+                    &parsed_only_tools()
                 )
             ),
             provenance: rejected_tool_error_provenance(&err),
@@ -2869,6 +3137,9 @@ struct CollectedArtifacts {
     held_seconds: u64,
     /// What the look of each figure the script drew came to, by figure id.
     figure_looks: Vec<(String, String)>,
+    /// The tools whose results put something in `content`, in the order they
+    /// first did. A script that fails shows none of it ([`Self::unshown_note`]).
+    shown_by: Vec<String>,
 }
 
 impl CollectedArtifacts {
@@ -2966,6 +3237,40 @@ impl CollectedArtifacts {
              {listed}{unrecorded}. They ran and their effects (files written, commands run) are \
              in place, so the error above is not theirs: fix what failed and run only what \
              still needs to run, rather than redoing their work."
+        ))
+    }
+
+    /// Record that `tool`'s result put something to show in `content`.
+    fn push_shown_by(&mut self, tool: &str) {
+        if !self.shown_by.iter().any(|seen| seen == tool) {
+            self.shown_by.push(tool.to_owned());
+        }
+    }
+
+    /// The sentence a FAILED script's error ends with when its calls had made
+    /// figures or pictures, or `None` when they had made none.
+    ///
+    /// A failed script's result carries none of what it collected, and
+    /// [`Self::completed_calls_note`] tells the model the completed calls'
+    /// effects are in place. Measured (round 3 of the figure acceptance runs,
+    /// 2026-12-16, Versa gpt-5.5, animated-s1, animated-s2 and
+    /// clustered-heatmap-s2): `render_figure` drew a correct figure, the script
+    /// then threw on its own `spec.slice(0, 400)`, the answer showed nothing, and
+    /// the model, told the render had completed and was in place, said it had
+    /// drawn the figure. A figure is the one effect a failed script undoes, so
+    /// this says so and names the call to make again.
+    fn unshown_note(&self) -> Option<String> {
+        if self.content.is_empty() || self.shown_by.is_empty() {
+            return None;
+        }
+        let tools = match self.shown_by.as_slice() {
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+            [] => return None,
+        };
+        Some(format!(
+            "No figure or picture from this script is shown, because it stopped: call {tools} \
+             again in the fixed script."
         ))
     }
 
@@ -3610,10 +3915,14 @@ impl CodeExecutionClient {
                 // executed-calls list matters most (issue #28). The model
                 // never sees the meta, so the calls that did complete are
                 // named in the text too (F13).
-                let text = match collected.completed_calls_note() {
+                let mut text = match collected.completed_calls_note() {
                     Some(note) => format!("Error: {error}\n{note}"),
                     None => format!("Error: {error}"),
                 };
+                if let Some(note) = collected.unshown_note() {
+                    text.push('\n');
+                    text.push_str(&note);
+                }
                 let mut result = CallToolResult::error(vec![Content::text(text)]);
                 result.structured_content = error.envelope();
                 result.meta = meta;
@@ -3912,6 +4221,7 @@ impl CodeExecutionClient {
                 };
                 if collected.push_artifact(&resource) {
                     collected_any = true;
+                    collected.push_shown_by(tool_name);
                 }
             }
         }
@@ -7342,6 +7652,112 @@ mod tests {
             .join("\n")
     }
 
+    /// `execute_code` through the real handler, against Biorouter's real
+    /// figure server, `a2ui`, in a fresh session.
+    async fn execute_with_a2ui(code: &str) -> CallToolResult {
+        let temp = tempfile::tempdir().unwrap();
+        let session_manager = Arc::new(crate::session::SessionManager::new(
+            temp.path().to_path_buf(),
+        ));
+        let session = session_manager
+            .create_session(
+                temp.path().to_path_buf(),
+                "figures from a script".into(),
+                crate::session::SessionType::User,
+            )
+            .await
+            .unwrap();
+        let manager = Arc::new(crate::agents::ExtensionManager::new(
+            Arc::new(Mutex::new(None)),
+            Arc::clone(&session_manager),
+        ));
+        manager
+            .add_inprocess_server("a2ui", biorouter_mcp::A2uiRouter::new())
+            .await
+            .unwrap();
+        let client = CodeExecutionClient::new(PlatformExtensionContext {
+            extension_manager: Some(Arc::downgrade(&manager)),
+            session_manager,
+        })
+        .unwrap();
+        client
+            .handle_execute_code(
+                &session.id,
+                crate::privacy::CallCapability::for_test_restricted(),
+                Some(
+                    serde_json::json!({ "code": code })
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                ),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+    }
+
+    /// The last script of round 3's animated-s1 (2026-12-16, Versa gpt-5.5),
+    /// its page cut short: it describes kind `custom`, draws its own HTML, and
+    /// then throws on `customSpec.slice`, because `describe_figure`'s JSON
+    /// reached the script as an object.
+    const ROUND3_ANIMATED_SCRIPT: &str = r#"import { describe_figure, render_figure } from "a2ui";
+const customSpec = describe_figure({kind:"custom"});
+const html = '<div id="race"><div id="year">2000</div><div id="bars"></div><input id="slider" type="range" min="2000" max="2010" value="2000" step="1"></div>\n<script>\n(function(){\nconst bars=document.getElementById("bars");\nbars.textContent="Nature 42,000";\n})();\n</script>';
+const fig = render_figure({kind:"custom", data:{title:"Animated journal citation bar chart race, 2000–2010", html}});
+record_result({customSpec: customSpec.slice(0,400), fig});"#;
+
+    /// Round 3: animated-s1, animated-s2 and clustered-heatmap-s2 each drew a
+    /// correct figure and then threw on their own code. The answer showed no
+    /// figure, while the error said the render had completed and its effects
+    /// were in place, and each model told the person the figure was drawn. The
+    /// error now says the figure is not shown and names the call to make again,
+    /// and names the failing read; the fixed script shows its figure and says
+    /// nothing of the kind.
+    #[tokio::test]
+    async fn a_script_that_stops_after_drawing_says_its_figure_is_not_shown() {
+        let failed = execute_with_a2ui(ROUND3_ANIMATED_SCRIPT).await;
+        assert_eq!(failed.is_error, Some(true));
+        let text = result_text(&failed);
+        assert!(
+            text.contains(
+                "these tool calls it made had completed successfully: a2ui__describe_figure \
+                 once, a2ui__render_figure once"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "No figure or picture from this script is shown, because it stopped: call \
+                 a2ui__render_figure again in the fixed script."
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("`customSpec.slice` is not a function")
+                && text.contains("`JSON.stringify(customSpec).slice(…)`"),
+            "{text}"
+        );
+        assert!(
+            failed
+                .content
+                .iter()
+                .all(|content| !is_artifact_content(content)),
+            "a failed script shows no figure"
+        );
+
+        let fixed = execute_with_a2ui(&ROUND3_ANIMATED_SCRIPT.replace(
+            "customSpec.slice(0,400)",
+            "JSON.stringify(customSpec).slice(0,400)",
+        ))
+        .await;
+        assert_ne!(fixed.is_error, Some(true), "{}", result_text(&fixed));
+        assert!(
+            fixed.content.iter().any(is_artifact_content),
+            "the fixed script shows its figure"
+        );
+        assert!(!result_text(&fixed).contains("No figure or picture"));
+    }
+
     /// F13 (live 2026-10-12, GLM 4.7 Flash): a script whose calls all
     /// succeeded and which then threw on its own code read to the model
     /// exactly like one whose calls had failed — the records went only to
@@ -8655,6 +9071,137 @@ record_result({
             error.contains("`result20.stdout` is undefined"),
             "every such variable is named, got: {error}"
         );
+    }
+
+    /// What `a2ui__describe_figure` answers for a kind other than `plot`: one
+    /// line of JSON, which a script receives as an object.
+    const DESCRIBED_KIND: &str = r#"{"kind":"custom","dataIs":"the value of the underlying tool's `data` argument","schema":{"type":"object"},"guidance":"Draw your own HTML."}"#;
+
+    /// Round 3 of the figure acceptance runs (2026-12-16, Versa gpt-5.5): the
+    /// last script of animated-s1, animated-s2 and clustered-heatmap-s2 each
+    /// read `describe_figure` into a variable and called `.slice(…)` on it, as
+    /// the tool's `: string` signature says it may. Boa said only "not a
+    /// callable function". The error now names the call, what the result was,
+    /// and the forms that work.
+    #[test_case("customSpec", "custom", "record_result({customSpec: customSpec.slice(0,400), fig});"; "animated_s1")]
+    #[test_case("info", "custom", "record_result({figure: fig, customWords: info.slice(0,300)});"; "animated_s2")]
+    #[test_case("heatmapDocs", "heatmap", "record_result({heatmap_doc_preview: heatmapDocs.slice(0,400), result});"; "clustered_heatmap_s2")]
+    fn a_string_method_called_on_a_parsed_object_result_names_the_call_and_the_working_form(
+        variable: &str,
+        kind: &str,
+        record: &str,
+    ) {
+        let tools = server_tools("a2ui", &["describe_figure", "render_figure"]);
+        let code = format!(
+            "import {{ describe_figure, render_figure }} from \"a2ui\";\n\
+             const {variable} = describe_figure({{kind:\"{kind}\"}});\n\
+             const fig = render_figure({{kind:\"custom\", data:{{title:\"T\", html:\"<p>x</p>\"}}}});\n\
+             const result = fig;\n\
+             {record}"
+        );
+        let error = run_js_module(&code, &tools, answer_tool_calls_with(DESCRIBED_KIND))
+            .expect_err("an object has no .slice");
+
+        assert!(error.contains(BOA_NOT_CALLABLE), "{error}");
+        assert!(
+            error.contains(&format!(
+                "`{variable}` holds what `describe_figure` returned, and in this run that was an \
+                 object read from its JSON (fields: kind, dataIs, schema, guidance), not text, so \
+                 `{variable}.slice` is not a function. Read a field, as `{variable}.kind`, or make \
+                 it text first: `JSON.stringify({variable}).slice(…)`."
+            )),
+            "the call and its working forms must be named, got: {error}"
+        );
+        assert!(
+            !error.contains("One possible cause"),
+            "a named call replaces the guess, got: {error}"
+        );
+    }
+
+    /// The other sides of that hint: a method the result has, a method the
+    /// script gave it, and a text result are not flagged; a list result is
+    /// called a list.
+    #[test]
+    fn a_parsed_result_is_flagged_only_for_a_method_it_cannot_have() {
+        let tools = one_tool("fixture", "run");
+        for (code, reply) in [
+            // Arrays have slice; every object has toString.
+            (
+                "const rows = run({}); record_result(rows.slice(0, 1));",
+                "[1, 2]",
+            ),
+            (
+                "const spec = run({}); record_result(spec.toString());",
+                DESCRIBED_KIND,
+            ),
+            // The script gave the object the method itself.
+            (
+                "const spec = run({}); spec.slice = () => \"x\"; record_result(spec.slice());",
+                DESCRIBED_KIND,
+            ),
+            // Text has slice.
+            (
+                "const words = run({}); record_result(words.slice(0, 4));",
+                "plot words",
+            ),
+        ] {
+            let code = format!("import {{ run }} from \"fixture\";\n{code}");
+            run_js_module(&code, &tools, answer_tool_calls_with(reply))
+                .unwrap_or_else(|error| panic!("{code} must run, got: {error}"));
+        }
+
+        let error = run_js_module(
+            "import { run } from \"fixture\";\nconst rows = run({});\nrecord_result(rows.trim());",
+            &tools,
+            answer_tool_calls_with("[1, 2]"),
+        )
+        .expect_err("an array has no .trim");
+        assert!(
+            error.contains(
+                "`rows` holds what `run` returned, and in this run that was a list read from its \
+                 JSON, not text, so `rows.trim` is not a function. Use it as a list, as \
+                 `rows[0]`, or make it text first: `JSON.stringify(rows).trim(…)`."
+            ),
+            "{error}"
+        );
+
+        // A variable assigned again may hold anything: nothing is said of it.
+        let error = run_js_module(
+            "import { run } from \"fixture\";\nlet spec = run({});\nspec = spec.schema;\nrecord_result(spec.slice(0, 4));",
+            &tools,
+            answer_tool_calls_with(DESCRIBED_KIND),
+        )
+        .expect_err("an object has no .slice");
+        assert!(!error.contains("holds what"), "{error}");
+    }
+
+    /// Round 3, pca-biplot-s2: the plot kit's own "not a callable function",
+    /// raised inside the plot's script, came back with this sandbox's advice
+    /// about the outer script's callees appended. A tool's error is the tool's
+    /// to explain, and passes as it is.
+    #[test]
+    fn a_tools_own_error_is_not_explained_as_this_scripts() {
+        let tools = one_tool("a2ui", "render_figure");
+        for message in [
+            "Tool error from a2ui__render_figure: This figure could not be drawn. TypeError: \
+             not a callable function.",
+            "Tool error from a2ui__render_figure: This figure could not be drawn. \
+             ReferenceError: console is not defined.",
+        ] {
+            let (tx, mut rx) = mpsc::unbounded_channel::<ToolCallRequest>();
+            std::thread::spawn(move || {
+                while let Some((_name, _args, responder)) = rx.blocking_recv() {
+                    let _ = responder.send(Err(ScriptFailure::from(message.to_string())));
+                }
+            });
+            let error = run_js_module(
+                "import { render_figure } from \"a2ui\";\nconst fig = render_figure({});\nrecord_result(fig.slice(0, 1));",
+                &tools,
+                tx,
+            )
+            .expect_err("the tool failed");
+            assert_eq!(error, format!("Module error: Error: {message}"));
+        }
     }
 
     /// The script ministral-3:8b wrote in the F07 rerun (live 2026-10-12, the
