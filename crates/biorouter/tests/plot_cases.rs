@@ -366,27 +366,55 @@ fn the_gate() {
 
 /// A plot past the kit's 50,000 marks gets the kit's own sentence, however far past: the marks are counted before
 /// they are made. They were counted after, and past about 315,000 points the clock or the memory limit stopped the
-/// worker first and said that instead. The rows are the script's own, as a model makes them, and the answer comes in
-/// a quarter of the time limit.
+/// worker first and said that instead.
+///
+/// Nothing here is timed, since the time is the script's own. In a debug build on an M4 Max, building 2,000,000 rows
+/// took 19.8 s and the plot call after it 0.6 s, as after 400,000 rows. On a CI runner the whole run took 72 s, and
+/// the test that timed it failed there.
 #[test]
 fn far_too_many_marks_are_said_before_they_are_made() {
     let _timed = timed();
-    for (rows, written) in [(400_000, "400,000"), (2_000_000, "2,000,000")] {
-        let data = json!({"title": "Every read", "table": [{"n": rows}],
-            "script": "const reads = Array.from({length: TABLE[0].n}, (_, i) => ({position: i, depth: (i * 7919) % 100}));\n\
-                       plot(reads, {x: 'position', y: 'depth'}).points()"});
-        let (got, ms) = through_the_worker(&data);
-        eprintln!("{ms:>6} ms  {written} points");
-        assert_eq!(
-            got,
-            format!(
-                "This figure could not be drawn. The plot would draw {written} marks; it draws 50,000 at most. \
-                 Join rows with of, or bin them with .hist()."
-            ),
-            "{ms} ms"
-        );
-        assert!(ms < TIME_LIMIT.as_millis() / 4, "{written} points: {ms} ms");
-    }
+    let refused = |written: &str| {
+        format!(
+            "The plot would draw {written} marks; it draws 50,000 at most. Join rows with of, or bin them with .hist()."
+        )
+    };
+    // 1,000,000 rows, as a model makes them. A kit that made their marks first was still making them when the
+    // worker's time ran out, 150 s in a debug build, and the clock's sentence came back instead.
+    let data = json!({"title": "Every read", "table": [{"n": 1_000_000}],
+        "script": "const reads = Array.from({length: TABLE[0].n}, (_, i) => ({position: i, depth: (i * 7919) % 100}));\n\
+                   plot(reads, {x: 'position', y: 'depth'}).points()"});
+    let (got, ms) = through_the_worker(&data);
+    eprintln!("{ms:>6} ms  1,000,000 points");
+    assert_eq!(
+        got,
+        format!("This figure could not be drawn. {}", refused("1,000,000")),
+        "{ms} ms"
+    );
+    // 100,000 rows behind a proxy that notes each row the kit reads. The plot call refuses them once the count passes
+    // 50,000, so it reads 50,001. A kit that made the marks first gave the same sentence after 102 s, once the script
+    // had ended, so only the count tells the two apart.
+    let data = json!({"title": "Every read", "table": [{"n": 100_000}],
+        "script": "const read = new Set();\n\
+                   const reads = new Proxy(Array.from({length: TABLE[0].n}, (_, i) => ({position: i, depth: (i * 7919) % 100})), \
+                   {get: (rows, key, proxy) => { if (typeof key === 'string' && /^\\d+$/.test(key)) read.add(key); return Reflect.get(rows, key, proxy); }});\n\
+                   try { plot(reads, {x: 'position', y: 'depth'}).points(); } \
+                   catch (e) { throw new Error(`The kit read ${read.size} rows. ${e.message}`); }"});
+    let (got, ms) = through_the_worker(&data);
+    eprintln!("{ms:>6} ms  100,000 points, each read noted");
+    assert!(got.contains(&refused("100,000")), "{ms} ms: {got}");
+    let read: usize = got
+        .split("The kit read ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|count| count.parse().ok())
+        .unwrap_or_else(|| {
+            panic!("the plot call did not refuse the rows, so their marks were made first: {got}")
+        });
+    assert!(
+        read <= 50_001,
+        "the kit read {read} of 100,000 rows before it refused them"
+    );
 }
 
 /// The page reads the data with `JSON.parse`, which reads every number exactly. The worker does too, so a value
