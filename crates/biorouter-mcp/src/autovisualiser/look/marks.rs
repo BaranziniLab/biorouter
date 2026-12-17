@@ -1863,6 +1863,7 @@ impl<'a> Bind<'a> {
     }
 
     /// Why a rule changed nothing, or None where only the page can tell.
+    #[allow(clippy::too_many_lines)]
     fn not_applied(&mut self, r: &Rule) -> Option<String> {
         let what = r.called().unwrap_or_else(|| "the look".into());
         let adapter = self.adapter;

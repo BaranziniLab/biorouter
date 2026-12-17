@@ -693,6 +693,7 @@ pub fn to_bedrock_message(message: &Message) -> Result<bedrock::Message> {
         .map_err(|err| anyhow!("Failed to construct Bedrock message: {}", err))
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn to_bedrock_message_content(content: &MessageContent) -> Result<bedrock::ContentBlock> {
     Ok(match content {
         MessageContent::Text(text) => bedrock::ContentBlock::Text(text.text.to_string()),

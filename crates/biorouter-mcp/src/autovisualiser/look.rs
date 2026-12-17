@@ -1427,6 +1427,7 @@ fn unread_mark_rule(given: &str, v: &Value) -> Option<String> {
 }
 
 /// A look (an object, its JSON text, or a bare list of rules) in the form the rest of this file reads.
+#[allow(clippy::too_many_lines)]
 fn normalize(raw: &Value, issues: &mut Issues) -> Option<Look> {
     let parsed;
     let mut given = raw;
@@ -1751,6 +1752,7 @@ fn labels_of(v: &Value, choice: &str) -> Option<Value> {
 }
 
 /// One figure-wide setting.
+#[allow(clippy::too_many_lines)]
 fn setting(
     out: &mut Look,
     key: &'static str,
@@ -3356,6 +3358,7 @@ fn held_height(look: &Look) -> Option<String> {
 
 /// Changes that are done as asked but may mislead or be hard to read. The page says its own half to the
 /// reader; these are what the model is told.
+#[allow(clippy::too_many_lines)]
 fn reader_notes(look: &Look, kind: &str, payload: &Value, env: &Env) -> Vec<String> {
     let mut out = Vec::new();
     let adapter = marks::adapter(kind);

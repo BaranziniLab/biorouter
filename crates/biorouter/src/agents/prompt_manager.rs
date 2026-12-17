@@ -674,6 +674,7 @@ fn answer_figures(
     })
 }
 
+#[allow(clippy::too_many_lines)]
 fn build_system_prompt_context(
     manager: &PromptManager,
     extensions_info: Vec<ExtensionInfo>,
@@ -2237,20 +2238,22 @@ mod tests {
     /// "Do not call or claim" line.
     fn roster_lines<'a>(prompt: &'a str, name: &str) -> &'a str {
         let heading = format!("\n## {name}\n");
-        let start = prompt.find(&heading).expect("the capability's heading") + heading.len();
-        let rest = &prompt[start..];
-        let end = rest
-            .find("Do not call or claim")
+        let (_, rest) = prompt
+            .split_once(heading.as_str())
+            .expect("the capability's heading");
+        let (roster, _) = rest
+            .split_once("Do not call or claim")
             .expect("the roster's closing line");
-        rest[..end].trim()
+        roster.trim()
     }
 
     /// Tool Routing's figure bullet, as rendered, or `None` when the prompt has none.
     fn figure_bullet(prompt: &str) -> Option<&str> {
         let start = prompt.find("- A figure, chart or plot the person asks to see")?;
         let end = "or an application.";
-        let length = prompt[start..].find(end)? + end.len();
-        Some(&prompt[start..start + length])
+        let rest = prompt.get(start..)?;
+        let length = rest.find(end)? + end.len();
+        rest.get(..length)
     }
 
     fn one_line(text: &str) -> String {

@@ -520,6 +520,7 @@ fn custom_shorthand(value: &str) -> Option<(String, String)> {
 /// colors of its own, text too small to read, a font of its own, a frame the page replaces, a heading that repeats
 /// the title. Never a refusal, at most `MAX_CUSTOM_FINDINGS` characters, and nothing for a view that keeps to the
 /// style. It reads what the view writes, not how the page draws it, so it is a reminder and not the boundary.
+#[allow(clippy::too_many_lines)]
 fn custom_findings(data: &CustomData, libraries: &[CustomLibrary]) -> String {
     use regex::Regex;
     use std::sync::LazyLock;
@@ -736,6 +737,7 @@ struct CustomScript {
 
 /// Read one classic script. The page runs each in a function of its own and lends these names to the window, so a
 /// name such as `top` or `status` never meets the window's own.
+#[allow(clippy::too_many_lines)]
 fn custom_script(code: &str) -> CustomScript {
     let mut parser = tree_sitter::Parser::new();
     parser
@@ -1010,6 +1012,7 @@ fn custom_house(same: &str) -> bool {
 
 /// What the page fits to the house style, in one sentence, after what it cannot mend and how the view meets the frame;
 /// whole sentences only, at most `MAX_CUSTOM_FINDINGS` characters, and the fitted list cut short from its end to fit.
+#[allow(clippy::too_many_lines)]
 fn custom_sentences(seen: &CustomSeen, failures: Vec<String>) -> String {
     let list = |items: &[String]| match items {
         [] => String::new(),
