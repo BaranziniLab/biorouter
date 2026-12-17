@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, type Plugin } from 'esbuild';
 import JSZip from 'jszip';
-import { chromium, type Browser, type Page } from 'playwright';
+import { chromium, type Browser, type LaunchOptions, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 /**
@@ -235,15 +235,20 @@ const emptyAssets: Plugin = {
 let browser: Browser | undefined;
 let bundle = '';
 
-beforeAll(async () => {
-  for (const options of [{}, { channel: 'chromium' }, { channel: 'chrome' }] as const) {
+/** The first Chromium this machine has. */
+async function launch(options: LaunchOptions = {}): Promise<Browser | undefined> {
+  for (const channel of [{}, { channel: 'chromium' }, { channel: 'chrome' }] as const) {
     try {
-      browser = await chromium.launch(options);
-      break;
+      return await chromium.launch({ ...channel, ...options });
     } catch {
       // Try the next installed browser.
     }
   }
+  return undefined;
+}
+
+beforeAll(async () => {
+  browser = await launch();
   if (!browser) return;
   const result = await build({
     stdin: { contents: entry, loader: 'tsx', resolveDir: HERE },
@@ -263,8 +268,13 @@ afterAll(async () => {
   await browser?.close();
 });
 
-async function open(format: string, data: string, width = 560): Promise<Page> {
-  const page = await browser!.newPage({ viewport: { width: 640, height: 720 } });
+async function open(
+  format: string,
+  data: string,
+  width = 560,
+  { css = '', from = browser } = {}
+): Promise<Page> {
+  const page = await from!.newPage({ viewport: { width: 640, height: 720 } });
   await page.route('**/*', (route) => {
     const url = route.request().url();
     if (url === HOST) {
@@ -284,7 +294,7 @@ async function open(format: string, data: string, width = 560): Promise<Page> {
   });
   await page.goto(HOST);
   await page.evaluate((file) => void Object.assign(window, { __file: file }), { format, data });
-  await page.addStyleTag({ content: `.body { width: ${width}px; }` });
+  await page.addStyleTag({ content: `.body { width: ${width}px; }${css}` });
   await page.addScriptTag({ content: bundle, type: 'module' });
   return page;
 }
@@ -542,25 +552,53 @@ describe('a right press with nothing selected', () => {
 
 // A page drawn to the width of a narrow panel has type nobody reads (a Letter page at 360px draws
 // 11pt at 6px), so every document zooms, and all of a page wider than the panel can be scrolled to.
+//
+// Where the scrollbars are classic, as on Windows and Linux, the page scrolls to its end too: the
+// scrollers keep a scrollbar's gutter on both edges (main.css), which Chromium leaves out of how far
+// a box scrolls sideways, and the page's last pixels stayed under the scrollbar or past the panel
+// (`pageEndRoom`). Classic scrollbars are forced here, so a Mac sees what Linux does; and once more in
+// a browser that draws them, as the app does, where a headless one hides them.
 describe('a document in a narrow panel', () => {
   const documents: [string, () => string | Promise<string>, string, string][] = [
     ['docx', wordDocument, '.docx-wrapper > section.docx', 'section.docx p'],
     ['pdf', () => pdf('Carriers were older at onset.'), '.br-pdf-page', '.textLayer > span'],
     ['pptx', deck, '[data-slide-index]', '[data-slide-index] span'],
   ];
-  it.for(documents)('is read larger: %s', { timeout: 120_000 }, async (document, ctx) => {
-    if (!browser) return ctx.skip();
-    const [format, data, pageAt, textAt] = document;
-    const page = await open(format, await data(), 360);
+  const CLASSIC =
+    '.artifact-document-scroll::-webkit-scrollbar { width: 15px; height: 15px; background: #eee; }' +
+    '.artifact-document-scroll::-webkit-scrollbar-thumb { background: #888; }';
+  const scrollbars = ['its own scrollbars', 'classic scrollbars', 'classic scrollbars, drawn'];
+  // A panel is seldom a whole number of pixels wide.
+  const PANEL = 360.5;
+  // The name reads its first two.
+  const cases = documents.flatMap(([format, ...rest]) =>
+    scrollbars.map((bars) => [format, bars, ...rest] as const)
+  );
+
+  let drawing: Browser | undefined;
+  beforeAll(async () => {
+    if (browser) drawing = await launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
+  }, 120_000);
+  afterAll(async () => {
+    await drawing?.close();
+  });
+
+  it.for(cases)('is read larger: %s, with %s', { timeout: 120_000 }, async (document, ctx) => {
+    const [format, bars, data, pageAt, textAt] = document;
+    const from = bars.endsWith('drawn') ? drawing : browser;
+    if (!from) return ctx.skip();
+    const css = bars === 'its own scrollbars' ? '' : CLASSIC;
+    const page = await open(format, await data(), PANEL, { css, from });
     try {
       const sheet = page.locator(pageAt).first();
       const text = page.locator(textAt).first();
       await text.waitFor({ timeout: 60_000 });
       const scroller = page.getByRole('region');
       const width = async () => (await sheet.boundingBox())!.width;
+      const sideways = () => scroller.evaluate((box) => box.scrollWidth - box.clientWidth);
       // Drawn to the panel at first, with nothing to scroll sideways.
-      await expect.poll(width, { timeout: 20_000 }).toBeLessThanOrEqual(360);
-      expect(await scroller.evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0);
+      await expect.poll(width, { timeout: 20_000 }).toBeLessThanOrEqual(PANEL);
+      expect(await sideways()).toBe(0);
       const fitted = await width();
       const small = (await text.boundingBox())!.height;
 
@@ -574,20 +612,26 @@ describe('a document in a narrow panel', () => {
         .poll(async () => (await text.boundingBox())!.height / small)
         .toBeGreaterThan(1.8);
 
-      // From the first letter of a line to its last.
-      const edges = async (to: 'start' | 'end') => {
-        await scroller.evaluate((box, end) => {
+      // From the first letter of a line to its last: scrolled to either end, the page is in the
+      // view, the scroller less the gutter on each of its edges, with the air at its start kept at
+      // its end.
+      const air = async (to: 'start' | 'end') => {
+        const view = await scroller.evaluate((box: HTMLElement, end) => {
           box.scrollLeft = end ? box.scrollWidth : 0;
+          const left = box.getBoundingClientRect().left + (box.offsetWidth - box.clientWidth) / 2;
+          return { left, right: left + box.clientWidth };
         }, to === 'end');
         const box = (await sheet.boundingBox())!;
-        return { left: box.x, right: box.x + box.width };
+        return to === 'end' ? view.right - (box.x + box.width) : box.x - view.left;
       };
-      expect((await edges('start')).left).toBeGreaterThanOrEqual(0);
-      expect((await edges('end')).right).toBeLessThanOrEqual(361);
+      const start = await air('start');
+      expect(start).toBeGreaterThanOrEqual(0);
+      expect(await air('end')).toBeGreaterThanOrEqual(start - 0.5);
 
       await page.keyboard.press('0');
       await expect.poll(width).toBeCloseTo(fitted, 0);
       expect(await page.getByRole('group', { name: 'Preview zoom' }).count()).toBe(0);
+      expect(await sideways()).toBe(0);
     } finally {
       await page.close();
     }

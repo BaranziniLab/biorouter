@@ -38,7 +38,7 @@ import { PreviewSkeleton } from './panel/panelControls';
 import { ContentCorner, CornerPill, CornerText } from './viewers/ContentCorner';
 import { selectFromMargin } from './viewers/pdfMarginDrag';
 import { useShownPage } from './viewers/useShownPage';
-import { useDocumentZoom } from './viewers/useDocumentZoom';
+import { pageEndRoom, pagesBoxStyle, useDocumentZoom } from './viewers/useDocumentZoom';
 import { useFrameZoom, type FrameZoom } from './viewers/useFrameZoom';
 import { useViewerBar } from './viewers/viewerBar';
 import { VIEWER_COPY } from './viewers/viewerCopy';
@@ -693,9 +693,9 @@ function PdfPreview({ file, isResizing }: Pick<DocumentPreviewProps, 'file' | 'i
         )}
       >
         <div
-          className="mx-auto flex flex-col items-center gap-4 p-4"
+          className="flex flex-col items-center gap-4 p-4"
           // The gutters (`p-4`) stay as they are.
-          style={{ width: `calc((min(100%, 64rem) - 2rem) * ${zoom.percent / 100} + 2rem)` }}
+          style={pagesBoxStyle(`calc((min(100%, 64rem) - 2rem) * ${zoom.percent / 100} + 2rem)`)}
         >
           {Array.from({ length: pageCount }, (_, index) => (
             <PdfPageCanvas
@@ -744,9 +744,14 @@ export function fitWordPages(
     widest = Math.max(widest, naturalWidth * scale);
   });
   // The pages are centred in the wrapper, so one wider than it would hang out on the left too,
-  // where nothing scrolls to.
+  // where nothing scrolls to. Its room after the pages is padding: the wrapper is not the
+  // scroller's own child, so a margin of its would not be scrolled to (`pageEndRoom`).
   const wrapper = container.querySelector<HTMLElement>('.docx-wrapper');
-  if (wrapper) wrapper.style.minWidth = `max(100%, ${Math.ceil(widest) + WORD_GUTTERS}px)`;
+  if (!wrapper) return;
+  const width = `${Math.ceil(widest) + WORD_GUTTERS}px`;
+  const room = pageEndRoom(width);
+  wrapper.style.minWidth = `max(100%, ${width} + ${room})`;
+  wrapper.style.paddingInlineEnd = `calc(${WORD_GUTTERS / 2}px + ${room})`;
 }
 
 function WordPreview({ file }: Pick<DocumentPreviewProps, 'file'>) {
@@ -1177,9 +1182,9 @@ function PowerPointPreview({ file }: Pick<DocumentPreviewProps, 'file'>) {
         <div
           ref={containerRef}
           data-rendered={rendered ? 'true' : 'false'}
-          className="artifact-pptx-preview mx-auto"
-          // The renderer draws each slide at the width of this box.
-          style={{ width: `${zoom.percent}%` }}
+          className="artifact-pptx-preview"
+          // The renderer draws each slide at the width of this box, its margins aside.
+          style={pagesBoxStyle(`${zoom.percent}%`)}
         />
       </div>
       {!rendered && !error && <PreviewRendering />}

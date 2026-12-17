@@ -8721,7 +8721,9 @@ html[data-theme='alma-mater']
    Reserving the same gutter on the left keeps the two equal. With overlay
    scrollbars it reserves nothing. It also keeps the width from changing when a
    long deck first overflows, which the PowerPoint renderer otherwise has to
-   correct after the fact.
+   correct after the fact. Chromium leaves these gutters out of how far a page
+   wider than the panel scrolls sideways, so each page box takes them back as
+   room after it (`pageEndRoom` in viewers/useDocumentZoom.ts).
 
    Authored CSS, not Tailwind strings: under BIOROUTER_NO_HMR the class scanner
    is blind and a new utility silently never generates.
