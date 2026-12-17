@@ -154,12 +154,16 @@ const wordsOf = (data: unknown): Words => {
   return { title, caption: [...said, caption].filter(Boolean).join(' ') || undefined };
 };
 
+/** The frame a custom view draws in, as Rust puts it after the view's own styles (`CUSTOM_FRAME`). */
+const CUSTOM_FRAME = /const CUSTOM_FRAME: &str = "([^"]*)";/.exec(read('tools_custom.rs'))![1];
+
 const documentOf = (example: Example, host: Host, look?: unknown, runtime = RUNTIME) => {
   const words = wordsOf(example.data);
   return example.template
     .replace('{{ASSETS}}', () => hostScript(host) + librariesOf(example))
     .replace('{{FIGURE}}', () => figureScript(example.kind, words, look, runtime))
     .replace(/\{\{TITLE\}\}/g, () => words.title ?? 'Figure')
+    .replace('{{CUSTOM_FRAME}}', () => CUSTOM_FRAME)
     .replace(/\{\{[A-Z]+_(?:DATA|CODE)\}\}/, () => json(example.page));
 };
 
@@ -2200,6 +2204,80 @@ describe.skipIf(!browser)('a custom view', () => {
       expect(await page.locator(marks).count()).toBe(3);
       expect(await page.locator('h1').allTextContents()).toEqual([data.title]);
     }
+  });
+
+  // A view of its own style still draws on the conversation, in the person's font, under one title.
+  it("keeps the page's frame and title over the view's own", async () => {
+    const title = 'Read coverage with variants and a 5-exon gene model';
+    const css =
+      'body { background: #fff; font-family: system-ui } ' +
+      '.card { background: #fff; border: 1px solid #ccc; border-radius: 12px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2); padding: 14px; font-family: ui-monospace, monospace } ' +
+      '.box { border: 2px solid var(--fig-ink); border-radius: 4px; background: var(--fig-series-1); padding: 4px }';
+    const seen = () =>
+      page.evaluate(() => {
+        const style = (node: Element | null) => getComputedStyle(node!);
+        const probe = document.body.appendChild(document.createElement('span'));
+        probe.style.fontFamily = 'var(--fig-font)';
+        const font = style(probe).fontFamily;
+        probe.remove();
+        const card = style(document.querySelector('.card')),
+          box = style(document.querySelector('.box'));
+        const shown = (node: Element) => (node as HTMLElement).getClientRects().length > 0;
+        return {
+          grounds: [
+            document.documentElement,
+            document.body,
+            document.querySelector('main'),
+            document.getElementById('figure'),
+          ].map((node) => style(node).backgroundColor),
+          font:
+            style(document.body).fontFamily === font &&
+            style(document.getElementById('figure')).fontFamily === font,
+          card: [
+            card.backgroundColor,
+            card.borderTopWidth,
+            card.borderRadius,
+            card.boxShadow,
+            card.paddingTop,
+          ],
+          // A sequence keeps its own font: only the frame's is the page's.
+          cardFont: card.fontFamily,
+          box: [box.borderTopWidth, box.borderRadius, box.backgroundColor !== 'rgba(0, 0, 0, 0)'],
+          titles: [...document.querySelectorAll('h1, h2, h3, svg text')]
+            .filter(shown)
+            .map((node) => node.textContent),
+        };
+      });
+    const clear = 'rgba(0, 0, 0, 0)';
+    await open(
+      {
+        html: '<div class="card"><h2>Read coverage, variants, and 5-exon gene model</h2><div class="box">Exon 1</div></div>',
+        css,
+      },
+      { title }
+    );
+    expect(await faults(page)).toEqual([]);
+    expect(await seen()).toEqual({
+      grounds: [clear, clear, clear, clear],
+      font: true,
+      card: [clear, '0px', '0px', 'none', '14px'],
+      cardFont: 'ui-monospace, monospace',
+      box: ['2px', '4px', true],
+      titles: [title],
+    });
+    // The title a drawing writes in its top band, as round 1's gene track did; a word lower down is the drawing's.
+    await open(
+      {
+        html:
+          '<section class="card"><svg viewBox="0 0 400 200" width="100%"><text x="10" y="24">Read coverage, variants, and 5-exon gene model</text>' +
+          '<text x="10" y="150">Exon 1</text><text x="10" y="180">Read coverage with variants and a 5-exon gene model</text></svg><div class="box">E</div></section>',
+        css,
+      },
+      { title }
+    );
+    const drawn = await seen();
+    expect(drawn.card).toEqual([clear, '0px', '0px', 'none', '14px']);
+    expect(drawn.titles).toEqual([title, 'Exon 1', title]);
   });
 
   it('places a mark on a names axis by its name or its index', async () => {

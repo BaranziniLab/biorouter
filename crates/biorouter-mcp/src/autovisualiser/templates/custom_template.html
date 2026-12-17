@@ -9,6 +9,8 @@
 </head>
 <body>
     <main class="fig"></main>
+    <!-- The frame is the page's: after every style of the view's own, before any script of it (`CUSTOM_FRAME`). -->
+    <style>{{CUSTOM_FRAME}}</style>
     <script>
         BioRouterViz.guard(() => {
             const parts = {{CUSTOM_DATA}};
@@ -31,7 +33,7 @@
             };
 
             // The words first, then gone from `text`: a `figure()` the script calls must not print them again.
-            const head = by('title', { color: style.ink });
+            const head = by('title', { color: style.ink }), titled = !head.hidden && text.title;
             if (text.title) document.title = text.title;
             if (text.title && !head.hidden) add(main, 'h1', typeof head.label === 'string' ? head.label : text.title).style.color = head.color === style.ink ? '' : head.color;
             const view = add(main, 'div');
@@ -80,6 +82,34 @@
             view.append(markup.content);
             if (parts.script) add(document.body, 'script', parts.script);
 
+            // The frame's style (`CUSTOM_FRAME`, after `main`) holds for the one element that wraps the whole view.
+            const FILLER = new Set('a an and at by for from in of on or the to versus vs with'.split(' '));
+            const wordsOf = (words) => (words.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => !FILLER.has(word)).join(' ');
+            const titleWords = titled && wordsOf(titled);
+            let repeat = null;
+            const holdFrame = () => {
+                const kids = [...view.children].filter((node) => !/^(style|script|template|noscript)$/.test(node.localName));
+                for (const node of view.querySelectorAll(':scope > [data-fig-frame]')) node.removeAttribute('data-fig-frame');
+                if (kids.length === 1 && /^(div|section)$/.test(kids[0].localName)) kids[0].setAttribute('data-fig-frame', '');
+                // The page prints the title, so a heading of the view's own that says it again is hidden: one at most.
+                if (!titleWords || repeat?.isConnected) return;
+                // The top band of the drawing, in its own units: a drawing shrunk to a narrow window keeps its title there.
+                const atTop = (node) => {
+                    let svg = node.closest('svg');
+                    while (svg?.parentElement?.closest('svg')) svg = svg.parentElement.closest('svg');
+                    const box = node.getBoundingClientRect(), m = svg.getScreenCTM(), frame = svg.viewBox?.baseVal;
+                    if (!box.height || !m?.d) return false;
+                    const top = (box.top - m.f) / m.d - (frame?.height ? frame.y : 0);
+                    return top <= Math.max(48, (frame?.height || svg.getBoundingClientRect().height / m.d) * 0.2);
+                };
+                const says = (node) => ` ${wordsOf(node.textContent)} `.includes(` ${titleWords} `);
+                repeat = [...view.querySelectorAll('h1, h2, h3, .title')].find(says) ?? [...view.querySelectorAll('svg text')].find((node) => says(node) && atTop(node)) ?? null;
+                repeat?.style.setProperty('display', 'none', 'important');
+                repeat?.setAttribute('data-fig-repeat', '');
+            };
+            holdFrame();
+            addEventListener('resize', holdFrame);
+
             // What a drawing's marks are: every shape but the axes' own. A mark with no number for a place is not drawn by
             // the browser and says nothing, so it is looked for here, once, and the model hears of it.
             const marksOf = (svg) => [...svg.querySelectorAll('circle, ellipse, rect, path, line, polyline, polygon, text, image, use')]
@@ -124,6 +154,8 @@
             // A window with no width is hidden, not empty.
             setTimeout(() => {
                 if (!innerWidth) return;
+                // A drawing made later (a library's, or a script's own wait) is framed now.
+                holdFrame();
                 if (view.offsetHeight < 8) V.fail('Nothing was drawn.');
                 else check();
             }, 1500);

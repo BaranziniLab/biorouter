@@ -557,6 +557,248 @@ async fn a_custom_view_has_limits_and_says_which_one_was_passed() {
     }
 }
 
+// What a custom view does that the figure style does not, said in its result (round 2's C1).
+
+/// The view round 1's ridgeline request got from Versa GPT-5.5: a whole document of its own, a white page in the
+/// system font, its own title, colors written out, and a viewBox that shrinks its text. The density table is cut
+/// to three rows.
+const RIDGELINE_HTML: &str = r##"<!doctype html>
+<html><head><meta charset="utf-8"><style>
+  body{margin:0;background:#fff;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#1f2937;}
+  .wrap{padding:18px 20px 12px 20px;}
+  .title{font-weight:700;font-size:18px;margin-bottom:2px;}
+  .subtitle{font-size:12px;color:#6b7280;margin-bottom:10px;}
+  svg{width:100%;height:430px;display:block;}
+  .axis text,.label{font-size:12px;fill:#374151;}
+  .tick text{font-size:11px;fill:#6b7280;}
+  .tick line,.axis-line{stroke:#d1d5db;stroke-width:1;}
+  .ridge{stroke:#ffffff;stroke-width:1.5;fill-opacity:.82;}
+  .baseline{stroke:#9ca3af;stroke-width:.8;}
+  .xlabel{font-size:12px;font-weight:600;fill:#374151;}
+</style></head><body><div class="wrap">
+<div class="title">Gene expression density across six cell types</div>
+<div class="subtitle">Illustrative log-normalized expression distributions; ridges are stacked with overlap</div>
+<svg viewBox="0 0 760 430" role="img" aria-label="Ridgeline plot of gene expression density for six cell types">
+  <g id="plot"></g>
+</svg>
+</div><script>
+const cellTypes = [{"name":"T cells","color":"#4C78A8","mean":2.2,"sd":0.78},{"name":"B cells","color":"#72B7B2","mean":3,"sd":0.62},{"name":"NK cells","color":"#F58518","mean":2.6,"sd":0.72},{"name":"Monocytes","color":"#54A24B","mean":4,"sd":0.82},{"name":"Dendritic cells","color":"#B279A2","mean":4.8,"sd":0.7},{"name":"Plasma cells","color":"#E45756","mean":5.7,"sd":0.55}];
+const table = [{"cell_type":"Tcells","expression":0,"density":0.0184},{"cell_type":"Tcells","expression":0.1,"density":0.0261},{"cell_type":"Tcells","expression":0.2,"density":0.0366}];
+const W=760,H=430,ml=112,mr=24,mt=18,mb=52;
+const xMin=0,xMax=8;
+const plotW=W-ml-mr;
+const baseTop=mt+28;
+const gap=50;
+const amp=72;
+const g=document.getElementById('plot');
+function xScale(x){return ml+(x-xMin)/(xMax-xMin)*plotW;}
+function yBase(i){return baseTop+i*gap;}
+function make(tag, attrs){const el=document.createElementNS('http://www.w3.org/2000/svg',tag); for(const k in attrs) el.setAttribute(k,attrs[k]); return el;}
+for(let t=0;t<=8;t++){
+  const x=xScale(t);
+  g.appendChild(make('line',{x1:x,y1:yBase(cellTypes.length-1)+10,x2:x,y2:yBase(cellTypes.length-1)+18, class:'tick line'}));
+  const txt=make('text',{x:x,y:yBase(cellTypes.length-1)+36,'text-anchor':'middle',class:'tick text'}); txt.textContent=t; g.appendChild(txt);
+}
+cellTypes.forEach((ct,i)=>{
+  const base=yBase(i);
+  g.appendChild(make('path',{d:'M '+xScale(xMin)+' '+base+' L '+xScale(xMax)+' '+base+' Z',fill:ct.color,class:'ridge'}));
+  const lab=make('text',{x:ml-12,y:base-7,'text-anchor':'end',class:'label'}); lab.textContent=ct.name; g.appendChild(lab);
+});
+</script></body></html>"##;
+
+/// Round 1's gene track, abridged from its call (`runs/gene-track/stream.jsonl`, line 3): a rounded white card in
+/// the system font, its own title in the top band, and words down to 10 in a viewBox 920 wide. The repeated ticks,
+/// exons and variants are cut.
+const GENE_TRACK_HTML: &str = r##"<div style="font-family: system-ui, -apple-system, Segoe UI, sans-serif; color:#17202a; background:#ffffff; padding:14px; border-radius:12px;">
+  <svg viewBox="0 0 920 360" width="100%" height="360" role="img" aria-label="Read coverage, variants, and gene model across a synthetic genomic interval">
+    <defs>
+      <linearGradient id="covFill" x1="0" x2="0" y1="0" y2="1">
+        <stop offset="0%" stop-color="#4c78a8" stop-opacity="0.72"/>
+        <stop offset="100%" stop-color="#4c78a8" stop-opacity="0.16"/>
+      </linearGradient>
+      <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth">
+        <path d="M0,0 L8,4 L0,8 Z" fill="#5a6570" />
+      </marker>
+      <filter id="softShadow" x="-10%" y="-10%" width="120%" height="130%">
+        <feDropShadow dx="0" dy="1" stdDeviation="1.2" flood-color="#000" flood-opacity="0.18"/>
+      </filter>
+    </defs>
+    <!-- title/subtitle -->
+    <text x="52" y="32" font-size="20" font-weight="700" fill="#17202a">Read coverage, variants, and 5-exon gene model</text>
+    <text x="52" y="54" font-size="12" fill="#566573">Synthetic interval chr1:1,000–2,000; plus-strand transcript; coverage shown as reads per base</text>
+    <rect x="70" y="78" width="790" height="238" fill="#f8fafc" rx="10"/>
+    <g font-size="11" fill="#59636e" stroke="#d8dee6" stroke-width="1">
+      <line x1="92" y1="242" x2="842" y2="242"/><text x="84" y="246" text-anchor="end" stroke="none">0</text>
+      <line x1="92" y1="203" x2="842" y2="203"/><text x="84" y="207" text-anchor="end" stroke="none">25</text>
+    </g>
+    <g filter="url(#softShadow)">
+      <line x1="253.25" y1="238" x2="253.25" y2="99" stroke="#d36c2f" stroke-width="2"/>
+      <circle cx="253.25" cy="92" r="8" fill="#d36c2f" stroke="#fff" stroke-width="2"/>
+    </g>
+    <g>
+      <text x="92" y="321" font-size="12" font-weight="700" fill="#17202a">GENE1-201 (+)</text>
+      <line x1="122" y1="304" x2="812" y2="304" stroke="#5a6570" stroke-width="2"/>
+      <rect x="122" y="291" width="52.5" height="26" rx="3" fill="#1f8a70"/>
+      <g font-size="10" fill="#ffffff" font-weight="700" text-anchor="middle">
+        <text x="148.25" y="308">E1</text>
+      </g>
+    </g>
+  </svg>
+</div>"##;
+
+/// What a view's result says after "Custom view created.", or nothing.
+async fn custom_said(data: Value) -> String {
+    let params: RenderCustomParams = serde_json::from_value(json!({ "data": data })).unwrap();
+    let result = AutoVisualiserRouter::new().render_custom(Parameters(params)).await.unwrap();
+    let said = result_text(&result);
+    let rest = said.strip_prefix("Custom view created.").unwrap_or_else(|| panic!("{said}"));
+    rest.trim_start().to_owned()
+}
+
+#[tokio::test]
+async fn a_custom_view_of_its_own_style_is_told_its_colors_sizes_frame_and_title() {
+    let said = custom_said(json!({
+        "title": "Gene expression density across six cell types",
+        "html": RIDGELINE_HTML,
+    }))
+    .await;
+    assert!(said.chars().count() <= 400, "{} characters: {said}", said.chars().count());
+    // The colors it wrote, the first three by name; the white page is the frame's, said there.
+    assert!(
+        said.contains(
+            "Colors #1f2937, #6b7280, #374151 and 9 more are not the figure's; use var(--fig-ink), \
+             var(--fig-series-1) to -6 or V.colors(names)."
+        ),
+        "{said}"
+    );
+    assert!(
+        said.contains("Text at 11px in a viewBox 760 wide reads about 5 px at 360 px;"),
+        "{said}"
+    );
+    assert!(
+        said.ends_with(
+            "Leave out the background and font on body, and the heading that repeats the title; the page has its own."
+        ),
+        "{said}"
+    );
+
+    let said = custom_said(json!({
+        "title": "Read coverage with variants and a 5-exon gene model",
+        "html": GENE_TRACK_HTML,
+    }))
+    .await;
+    assert!(said.chars().count() <= 400, "{} characters: {said}", said.chars().count());
+    assert!(said.starts_with("Colors #17202a, #4c78a8, #5a6570 and "), "{said}");
+    assert!(said.contains("Text at 10px in a viewBox 920 wide reads about 4 px at 360 px;"), "{said}");
+    // The wrapper's font stays (only its frame is the page's), and "Read coverage, variants, and 5-exon gene model"
+    // says the title less its filler words.
+    assert!(
+        said.ends_with(
+            "Leave out the font system-ui, the background and rounded corners on the outer div, and the heading \
+             that repeats the title; the page has its own."
+        ),
+        "{said}"
+    );
+}
+
+#[tokio::test]
+async fn a_custom_view_in_the_figure_style_is_told_nothing() {
+    // Only the figure's own colors and sizes, in every place a view writes them.
+    let own = json!({
+        "title": "Doses by arm",
+        "html": "<div id=\"plot\"><svg viewBox=\"0 0 400 120\" width=\"100%\"><rect fill=\"var(--fig-series-1)\" \
+                 stroke=\"var(--fig-hairline)\" width=\"80\" height=\"40\"/><text style=\"font-size: var(--fig-text)\" \
+                 x=\"4\" y=\"60\">Arm A</text></svg></div><p class=\"note\">Doses by arm, in mg</p>",
+        "css": "#plot rect { fill: var(--fig-series-2, #888) } .note { color: var(--fig-muted); font: inherit } \
+                #plot { border-top: 1px solid var(--fig-hairline) }",
+        "script": "const V = BioRouterViz; const color = V.colors(['Arm A'])[0]; \
+                   document.querySelector('#plot rect').setAttribute('fill', color); \
+                   document.querySelector('#bad')?.remove();",
+    });
+    assert_eq!(custom_said(own).await, "");
+    // Letters that fold to a longer spelling read in place, past a closing tag.
+    let folded = json!({
+        "title": "Doses by arm",
+        "html": "<div class=\"title\">İİİİİİİİ</div>xéééé<div id=\"plot\"></div>",
+    });
+    assert_eq!(custom_said(folded).await, "");
+
+    // The guide's own examples.
+    for line in include_str!("figure/custom-guide.md").lines() {
+        if let Some(data) = line.strip_prefix("Example `data`: ").or(line.strip_prefix("Example of bars: ")) {
+            assert_eq!(custom_said(serde_json::from_str(data).unwrap()).await, "", "{line}");
+        }
+    }
+
+    // Every ready-made kind's own drawing, which a model starts from.
+    for kind in FigureKind::ALL {
+        let drawing = drawing(*kind);
+        if drawing["source"].is_null() {
+            continue;
+        }
+        let mut data = drawing["source"]["data"].clone();
+        data["input"] = example(*kind);
+        assert_eq!(custom_said(data).await, "", "{}", kind.slug());
+    }
+}
+
+#[tokio::test]
+async fn a_custom_view_is_told_of_the_card_it_draws_around_itself() {
+    // A card's shadow starts with a zero, and a frame set to nothing is no finding.
+    let said = custom_said(json!({
+        "title": "Doses by arm",
+        "html": "<section class=\"card\" id=\"view\"><div id=\"plot\"></div></section>",
+        "css": "section.card { box-shadow: 0 2px 8px var(--fig-hairline); border: 0; outline: none } \
+                #view { border-radius: 0 0 6px 6px } :root { background: transparent }",
+    }))
+    .await;
+    assert_eq!(said, "Leave out the shadow and rounded corners on section.card and #view; the page has its own.");
+}
+
+#[tokio::test]
+async fn a_custom_figure_tells_the_model_what_does_not_fit() {
+    // Through `render_figure`, which keeps what follows the kind's own first sentence.
+    let result = figure(json!({
+        "kind": "custom",
+        "data": { "title": "Gene expression density across six cell types", "html": RIDGELINE_HTML },
+    }))
+    .await;
+    let said = result_text(&result);
+    assert!(
+        said.contains("Do not draw it again to show or confirm it. Colors #1f2937, #6b7280, #374151 and 9 more"),
+        "{said}"
+    );
+    assert!(said.contains("the heading that repeats the title; the page has its own."), "{said}");
+}
+
+#[tokio::test]
+async fn a_custom_view_draws_in_the_frame_of_the_page() {
+    let html = custom_view(json!({})).await.unwrap();
+    // The page's frame comes after every style of the view's own, and the page and Rust hide the same repeated title.
+    assert!(html.contains(&format!("<style>{CUSTOM_FRAME}</style>")));
+    assert!(!html.contains("{{CUSTOM_FRAME}}"));
+    assert!(CUSTOM_FRAME.contains("font-family: var(--fig-font) !important"));
+    let template = include_str!("templates/custom_template.html");
+    assert!(template.contains(&format!("new Set('{TITLE_FILLER}'.split(' '))")));
+    // A view that spells the slot keeps its words, and the frame is still the page's.
+    let spelled = custom_view(json!({ "html": "<p>{{CUSTOM_FRAME}}</p>" })).await.unwrap();
+    assert_eq!(spelled.matches("{{CUSTOM_FRAME}}").count(), 1);
+    assert!(spelled.contains(&format!("<style>{CUSTOM_FRAME}</style>")));
+}
+
+/// Every model that asks for the custom kind reads this guide: what it gained here stays small.
+#[test]
+fn the_custom_guide_grows_by_40_tokens_at_most() {
+    // Its size before the line on `plot` (o200k).
+    const BEFORE: usize = 1343;
+    let tokens = tiktoken_rs::o200k_base().unwrap();
+    let guide = tokens.encode_ordinary(include_str!("figure/custom-guide.md")).len();
+    assert!(guide <= BEFORE + 40, "the custom guide is {guide} tokens, {BEFORE} before");
+    let first = include_str!("figure/custom-guide.md").lines().next().unwrap();
+    assert!(first.contains("check whether `plot` draws it"), "{first}");
+    assert!(first.contains("custom is for what no plot can draw"), "{first}");
+}
+
 // ===========================================================================
 // Cross-cutting hardening
 // ===========================================================================

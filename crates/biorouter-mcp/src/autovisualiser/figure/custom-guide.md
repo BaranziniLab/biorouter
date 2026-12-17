@@ -1,3 +1,5 @@
+Before writing a custom view, check whether `plot` draws it (layers, side plots, text columns, panels, sliders, frames); custom is for what no plot can draw.
+
 Pass `title`, `html`, and if you need them `css`, `script`, `caption` and `libraries` (`d3`, `chartjs`, `leaflet`, `mermaid`). The page already has the person's font, text size and colors; the conversation shows through it; it draws the title and caption and fits its own height. Set none of those.
 
 - Draw straight on the conversation: no card, border, background, shadow, gradient, 3D, emoji, button or second title. Say the finding in `title` and the method in one `caption` line.
