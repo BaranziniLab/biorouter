@@ -1366,8 +1366,8 @@ fn configured_tool_name(
 /// The generic scan reads a slash path in any prose argument as a possible
 /// file access, because it cannot tell which tool it is reading: `code` under
 /// Compute is a program, and an external tool may name a path anything. Here
-/// the call has already been routed, so the tool is known. Only three shipped
-/// extensions qualify, and only through [`Self::of`]:
+/// the call has already been routed, so the tool is known. Only these qualify,
+/// and only through [`Self::of`]:
 ///
 /// - Todo, whose text fields are stored in the session's checklist and shown
 ///   back to the model. Its handlers never touch the filesystem.
@@ -1387,6 +1387,13 @@ fn configured_tool_name(
 ///   is decided by the figure code's own readers of the call
 ///   ([`figure_scripts`]), so only a script of a figure of kind `custom` is
 ///   read so, wherever that code finds it, and nothing else.
+/// - The `file_text` of the shipped Developer's `text_editor`: the text a write
+///   puts in the file, which the tool never opens as a path or runs. It is not
+///   left out but read as text, like a figure's script: a protected path, a
+///   `file:` URL or a private reviewer link written in it is still refused. Read
+///   as the path its key suggests, an ordinary web page was too complex
+///   (2026-12-15). The `path` beside it keeps its reading, so where the text
+///   goes is judged as before.
 ///
 /// Every other field of these calls, a field of the wrong JSON type, and every
 /// call to any other extension is scanned as before. The tool itself still
@@ -1411,12 +1418,14 @@ enum FreeTextFields {
     ReportScripts,
     /// `ui_figure`: the script of each custom figure in what it draws.
     AppFigureScripts,
+    /// `text_editor`: the `file_text` a write puts in the file, read as text.
+    EditorFileText,
 }
 
 impl FreeTextFields {
     /// The free text of the tool `prefixed_name` names, when the extension it
-    /// resolved to under `key` is the shipped Todo, Code Execution or a2ui, or
-    /// the Application Drafter's own `appcontrol`.
+    /// resolved to under `key` is the shipped Todo, Code Execution, a2ui or
+    /// Developer, or the Application Drafter's own `appcontrol`.
     ///
     /// `trusted_bundled` is the entry's own record that it was built by the
     /// shipped registry (see [`Extension::trusted_bundled`]); a client
@@ -1438,6 +1447,7 @@ impl FreeTextFields {
     ) -> Option<Self> {
         if let ExtensionConfig::Builtin { name, .. } = config {
             let renderer = trusted_bundled && name == "a2ui" && key == "a2ui";
+            let developer = trusted_bundled && name == "developer" && key == "developer";
             let app_control = served_by
                 == Some(std::any::TypeId::of::<
                     biorouter_mcp::agent_drafter::control::AppControlServer,
@@ -1447,6 +1457,7 @@ impl FreeTextFields {
             return match prefixed_name {
                 "a2ui__render_figure" if renderer => Some(Self::FigureScript),
                 "a2ui__render_dashboard" if renderer => Some(Self::ReportScripts),
+                "developer__text_editor" if developer => Some(Self::EditorFileText),
                 "appcontrol__ui_figure" if app_control => Some(Self::AppFigureScripts),
                 _ => None,
             };
@@ -1469,8 +1480,9 @@ impl FreeTextFields {
     }
 
     /// A copy of `arguments` with these fields' strings emptied, or a figure's
-    /// script put where the scan reads text: what the scan reads. Only a string in
-    /// the expected place is changed; anything else is left for the scan to judge.
+    /// script or a file's new text put where the scan reads text: what the scan
+    /// reads. Only a string in the expected place is changed; anything else is
+    /// left for the scan to judge.
     fn withheld_from(self, arguments: &rmcp::model::JsonObject) -> rmcp::model::JsonObject {
         fn empty(value: Option<&mut Value>) {
             if let Some(Value::String(text)) = value {
@@ -1523,6 +1535,16 @@ impl FreeTextFields {
             Self::ExecuteCode => {
                 empty(scanned.get_mut("code"));
                 empty_in_each(scanned.get_mut("tool_graph"), &["description"]);
+            }
+            // Moved under `text`, never emptied: the text scan still reads it.
+            Self::EditorFileText => {
+                if let Some(value) = scanned
+                    .get_mut("file_text")
+                    .filter(|value| value.is_string())
+                {
+                    let text = value.take();
+                    *value = serde_json::json!({ "text": text });
+                }
             }
             // Returned above, before the copy.
             Self::FigureScript | Self::ReportScripts | Self::AppFigureScripts => {}
@@ -4864,7 +4886,8 @@ impl ExtensionManager {
     ///
     /// Issue #522: the free text of the shipped Todo tools and of
     /// `execute_code`'s source is left out of the scan, and the script of a
-    /// built-in figure is read as text ([`FreeTextFields`]).
+    /// built-in figure and the text a Developer `text_editor` write puts in a
+    /// file are read as text ([`FreeTextFields`]).
     async fn secret_guard_denial(&self, scanned: ScannedCall<'_>) -> Option<ErrorData> {
         let args = scanned.call.arguments.as_ref()?;
         let withheld = scanned.free_text.map(|fields| fields.withheld_from(args));
