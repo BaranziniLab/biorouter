@@ -32,7 +32,9 @@ let stopHearing: (() => void) | null = null;
 
 function sendWatch(): void {
   watchTimer = null;
-  const files = window.electron?.panelFiles;
+  // The send comes due on a timer, so the window can be gone by then (a test file's environment
+  // torn down under a panel it just closed). There is nobody left to tell.
+  const files = typeof window === 'undefined' ? undefined : window.electron?.panelFiles;
   if (!files) return;
   const wanted = new Map<string, PanelWatchRequest>();
   for (const { requests } of watchers.values()) {

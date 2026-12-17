@@ -12,7 +12,7 @@ import { panelStore, resetPanelStoreForTests } from './panelStore';
 import type { PanelKey, PanelPlace } from './panelTypes';
 import type { PreviewState } from './previewState';
 import { usePanel } from './usePanel';
-import { resetPanelWatchForTests, usePanelContent } from './usePanelContent';
+import { resetPanelWatchForTests, usePanelContent, watchPanelPaths } from './usePanelContent';
 
 const KEY: PanelKey = 'chat:files-test';
 
@@ -399,6 +399,25 @@ describe('where nothing can be watched', () => {
     readArtifactFile.mockResolvedValue(file('/w/a.txt', 'two'));
     rerender({ refreshRevision: 1 });
     await waitFor(() => expect(textOf(result.current.state)).toBe('two'));
+    expect(watch).not.toHaveBeenCalled();
+  });
+});
+
+describe('a send that comes due after the window is gone', () => {
+  // The set is sent on a timer. When the window goes before the timer fires (a test file's
+  // environment torn down under a panel it just closed), the send must do nothing rather than
+  // throw from a timer nobody can catch.
+  it('does nothing and throws nothing', () => {
+    vi.useFakeTimers();
+    try {
+      const stop = watchPanelPaths([{ path: '/w/a.txt', kind: 'file' }], () => {});
+      stop();
+      vi.stubGlobal('window', undefined);
+      expect(() => vi.runOnlyPendingTimers()).not.toThrow();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
     expect(watch).not.toHaveBeenCalled();
   });
 });
