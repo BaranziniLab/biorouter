@@ -34,6 +34,37 @@ struct SubagentPromptContext {
     available_tools: String,
     /// J-P03: what the child's preset fixed, when it has one.
     preset_note: Option<String>,
+    /// One of Biorouter Copilot's tools is on the list above.
+    copilot_tools_available: bool,
+}
+
+/// The child's system prompt, rendered from `subagent_system.md` for the tools it names.
+///
+/// Biorouter Copilot's guidance is there only where one of Copilot's tools is on that list, as
+/// in the main prompt (`copilot_tools_available`, `prompt_manager.rs`). Without one the child
+/// reads the tool-state header's one sentence instead, which names no capability, so a child
+/// with no Copilot tool is not told about Copilot.
+pub(super) fn render_subagent_prompt(
+    max_turns: usize,
+    subagent_id: String,
+    task_instructions: String,
+    prompt_tools: &[String],
+    preset_note: Option<String>,
+) -> Result<String, minijinja::Error> {
+    render_global_file(
+        "subagent_system.md",
+        &SubagentPromptContext {
+            max_turns,
+            subagent_id,
+            task_instructions,
+            tool_count: prompt_tools.len(),
+            available_tools: prompt_tools.join(", "),
+            preset_note,
+            copilot_tools_available: prompt_tools
+                .iter()
+                .any(|name| crate::security::computer_use::is_computer_use_tool(name)),
+        },
+    )
 }
 
 /// Why a child's turn ended early: `(wire code, human-readable message)`.
@@ -1036,20 +1067,16 @@ fn get_agent_messages(
             Some(bridged) => bridged,
             None => tools.iter().map(|tool| tool.name.to_string()).collect(),
         };
-        let subagent_prompt = render_global_file(
-            "subagent_system.md",
-            &SubagentPromptContext {
-                max_turns: task_config
-                    .max_turns
-                    .expect("TaskConfig always sets max_turns"),
-                subagent_id: session_id.clone(),
-                task_instructions: system_instructions,
-                tool_count: prompt_tools.len(),
-                available_tools: prompt_tools.join(", "),
-                preset_note: task_config
-                    .preset
-                    .map(|preset| preset.child_note().to_string()),
-            },
+        let subagent_prompt = render_subagent_prompt(
+            task_config
+                .max_turns
+                .expect("TaskConfig always sets max_turns"),
+            session_id.clone(),
+            system_instructions,
+            &prompt_tools,
+            task_config
+                .preset
+                .map(|preset| preset.child_note().to_string()),
         )
         .map_err(|e| anyhow!("Failed to render subagent system prompt: {}", e))?;
         // Prep binding 3: `override_system_prompt` takes the template BY VALUE.

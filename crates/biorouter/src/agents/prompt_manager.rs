@@ -1932,15 +1932,64 @@ mod tests {
         }
     }
 
-    /// A delegated child reads its own template, never the tool-state header, and holds a direct
-    /// shell: its Copilot line covers a missing tool, not only a denied one.
+    /// A delegated child's prompt, rendered the way a spawn renders it, for a child holding a
+    /// direct shell and, where `copilot` is set, one of Biorouter Copilot's tools.
+    fn subagent_prompt(copilot: bool) -> String {
+        let mut tools = vec!["developer__shell".to_string()];
+        if copilot {
+            tools.push("computercontroller__list_apps".to_string());
+        }
+        one_line(
+            &crate::agents::subagent_handler::render_subagent_prompt(
+                10,
+                "child".into(),
+                "Reply with the single word ready.".into(),
+                &tools,
+                None,
+            )
+            .expect("the subagent prompt renders"),
+        )
+    }
+
+    /// A delegated child reads its own template, never the tool-state header. Without a Copilot
+    /// tool it follows the main prompt's rule: the header's one sentence, said once, and nothing
+    /// about Copilot, its consent, its handoff checks or its element references.
     #[test]
-    fn a_subagent_is_told_not_to_script_the_desktop_without_copilot() {
-        let prompt = one_line(include_str!("../prompts/subagent_system.md"));
-        assert!(
-            prompt.contains("never replace a missing or denied tool with shell or scripting"),
+    fn a_subagent_without_copilot_is_told_not_to_script_the_desktop() {
+        let prompt = subagent_prompt(false);
+        assert_eq!(
+            prompt.matches(NO_DESKTOP_SCRIPTING_SENTENCE).count(),
+            1,
             "{prompt}"
         );
+        for copilot_text in [
+            "Copilot",
+            "desktop",
+            "consent",
+            "handoff",
+            "element references",
+        ] {
+            assert!(!prompt.contains(copilot_text), "{copilot_text}: {prompt}");
+        }
+    }
+
+    /// Where the child has one of Copilot's tools it keeps Copilot's guidance, which covers a
+    /// missing tool as well as a denied one, and the header's sentence is left out.
+    #[test]
+    fn a_subagent_with_copilot_keeps_its_guidance() {
+        let prompt = subagent_prompt(true);
+        assert!(
+            prompt.contains(
+                "For desktop tasks, use only the Biorouter Copilot tools granted to this chat; \
+                 never replace a missing or denied tool with shell or scripting."
+            ),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains("Refresh app state before using element references"),
+            "{prompt}"
+        );
+        assert!(!prompt.contains(NO_DESKTOP_SCRIPTING_SENTENCE), "{prompt}");
     }
 
     /// Every capability and extension with a `Tools:` line is covered by the one rule in the
