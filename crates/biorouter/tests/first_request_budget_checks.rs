@@ -1,0 +1,401 @@
+//! Self-checks for the first-request budget (`budget_support`), and the ceilings file's shape.
+//!
+//! Pure and fast: a synthetic prompt shaped like the system template, measured and compared with a
+//! ceiling made from its own measurement. Growing one block by one word must fail ("grew by"),
+//! shrinking it must fail ("lower the ceiling"), and so must a block with no ceiling and a ceiling
+//! with no block; a prompt without its `shell:` fact line must fail rather than be counted whole.
+
+biorouter::keep_this_test_binary_off_the_os_credential_store!();
+
+mod budget_support;
+
+use budget_support::{
+    compare, measure, split_blocks, take_out_shell_text, FirstRequest, Measured, Scrub,
+    ShellGuidance,
+};
+use serde_json::{json, Value};
+
+/// A prompt shaped like `system.md` with `system_tool_state.md`: identity, the tool state, two
+/// capabilities (one with an interactive part and instructions whose own headings must stay in
+/// them), the template's notes, the extensions, and the sections after with their bullets.
+const PROMPT: &str = "You are a general-purpose AI agent called Biorouter.
+
+The current date and time is 2001-01-01.
+
+# Current Tool State
+
+Capabilities are tool surfaces shipped with Biorouter.
+
+# Enabled Capabilities
+
+## alpha
+
+### Interactive answers
+Lead with the finding in plain text.
+### Instructions
+Alpha draws charts.
+## Style
+Muted colors.
+## Ready-made kinds
+Bars and lines.
+
+## beta
+
+### Instructions
+Beta keeps a list.
+# Beta capability
+## Adding an item
+Call add.
+
+When the user asks about Biorouter or how to use one of its features, load the skill.
+
+# Loaded Extensions
+
+Only the extensions listed here are available for this turn.
+
+No third-party extensions are loaded for this turn.
+
+The Extension Manager capability can do only what this turn's effective roster allows:
+- discover installed extensions and their exact names.
+Mentioning or recommending an extension is not permission to change its state or packages.
+
+# Tool Routing
+
+- File and system basics belong to the Developer capability.
+- A figure, chart or plot the person asks to see goes in your answer,
+  drawn with the figure tools.
+
+Route carefully.
+
+# Response Guidelines
+
+- Be concise.
+
+## Biorouter Copilot
+
+Copilot works the desktop.
+
+operating system: macos
+shell: /bin/bash
+";
+
+fn request(system: &str) -> FirstRequest {
+    FirstRequest::new(
+        system,
+        vec![
+            FirstRequest::tool("alpha__draw", "Draw a chart.", json!({"type": "object"})),
+            FirstRequest::tool(
+                "beta__add",
+                "Add an item.",
+                json!({"type": "object", "properties": {"item": {"type": "string"}}}),
+            ),
+        ],
+    )
+}
+
+async fn measured(system: &str) -> Measured {
+    measure("synthetic", &request(system), None).await.unwrap()
+}
+
+fn block<'a>(measured: &'a Measured, name: &str) -> &'a usize {
+    &measured
+        .blocks
+        .iter()
+        .find(|(block, _)| block == name)
+        .unwrap_or_else(|| panic!("no block {name:?} in {:?}", measured.blocks))
+        .1
+}
+
+#[test]
+fn the_template_splits_into_named_blocks() {
+    let names: Vec<String> = split_blocks(PROMPT).into_iter().map(|b| b.name).collect();
+    assert_eq!(
+        names,
+        [
+            "identity",
+            "tool state",
+            "capability alpha",
+            "capability alpha > Interactive answers",
+            "capability alpha > Instructions",
+            "capability beta",
+            "capability beta > Instructions",
+            "capability notes",
+            "Loaded Extensions",
+            "Extension Manager list",
+            "Tool Routing",
+            "Tool Routing > - File and system basics belong to",
+            "Tool Routing > - A figure, chart or plot the",
+            "Tool Routing > text",
+            "Response Guidelines",
+            "Response Guidelines > - Be concise.",
+            "Response Guidelines > Biorouter Copilot",
+        ],
+    );
+    // The blocks are the whole prompt: nothing is dropped and nothing counted twice.
+    let joined: Vec<String> = split_blocks(PROMPT).into_iter().map(|b| b.text).collect();
+    assert_eq!(
+        joined.join("\n").split_whitespace().collect::<Vec<_>>(),
+        PROMPT.split_whitespace().collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn an_unchanged_prompt_matches_its_own_ceiling() {
+    let base = measured(PROMPT).await;
+    assert_eq!(compare(&base, Some(&base.section())), Vec::<String>::new());
+    assert_eq!(base.tool_count, 2);
+    assert_eq!(base.total, base.system + base.tools);
+}
+
+#[tokio::test]
+async fn one_word_more_in_one_block_fails_as_growth() {
+    let base = measured(PROMPT).await;
+    let grown = measured(&PROMPT.replace("Beta keeps a list.", "Beta keeps a long list.")).await;
+    assert!(
+        block(&grown, "capability beta > Instructions")
+            > block(&base, "capability beta > Instructions")
+    );
+    let failures = compare(&grown, Some(&base.section()));
+    assert!(
+        failures
+            .iter()
+            .any(|f| f.starts_with("block \"capability beta > Instructions\" grew by")),
+        "{failures:#?}"
+    );
+    assert!(
+        failures.iter().any(|f| f.starts_with("total grew by")),
+        "{failures:#?}"
+    );
+}
+
+#[tokio::test]
+async fn one_word_less_in_one_block_fails_until_the_ceiling_is_lowered() {
+    let base = measured(PROMPT).await;
+    let cut = measured(&PROMPT.replace("Beta keeps a list.", "Beta keeps list.")).await;
+    let failures = compare(&cut, Some(&base.section()));
+    assert!(
+        failures.iter().any(
+            |f| f.starts_with("block \"capability beta > Instructions\" fell by")
+                && f.contains("lower the ceiling to")
+        ),
+        "{failures:#?}"
+    );
+    assert!(
+        failures.iter().any(|f| f.starts_with("total fell by")),
+        "{failures:#?}"
+    );
+}
+
+#[tokio::test]
+async fn a_tool_that_grows_or_shrinks_fails_both_ways() {
+    let base = measured(PROMPT).await;
+    let mut longer = request(PROMPT);
+    longer.tools[0]["description"] = json!("Draw a bar chart.");
+    let grown = measure("synthetic", &longer, None).await.unwrap();
+    let failures = compare(&grown, Some(&base.section()));
+    assert!(
+        failures
+            .iter()
+            .any(|f| f.starts_with("tool \"alpha__draw\" grew by")),
+        "{failures:#?}"
+    );
+    let shorter = compare(&base, Some(&grown.section()));
+    assert!(
+        shorter
+            .iter()
+            .any(|f| f.starts_with("tool \"alpha__draw\" fell by")),
+        "{shorter:#?}"
+    );
+}
+
+#[tokio::test]
+async fn a_block_without_a_ceiling_and_a_ceiling_without_a_block_both_fail() {
+    let base = measured(PROMPT).await;
+    let added = measured(&PROMPT.replace(
+        "## beta\n",
+        "## gamma\n\n### Instructions\nGamma is new.\n\n## beta\n",
+    ))
+    .await;
+    let failures = compare(&added, Some(&base.section()));
+    assert!(
+        failures
+            .iter()
+            .any(|f| f.starts_with("block \"capability gamma\" has no ceiling")),
+        "{failures:#?}"
+    );
+    let removed = compare(&base, Some(&added.section()));
+    assert!(
+        removed.iter().any(
+            |f| f.starts_with("the ceiling for block \"capability gamma\"")
+                && f.ends_with("delete it")
+        ),
+        "{removed:#?}"
+    );
+    let mut one_tool = request(PROMPT);
+    one_tool.tools.pop();
+    let fewer = measure("synthetic", &one_tool, None).await.unwrap();
+    let failures = compare(&fewer, Some(&base.section()));
+    assert!(
+        failures.iter().any(|f| f.starts_with("tool_count fell by")),
+        "{failures:#?}"
+    );
+    assert!(
+        failures
+            .iter()
+            .any(|f| f.starts_with("the ceiling for tool \"beta__add\"")),
+        "{failures:#?}"
+    );
+}
+
+#[tokio::test]
+async fn a_roster_with_no_ceilings_for_this_os_fails() {
+    let base = measured(PROMPT).await;
+    let failures = compare(&base, None);
+    assert_eq!(failures.len(), 1);
+    assert!(
+        failures[0].contains("commit the measured section"),
+        "{failures:#?}"
+    );
+}
+
+/// A stand-in for `shell_guidance(kind)`: two lines for bash, an error for a kind it lacks.
+fn guidance(fact: &str) -> Result<String, String> {
+    match fact {
+        "shell: /bin/bash" => Ok("Always quote paths.\nPrefer rg.".to_string()),
+        other => Err(format!("no guidance for {other:?}")),
+    }
+}
+
+const WITH_GUIDANCE: Option<ShellGuidance> = Some(guidance);
+
+#[test]
+fn a_prompt_without_its_shell_fact_line_fails_rather_than_counting_the_block_whole() {
+    let without = PROMPT.replace("shell: /bin/bash\n", "");
+    let error = take_out_shell_text(&without, WITH_GUIDANCE).unwrap_err();
+    assert!(error.contains("no `shell:` fact line"), "{error}");
+    // With no guidance yet (before item B), nothing is taken out.
+    assert_eq!(take_out_shell_text(&without, None).unwrap(), without);
+}
+
+#[test]
+fn the_shell_text_of_the_named_kind_is_taken_out_and_must_all_be_there() {
+    let with = PROMPT.replace(
+        "shell: /bin/bash\n",
+        "shell: /bin/bash\nAlways quote paths.\nPrefer rg.\n",
+    );
+    assert_eq!(
+        take_out_shell_text(&with, WITH_GUIDANCE).unwrap(),
+        PROMPT.replace("shell: /bin/bash\n", "")
+    );
+    let missing_a_line = PROMPT.replace("shell: /bin/bash\n", "shell: /bin/bash\nPrefer rg.\n");
+    let error = take_out_shell_text(&missing_a_line, WITH_GUIDANCE).unwrap_err();
+    assert!(error.contains("Always quote paths."), "{error}");
+}
+
+#[tokio::test]
+async fn a_measurement_with_shell_guidance_fails_when_the_fact_line_is_missing() {
+    let without = request(&PROMPT.replace("shell: /bin/bash\n", ""));
+    assert!(measure("synthetic", &without, WITH_GUIDANCE).await.is_err());
+}
+
+#[test]
+fn the_scratch_folder_and_todays_date_are_scrubbed_and_nothing_else() {
+    let scratch = tempfile::tempdir().unwrap();
+    let canonical = std::fs::canonicalize(scratch.path()).unwrap();
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let text = format!(
+        "current directory: {}/work\nalso {}/work\nThe current date and time is {today}.\nreleased 2001-01-01",
+        scratch.path().display(),
+        canonical.display(),
+    );
+    let scrubbed = Scrub::new().path(scratch.path(), "<root>").text(&text);
+    assert_eq!(
+        scrubbed,
+        "current directory: <root>/work\nalso <root>/work\nThe current date and time is YYYY-MM-DD.\nreleased 2001-01-01"
+    );
+}
+
+#[test]
+fn a_chat_completions_body_reads_as_its_system_text_and_tools() {
+    let body = json!({
+        "messages": [
+            {"role": "system", "content": "system text"},
+            {"role": "user", "content": "hello"},
+        ],
+        "tools": [{"type": "function", "function": {
+            "name": "a__b", "description": "d", "parameters": {"type": "object"}
+        }}],
+    });
+    let request = FirstRequest::from_chat_completions(&body).unwrap();
+    assert_eq!(request.system, "system text");
+    assert_eq!(
+        request.tools,
+        vec![json!({"name": "a__b", "description": "d", "parameters": {"type": "object"}})]
+    );
+    let parts = json!({"messages": [{"role": "developer", "content": [
+        {"type": "text", "text": "one "}, {"type": "text", "text": "two"}
+    ]}]});
+    assert_eq!(
+        FirstRequest::from_chat_completions(&parts).unwrap().system,
+        "one two"
+    );
+    let no_system = json!({"messages": [{"role": "user", "content": "hello"}]});
+    assert!(FirstRequest::from_chat_completions(&no_system).is_err());
+}
+
+/// The committed ceilings: every section has its four totals, its blocks and tools sum to them,
+/// and the shell guidance table is empty until `shell_guidance(kind)` exists.
+#[test]
+fn the_ceilings_file_is_consistent() {
+    let path = budget_support::ceilings_path();
+    let ceilings: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let rosters = ceilings["rosters"].as_object().expect("a rosters table");
+    assert!(!rosters.is_empty());
+    for (roster, by_os) in rosters {
+        for (os, section) in by_os.as_object().unwrap() {
+            assert!(
+                ["macos", "linux", "windows"].contains(&os.as_str()),
+                "{roster}: {os} is not an OS family"
+            );
+            let number = |key: &str| {
+                section[key]
+                    .as_u64()
+                    .unwrap_or_else(|| panic!("{roster}.{os} has no {key}"))
+            };
+            let tools: u64 = section["per_tool"]
+                .as_object()
+                .unwrap()
+                .values()
+                .map(|v| v.as_u64().unwrap())
+                .sum();
+            assert_eq!(
+                tools,
+                number("tools"),
+                "{roster}.{os}: per_tool does not sum to tools"
+            );
+            assert_eq!(
+                section["per_tool"].as_object().unwrap().len() as u64,
+                number("tool_count"),
+                "{roster}.{os}"
+            );
+            assert_eq!(
+                number("total"),
+                number("system") + number("tools"),
+                "{roster}.{os}"
+            );
+            assert!(
+                !section["blocks"].as_object().unwrap().is_empty(),
+                "{roster}.{os}"
+            );
+        }
+    }
+    let shell = ceilings["shell_guidance"]
+        .as_object()
+        .expect("a shell_guidance table");
+    if budget_support::SHELL_GUIDANCE.is_none() {
+        assert!(
+            shell.is_empty(),
+            "shell guidance ceilings before shell_guidance(kind) exists"
+        );
+    }
+}
