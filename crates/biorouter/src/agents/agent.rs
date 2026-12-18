@@ -139,14 +139,19 @@ const TRUNCATION_CONTINUATION_MESSAGE: &str = "Your previous response was cut of
 const MAX_EMPTY_REPLY_RETRIES: u32 = 1;
 /// Reminders one run of the reply loop sends a model that ends its reply while
 /// subagents it started are still to collect ([`delegated_work_supervision_prompt`]).
-/// Past them the loop stops asking: the turn ends the way a limit ends it, and
-/// its tail collects every result into the chat itself, through the native
-/// supervision wait. A tool call does not reset the count, so a model that
-/// answers each reminder with some other call cannot spin either; a steer the
-/// person types restarts it, as it restarts the action limit (D4a). Without the
-/// bound a model that kept answering "Done." was asked again for as long as the
-/// turn lasted (1,758 requests in 180 seconds on a fake model).
+/// Past them the loop stops asking and collects every result into the chat
+/// itself, through the native supervision wait, then asks the model once more
+/// with the results in front of it ([`DELEGATED_RESULTS_NOTE`]). A tool call
+/// does not reset the count, so a model that answers each reminder with some
+/// other call cannot spin either; a steer the person types restarts it, as it
+/// restarts the action limit (D4a). Without the bound a model that kept
+/// answering "Done." was asked again for as long as the turn lasted (1,758
+/// requests in 180 seconds on a fake model).
 const MAX_SUPERVISION_REMINDERS: u32 = 2;
+/// Model-only note after the loop collected the delegated results itself
+/// ([`MAX_SUPERVISION_REMINDERS`]): the request ends with it rather than with
+/// the collected results, and the model is asked for the answer they were for.
+const DELEGATED_RESULTS_NOTE: &str = "The results of the subagents you started are above; Biorouter collected them for you. Use them to finish the task, then give your final answer.";
 /// Model-only note for the corrective attempt. Without it the request is the
 /// one that just came back empty.
 const EMPTY_REPLY_NOTE: &str = "Your previous reply was empty: it had no text and no tool call, so nothing reached the person. Continue the task now. Answer in text, or call the tool you need.";
@@ -1997,7 +2002,7 @@ fn take_supervision_reminder(sent: &mut u32, person_steered: bool) -> bool {
     true
 }
 
-/// What the person is told when the reminders are spent and the turn waits to
+/// What the person is told when the reminders are spent and the loop waits to
 /// collect its subagents' results itself (`titles`, oldest first).
 fn supervision_handover_notice(titles: &[String]) -> String {
     let (results, them) = if titles.len() == 1 {
@@ -5267,8 +5272,9 @@ enum WrapUp {
     /// ([`crate::agents::usage_limit`]).
     UsageLimit,
     /// The model ended its reply again after its supervision reminders were
-    /// spent, and the turn waits to collect its subagents' results itself
-    /// ([`MAX_SUPERVISION_REMINDERS`]).
+    /// spent, and its subagents' work is nothing the loop can wait for (a later
+    /// turn of their own), so the turn ends and its tail collects what still
+    /// arrives ([`MAX_SUPERVISION_REMINDERS`]).
     Supervision,
 }
 
@@ -16949,11 +16955,14 @@ impl Agent {
                 // The model ended its reply again with work it delegated still to
                 // collect, and its reminders are spent. Rather than ask again (with
                 // no bound, a model that kept answering "Done." was asked for as long
-                // as the turn lasted), the turn ends the way a limit ends it: its
-                // tail waits for each subagent and stores the result in this chat
-                // when it is ready, and a steer the person types ends that wait and
-                // carries the turn on. A structured output held back while the work
-                // was outstanding stays held: it was written without those results.
+                // as the turn lasted), the loop collects that work itself: it waits
+                // for each subagent and adds its result to the chat when it is ready,
+                // then asks the model once more with the results in front of it, so
+                // the answer (and a structured final output, held back above because
+                // it was written without them) uses them. This needs no person, so a
+                // scheduled or command-line run still ends with its answer. A steer
+                // the person types ends the wait, is answered in this same turn and
+                // restarts the reminders; Stop ends the wait.
                 if std::mem::take(&mut hand_over_supervision) {
                     let titles: Vec<String> = outstanding_delegated_work(&session_config.id)
                         .into_iter()
@@ -16961,11 +16970,8 @@ impl Agent {
                         .collect();
                     info!(
                         subagents = titles.len(),
-                        "supervision reminders spent; the turn collects delegated work itself"
+                        "supervision reminders spent; the loop collects delegated work itself"
                     );
-                    self.record_turn_exit(TurnExit::ResumableForUserInput);
-                    crate::agents::subagent_handle::begin_parent_closing(&session_config.id);
-                    native_supervision_required = true;
                     if !titles.is_empty() {
                         let text = supervision_handover_notice(&titles);
                         yield AgentEvent::Message(
@@ -16973,6 +16979,64 @@ impl Agent {
                                 .await,
                         );
                     }
+                    self.loop_phase
+                        .enter(crate::agents::loop_phase::LoopPhase::SupervisionWait);
+                    let mut collected_any = false;
+                    let mut steered = false;
+                    loop {
+                        match boxed_off_frame(|| self.next_supervision_step(
+                            &session_config.id,
+                            cancel_token.clone(),
+                            true,
+                        ))
+                        .await?
+                        {
+                            SupervisionStep::Collected(message) => {
+                                if signed_replay_context.take().is_some() {
+                                    conversation =
+                                        crate::conversation::without_bedrock_reasoning(&conversation);
+                                }
+                                conversation.push(message.clone());
+                                yield AgentEvent::Message(message);
+                                collected_any = true;
+                            }
+                            SupervisionStep::SettleTimedOut(message) => {
+                                yield AgentEvent::Message(message);
+                                break;
+                            }
+                            SupervisionStep::UserSteered => {
+                                steered = true;
+                                break;
+                            }
+                            SupervisionStep::Complete => break,
+                        }
+                    }
+                    if steered {
+                        // The steer is taken at the boundary below, before the next
+                        // request; as with the action limit, the person's typing
+                        // restarts the count.
+                        supervision_reminders = 0;
+                    } else if collected_any && !is_token_cancelled(&cancel_token) {
+                        let (note, published) = persist_steering_message(
+                            &session_manager,
+                            &session_config.id,
+                            DELEGATED_RESULTS_NOTE.to_string(),
+                        )
+                        .await?;
+                        if let Some(published) = published {
+                            yield published;
+                        }
+                        conversation.push(note);
+                    }
+                    if collected_any || steered || is_token_cancelled(&cancel_token) {
+                        continue;
+                    }
+                    // Nothing here the loop can wait for (a subagent in a later turn
+                    // of its own, which that turn reports): end the turn the way a
+                    // limit ends it, and let its tail collect what still arrives.
+                    self.record_turn_exit(TurnExit::ResumableForUserInput);
+                    crate::agents::subagent_handle::begin_parent_closing(&session_config.id);
+                    native_supervision_required = true;
                     for event in boxed_off_frame(|| self.forced_exit_monitor_notices(
                         &session_config.id,
                         WrapUp::Supervision,
@@ -19008,7 +19072,7 @@ impl Agent {
                             info!("parent remains active to supervise delegated work");
                             messages_to_add.push(named(model_only_user_text(prompt)));
                         } else {
-                            // Ends at the loop top, once this reply is stored.
+                            // Collected at the loop top, once this reply is stored.
                             hand_over_supervision = true;
                         }
                     } else {

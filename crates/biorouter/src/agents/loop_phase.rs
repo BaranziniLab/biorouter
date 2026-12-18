@@ -41,7 +41,8 @@ pub enum LoopPhase {
     LiveAckWait = 8,
     /// Done gate, self-critique, Stop hooks.
     ExitGates = 9,
-    /// The loop has stopped and is waiting for delegated children to report.
+    /// The loop is waiting for delegated children to report: after it stopped,
+    /// or inside the turn once its supervision reminders are spent.
     SupervisionWait = 10,
     /// Persisting what the turn leaves behind.
     Settling = 11,
