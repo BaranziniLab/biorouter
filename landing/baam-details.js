@@ -397,5 +397,21 @@ window.BAAM_DETAILS = {
     sources: [
       'NCBI E-utilities', 'UniProt REST', 'Ensembl REST', 'OpenAlex', 'Crossref', 'ChEMBL', 'PubChem PUG REST', 'SEC data.sec.gov'
     ]
+  },
+  rbaischolar: {
+    domain: 'Literature',
+    what: 'Built on the BRXT adapter kit: every request goes to scholar.thedreamlabinnovations.com, and the key is sent only there. It searches RBAi Scholar, an index of more than 24 million biomedical journal abstracts, more than 20 million of them in PubMed, by meaning (semantic search), by exact terms (keyword search with AND, OR and NOT) or both at once (a semantic question with one quoted term that every paper must contain). It also looks up 1 to 50 papers by PubMed ID or DOI, finds the papers closest in meaning to one paper, and lists a paper\'s references and citing papers from OpenAlex citation links. Each paper comes back with its title, authors, abstract, year, journal, identifiers and scores. It is read only, and it holds journal papers only, so it has no preprints.',
+    asks: [
+      'Find papers on how chaperones prevent protein aggregation and list the ten closest with their DOIs.',
+      'Check that the PubMed IDs and DOIs in this reference list are real papers.',
+      'List the papers that cite PMID 21376230 and are closest to it in meaning.'
+    ],
+    tools: ['scholar_status', 'scholar_search', 'scholar_papers', 'scholar_similar', 'scholar_references', 'scholar_citing'],
+    skills: ['rbai-scholar'],
+    needs: 'RBAI_SCHOLAR_KEY (secret), sent only to scholar.thedreamlabinnovations.com. A free key gives 20 searches a day, and each answered call uses one. It needs uv.',
+    sources: [
+      'RBAi Scholar API (scholar.thedreamlabinnovations.com)',
+      'OpenAlex, through RBAi Scholar'
+    ]
   }
 };
