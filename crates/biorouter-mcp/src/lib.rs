@@ -79,9 +79,34 @@ pub use memory::{global_memory_store_refusal, is_in_global_memory_store, GlobalM
 pub type SpawnServerFn =
     fn(tokio::io::DuplexStream, tokio::io::DuplexStream, Option<std::path::PathBuf>);
 
+/// Whether a builtin can work on this computer (E-3). Asked each time a model's tool list or
+/// system prompt is built, and again when a call is dispatched, so a change (a person allowing
+/// Biorouter Copilot) reaches the next new chat without a restart. Only a model's lists follow
+/// it: the permission editors (Settings, `biorouter configure`) still list every tool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Support {
+    /// The builtin's tools are offered.
+    Supported,
+    /// It cannot work on this computer. A model is offered none of its tools and no section for
+    /// it, and a call is refused with this sentence.
+    Unsupported(&'static str),
+    /// It can work once the person allows it. A model is offered none of its tools; its section
+    /// carries this one sentence, and a call is refused with the same sentence.
+    NotAllowedYet(&'static str),
+}
+
+/// A builtin's answer to [`Support`], decided by the builtin itself.
+pub type MachineSupportFn = fn() -> futures::future::BoxFuture<'static, Support>;
+
 pub struct BuiltinDef {
     pub name: &'static str,
     pub spawn_server: SpawnServerFn,
+    pub machine_supported: MachineSupportFn,
+}
+
+/// The answer of every builtin that works wherever Biorouter runs.
+fn always_supported() -> futures::future::BoxFuture<'static, Support> {
+    Box::pin(std::future::ready(Support::Supported))
 }
 
 fn spawn_and_serve<S>(
@@ -120,7 +145,10 @@ fn spawn_knowledge_and_serve(
 }
 
 macro_rules! builtin {
-    ($name:ident, $server_ty:ty) => {{
+    ($name:ident, $server_ty:ty) => {
+        builtin!($name, $server_ty, always_supported)
+    };
+    ($name:ident, $server_ty:ty, $machine_supported:path) => {{
         fn spawn(
             r: tokio::io::DuplexStream,
             w: tokio::io::DuplexStream,
@@ -133,6 +161,7 @@ macro_rules! builtin {
             BuiltinDef {
                 name: stringify!($name),
                 spawn_server: spawn,
+                machine_supported: $machine_supported,
             },
         )
     }};
@@ -144,6 +173,7 @@ pub static BUILTIN_EXTENSIONS: Lazy<HashMap<&'static str, BuiltinDef>> = Lazy::n
             "developer",
             BuiltinDef {
                 name: "developer",
+                machine_supported: always_supported,
                 // Not built via `builtin!`: the developer server runs shell
                 // commands, so it honors the session working directory.
                 spawn_server: {
@@ -163,11 +193,16 @@ pub static BUILTIN_EXTENSIONS: Lazy<HashMap<&'static str, BuiltinDef>> = Lazy::n
             },
         ),
         builtin!(a2ui, A2uiRouter),
-        builtin!(computercontroller, ComputerControllerServer),
+        builtin!(
+            computercontroller,
+            ComputerControllerServer,
+            computer_use::support::machine_supported
+        ),
         (
             "webdocuments",
             BuiltinDef {
                 name: "webdocuments",
+                machine_supported: always_supported,
                 spawn_server: |reader, writer, _| {
                     spawn_and_serve(
                         "webdocuments",
@@ -181,6 +216,7 @@ pub static BUILTIN_EXTENSIONS: Lazy<HashMap<&'static str, BuiltinDef>> = Lazy::n
             "memory",
             BuiltinDef {
                 name: "memory",
+                machine_supported: always_supported,
                 // Not built via `builtin!`: `MemoryServer::new()` fails closed on
                 // machine-wide memory (issue #63 review, finding 3), because the
                 // same server is also served standalone over stdio by
@@ -207,6 +243,7 @@ pub static BUILTIN_EXTENSIONS: Lazy<HashMap<&'static str, BuiltinDef>> = Lazy::n
             "knowledge",
             BuiltinDef {
                 name: "knowledge",
+                machine_supported: always_supported,
                 spawn_server: {
                     fn spawn(
                         r: tokio::io::DuplexStream,

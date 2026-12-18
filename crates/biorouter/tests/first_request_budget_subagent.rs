@@ -205,8 +205,10 @@ async fn the_first_request_of_a_subagent_fits_its_ceilings() {
             .await
             .unwrap_or_else(|e| panic!("the default extension {name} did not load: {e}"));
     }
-    // L4 (stage 2) pins Biorouter Copilot as supported here, so this roster measures it offered
-    // on every OS: `support::test_support::pin(Support::Supported)`.
+    // Biorouter Copilot is offered here on every OS, whatever this machine's runtime and grants.
+    biorouter_mcp::computer_use::support::test_support::pin(Some(
+        biorouter_mcp::Support::Supported,
+    ));
 
     let stream = agent
         .reply(

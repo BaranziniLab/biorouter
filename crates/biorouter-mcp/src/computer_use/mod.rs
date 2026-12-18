@@ -13,6 +13,7 @@ mod plan;
 mod render;
 pub mod retired;
 mod runner;
+pub mod support;
 #[cfg(windows)]
 mod windows_job;
 
@@ -1876,12 +1877,42 @@ pub fn diagnostics() -> Value {
             value
         }
         Err(error) => {
-            json!({"status":if error.to_string().contains("incompatible_runtime") {"incompatible_runtime"} else {"missing_runtime"},"runtime_version":manifest::UPSTREAM_VERSION,"target":manifest::target(),"permissions":"unknown","integrity":"verified_on_start","host":host,"error":error.to_string()})
+            json!({"status":support::Runtime::of_error(&error).status(),"runtime_version":manifest::UPSTREAM_VERSION,"target":manifest::target(),"permissions":"unknown","integrity":"verified_on_start","host":host,"error":error.to_string()})
         }
     }
 }
 
-type ReadinessCache = tokio::sync::Mutex<Option<(std::time::Instant, Value)>>;
+/// How long a readiness answer is kept for a caller that does not ask for a fresh one: the
+/// status poll and a model's tool list ([`support`]).
+const READINESS_MAX_AGE: Duration = Duration::from_secs(30);
+
+/// Setup's readiness answer, shared by setup, the status poll and a model's tool list, so all of
+/// them read one engine answer. Setup's Check again and Request access read afresh, which also
+/// renews it for the others.
+#[derive(Default)]
+pub(crate) struct ReadinessCache(tokio::sync::Mutex<Option<(std::time::Instant, Value)>>);
+
+impl ReadinessCache {
+    /// The kept answer while it is younger than [`READINESS_MAX_AGE`] and `refresh` is false;
+    /// otherwise `probe`'s answer, which is then kept.
+    pub(crate) async fn read<F>(&self, refresh: bool, probe: impl FnOnce() -> F) -> Value
+    where
+        F: std::future::Future<Output = Value>,
+    {
+        let mut cache = self.0.lock().await;
+        if !refresh {
+            if let Some((observed, value)) = cache.as_ref() {
+                if observed.elapsed() < READINESS_MAX_AGE {
+                    return value.clone();
+                }
+            }
+        }
+        let result = probe().await;
+        *cache = Some((std::time::Instant::now(), result.clone()));
+        result
+    }
+}
+
 static READINESS: once_cell::sync::Lazy<ReadinessCache> =
     once_cell::sync::Lazy::new(Default::default);
 
@@ -1890,7 +1921,6 @@ static READINESS: once_cell::sync::Lazy<ReadinessCache> =
 /// conservative floor until then.
 pub const ATSPI_MINIMUM: &str = "2.52.0";
 
-#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
 fn version_at_least(found: &str, minimum: &str) -> bool {
     let parse = |text: &str| -> Vec<u64> {
         text.split(|c: char| !c.is_ascii_digit())
@@ -1910,24 +1940,19 @@ async fn doctor() -> Result<Value, String> {
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
+    // The same two Linux checks, in the same order, that decide whether a model is offered
+    // Copilot's tools (`support`), so setup and the tool list never disagree.
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let session = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
-            && (std::env::var_os("DISPLAY").is_some()
-                || std::env::var_os("WAYLAND_DISPLAY").is_some());
-        if !session {
+        if !support::linux_desktop_reachable() {
             return Ok(
                 json!({"state":"desktop_unavailable","desktop_available":false,"accessibility":false,"screen_recording":false,"capture_available":false,"message":"No graphical desktop session is reachable from Biorouter's backend (no session bus or display)."}),
             );
         }
-        match linux::atspi_version() {
-            Some(version) if version_at_least(&version, ATSPI_MINIMUM) => {}
-            found => {
-                let found = found.unwrap_or_else(|| "not readable".into());
-                return Ok(
-                    json!({"state":"unsupported_environment","desktop_available":true,"accessibility":false,"screen_recording":false,"capture_available":false,"message":format!("Biorouter Copilot needs the accessibility bridge at-spi2-core {ATSPI_MINIMUM} or newer (Ubuntu 24.04 or later); this computer has {found}. An older bridge can crash the app being controlled.")}),
-                );
-            }
+        if let Some(found) = support::atspi_shortfall(&linux::atspi_read(None)) {
+            return Ok(
+                json!({"state":"unsupported_environment","desktop_available":true,"accessibility":false,"screen_recording":false,"capture_available":false,"message":format!("Biorouter Copilot needs the accessibility bridge at-spi2-core {ATSPI_MINIMUM} or newer (Ubuntu 24.04 or later); this computer has {found}. An older bridge can crash the app being controlled.")}),
+            );
         }
     }
     let home = tempfile::Builder::new()
@@ -1980,6 +2005,9 @@ async fn doctor() -> Result<Value, String> {
 }
 
 /// Ask the operating system to let Biorouter Copilot in (AD-04), then read readiness again.
+///
+/// That fresh read also renews the answer a model's tool list reads ([`support`]), so a person
+/// who allowed Copilot here gets its tools in their next new chat without restarting Biorouter.
 ///
 /// On macOS this runs `permissions --request` through the same disclaimed spawn as every command,
 /// so the system prompts name Biorouter Copilot and the grants land on its bundle, never on
@@ -2052,14 +2080,10 @@ async fn request_os_permissions() -> Result<(), String> {
 const PROBE_BOUND: Duration = Duration::from_secs(45);
 
 pub async fn probe_readiness(refresh: bool) -> Value {
-    let mut cache = READINESS.lock().await;
-    if !refresh {
-        if let Some((observed, value)) = cache.as_ref() {
-            if observed.elapsed() < Duration::from_secs(30) {
-                return value.clone();
-            }
-        }
-    }
+    READINESS.read(refresh, fresh_readiness).await
+}
+
+async fn fresh_readiness() -> Value {
     let mut result = diagnostics();
     if result.get("status").and_then(Value::as_str) == Some("probe_pending") {
         match tokio::time::timeout(PROBE_BOUND, doctor()).await {
@@ -2082,7 +2106,6 @@ pub async fn probe_readiness(refresh: bool) -> Value {
             }
         }
     }
-    *cache = Some((std::time::Instant::now(), result.clone()));
     result
 }
 

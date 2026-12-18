@@ -43,6 +43,11 @@ const SESSION: &str = "module-invariants";
 /// Every bundled extension we can stand up in-process without network,
 /// credentials or a spawned subprocess.
 async fn manager_with_the_bundled_extensions() -> (Arc<ExtensionManager>, Vec<&'static str>) {
+    // E-3 hides Biorouter Copilot's tools where it cannot work, and no runtime sits beside a test
+    // binary: pin it as offered so its import forms stay covered on every machine.
+    biorouter_mcp::computer_use::support::test_support::pin(Some(
+        biorouter_mcp::Support::Supported,
+    ));
     let temp = tempfile::TempDir::new().unwrap();
     let session_manager = Arc::new(SessionManager::new(temp.path().to_path_buf()));
     let manager = Arc::new(ExtensionManager::new(

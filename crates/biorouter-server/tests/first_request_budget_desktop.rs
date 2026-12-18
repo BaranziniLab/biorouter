@@ -37,14 +37,14 @@ const USER_KEY: &str = "first-request-budget-user-action-key";
 /// The scratch folder this binary's environment points into, made before `main`.
 static SCRATCH: OnceLock<PathBuf> = OnceLock::new();
 
+/// Leaves `BIOROUTER_PATH_ROOT` to `test_sandbox`'s constructor, which sets it and freezes every
+/// cell there. The two constructors run in link order, which changes from build to build: when
+/// this one set its own root first, the sandbox froze the cells at that root and its four checks
+/// failed ("outside the sandbox"). `isolate_this_process` keeps the variable and `TMPDIR`, so the
+/// sandbox root is the same whichever runs first.
 #[ctor::ctor]
 fn isolate() {
     let scratch = tempfile::tempdir().expect("a scratch folder").keep();
-    if Paths::path_root_override().is_none() {
-        let root = scratch.join("root");
-        std::fs::create_dir_all(&root).expect("a scratch root");
-        std::env::set_var("BIOROUTER_PATH_ROOT", &root);
-    }
     let home = scratch.join("home");
     std::fs::create_dir_all(&home).expect("a scratch home");
     budget_support::isolate_this_process(&home);
@@ -84,8 +84,10 @@ async fn desktop_daemon() -> Arc<AppState> {
     biorouter_server::routes::models_tools::install(state.clone());
     biorouter_server::routes::settings_tools::install(state.clone(), true);
     biorouter_server::workspace::services::restore_job_watches(state.clone()).await;
-    // L4 (stage 2) pins Biorouter Copilot as supported here, so this roster measures it offered
-    // on every OS: `support::test_support::pin(Support::Supported)`.
+    // Biorouter Copilot is offered here on every OS, whatever this machine's runtime and grants.
+    biorouter_mcp::computer_use::support::test_support::pin(Some(
+        biorouter_mcp::Support::Supported,
+    ));
     state
 }
 

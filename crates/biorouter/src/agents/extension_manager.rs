@@ -480,6 +480,11 @@ pub struct ExtensionManager {
     /// config, so a test drives the real placement and insert code.
     #[cfg(test)]
     spawn_stand_in: std::sync::Mutex<Option<McpClientBox>>,
+    /// Test only: what a builtin of this name answers to [`biorouter_mcp::Support`]. In this
+    /// crate's tests every other builtin is supported, so no test depends on the machine it runs
+    /// on (a real builtin's answer is its own crate's to test).
+    #[cfg(test)]
+    support_stand_in: std::sync::Mutex<Option<(String, biorouter_mcp::Support)>>,
     /// J-P03: a preset child's fixed tools, set once by [`Self::seal`]
     /// (`Agent::install_spawn_tool_clamp`) and never replaced. While it is set
     /// nothing can be added, by `manage_extensions`, by another chat or by
@@ -2504,6 +2509,8 @@ impl ExtensionManager {
             renames_held: std::sync::Mutex::default(),
             #[cfg(test)]
             spawn_stand_in: std::sync::Mutex::default(),
+            #[cfg(test)]
+            support_stand_in: std::sync::Mutex::default(),
             tool_clamp: std::sync::OnceLock::new(),
             install_retry_approvals: Default::default(),
             turn_ceilings: Arc::default(),
@@ -3855,14 +3862,23 @@ impl ExtensionManager {
             lowered_by_decision,
             ..
         } = self.extension_reach(admitted).await;
+        // E-3: a builtin that cannot work here has no section; one waiting for the person to
+        // allow it keeps its one sentence in place of its instructions.
+        let not_offered = self.builtins_not_offered_here().await;
         let infos = self
             .extensions
             .lock()
             .await
             .iter()
             .filter(|(name, _)| allowed.iter().any(|k| k == *name))
+            .filter(|(name, _)| {
+                !matches!(
+                    not_offered.get(*name),
+                    Some(biorouter_mcp::Support::Unsupported(_))
+                )
+            })
             .map(|(name, ext)| {
-                ExtensionInfo::classified(
+                let mut info = ExtensionInfo::classified(
                     name,
                     ext.get_instructions().unwrap_or_default().as_str(),
                     ext.supports_resources(),
@@ -3871,7 +3887,12 @@ impl ExtensionManager {
                     } else {
                         ExtensionClassification::Extension
                     },
-                )
+                );
+                if let Some(biorouter_mcp::Support::NotAllowedYet(note)) = not_offered.get(name) {
+                    info.instructions.clear();
+                    info.withheld_note = Some((*note).to_string());
+                }
+                info
             })
             .collect();
         // Map keys are already normalized; normalizing again keeps the note to
@@ -4276,13 +4297,16 @@ impl ExtensionManager {
         // The keys the tools are RESOLVED against ride in the snapshot instead,
         // because those two must agree exactly — see [`ToolsSnapshot`].
         let reach = self.extension_reach(None).await;
-        Ok(self.filter_tools(
+        let mut tools = self.filter_tools(
             &snapshot.tools,
             extension_name.as_deref(),
             None,
             &snapshot.keys,
             &reach,
-        ))
+        );
+        self.retain_machine_supported(&mut tools, &snapshot.keys)
+            .await;
+        Ok(tools)
     }
 
     /// Get the model-facing tool surface for a turn whose privacy capability
@@ -4301,7 +4325,10 @@ impl ExtensionManager {
     ) -> ExtensionResult<Vec<Tool>> {
         let snapshot = self.get_all_tools_cached().await?;
         let reach = self.extension_reach(Some(admitted)).await;
-        Ok(self.filter_tools(&snapshot.tools, None, None, &snapshot.keys, &reach))
+        let mut tools = self.filter_tools(&snapshot.tools, None, None, &snapshot.keys, &reach);
+        self.retain_machine_supported(&mut tools, &snapshot.keys)
+            .await;
+        Ok(tools)
     }
 
     /// Get one attached extension's model-facing tools using the capability
@@ -4315,13 +4342,16 @@ impl ExtensionManager {
     ) -> ExtensionResult<Vec<Tool>> {
         let snapshot = self.get_all_tools_cached().await?;
         let reach = self.extension_reach(Some(admitted)).await;
-        Ok(self.filter_tools(
+        let mut tools = self.filter_tools(
             &snapshot.tools,
             Some(extension_name),
             None,
             &snapshot.keys,
             &reach,
-        ))
+        );
+        self.retain_machine_supported(&mut tools, &snapshot.keys)
+            .await;
+        Ok(tools)
     }
 
     /// The `execute_code` bridge's importable-module catalogue, which is a
@@ -4360,6 +4390,8 @@ impl ExtensionManager {
         let reach = self.extension_reach(admitted).await;
         let mut tools =
             self.filter_tools(&snapshot.tools, None, Some(exclude), &snapshot.keys, &reach);
+        self.retain_machine_supported(&mut tools, &snapshot.keys)
+            .await;
         // Spawning needs the parent agent's provider and task context. This
         // method is the execute_code import catalogue, so an agent-loop-only
         // tool must be removed here rather than by a second, downstream view of
@@ -4448,6 +4480,84 @@ impl ExtensionManager {
                 ..ExtensionReach::default()
             },
         ))
+    }
+
+    /// E-3: what a loaded builtin answers to [`biorouter_mcp::Support`], for each builtin that
+    /// cannot offer its tools now, by extension key. Asked afresh on every call: each builtin
+    /// keeps its own cache, so a grant the person gives reaches the next tool list.
+    async fn builtins_not_offered_here(&self) -> HashMap<String, biorouter_mcp::Support> {
+        let builtins: Vec<(String, String)> = self
+            .extensions
+            .lock()
+            .await
+            .iter()
+            .filter_map(|(key, extension)| match &extension.config {
+                ExtensionConfig::Builtin { name, .. } => Some((key.clone(), name.clone())),
+                _ => None,
+            })
+            .collect();
+        let mut hidden = HashMap::new();
+        for (key, name) in builtins {
+            let support = self.builtin_support(&name).await;
+            if support != biorouter_mcp::Support::Supported {
+                hidden.insert(key, support);
+            }
+        }
+        hidden
+    }
+
+    #[cfg(not(test))]
+    async fn builtin_support(&self, name: &str) -> biorouter_mcp::Support {
+        match biorouter_mcp::builtin_server(name) {
+            Some(builtin) => (builtin.machine_supported)().await,
+            None => biorouter_mcp::Support::Supported,
+        }
+    }
+
+    #[cfg(test)]
+    async fn builtin_support(&self, name: &str) -> biorouter_mcp::Support {
+        self.support_stand_in
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|(stand_in, _)| stand_in == name)
+            .map_or(biorouter_mcp::Support::Supported, |(_, support)| *support)
+    }
+
+    /// E-3: take a builtin's tools out of a MODEL's list while the builtin cannot work here, or
+    /// not until the person allows it. Called by the four model-facing listers only, never by
+    /// the permission editors' [`Self::get_prefixed_tools_unfiltered`], so a person can still
+    /// set those tools' permissions and an allowlist can still name them
+    /// (`only_model_listers_hide_unsupported_builtins`). Not inside [`Self::filter_tools`],
+    /// which the unfiltered view calls too.
+    async fn retain_machine_supported(&self, tools: &mut Vec<Tool>, installed: &[String]) {
+        let hidden = self.builtins_not_offered_here().await;
+        if hidden.is_empty() {
+            return;
+        }
+        tools.retain(|tool| {
+            Self::resolve_extension_key(installed, tool.name.as_ref())
+                .is_none_or(|key| !hidden.contains_key(key))
+        });
+    }
+
+    /// E-3: a call to a builtin's tool while the builtin is not offered here is refused with
+    /// the sentence its answer carries, the one its prompt section gives when it keeps one.
+    async fn builtin_refusal(&self, prefixed_name: &str) -> Option<&'static str> {
+        let builtin = {
+            let extensions = self.extensions.lock().await;
+            let keys: Vec<String> = extensions.keys().cloned().collect();
+            let key = Self::resolve_extension_key(&keys, prefixed_name)?;
+            match &extensions.get(key)?.config {
+                ExtensionConfig::Builtin { name, .. } => name.clone(),
+                _ => return None,
+            }
+        };
+        match self.builtin_support(&builtin).await {
+            biorouter_mcp::Support::Supported => None,
+            biorouter_mcp::Support::Unsupported(reason)
+            | biorouter_mcp::Support::NotAllowedYet(reason) => Some(reason),
+        }
     }
 
     /// Issue #56 Gate E: a public model never sees a private server's tool
@@ -5610,6 +5720,11 @@ impl ExtensionManager {
             crate::agents::settings_extension::dispatch_refusal(self, session_id, &prefixed_name)
                 .await
         {
+            anyhow::bail!(refusal);
+        }
+        // E-3: a builtin not offered on this computer is refused here as well as left off the
+        // tool list, with the same sentence, before any consent card can be raised for it.
+        if let Some(refusal) = self.builtin_refusal(&prefixed_name).await {
             anyhow::bail!(refusal);
         }
         Ok((prefixed_name, crew))
@@ -9131,6 +9246,250 @@ mod tests {
 
         assert!(!tool_names.iter().any(|n| n.starts_with("ext_a__")));
         assert!(tool_names.iter().any(|n| n.starts_with("ext_b__")));
+    }
+
+    /// E-3's stand-in: a builtin that answers `support` about this computer, loaded with
+    /// `MockClient`'s tools. Named for no real extension.
+    async fn manager_with_a_stand_in_builtin(
+        support: biorouter_mcp::Support,
+    ) -> (TempDir, ExtensionManager) {
+        let root = tempfile::tempdir().unwrap();
+        let manager = ExtensionManager::new_without_provider(root.path().to_path_buf());
+        manager
+            .add_mock_extension("stand_in".to_string(), Arc::new(MockClient {}))
+            .await;
+        manager
+            .add_mock_extension("other".to_string(), Arc::new(MockClient {}))
+            .await;
+        *manager.support_stand_in.lock().unwrap() = Some(("stand_in".to_string(), support));
+        (root, manager)
+    }
+
+    /// Every list a model reads, by the four listers E-3 changes.
+    async fn model_tool_names(manager: &ExtensionManager) -> Vec<Vec<String>> {
+        let names = |tools: Vec<Tool>| -> Vec<String> {
+            tools.iter().map(|tool| tool.name.to_string()).collect()
+        };
+        let cap = crate::privacy::CallCapability::for_test_restricted();
+        vec![
+            names(manager.get_prefixed_tools(None).await.unwrap()),
+            names(
+                manager
+                    .get_prefixed_tools_for_capability(cap)
+                    .await
+                    .unwrap(),
+            ),
+            names(
+                manager
+                    .get_prefixed_tools_for_extension_and_capability("stand_in", cap)
+                    .await
+                    .unwrap(),
+            ),
+            names(
+                manager
+                    .get_prefixed_tools_excluding_for("other", Some(cap), None)
+                    .await
+                    .unwrap(),
+            ),
+        ]
+    }
+
+    async fn dispatch_stand_in(manager: &ExtensionManager) -> Result<ToolCallResult> {
+        manager
+            .dispatch_tool_call(
+                "chat",
+                CallToolRequestParams {
+                    name: "stand_in__tool".into(),
+                    arguments: None,
+                    meta: None,
+                    task: None,
+                },
+                crate::privacy::CallCapability::for_test_restricted(),
+                CancellationToken::new(),
+            )
+            .await
+    }
+
+    const STAND_IN_CANNOT_WORK: &str = "Stand-in cannot work on this computer: no engine.";
+    const STAND_IN_NOT_ALLOWED: &str = "Stand-in is installed but not yet allowed.";
+
+    #[tokio::test]
+    async fn an_unsupported_builtin_adds_no_tools_no_section_and_is_refused() {
+        let (_root, manager) = manager_with_a_stand_in_builtin(
+            biorouter_mcp::Support::Unsupported(STAND_IN_CANNOT_WORK),
+        )
+        .await;
+        for names in model_tool_names(&manager).await {
+            assert!(
+                !names.iter().any(|name| name.starts_with("stand_in__")),
+                "{names:?}"
+            );
+        }
+        // The other builtin is untouched.
+        let all = manager.get_prefixed_tools(None).await.unwrap();
+        assert!(all.iter().any(|tool| tool.name == "other__tool"));
+        let sections: Vec<String> = manager
+            .get_extensions_info()
+            .await
+            .into_iter()
+            .map(|info| info.name)
+            .collect();
+        assert!(!sections.contains(&"stand_in".to_string()), "{sections:?}");
+        assert!(sections.contains(&"other".to_string()), "{sections:?}");
+        let error = dispatch_stand_in(&manager).await.err().expect("refused");
+        assert_eq!(error.to_string(), STAND_IN_CANNOT_WORK);
+    }
+
+    /// The owner's answer to E-3: where the person has not allowed it yet, a chat keeps one
+    /// sentence and no tools, a call is refused with that sentence, and once allowed the next
+    /// tool list offers the tools in the same process.
+    #[tokio::test]
+    async fn a_builtin_waiting_for_the_person_keeps_one_note_until_allowed() {
+        let (_root, manager) = manager_with_a_stand_in_builtin(
+            biorouter_mcp::Support::NotAllowedYet(STAND_IN_NOT_ALLOWED),
+        )
+        .await;
+        for names in model_tool_names(&manager).await {
+            assert!(
+                !names.iter().any(|name| name.starts_with("stand_in__")),
+                "{names:?}"
+            );
+        }
+        let infos = manager.get_extensions_info().await;
+        let stand_in = infos
+            .iter()
+            .find(|info| info.name == "stand_in")
+            .expect("the section stays");
+        assert_eq!(
+            stand_in.withheld_note.as_deref(),
+            Some(STAND_IN_NOT_ALLOWED)
+        );
+        assert!(stand_in.instructions.is_empty());
+        let error = dispatch_stand_in(&manager).await.err().expect("refused");
+        assert_eq!(error.to_string(), STAND_IN_NOT_ALLOWED);
+
+        // The person allows it: no restart, no reload, the next list offers its tools.
+        *manager.support_stand_in.lock().unwrap() =
+            Some(("stand_in".to_string(), biorouter_mcp::Support::Supported));
+        for names in model_tool_names(&manager).await {
+            assert!(names.contains(&"stand_in__tool".to_string()), "{names:?}");
+        }
+        let infos = manager.get_extensions_info().await;
+        let stand_in = infos.iter().find(|info| info.name == "stand_in").unwrap();
+        assert_eq!(stand_in.withheld_note, None);
+        assert!(dispatch_stand_in(&manager).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_supported_builtin_is_unchanged() {
+        let (_root, manager) =
+            manager_with_a_stand_in_builtin(biorouter_mcp::Support::Supported).await;
+        for names in model_tool_names(&manager).await {
+            for tool in ["stand_in__tool", "stand_in__available_tool"] {
+                assert!(names.contains(&tool.to_string()), "{names:?}");
+            }
+        }
+        let infos = manager.get_extensions_info().await;
+        let stand_in = infos.iter().find(|info| info.name == "stand_in").unwrap();
+        assert_eq!(stand_in.withheld_note, None);
+        assert!(dispatch_stand_in(&manager).await.is_ok());
+    }
+
+    /// Settings' tool permissions and `biorouter configure` read the unfiltered view: a person
+    /// still sees, and sets permissions for, a builtin's tools while a model is offered none.
+    #[tokio::test]
+    async fn the_permission_editor_still_lists_an_unsupported_builtin() {
+        for support in [
+            biorouter_mcp::Support::Unsupported(STAND_IN_CANNOT_WORK),
+            biorouter_mcp::Support::NotAllowedYet(STAND_IN_NOT_ALLOWED),
+        ] {
+            let (_root, manager) = manager_with_a_stand_in_builtin(support).await;
+            let listed: Vec<String> = manager
+                .get_prefixed_tools_unfiltered(None)
+                .await
+                .unwrap()
+                .iter()
+                .map(|tool| tool.name.to_string())
+                .collect();
+            for tool in ["stand_in__tool", "stand_in__available_tool"] {
+                assert!(listed.contains(&tool.to_string()), "{listed:?}");
+            }
+        }
+    }
+
+    /// A census in the repo's source-reading style: exactly the four model-facing listers hide a
+    /// builtin that is not offered here, and the permission editors' view does not.
+    #[test]
+    fn only_model_listers_hide_unsupported_builtins() {
+        let source = include_str!("extension_manager.rs");
+        let production = source.split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+        let mut current_fn = String::new();
+        let mut callers = Vec::new();
+        for line in production.lines() {
+            let trimmed = line.trim_start();
+            if let Some(after) = ["pub async fn ", "pub(crate) async fn ", "async fn ", "fn "]
+                .iter()
+                .find_map(|prefix| trimmed.strip_prefix(prefix))
+            {
+                current_fn = after.split(['(', '<']).next().unwrap().to_string();
+            }
+            if line.contains(".retain_machine_supported(") {
+                callers.push(current_fn.clone());
+            }
+        }
+        callers.sort();
+        assert_eq!(
+            callers,
+            [
+                "get_prefixed_tools",
+                "get_prefixed_tools_excluding_for",
+                "get_prefixed_tools_for_capability",
+                "get_prefixed_tools_for_extension_and_capability",
+            ]
+        );
+    }
+
+    /// The owner's answer to E-3: where a builtin waits for the person, the system prompt keeps
+    /// one sentence in that builtin's own section, which the first-request budget counts as
+    /// `capability <name>`; no instructions and no tool come with it. Measured with Copilot's
+    /// real sentence and the tokenizer the budget uses.
+    #[tokio::test]
+    async fn the_waiting_note_is_one_counted_sentence_in_its_section() {
+        let note = biorouter_mcp::computer_use::support::NOT_ALLOWED_YET;
+        let (_root, manager) =
+            manager_with_a_stand_in_builtin(biorouter_mcp::Support::NotAllowedYet(note)).await;
+        let infos: Vec<ExtensionInfo> = manager
+            .get_extensions_info()
+            .await
+            .into_iter()
+            .map(|mut info| {
+                // A real builtin is a capability; the stand-in has no server entry to say so.
+                if info.name == "stand_in" {
+                    info.classification = ExtensionClassification::Capability;
+                }
+                info
+            })
+            .collect();
+        let prompt = crate::agents::prompt_manager::PromptManager::new()
+            .builder()
+            .with_extensions(infos.into_iter())
+            .build();
+        assert_eq!(prompt.matches(note).count(), 1, "{prompt}");
+        let section = prompt
+            .split("\n## stand_in\n")
+            .nth(1)
+            .expect("the section stays")
+            .split("\n#")
+            .next()
+            .unwrap()
+            .trim();
+        assert_eq!(section, note);
+        let counter = crate::token_counter::create_token_counter()
+            .await
+            .expect("the tokenizer");
+        let tokens = counter.count_tokens(section);
+        eprintln!("the waiting note: {tokens} tokens");
+        assert!(tokens <= 40, "{tokens} tokens: {note}");
     }
 
     /// The `crew` extension's tools as it lists them: the two person tools and a grant's two

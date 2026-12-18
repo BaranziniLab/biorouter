@@ -124,4 +124,7 @@ sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "sqlite"] }
 # `privacy::system_auth::tests::the_test_seam_cannot_be_compiled_into_a_shipped_profile`
 # is what turns that into a red build rather than a silent one.
 biorouter = { path = "../biorouter", features = ["privacy-test-auth"] }
+# E-3: the budget test pins Biorouter Copilot as offered, so its roster does not depend on the
+# machine. `[dev-dependencies]` only, like `biorouter`'s own line: a test build, never a daemon.
+biorouter-mcp = { path = "../biorouter-mcp", features = ["test-support"] }
 biorouter-sandbox = { path = "../biorouter-sandbox" }
