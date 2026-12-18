@@ -188,6 +188,11 @@
       "count": 8
     },
     {
+      "file": "crates/biorouter-mcp/src/autovisualiser/figure/lib/plotly.js-strict-dist-min/plotly-strict.min.js",
+      "name": "alignment",
+      "count": 1
+    },
+    {
       "file": "crates/biorouter-mcp/src/autovisualiser/templates/assets/mermaid.min.js",
       "name": "alignment",
       "count": 2
