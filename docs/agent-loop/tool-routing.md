@@ -103,6 +103,11 @@ edit files at all.
   `screen_capture` is the sole built-in display/window capture tool. Follow the current schemas.
 - Obtain the host's per-chat task grant once, continue authorized work, and stop on denial or
   revocation. Never use shell or another automation route to bypass a Biorouter Copilot block.
+- Where Biorouter Copilot has no tool this turn, never capture or read the screen, windows or
+  apps, or send them clicks or keys, through the shell or a script; if no listed tool does it,
+  say so and tell the person how to do it themselves. The system prompt's tool state header says
+  this in one sentence
+  ([The shell rule without Copilot](../extensions/built-in/computer-controller.md#the-shell-rule-without-copilot)).
 - Keep desktop calls sequential and refresh observations after handoff, stale references, or
   uncertain completion. Never replay a timed-out mutation blindly.
 - Use `webdocuments/web_scrape` for a known URL and `webdocuments` document/cache tools for

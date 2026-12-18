@@ -45,8 +45,11 @@ The core is `crates/biorouter/src/prompts/system_core.md`. It holds:
 
 - the tool state for this turn, shared word for word with the stock prompt
   (`system_tool_state.md`): each enabled capability and loaded extension, its effective tool
-  roster, the "do not call or claim" line for tools it was not offered, and its own
-  instructions;
+  roster and its own instructions, under one rule to call or claim only the tools a section's
+  `Tools:` line lists; where Biorouter Copilot has no tool this turn, it also carries one
+  sentence telling the model never to read or drive the screen, windows or apps through the
+  shell or a script
+  ([The shell rule without Copilot](../extensions/built-in/computer-controller.md#the-shell-rule-without-copilot));
 - the task rules: carry a task through to completion, read before editing, do not fabricate
   paths, APIs or results, and verify before reporting a task complete;
 - one waiting line for each waiting tool on the roster (`shell_status`,

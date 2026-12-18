@@ -4,7 +4,8 @@
 > controls native apps: its tools, what it refuses, how approval works, where a model is offered it
 > and what each platform needs.
 > **Status:** Current for Biorouter 1.94.6, where Copilot runs on the agent-desktop engine. Offered
-> to a model only where it can work since 2026-12-17.
+> to a model only where it can work since 2026-12-17; a chat where it offers no tool is told not to
+> reach the desktop through the shell since 2026-12-18.
 > **Audience:** people using Biorouter Copilot, and developers changing it.
 
 Biorouter Copilot (`computercontroller`) observes and controls native applications on the computer that runs Biorouter's backend, through Biorouter's bundled native engine. It is the built-in capability for native applications and the desktop. Web fetching and document processing are provided separately by [Web & Documents](web-documents.md).
@@ -83,13 +84,23 @@ Where Copilot is not offered:
 - Its tools are left out of every list a model sees, the Code Execution script catalogue included (`retain_machine_supported`, `crates/biorouter/src/agents/extension_manager.rs:4548`, which the four model-facing listers call).
 - Its capability section is dropped, or keeps the one sentence (`extensions_prompt_view`, `extension_manager.rs:3861`), and the system prompt's Biorouter Copilot section goes with its tools (`crates/biorouter/src/prompts/system.md:185`). The prompt's advice for a chat with no Biorouter Browser stands on its own: use `webdocuments` `web_scrape` for a public page's text, or tell the person the browser is not available (`system.md:180`).
 - A call is refused at dispatch with the same sentence, before any consent card can be raised (`builtin_refusal`, `extension_manager.rs:4561`, asked at `extension_manager.rs:5742`).
-- The system prompt's tool state header says, in one sentence, that the screen, its windows and apps are never captured, read, clicked or typed into through the shell or a script, and that where no listed tool does it the model says so and tells the person how to do it themselves (`crates/biorouter/src/prompts/system_tool_state.md:9`). The sentence names no capability and points to no setup, so it never brings Copilot back where Copilot is hidden, and in the tool state a not yet allowed Copilot is still mentioned only by its own note. The rule used to live only in the Biorouter Copilot section, so once that section was hidden, a model with a direct shell named the front app with `osascript`. The header is in the stock, small-local and composed prompts, and the small-local overlay adds no desktop line of its own, so the rule is said once; a delegated child's own template says the same for a missing or denied tool (`crates/biorouter/src/prompts/subagent_system.md:86`).
+- The system prompt's tool state header tells the model, in one sentence, never to capture or read the screen, windows or apps, or send them clicks or keys, through the shell or a script, and, if no listed tool does it, to say so and tell the person how to do it themselves (`crates/biorouter/src/prompts/system_tool_state.md:9`; [The shell rule without Copilot](#the-shell-rule-without-copilot)).
 
 The permission editors (Settings and `biorouter configure`) still list every Copilot tool, so a person can set their permissions and an allowlist can still name them (`the_permission_editor_still_lists_an_unsupported_builtin`, `extension_manager.rs:9515`; `only_model_listers_hide_unsupported_builtins`, `extension_manager.rs:9537`).
 
 The one sentence a not yet allowed Copilot keeps has a token ceiling: the first-request budget's `desktop-copilot-not-allowed` roster opens a desktop chat with Copilot installed but not allowed, so a longer sentence, or Copilot's tools coming back in that state, fails a test on every OS ([The first-request budget](../../testing/first-request-budget.md)).
 
 Offering is not a security decision. Consent, the readiness check at call time and the refusals above still decide every call, which is why an answer that cannot be read in time offers the tools rather than hiding them.
+
+### The shell rule without Copilot
+
+The tool state header's sentence renders whenever Copilot has no tool on this turn's list, direct or in the script catalogue (`copilot_tools_available`, `crates/biorouter/src/agents/prompt_manager.rs:770`, from `capability_has_any_tool`, `prompt_manager.rs:641`): in a chat with Copilot switched off, while it waits for its macOS grants, and on a computer where it cannot work. Where Copilot has a tool the sentence is left out, and Copilot's own text says how to use it and forbids moving a declined or stopped task to a shell or a script: its section of the stock prompt (`crates/biorouter/src/prompts/system.md:185`) and its instructions, which a composed prompt also carries (`instructions`, `crates/biorouter-mcp/src/computer_use/contract.rs:72`).
+
+The sentence names no capability and points to no setup, so it never brings Copilot back where Copilot is hidden: in the tool state, a not yet allowed Copilot is mentioned only by its own note. It is said once. The header is in the stock prompt (`system.md:11`) and in a composed prompt's core (`crates/biorouter/src/prompts/system_core.md:1`), and the small-local overlay adds no desktop line of its own; a `replace` prompt file keeps nothing of the stock prompt, so it has no header. A delegated child reads its own template instead, which says never to replace a missing or denied Copilot tool with shell or scripting (`crates/biorouter/src/prompts/subagent_system.md:86`). The sentence costs 45 tokens in every chat that has it ([The first-request budget](../../testing/first-request-budget.md)).
+
+It is an instruction to the model, not a refusal: `shell` still runs a command that reads or drives the desktop, under the chat's permission mode. The one shell command refused for Copilot's sake is one that starts Copilot's own engine (`Reason::CopilotEngine`, `crates/biorouter-mcp/src/secret_guard/resolve.rs:173`). The rule used to live only in the Copilot section, so once that section was hidden, a model with a direct shell named the front app with `osascript`.
+
+`a_chat_without_copilot_is_told_not_to_script_the_desktop` (`prompt_manager.rs:1866`) checks the stock and composed prompts, default and small-local, with no Copilot entry, an empty roster, a not yet allowed note and a Copilot tool offered: the sentence appears once exactly where Copilot has no tool, and the small-local overlay names neither Copilot nor the desktop. `a_subagent_is_told_not_to_script_the_desktop_without_copilot` (`prompt_manager.rs:1938`) reads the child's template.
 
 ## Platform prerequisites and current limits
 

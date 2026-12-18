@@ -1,7 +1,7 @@
 # Developer capability
 
 > **What this is.** Two things in one file: a walkthrough of the built-in Developer capability (enabling it, a worked project-setup example, its six tools), and a reference on constraining it with permission modes, tool permissions and `.biorouterignore`.
-> **Status:** Current. The capability and its `shell` / `shell_status` / `shell_kill` / `text_editor` / `analyze` / `image_processor` tools ship in `crates/biorouter-mcp/src/developer`, and the permission modes described match `crates/biorouter/src/security`. The shell kinds and the instructions text below match the code on 2026-12-18.
+> **Status:** Current. The capability and its `shell` / `shell_status` / `shell_kill` / `text_editor` / `analyze` / `image_processor` tools ship in `crates/biorouter-mcp/src/developer`, and the permission modes described match `crates/biorouter/src/security`. The shell kinds, the instructions text, what `shell` returns in a script and the rule for a chat without Biorouter Copilot match the code on 2026-12-18.
 > **Audience:** end users, and anyone deciding how much autonomy to grant BioRouter.
 
 The Developer capability lets BioRouter automate developer-centric tasks: editing files, running shell commands, and setting up projects. It also provides enhanced code editing and codebase analysis tools. It is enabled by default when BioRouter is installed.
@@ -158,6 +158,21 @@ Under a composed prompt the guidance is narrowed to the Developer tools on the c
 
 With [Code Execution](code-execution.md) on, the default, `shell` and `text_editor` stay on the model's direct list and are also importable in a script; `shell_status` and `shell_kill` are reached from a script only (`DIRECT_FILE_AND_COMMAND_TOOLS`, `crates/biorouter/src/agents/reply_parts.rs:721`). `shell` keeps its own `background` parameter and is not given the host's second background option, because a tool whose schema already declares `background` runs itself in the background (`declares_its_own_background`, `reply_parts.rs:941`; tested by `a_tool_with_its_own_background_parameter_gets_no_second_one`, `reply_parts.rs:1030`).
 
+#### What `shell` returns in a script
+
+Inside a `code_execution__execute_code` script, `shell({ command })` hands the script what a direct call shows the model, without the copy kept for the person, so `echo 40` reads `"40\n"` (`assistant_tool_result_text`, `crates/biorouter/src/agents/code_execution_extension.rs:3645`):
+
+| The command | What the script gets |
+| --- | --- |
+| Succeeds | Its output as a string. A printed number, `true` or quoted word is text too: a command that prints 120 returns `"120\n"`, so `.trim()` and `Number(out)` work as on any output (`a_tool_result_is_a_parsed_object_or_array_and_otherwise_its_text`, `code_execution_extension.rs:9424`). Output over 100 lines or 40,000 characters is shortened as for a direct call, to its last lines and the path of a file that holds all of it (`process_shell_output`, `crates/biorouter-mcp/src/developer/rmcp_developer.rs:2855`). |
+| Succeeds and prints one JSON object or array | The parsed value, so `out.name`, `out[0]`, `Array.isArray(out)` and `out.map(...)` work. Turned into a string, by `String(out)`, `` `${out}` ``, `"" + out` or `JSON.parse(out)` (which converts its argument first), it reads as the command's own text (`parse_result_to_js` and `reads_as_its_text`, `code_execution_extension.rs:2187` and `:2222`). Recorded with `record_result`, walked with `for...in` or passed to the next call, it is exactly the JSON. Only the top-level value reads as text; a nested object is an ordinary one. |
+| Exits non-zero or is ended by a signal | The call throws `Tool error from developer__shell: ` followed by the output and its `[shell: command exited with status N]` or `[shell: command terminated by a signal]` line (`rmcp_developer.rs:1909`; `completed_sub_call_outcome`, `code_execution_extension.rs:4245`). A `try` and `catch` in the script catches it. |
+| Is refused, or prints more than 400,000 characters | The call throws, naming `developer__shell` and the reason: `Dispatch error from` for a refusal before the tool runs, such as the secret guard's, and `Tool error from` for the tool's own, such as the foreground `sleep` rule or the output limit (`code_execution_extension.rs:4630` and `:4615`). |
+
+With `background: true` the script gets the start reply as text: the job id and its log file, or, for a job that ended within its first 2 seconds, how it ended; one that failed in that time throws as a foreground failure does (`rmcp_developer.rs:1825`).
+
+Before 2026-12-18 a parsed result turned into a string read `[object Object],[object Object]`, so a model that ran `JSON.parse(out)` on a command's printed JSON list failed three times in one run with "expected value at line 1 column 2". `a_parsed_result_turned_into_a_string_is_the_tools_own_text` (`code_execution_extension.rs:9477`) runs those idioms on a printed list, then checks that an object result recorded, walked or passed on is unchanged.
+
 ## Foreground and background commands
 
 The `shell` tool runs a command one of two ways, and the difference matters more than it looks.
@@ -212,6 +227,15 @@ The Developer capability provides these tools:
 Desktop observation and control belong exclusively to [Biorouter Copilot](computer-controller.md),
 which obtains a separate grant for each user request. Developer does not supply a desktop
 screenshot tool or an alternate native-control route.
+
+Where Copilot has no tool on a chat's list (switched off, waiting for its macOS grants, or unable
+to work on this computer), the system prompt tells the model never to capture or read the screen,
+windows or apps, or send them clicks or keys, through the shell or a script, and, if no listed
+tool does it, to say so and tell the person how to do it themselves
+([The shell rule without Copilot](computer-controller.md#the-shell-rule-without-copilot)). That is
+an instruction, not a refusal: `shell` still runs such a command under the chat's permission mode.
+The one command it refuses for Copilot's sake is one that starts Copilot's own engine
+(`Reason::CopilotEngine`, `crates/biorouter-mcp/src/secret_guard/resolve.rs:173`).
 
 ### Access control features
 
