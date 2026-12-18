@@ -411,6 +411,37 @@ fn the_ceilings_file_is_consistent() {
     }
 }
 
+/// The OS families whose ceilings every roster must carry: those a first-request test runs on.
+/// CI runs these binaries only on Linux (the required `integration (ubuntu, N/3)` shards), and
+/// the people who change the prompt run them on macOS. A roster without its section fails there
+/// with "no <os> ceilings for roster", so this check catches it on either machine before CI
+/// does. Windows is left out because nothing runs these binaries on Windows yet: its sections
+/// come from a run there (the failing test prints them).
+const MEASURED_OS: [&str; 2] = ["macos", "linux"];
+
+/// Every roster carries a section for each OS family in [`MEASURED_OS`].
+#[test]
+fn every_roster_has_ceilings_for_each_os_its_tests_run_on() {
+    let path = budget_support::ceilings_path();
+    let ceilings: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let rosters = ceilings["rosters"].as_object().expect("a rosters table");
+    let missing: Vec<String> = rosters
+        .iter()
+        .flat_map(|(roster, by_os)| {
+            MEASURED_OS
+                .iter()
+                .filter(|os| by_os.get(**os).is_none())
+                .map(move |os| format!("rosters.{roster}.{os}"))
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "sections a first-request test needs are missing from {}: {missing:?}; run that \
+         roster's test on the OS and commit the section it prints",
+        path.display()
+    );
+}
+
 /// The shell text Developer writes for each kind of shell: the `shell:` fact line and the
 /// guidance, counted for every kind on every OS, because the first-request counts leave it out.
 /// Prints the table and fails on any difference from the `shell_guidance` ceilings.
