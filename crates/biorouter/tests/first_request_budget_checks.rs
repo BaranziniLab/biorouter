@@ -412,11 +412,13 @@ fn the_ceilings_file_is_consistent() {
 }
 
 /// The OS families whose ceilings every roster must carry: those a first-request test runs on.
-/// CI runs these binaries only on Linux (the required `integration (ubuntu, N/3)` shards), and
-/// the people who change the prompt run them on macOS. A roster without its section fails there
-/// with "no <os> ceilings for roster", so this check catches it on either machine before CI
-/// does. Windows is left out because nothing runs these binaries on Windows yet: its sections
-/// come from a run there (the failing test prints them).
+/// CI runs these binaries on Linux in the `integration (ubuntu, N/3)` shards on every pull
+/// request, and on macOS and Windows in their full suites (on `main`, nightly and on a pull
+/// request labelled `ci:full`); the people who change the prompt run them on macOS. A roster
+/// without its section fails there with "no <os> ceilings for roster", so this check catches it
+/// on any machine before CI does, and [`every_os_with_ceilings_runs_the_budget_binaries_in_ci`]
+/// keeps the list and the workflow in step. Windows joins the list with its first measured
+/// sections (the failing test on Windows prints them).
 const MEASURED_OS: [&str; 2] = ["macos", "linux"];
 
 /// Every roster carries a section for each OS family in [`MEASURED_OS`].
@@ -476,4 +478,110 @@ async fn every_kind_of_shell_has_its_text_budgeted() {
         failures.join("\n  "),
         serde_json::to_string_pretty(&Value::Object(measured)).unwrap()
     );
+}
+
+/// The first-request budget binaries: every `tests/first_request_budget*.rs` of every crate, so
+/// a new one is held by the census below the day it lands.
+fn budget_binaries() -> Vec<String> {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut names = Vec::new();
+    for krate in std::fs::read_dir(&crates).unwrap() {
+        let tests = krate.unwrap().path().join("tests");
+        let Ok(entries) = std::fs::read_dir(&tests) else {
+            continue;
+        };
+        for entry in entries {
+            let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+            if let Some(stem) = name.strip_suffix(".rs") {
+                if stem.starts_with("first_request_budget") {
+                    names.push(stem.to_string());
+                }
+            }
+        }
+    }
+    names.sort();
+    names
+}
+
+/// The `run:` text of every step of one job in `rust.yml`.
+fn job_runs<'a>(workflow: &'a serde_yaml::Value, job: &str) -> Vec<(&'a str, &'a str)> {
+    workflow["jobs"][job]["steps"]
+        .as_sequence()
+        .unwrap_or_else(|| panic!("rust.yml has no job {job:?} with steps"))
+        .iter()
+        .filter_map(|step| {
+            Some((
+                step["name"].as_str().unwrap_or_default(),
+                step["run"].as_str()?,
+            ))
+        })
+        .collect()
+}
+
+/// Whether a command runs `binary` as an integration test (`--test <binary>`, whole word).
+fn runs_test(command: &str, binary: &str) -> bool {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    words
+        .windows(2)
+        .any(|pair| pair[0] == "--test" && pair[1] == binary)
+}
+
+/// Every OS family a ceiling section is required for is one CI runs the budget binaries on, so no
+/// section is kept that nothing measures, and a roster that changes fails in CI on every OS it
+/// has a section for. Linux: the ubuntu integration step runs every integration binary its
+/// exclusion table does not name. macOS and Windows: a step of their test job names each binary
+/// with `--test`.
+#[test]
+fn every_os_with_ceilings_runs_the_budget_binaries_in_ci() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows/rust.yml");
+    let workflow: serde_yaml::Value =
+        serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let binaries = budget_binaries();
+    assert!(
+        binaries.len() >= 4,
+        "the four first-request budget binaries, found {binaries:?}"
+    );
+    for os in MEASURED_OS {
+        let missing: Vec<&String> = match os {
+            "linux" => {
+                let runs = job_runs(&workflow, "integration");
+                let (_, step) = runs
+                    .iter()
+                    .find(|(name, _)| *name == "cargo test (integration binaries, no network)")
+                    .expect("the ubuntu integration step");
+                let excluded = step
+                    .split_once("excluded='")
+                    .and_then(|(_, rest)| rest.split_once('\''))
+                    .map(|(table, _)| table)
+                    .expect("the integration step's exclusion table");
+                binaries
+                    .iter()
+                    .filter(|binary| {
+                        excluded
+                            .lines()
+                            .any(|line| line.split_whitespace().next() == Some(binary.as_str()))
+                    })
+                    .collect()
+            }
+            "macos" | "windows" => {
+                let job = if os == "macos" {
+                    "test-macos"
+                } else {
+                    "test-windows"
+                };
+                let runs = job_runs(&workflow, job);
+                binaries
+                    .iter()
+                    .filter(|binary| !runs.iter().any(|(_, command)| runs_test(command, binary)))
+                    .collect()
+            }
+            other => panic!("no CI job is known to run the budget on {other}"),
+        };
+        assert!(
+            missing.is_empty(),
+            "ceilings are kept for {os}, but {} does not run {missing:?} there",
+            path.display()
+        );
+    }
 }

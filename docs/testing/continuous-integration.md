@@ -310,8 +310,8 @@ vitest in one job (`vitest (all files)`), plus:
 
 | Job or step | Why it is not on a pull request |
 |---|---|
-| full `test (macos-latest)`: lib + bins, Ollama readiness, "Backends declare macOS 12.0", the dictation engine, worker role and supervisor tests (Metal) | 58 min median on the scarcest runner; see the subset rule above. Also on a pull request labelled `ci:full` |
-| full `test (windows-latest)`: lib + bins (with `--timings`), Ollama readiness, the dictation engine, worker role and supervisor tests (the MSVC engine build, M-3), the MSVC hostname clippy gate | 33 min median; the clippy gate runs on every pull request on windows-gnu. Also on `ci:full` |
+| full `test (macos-latest)`: lib + bins, Ollama readiness, "Backends declare macOS 12.0", the dictation engine, worker role and supervisor tests (Metal), the first-request budget binaries (their macOS ceilings) | 58 min median on the scarcest runner; see the subset rule above. Also on a pull request labelled `ci:full` |
+| full `test (windows-latest)`: lib + bins (with `--timings`), Ollama readiness, the dictation engine, worker role and supervisor tests (the MSVC engine build, M-3), the first-request budget binaries (their Windows ceilings), the MSVC hostname clippy gate | 33 min median; the clippy gate runs on every pull request on windows-gnu. Also on `ci:full` |
 | `cross-check (x86_64-unknown-linux-gnu)` (push and dispatch) | compiles what the ubuntu jobs already compile, in the release's bullseye image; the nightly full cross build covers that image too |
 | ubuntu leg of the socket gate (in `lib tests (ubuntu)`) | the gate guards a Windows property; the Windows leg runs on every pull request |
 | host `cargo clippy --workspace --all-targets` (in `lib tests (ubuntu)`) | informational: it fails only on a compile error, which the cross check and the test builds already catch |

@@ -1262,6 +1262,18 @@ jobs:
           BIOROUTER_DISABLE_KEYRING: "true"
         run: cargo test --workspace --test dictation_engine_offline --test dictation_worker_role --test dictation_worker --locked --no-fail-fast
 
+      # The first-request budget (crates/biorouter/tests/budget_support): each roster's first
+      # request, counted block by block against crates/biorouter/tests/budget/
+      # first-request-ceilings.json, whose ceilings are kept per OS family because Developer's
+      # text names the operating system. Ubuntu runs the four binaries in the offline
+      # integration step; this run holds the macOS section to what macOS sends. On a
+      # difference the failing test prints the measured section to commit. Full suite only.
+      - name: cargo test (first-request budget)
+        if: ${{ !cancelled() && steps.suite.outputs.full == 'true' }}
+        env:
+          BIOROUTER_DISABLE_KEYRING: "true"
+        run: cargo test --workspace --test first_request_budget --test first_request_budget_subagent --test first_request_budget_desktop --test first_request_budget_checks --locked --no-fail-fast
+
       - name: cargo test (sandbox integration)
         if: ${{ !cancelled() }}
         env:
@@ -1395,6 +1407,18 @@ jobs:
         env:
           BIOROUTER_DISABLE_KEYRING: "true"
         run: cargo test --workspace --test dictation_engine_offline --test dictation_worker_role --test dictation_worker --locked --no-fail-fast
+
+      # The first-request budget (crates/biorouter/tests/budget_support): each roster's first
+      # request, counted block by block against crates/biorouter/tests/budget/
+      # first-request-ceilings.json, whose ceilings are kept per OS family because Developer's
+      # text names the operating system. Ubuntu runs the four binaries in the offline
+      # integration step; this run holds the Windows section to what Windows sends. On a
+      # difference the failing test prints the measured section to commit. Full suite only.
+      - name: cargo test (first-request budget)
+        if: ${{ !cancelled() && steps.suite.outputs.full == 'true' }}
+        env:
+          BIOROUTER_DISABLE_KEYRING: "true"
+        run: cargo test --workspace --test first_request_budget --test first_request_budget_subagent --test first_request_budget_desktop --test first_request_budget_checks --locked --no-fail-fast
 
       - name: cargo test (sandbox integration and bounded_fs)
         if: ${{ !cancelled() }}
