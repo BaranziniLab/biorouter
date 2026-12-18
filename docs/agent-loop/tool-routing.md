@@ -66,11 +66,17 @@ edit files at all.
 
 ### `developer/shell`
 - **Use for:** running commands; `ls`/`cp`/`mv`/`rm`/`mkdir`; finding files or text
-  with `rg` (never `find` or `ls -r`); chaining a couple of commands with `&&`;
-  long-lived processes via `background=true` + `shell_wait`/`shell_output`/`shell_kill`.
+  with `rg` (never `find` or `ls -r`); a couple of dependent commands in one call, chained
+  the way the `shell:` line of the Developer instructions says for the shell that runs
+  (Windows PowerShell 5.1 has no `&&`; see
+  [Which shell runs a command](../extensions/built-in/developer.md#which-shell-runs-a-command));
+  long-lived processes via `background=true`, then `shell_status` to list, peek at or wait
+  for the job and `shell_kill` to stop it. With Code Execution on, the default, those two
+  are called from an `execute_code` script.
 - **Don't:** use it to dump a whole file to read it (`cat`/`head`) — use
   `text_editor` view; produce huge output (pipe to a file); busy-loop with `sleep`
-  (use `shell_wait`).
+  (start the command with `background=true` and wait with one `shell_status` call that
+  sets `timeout_secs`).
 
 ### `developer/text_editor`
 - **Use for:** reading a file (`view`), creating/overwriting (`write`, full content),

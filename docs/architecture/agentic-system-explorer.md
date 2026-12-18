@@ -179,7 +179,7 @@ Shell jobs, subagents, and scheduled workflows continue beyond one synchronous t
 
 > **Rendered in the HTML.** A diagram of the main agent launching background shell jobs, child subagent sessions, and durable schedules, with an active-work aggregator over all three and scheduler runs deferring during interactive work or provider rate limits. Caption: every extended activity has a handle, a status path, and a cancellation path.
 
-**Background shell.** `shell(background:true)` returns immediately. `shell_output` reads new output, `shell_wait` waits up to 600 seconds without killing, and `shell_kill` escalates from TERM to KILL.
+**Background shell.** `shell(background:true)` returns within 2 seconds with the job's id and log file, or with how the job ended if it ended in that time. `shell_status` lists the jobs, returns one job's output since the last look, or with `timeout_secs` waits up to 270 seconds without killing it; `shell_kill` asks the job's process group to stop and forces it 1.5 seconds later if it still runs (SIGTERM then SIGKILL on macOS and Linux, `taskkill /T` then `taskkill /T /F` on Windows).
 
 **Subagents.** Children inherit allowed extensions and may override model settings. They cannot spawn children or manage schedules/extensions. Concurrency defaults to eight with a bounded in-flight queue.
 
