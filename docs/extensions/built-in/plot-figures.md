@@ -1,8 +1,8 @@
 # Plot figures
 
 > **What this is.** The reference for `render_figure` with kind `plot`: a figure drawn from a table with a short script of layers. It lists the fields, the words a script can use, the limits, and the sentences a call is answered with.
-> **Status:** Current.
-> **Audience:** Agent and skill authors, and contributors who change the plot kit, its checks or its page.
+> **Status:** Current. The vendored figure libraries and the figure worker's `vega` role were added on 2026-12-17; no figure kind uses them yet.
+> **Audience:** Agent and skill authors, and contributors who change the plot kit, its checks, its page or the figure libraries.
 
 A plot is the figure to draw first. The call carries a table and a script that names layers: points, lines, bars, error bars and the rest. Before any page is made, Biorouter runs the script once in a separate process and tells the model what it drew. The page then draws the same figure in the answer, and it opens in the side panel like any other figure. The other kinds are ready-made figures, examples and not a limit. They are listed in [Interactive answers with A2UI](auto-visualiser.md#visualization-types).
 
@@ -377,6 +377,31 @@ When no check can run in a process, the figure is still made, and the model is t
 
 The page is the boundary. It is a sandboxed frame with no network and no access to the app, under the same offline policy as every figure. The script also runs inside a function where `fetch`, `XMLHttpRequest`, `WebSocket` and their kind are `undefined`, so a call to them fails at once with a clear error. The secret guard reads the script as text, as [Free text](../../security/secret-guard.md#free-text) describes.
 
+## The figure libraries
+
+Biorouter carries its own copies of the figure libraries it draws with, so nothing is fetched when Biorouter is built or when a figure is drawn. They are vendored in `crates/biorouter-mcp/src/autovisualiser/figure/lib/`, each package with its own licence file and `package.json`:
+
+| Package | Version | Licence | What is kept |
+| ------- | ------- | ------- | ------------ |
+| `vega` | 6.4.3 | BSD-3-Clause | `build/vega.js`, the unminified build; the minified one makes the worker's JavaScript engine panic |
+| `vega-lite` | 6.5.0 | BSD-3-Clause | the published `vega-lite.min.js` under `upstream/`, `vega-lite.es2020.min.js` derived from it for the worker's engine, and `build/vega-lite-schema.json` |
+| `vega-interpreter` | 2.3.3 | BSD-3-Clause | its source under `upstream/` and `vega-interpreter.min.js` built from it, so a Vega expression runs without `new Function` |
+| `vega-tooltip` | 1.1.1 | BSD-3-Clause | its source under `upstream/` and `vega-tooltip.min.js` built from it |
+| `plotly.js-strict-dist-min` | 4.3.1 | MIT | the whole published package |
+
+- **The pin.** `figure/lib/pin.json` records each package's name, exact version, registry tarball, npm integrity (SHA-512) and licence, and the size and SHA-256 of every file. Each of the three derived files records its source, the source's SHA-256, the esbuild version (0.27.3) and the exact arguments it was built with.
+- **The guard.** `scripts/check-vendored-figure-libraries.sh` checks the folder against the pin in both directions: a file that is edited, missing or not listed fails, Plotly must hold exactly the published file list, and no file may be ignored by git, be a symbolic link or be subject to end-of-line conversion (`.gitattributes` marks the folder `-text linguist-vendored`). Its `--self-test` seeds each fault and fails if the check misses one. It needs Python and git, not Node, and runs in CI's `guards` job (`.github/workflows/rust.yml:269`) and in `just check-everything` (`Justfile:32`).
+- **Updating a library.** `node scripts/vendor-figure-libraries.mjs --vendor <empty folder>` is the only step that reaches the npm registry, and a person runs it when a version changes. It downloads each package by its exact version, refuses a tarball whose integrity is not the pinned one, derives the three files with the esbuild that `ui/desktop` pins, writes the pin and checks the result before it replaces the folder. No package is installed and no package script runs. `--check-derived` re-derives offline and fails when a derived file, its record or its source disagrees, or when the installed esbuild is not the pinned one; it runs with its `--self-test` in CI's `Static checks` (`.github/workflows/frontend.yml:108`).
+- **What a binary carries.** Only the libraries a binary uses are embedded. `crates/biorouter-mcp/build.rs` compresses Vega, the lowered Vega-Lite and the interpreter with brotli, 338,648 bytes from 1,679,892 (measured 2026-12-17), and `figure_libraries::text` decodes each once per process (`crates/biorouter-mcp/src/autovisualiser/figure_libraries.rs:52`). Plotly, the tooltip and the Vega-Lite schema stay vendored and guarded, and no binary carries them yet. The release size ceilings in `scripts/smoke-test-release-artifacts.sh` grew by 380,544 bytes for them.
+
+### The vega role
+
+The figure worker has a second role beside `plot`: `<exe> __br-figure-worker vega` dry-runs a Vega-Lite or Vega spec the way the plot role runs a script (`Role`, `crates/biorouter/src/figure_worker.rs:58`). It runs in the same separate process with the same empty environment, sandbox and limits as the table above; `spawn_role_within` (`figure_worker.rs:439`) is the one place a worker of either role is started. The role loads what its JavaScript engine lacks (`figure/vega/shims.js`), a small software canvas for the label transform (`figure/vega/canvas-shim.js`), Vega, the lowered Vega-Lite and the interpreter, then `figure/vega/dry.js`, which compiles the spec, parses it with no code made from strings, runs a headless view and reads its scenegraph (`vega_context`, `figure_worker.rs:691`). A worker started with a role it does not know, or with anything after the role, exits with status 2 (`run_if_invoked`, `figure_worker.rs:317`).
+
+Its answer is read as untrusted text (`VegaAnswer`, `crates/biorouter-mcp/src/autovisualiser/plot_runner.rs:183`): whether anything drew; a one-line receipt such as `Drawn in 400 by 300 px: 24 symbols; 2 axes, 1 title.`; at most 20 problems of at most 300 characters each, each with a level (`error` when nothing was drawn, `fixed` when it was put right, `check` when it is worth a look) and the step that found it; the box of each visible mark; and the words the figure shows. A run stopped by a limit gets the same sentences as a plot.
+
+In this build no figure kind calls the vega role (`run_vega`, `plot_runner.rs:283`, has no caller outside tests). It is held to Node instead: `scripts/figure-vega-reference.mjs` draws every case of `figure/vega/engine-cases.json` in Node with the same files in the same order and writes `engine-cases.node.json`, and `crates/biorouter/tests/vega_dry_run.rs` requires the worker's answers to equal Node's, field by field. Its `--check` mode runs in CI's `guards` (`rust.yml:325`) and fails when a case, a shim, `dry.js` or a library changed and the reference was not written again.
+
 ## In each client
 
 - **The desktop app and `biorouter serve`.** The plot is drawn in the answer and opens in the side panel at the panel's width. Its PNG and SVG pictures, Copy data and the data table work as for any figure. The data table lists every table the script read; with several, a `Table` column comes first.
@@ -394,3 +419,4 @@ No stored figure changes. A plot's page carries its own kit, so a saved or share
 - [How A2UI figures work offline](../../desktop-ui/artifact-cdn-assets.md): why a figure needs no network to draw.
 - [Secret guard](../../security/secret-guard.md): how a figure's script and table are read at dispatch.
 - [Code Execution](code-execution.md): the sandbox whose limits the figure check shares.
+- [Continuous integration: what runs when](../../testing/continuous-integration.md): the `guards` and `Static checks` steps that hold the vendored libraries and the Node reference.

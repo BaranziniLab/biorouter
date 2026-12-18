@@ -1,8 +1,10 @@
 # Biorouter Copilot capability
 
 > **What this is.** The reference for Biorouter Copilot, the built-in capability that observes and
-> controls native apps: its tools, what it refuses, how approval works and what each platform needs.
-> **Status:** Current for Biorouter 1.94.6, where Copilot runs on the agent-desktop engine.
+> controls native apps: its tools, what it refuses, how approval works, where a model is offered it
+> and what each platform needs.
+> **Status:** Current for Biorouter 1.94.6, where Copilot runs on the agent-desktop engine. Offered
+> to a model only where it can work since 2026-12-17.
 > **Audience:** people using Biorouter Copilot, and developers changing it.
 
 Biorouter Copilot (`computercontroller`) observes and controls native applications on the computer that runs Biorouter's backend, through Biorouter's bundled native engine. It is the built-in capability for native applications and the desktop. Web fetching and document processing are provided separately by [Web & Documents](web-documents.md).
@@ -57,13 +59,42 @@ Public model approval says that screenshots and app text go to the provider. Pri
 
 The target is the backend host. A browser connected to `biorouter serve` does not grant access to the browser user's computer. A missing runtime, a denied permission, no desktop or an unsupported action produces an explicit error; never bypass it with a script or loop on approval requests.
 
+## Where Copilot is offered
+
+A model is offered Copilot's tools only on a computer where Copilot can work. Its builtin entry gives one of three answers each time a model's tool list or system prompt is built, and again when a call is dispatched (`Support`, `crates/biorouter-mcp/src/lib.rs:87`; `machine_supported`, `crates/biorouter-mcp/src/computer_use/support.rs:160`):
+
+| Answer | When | What the model gets |
+| --- | --- | --- |
+| Offered | every check below passes, or an answer could not be read in time | the tools and the Biorouter Copilot section of the system prompt |
+| Not yet allowed | macOS only: Copilot can work, and the operating system has not yet granted it Accessibility or Screen Recording (setup asks for both) | no tools; the section keeps one sentence, "Biorouter Copilot is installed but not yet allowed on this computer; the person turns it on in Settings, under Biorouter Copilot: Check setup, then Request access." (`NOT_ALLOWED_YET`, `support.rs:32`) |
+| Cannot work here | the runtime is missing or does not match this copy of Biorouter, or on Linux there is no desktop session or at-spi2-core is older than 2.52 | no tools and no section |
+
+The checks run in this order, each only while the answer still depends on it (`decide_machine`, `support.rs:106`):
+
+1. The runtime that ships with Biorouter, on every operating system: missing, or not matching this copy of Biorouter (`MISSING_RUNTIME` and `INCOMPATIBLE_RUNTIME`, `support.rs:36` and `:38`).
+2. On Linux, a desktop session reachable from Biorouter's backend: a session bus (`DBUS_SESSION_BUS_ADDRESS`) and a display (`DISPLAY` or `WAYLAND_DISPLAY`) (`linux_desktop_reachable`, `support.rs:99`).
+3. On Linux, at-spi2-core 2.52 or newer, as `dpkg-query`, `rpm` or `pacman` reports it (`atspi_read`, `crates/biorouter-mcp/src/computer_use/linux.rs:52`). A version none of them reports counts as too old, as setup's own check counts it; a read that takes longer than 2 seconds offers the tools (`atspi_shortfall`, `support.rs:89`).
+4. On macOS, the person's grants, read through setup's own readiness answer (`grant_now`, `support.rs:219`). Windows needs no grant.
+
+The first three are decided once per process, and a "cannot work here" answer is logged once as a warning, "Biorouter Copilot's tools are not offered to models", with its reason (`machine_wide`, `support.rs:174`); so a newer at-spi2-core or a desktop session takes effect when Biorouter restarts. The macOS grants are read again for every tool list, from the answer setup keeps for 30 seconds (`READINESS_MAX_AGE`, `crates/biorouter-mcp/src/computer_use/mod.rs:1887`). **Check again** and **Request access** in setup read afresh and renew that answer for every reader, so a person who allows Copilot gets its tools in their next new chat without restarting Biorouter.
+
+Where Copilot is not offered:
+
+- Its tools are left out of every list a model sees, the Code Execution script catalogue included (`retain_machine_supported`, `crates/biorouter/src/agents/extension_manager.rs:4533`, which the four model-facing listers call).
+- Its capability section is dropped, or keeps the one sentence (`extensions_prompt_view`, `extension_manager.rs:3855`), and the system prompt's Biorouter Copilot section goes with its tools (`crates/biorouter/src/prompts/system.md:185`). The prompt's advice for a chat with no Biorouter Browser stands on its own: use `webdocuments` `web_scrape` for a public page's text, or tell the person the browser is not available (`system.md:180`).
+- A call is refused at dispatch with the same sentence, before any consent card can be raised (`builtin_refusal`, `extension_manager.rs:4546`, asked at `extension_manager.rs:5727`).
+
+The permission editors (Settings and `biorouter configure`) still list every Copilot tool, so a person can set their permissions and an allowlist can still name them (`the_permission_editor_still_lists_an_unsupported_builtin`, `extension_manager.rs:9401`; `only_model_listers_hide_unsupported_builtins`, `extension_manager.rs:9423`).
+
+Offering is not a security decision. Consent, the readiness check at call time and the refusals above still decide every call, which is why an answer that cannot be read in time offers the tools rather than hiding them.
+
 ## Platform prerequisites and current limits
 
 | Platform | Prerequisites | Current limits |
 | --- | --- | --- |
 | macOS | macOS 13 or later; Accessibility for Biorouter Copilot, and Screen Recording for screenshots. **Request access** in Copilot's setup has macOS ask for both by name; it may also ask about System Events, which Copilot does not use, so that one can be refused. | Permission continuity after upgrades and signed package installation require release validation. |
 | Windows | An interactive signed-in desktop. | No UAC, secure desktop or sign-in screen control and no automatic elevation; an app running as administrator can be read but not driven. |
-| Linux X11 | An active desktop session with its session bus and `at-spi2-core` 2.52 or newer (Ubuntu 24.04 or later). | Older accessibility bridges can crash the controlled app, so Copilot reports itself unavailable there. Application accessibility support varies. |
+| Linux X11 | An active desktop session with its session bus and `at-spi2-core` 2.52 or newer (Ubuntu 24.04 or later). | Older accessibility bridges can crash the controlled app, so Copilot's tools are not offered there ([Where Copilot is offered](#where-copilot-is-offered)). Application accessibility support varies. |
 | Linux Wayland | As for X11. | No pointer input: coordinate clicks and `drag` are unavailable. Keys need the compositor's remote desktop support, which asks the person. |
 | Headless service or container | A desktop session explicitly available to the backend. | No desktop means Biorouter Copilot is unavailable. Ordinary chat and Web & Documents remain independent. |
 
@@ -81,3 +112,4 @@ Biorouter Copilot works independently of Developer and Web & Documents. Its engi
 - [Permission modes](../../security/permission-modes.md): ordinary tool approval behavior.
 - [Copilot on agent-desktop](../../design/copilot-agent-desktop.md): the design of the engine, the safety layer and the tests.
 - [Biorouter Copilot fixture acceptance](../../testing/copilot-fixture-acceptance.md): how Copilot is driven against real fixture apps, drag and drop included, and what has been measured.
+- [The first-request budget](../../testing/first-request-budget.md): how a roster's tool count is measured with Copilot offered and with it hidden.

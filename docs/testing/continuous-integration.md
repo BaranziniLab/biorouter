@@ -4,7 +4,8 @@
 > pull request, after a merge to `main`, nightly and on a release, how long each takes, and why
 > the pull request set is smaller than the `main` set.
 > **Status:** Current (layout of 2026-11-13; superseded `main` runs cancelled since 2026-11-14;
-> website only changes run no Rust since 2026-12-03).
+> website only changes run no Rust since 2026-12-03; the first-request budget on the macOS and
+> Windows full suites since 2026-12-18).
 > Times are measured on the pull request run that
 > introduced the layout (#498, head f536dcb7e) unless marked otherwise.
 > **Audience:** developers and agents who push pull requests, and maintainers who change
@@ -43,7 +44,7 @@ organisation's plan runs 20 jobs at once, 5 of them on macOS.
 | Check | What it runs | Run time (min) |
 |---|---|---|
 | `Changed paths` | `scripts/ci/website-only.sh`: does the pull request change only the website? (added 2026-12-03; see below) | not measured |
-| `guards` | cross-drift, retired-name, version, Copilot naming, vendored source guards (agent-desktop and whisper.cpp), the dictation fixture budget and build prerequisites, workflow least privilege and action pins, and the website only script's self test and `--check` (added after this was measured). Since 2026-12-05 it also runs the BRXT adapter kit's own tests (`scripts/brxt-adapter-kit/tests`) on the dependencies the kit's `uv.lock` pins, in a network namespace holding nothing but loopback (in CI on 2026-12-06 the step took 5.0 and 5.1 minutes on a GitHub-hosted ubuntu runner, against 1.6 on a 16-core developer laptop; nearly all of it is the 382 tests, 299 seconds of test time in one run, and creating the environment from the lock file took under a second. The job stays off the critical path because, in the pull request run, `lib tests (ubuntu)` and each integration shard took 15 to 16 minutes) | about 6 (5.9 and 6.2, measured 2026-12-06; 0.5 before the kit's tests) |
+| `guards` | cross-drift, retired-name, version, Copilot naming, vendored source guards (agent-desktop and whisper.cpp), the dictation fixture budget and build prerequisites, workflow least privilege and action pins, and the website only script's self test and `--check` (added after this was measured). Since 2026-12-17 it also checks the vendored figure libraries against their pin (`scripts/check-vendored-figure-libraries.sh` and its `--self-test`, step "Vendored figure libraries") and that the Vega dry run's Node reference is current (`node scripts/figure-vega-reference.mjs --check`); both need no Rust and take seconds ([Plot figures](../extensions/built-in/plot-figures.md#the-figure-libraries)). Since 2026-12-05 it also runs the BRXT adapter kit's own tests (`scripts/brxt-adapter-kit/tests`) on the dependencies the kit's `uv.lock` pins, in a network namespace holding nothing but loopback (in CI on 2026-12-06 the step took 5.0 and 5.1 minutes on a GitHub-hosted ubuntu runner, against 1.6 on a 16-core developer laptop; nearly all of it is the 382 tests, 299 seconds of test time in one run, and creating the environment from the lock file took under a second. The job stays off the critical path because, in the pull request run, `lib tests (ubuntu)` and each integration shard took 15 to 16 minutes) | about 6 (5.9 and 6.2, measured 2026-12-06; 0.5 before the kit's tests) |
 | `cross-check (x86_64-pc-windows-gnu)` | `cargo check --workspace --all-targets` (8.9) and the hostname-call clippy gate (4.1), in the release's docker image | 13.2 |
 | `No inheritable sockets (x86_64-pc-windows-gnu)` | the socket gate on the target where the bug lives | 8.1 |
 | `lib tests (ubuntu)` | `cargo test --workspace --lib` (9.1) | 10.5 |
@@ -54,7 +55,7 @@ organisation's plan runs 20 jobs at once, 5 of them on macOS.
 | `test (macos-latest)` | subset: Seatbelt sandbox, unit and integration | 1.6 |
 | `test (windows-latest)` | subset: directory probes, sandbox unit, integration and `bounded_fs`, the console-window test (4.3) | 7.3 |
 | `vitest (N/3)` | a third of the vitest files each (`--shard=N/3`) | 10.0 to 11.3 |
-| `Static checks` | typecheck, eslint, theme, contrast, token gates, plus the registry generator, documentation and site SEO checks (one job since 2026-11-13; they were measured at 2.4 and 2.9 apart) | about 4 *estimated* |
+| `Static checks` | typecheck, eslint, theme, contrast, token gates, plus the registry generator, documentation and site SEO checks (one job since 2026-11-13; they were measured at 2.4 and 2.9 apart), and since 2026-12-17 the derived figure libraries re-derived offline with the esbuild `npm ci` installed (`node scripts/vendor-figure-libraries.mjs --check-derived` and its `--self-test`) | about 4 *estimated* |
 | `BAAM shelf (browser)`, `Preview panel (Electron)`, `Console windows (Windows)` | unchanged | 1.4 to 2.5 |
 | `Unit tests (vitest)` | gate: the three vitest shards and `Static checks` passed | 0.1 |
 | `no-ai-coauthor` | unchanged | 0.4 |
@@ -327,6 +328,15 @@ To get the full suites on a pull request, add the `ci:full` label and push again
 pull request's labels from the event that started the run, so re-running an old run does not pick
 the label up. Dispatching the `Rust` workflow on a branch also runs everything.
 
+A pull request that changes what a chat's first request carries (the system prompt, a
+capability's instructions, a tool description or what a roster offers) moves the first-request
+ceilings, kept per OS family. The ubuntu shards run the four budget binaries like any other
+integration binary and check the Linux sections on every pull request; the step "cargo test
+(first-request budget)" in the macOS and Windows test jobs (`rust.yml:1271` and `:1417`) runs
+only on the full suite. So such a pull request needs `ci:full`, or its macOS and Windows sections
+are first checked on `main`, after the merge. The failing test prints the section to commit;
+see [The first-request budget](first-request-budget.md).
+
 ### On a release
 
 Unchanged: `scripts/release.sh`, `release-artifact-smoke.yml`, and the GUI package workflows
@@ -506,6 +516,8 @@ windows-gnu, and `no-ai-coauthor` as before.
 
 - [Process-global state in the Rust workspace](process-global-state.md): why some integration
   binaries must run in their own process
+- [The first-request budget](first-request-budget.md): the budget binaries, their per-OS
+  ceilings and how to change one
 - [Debugging Biorouter on Windows](../desktop-ui/debugging-on-windows.md): reading a Windows CI
   failure from a Mac
 - [How browser-served Biorouter is built](../deployment/serve-architecture.md): what the serve

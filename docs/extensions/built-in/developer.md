@@ -1,7 +1,7 @@
 # Developer capability
 
 > **What this is.** Two things in one file: a walkthrough of the built-in Developer capability (enabling it, a worked project-setup example, its six tools), and a reference on constraining it with permission modes, tool permissions and `.biorouterignore`.
-> **Status:** Current. The capability and its `shell` / `shell_status` / `shell_kill` / `text_editor` / `analyze` / `image_processor` tools ship in `crates/biorouter-mcp/src/developer`, and the permission modes described match `crates/biorouter/src/security`.
+> **Status:** Current. The capability and its `shell` / `shell_status` / `shell_kill` / `text_editor` / `analyze` / `image_processor` tools ship in `crates/biorouter-mcp/src/developer`, and the permission modes described match `crates/biorouter/src/security`. The shell kinds and the instructions text below match the code on 2026-12-18.
 > **Audience:** end users, and anyone deciding how much autonomy to grant BioRouter.
 
 The Developer capability lets BioRouter automate developer-centric tasks: editing files, running shell commands, and setting up projects. It also provides enhanced code editing and codebase analysis tools. It is enabled by default when BioRouter is installed.
@@ -117,6 +117,47 @@ python run_analysis.py --cohort data/cohort.csv --step qc
 Would you like me to add any additional features or make other improvements to the setup?
 ```
 
+## Which shell runs a command
+
+The `shell` tool runs every command in one shell, chosen once per process (`detected_shell`, `crates/biorouter-mcp/src/developer/shell.rs:152`):
+
+| Where | The shell | How a command is passed |
+| --- | --- | --- |
+| macOS and Linux | the shell `SHELL` names, or `bash` when `SHELL` is unset or empty (`unix_shell`, `shell.rs:169`) | `<shell> -c <command>` |
+| Windows | PowerShell 7 (`pwsh`) when it is on `PATH`, else Windows PowerShell 5.1 (`powershell`), else `cmd` (`detect_windows_shell`, `shell.rs:179`) | `-NoProfile -NonInteractive -Command <command>` for either PowerShell, `/c <command>` for cmd (`command_args`, `shell.rs:120`) |
+
+The Developer instructions name that shell in one `shell:` line (`ShellKind::fact_line`, `shell.rs:96`). The line and the shell that runs come from the same detection (`ShellConfig::default`, `shell.rs:30`), so they cannot disagree:
+
+| Kind (`ShellKind`, `shell.rs:47`) | The `shell:` line |
+| --- | --- |
+| A Unix shell named `sh`, `bash`, `zsh`, `dash`, `ksh` or `fish` (`POSIX_SHELLS`, `shell.rs:61`) | `shell: /bin/zsh; chain with '&&'`, with the path of the shell that runs |
+| Any other Unix shell | `shell: /usr/bin/nu`, with no advice on chaining, because nothing has checked that shell's syntax |
+| PowerShell 7 | `shell: PowerShell 7 (pwsh); chain with '&&' or ';'` |
+| Windows PowerShell 5.1 | `shell: Windows PowerShell 5.1 (powershell.exe); chain with ';' or 'if ($?) { ... }', not '&&'` |
+| cmd | `shell: cmd.exe; chain with '&&'` |
+
+The rest of the shell guidance follows the same kind (`shell_guidance`, `crates/biorouter-mcp/src/developer/rmcp_developer.rs:314`):
+
+- **A Unix shell:** find files and code with `rg`, and run a virtual environment's programs by path, as `venv/bin/python`.
+- **PowerShell, either version:** prefer `rg`, else `Get-ChildItem -Recurse -Filter` and `Select-String`; run `./venv/Scripts/python`; write paths with forward slashes, so a sequence such as `\n` in a path is not read as a newline. A virtual environment is used by path because the default execution policy of a Windows client refuses `Activate.ps1`.
+- **cmd:** prefer `rg`, else `dir /s /b` and `findstr`; run `venv\Scripts\python`; write paths with backslashes, because cmd's own commands read `/` as an option.
+
+No guidance names `&&`: how to chain commands is the `shell:` line's alone (`shell_guidance_names_each_kind_and_its_chaining`, `rmcp_developer.rs:4095`; `the_shell_tool_description_does_not_hard_code_and_and`, `rmcp_developer.rs:4395`). The opening on Windows has no Unix command list and no advice to read a file with `text_editor` rather than `cat` (`base_instructions`, `rmcp_developer.rs:246`).
+
+### What the instructions say, once
+
+The Developer instructions are the opening (what the capability is for and which tool does what, then the operating system, the working directory, the `shell:` line and whether this is a container), the version control block, the `text_editor` notes and the shell section (`get_info`, `rmcp_developer.rs:1035`). Each thing is said in one place (`the_developer_text_says_each_thing_once`, `rmcp_developer.rs:4325`):
+
+- What a call returns, the foreground budget and background jobs are in the `shell` and `shell_status` tool descriptions, which go out with the tools on every operating system, and nowhere in the instructions (`background_advice_lives_in_the_tool_descriptions_only`, `rmcp_developer.rs:4258`).
+- The shell section holds only what no other text says: each command runs in its own process, so a directory change does not carry to the next call; the `Accept: text/markdown` hint for fetching web pages; and the guidance for the kind of shell (`shell_tool_instructions`, `rmcp_developer.rs:297`).
+- Inside a git repository the version control block names the branch and how many changes are uncommitted, and forbids history-rewriting or destructive git commands unless the person asks for them (`git_context_block`, `rmcp_developer.rs:202`). It says nothing about committing: the system prompt's rule, commit or push only when the person asks, is the one rule (`no_commit_mandate_in_the_git_block`, `rmcp_developer.rs:4410`).
+
+Under a composed prompt the guidance is narrowed to the Developer tools on the chat's roster, so a roster of `shell` alone is not told to wait with `shell_status` (`narrow_developer_guidance`, `crates/biorouter/src/agents/prompt_manager.rs:499`).
+
+### In Code Execution mode
+
+With [Code Execution](code-execution.md) on, the default, `shell` and `text_editor` stay on the model's direct list and are also importable in a script; `shell_status` and `shell_kill` are reached from a script only (`DIRECT_FILE_AND_COMMAND_TOOLS`, `crates/biorouter/src/agents/reply_parts.rs:721`). `shell` keeps its own `background` parameter and is not given the host's second background option, because a tool whose schema already declares `background` runs itself in the background (`declares_its_own_background`, `reply_parts.rs:941`; tested by `a_tool_with_its_own_background_parameter_gets_no_second_one`, `reply_parts.rs:1030`).
+
 ## Foreground and background commands
 
 The `shell` tool runs a command one of two ways, and the difference matters more than it looks.
@@ -134,7 +175,7 @@ A foreground command is finished when its shell exits. If the shell started some
 A background job can be followed with the shell alone, because a roster may grant `shell` without `shell_status` (issue #538):
 
 - **The start reply waits up to 2 seconds.** A job that ends in that time is reported like a foreground command: its status, its output, and for a non-zero exit or a signal the `[shell: command exited with status N]` line, an error result and a `tool_failure` envelope. A job still running gets "Started background job job-N." as the first sentence, then its process group and its log file. The wait is the cost of reporting an instant failure; every start of a job that keeps running takes 2 seconds longer.
-- **Every job writes a log file.** It lives in the temp directory, readable only by you (mode 0600 on macOS and Linux), with a name no other job or chat shares, and the reply names it with a command that reads its end (`tail -n 50 <path>`). The file holds the job's raw output from both stdout and stderr. Once the operating system reports how the job ended, Biorouter appends one last line such as `[biorouter: background job job-1 exited with status 0]`. A line the job printed itself never ends the job or changes its status. A log stops at 16 MiB, and all logs in one Biorouter process together stop at 256 MiB; a log that stops says so, and still gets its last line. The file is removed when the chat's Developer capability shuts down, or, for a job still running then, when that job finishes. A crash can leave files behind in the temp directory, as it can for long foreground output.
+- **Every job writes a log file.** It lives in the temp directory, readable only by you (mode 0600 on macOS and Linux), with a name no other job or chat shares, and the reply names it with a command that reads its end, written for the shell that runs the job (`read_log_command`, `crates/biorouter-mcp/src/developer/background.rs:550`): `tail -n 50 <path>` on a Unix shell, `Get-Content -Tail 50 '<path>'` under PowerShell, and `type "<path>"` under cmd, which has no tail and so prints the whole log. The file holds the job's raw output from both stdout and stderr. Once the operating system reports how the job ended, Biorouter appends one last line such as `[biorouter: background job job-1 exited with status 0]`. A line the job printed itself never ends the job or changes its status. A log stops at 16 MiB, and all logs in one Biorouter process together stop at 256 MiB; a log that stops says so, and still gets its last line. The file is removed when the chat's Developer capability shuts down, or, for a job still running then, when that job finishes. A crash can leave files behind in the temp directory, as it can for long foreground output.
 - **`shell_status` returns what a terminal would show** (issue #528). A line a progress bar rewrote with carriage returns comes back as its final state, an unfinished line is shown up to its last whole character and is not repeated while it stays the same, and one result is at most 100 lines and 8,000 characters. Longer output comes back as its first and last lines, with the path of a private file that holds the raw text the result covered. Each job keeps its four most recent such files.
 - **A job whose shell will not exit gets an advisory** (issue #523). In a pipeline the shell waits for every stage, so a process the job started that outlives its parent and holds a stage's input open keeps the job running. When a check of a running job finds no new output, `shell_status` reads the process table once (bounded to one second) and names any member of the job's own process group whose parent left the job. The job stays `running`, with no exit status, because none exists yet; nothing is signalled. `shell_kill` stops the job's own process group.
 

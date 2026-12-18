@@ -12,6 +12,7 @@ subsystem it exercises, and the crate-level commands are in
 | Document | What it covers |
 |---|---|
 | [Biorouter Copilot fixture acceptance](copilot-fixture-acceptance.md) | How Biorouter Copilot is driven against real fixture apps through its own tools on Linux, Windows and macOS, drag and drop included, how to reproduce the Linux drive in Docker, and what has been measured. |
+| [The first-request budget](first-request-budget.md) | The tests that count the first request each roster sends to its model, block by block and tool by tool; why the comparison is equality; the ceilings per OS family; how to change a ceiling; and why a pull request that moves one needs `ci:full`. |
 | [Continuous integration: what runs when](continuous-integration.md) | Which GitHub Actions checks run on a pull request, after a merge to `main`, nightly and on a release; the measured cost of each job; why macOS and Windows run a subset on a pull request and what sends one to the full suite; the gate jobs behind the required check names; and where every check that left the pull request set runs now. |
 | [Process-global state in the Rust workspace](process-global-state.md) | The audit of every process-global value the crates read and write — environment variables, `Paths::*`, statics frozen at first read, mutable registries — plus the ledger of unlocked readers, the two non-interchangeable remedies, and the recipes to re-measure it all. |
 
