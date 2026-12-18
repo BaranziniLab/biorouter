@@ -67,3 +67,10 @@ vendor/agent-desktop/** -text
 # under it is not `-text`, on every platform, because whoever breaks this will be on
 # macOS or Linux and will see nothing.
 vendor/whisper.cpp/source/** -text
+
+# The vendored figure libraries (Vega, Vega-Lite, the expression interpreter, the tooltip and the
+# whole Plotly package) are hashed file by file into their pin.json, and the build embeds some of
+# them, so their bytes must be identical on every platform. `scripts/check-vendored-figure-libraries.sh`
+# fails when any file under the folder is not `-text`. `linguist-vendored` keeps 9 MB of
+# third-party JavaScript out of GitHub's language statistics.
+crates/biorouter-mcp/src/autovisualiser/figure/lib/** -text linguist-vendored

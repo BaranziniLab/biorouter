@@ -333,15 +333,24 @@ LINUX_DESKTOP_SMOKE="$ROOT/scripts/smoke-linux-desktop.sh"
 # Both the embedded-model source scan and its negative control passed. The signed
 # daemon shrank to 195,322,848 B. Update only the arm64 CLI measurement over 1.94.1
 # (+38,251,968 B), keeping its 1 MiB allowance and every other limit unchanged.
+#
+# Measured 2026-12-17 for the vendored figure libraries (Vega, the lowered Vega-Lite and the
+# expression interpreter), which crates/biorouter-mcp/build.rs embeds brotli compressed for the
+# figure worker that both binaries host: 338,648 B of compressed libraries plus the code that
+# decodes them, 380,544 B in all on a stripped macOS arm64 release probe that already carried a
+# brotli stream decoder, as both binaries do through reqwest [M, probe]. Every line takes it
+# (`figures`), and the inferred legs keep their 32 MiB of slack. The linker drops the libraries
+# until the figure worker reads them, so the first release whose worker loads them is the one that
+# confirms this figure on the real binaries.
 dictation_size_ceiling() { # <platform> <binary>
-  local slack=1048576 inferred=$((32 << 20)) more_cli=13079876 more_daemon=12565784
+  local slack=1048576 inferred=$((32 << 20)) more_cli=13079876 more_daemon=12565784 figures=380544
   case "$1/$2" in
-    linux-x64/biorouter) echo $((187413248 + 2170000 + more_cli + inferred)) ;;
-    linux-x64/biorouterd) echo $((176920720 + 2170000 + more_daemon + inferred)) ;;
-    darwin-arm64/biorouter) echo $((164389760 + 38251968 + slack)) ;;
-    darwin-arm64/biorouterd) echo $((154775664 + 40658688 + slack)) ;;
-    darwin-x64/biorouter) echo $((176538336 + 1690000 + more_cli + inferred)) ;;
-    darwin-x64/biorouterd) echo $((166285184 + 1690000 + more_daemon + inferred)) ;;
+    linux-x64/biorouter) echo $((187413248 + 2170000 + more_cli + figures + inferred)) ;;
+    linux-x64/biorouterd) echo $((176920720 + 2170000 + more_daemon + figures + inferred)) ;;
+    darwin-arm64/biorouter) echo $((164389760 + 38251968 + figures + slack)) ;;
+    darwin-arm64/biorouterd) echo $((154775664 + 40658688 + figures + slack)) ;;
+    darwin-x64/biorouter) echo $((176538336 + 1690000 + more_cli + figures + inferred)) ;;
+    darwin-x64/biorouterd) echo $((166285184 + 1690000 + more_daemon + figures + inferred)) ;;
     *) die "no dictation size ceiling for $1/$2" ;;
   esac
 }

@@ -4,6 +4,7 @@
 //! existing figure and dashboard calls. Only the public entry points attach a surface.
 
 mod common;
+pub mod figure_libraries;
 mod legacy_dashboard;
 pub(crate) mod look;
 pub mod plot_runner;

@@ -122,6 +122,14 @@ similar = "2"
 # its ancestors, the desktop app and everything inside its install folder). Already locked for
 # this crate's tests at this version.
 sysinfo = "0.32.1"
+# Decodes the embedded figure libraries once per process (autovisualiser/figure_libraries.rs).
+# Already locked, and already in the shipped binaries, through reqwest's `brotli` feature.
+brotli-decompressor = "5.0.0"
+
+[build-dependencies]
+# Compresses the vendored figure libraries a binary embeds (build.rs). Already locked through
+# reqwest's `brotli` feature, at this version.
+brotli = { version = "8.0.2", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 # Issue #56: `knowledge::tier_user`'s two source audits walk `crates/` to pin the

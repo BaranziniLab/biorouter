@@ -1,0 +1,221 @@
+{
+  "schema_version": 1,
+  "registry": "https://registry.npmjs.org",
+  "packages": [
+    {
+      "name": "vega",
+      "version": "6.4.3",
+      "tarball": "https://registry.npmjs.org/vega/-/vega-6.4.3.tgz",
+      "integrity": "sha512-FxtKA/Xc4WCwxvUiynrfNirPNwgc4idhpbO/VvlNHnznExIZlNw10dx/2CIikB9jX5QEbZr0mUOr10Y7T5L1fw==",
+      "license": "BSD-3-Clause",
+      "license_file": "vega/LICENSE",
+      "whole_package": false,
+      "files": [
+        {
+          "path": "vega/LICENSE",
+          "from": "LICENSE",
+          "size": 1533,
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        },
+        {
+          "path": "vega/build/vega.js",
+          "from": "build/vega.js",
+          "size": 1414336,
+          "sha256": "21d9f87ce778dd4ea9bfcc2e4c0903edb43549769be1ff80b935556fcaa59436"
+        },
+        {
+          "path": "vega/package.json",
+          "from": "package.json",
+          "size": 2192,
+          "sha256": "3cf596447e6abda430349e96a9fef592b7578e2a5d111c8a49af361f8af91162"
+        }
+      ]
+    },
+    {
+      "name": "vega-lite",
+      "version": "6.5.0",
+      "tarball": "https://registry.npmjs.org/vega-lite/-/vega-lite-6.5.0.tgz",
+      "integrity": "sha512-fMXF6s0MrIg0UTWnLIfeFtgSLzVhyzSKobzGrh5rhS+mL6FOYFG3m7ouJ4U23gj65EK+gl9FIIT5w7wLNaAzkA==",
+      "license": "BSD-3-Clause",
+      "license_file": "vega-lite/LICENSE",
+      "whole_package": false,
+      "files": [
+        {
+          "path": "vega-lite/LICENSE",
+          "from": "LICENSE",
+          "size": 1529,
+          "sha256": "f618900fd0d64046963b29f40590cdd1e341a2f41449f99110d82fd81fea808c"
+        },
+        {
+          "path": "vega-lite/build/vega-lite-schema.json",
+          "from": "build/vega-lite-schema.json",
+          "size": 1913555,
+          "sha256": "86a215814e105262c19c986703d5dd1cb7ef476d6b710d717085071e1d83ebba"
+        },
+        {
+          "path": "vega-lite/package.json",
+          "from": "package.json",
+          "size": 5216,
+          "sha256": "f81656c9ec0e39c696f09cd0d462e66a4935973f9845d7f0fa93ae57f9a31a23"
+        },
+        {
+          "path": "vega-lite/upstream/vega-lite.min.js",
+          "from": "build/vega-lite.min.js",
+          "size": 257954,
+          "sha256": "83e215e84e308ee8688fa6503ba0f1cf8a3c05c0d61df2841a0b92bf86809e00"
+        }
+      ]
+    },
+    {
+      "name": "vega-interpreter",
+      "version": "2.3.3",
+      "tarball": "https://registry.npmjs.org/vega-interpreter/-/vega-interpreter-2.3.3.tgz",
+      "integrity": "sha512-0WqWQ6ozBXqkIR8QodM1PwOj7VFCF8qnzmYeXNRiX5bUNZKrhlV7BDocpe2HcA3z3g1CnGy7KnljGMFqQvJJRQ==",
+      "license": "BSD-3-Clause",
+      "license_file": "vega-interpreter/LICENSE",
+      "whole_package": false,
+      "files": [
+        {
+          "path": "vega-interpreter/LICENSE",
+          "from": "LICENSE",
+          "size": 1533,
+          "sha256": "63727832aaf62004a2b249c933e327f3c90caf49e41a72f4bf436edf632cbda8"
+        },
+        {
+          "path": "vega-interpreter/package.json",
+          "from": "package.json",
+          "size": 1120,
+          "sha256": "b84490f56f25aa3f588b881609810143f9e78b6d97a8712b03b55a75ac76c522"
+        },
+        {
+          "path": "vega-interpreter/upstream/vega-interpreter.js",
+          "from": "build/vega-interpreter.js",
+          "size": 9132,
+          "sha256": "c0bdb735a63f9276f136e8d90d7fdf5d8e9df8031eb069048fc9975c876fd7f9"
+        }
+      ]
+    },
+    {
+      "name": "vega-tooltip",
+      "version": "1.1.1",
+      "tarball": "https://registry.npmjs.org/vega-tooltip/-/vega-tooltip-1.1.1.tgz",
+      "integrity": "sha512-slc09Cd+r4RECeHfIsoSTXUfCIJdX6rL0KtJz+fxgejdTAUQJ/eCGZIL83lWTpaY6kWH6ggs9vkK9YaYJWkyhQ==",
+      "license": "BSD-3-Clause",
+      "license_file": "vega-tooltip/LICENSE",
+      "whole_package": false,
+      "files": [
+        {
+          "path": "vega-tooltip/LICENSE",
+          "from": "LICENSE",
+          "size": 1482,
+          "sha256": "93cd20d9cee8c77c080d1a585e3b07644ad2c8e9ccdfc86e350136884d62d935"
+        },
+        {
+          "path": "vega-tooltip/package.json",
+          "from": "package.json",
+          "size": 2425,
+          "sha256": "3cfce01baf48f69944f9b8f3389db2698c1a4bd9a4cc58162c89764ccdfda585"
+        },
+        {
+          "path": "vega-tooltip/upstream/index.js",
+          "from": "build/index.js",
+          "size": 12544,
+          "sha256": "7d108c85cf1a0b37685b12eef93a28c40e82d833c58027d4a88a6aacd80eef75"
+        }
+      ]
+    },
+    {
+      "name": "plotly.js-strict-dist-min",
+      "version": "4.3.1",
+      "tarball": "https://registry.npmjs.org/plotly.js-strict-dist-min/-/plotly.js-strict-dist-min-4.3.1.tgz",
+      "integrity": "sha512-OQmpj31UnTDakCHLa/QAuTcwlLMqtirJS6byQK7GIHS2YfM1jphWO1I9uZFF1WFKhmvN+iGkdYHJ0NggJ2moxA==",
+      "license": "MIT",
+      "license_file": "plotly.js-strict-dist-min/LICENSE",
+      "whole_package": true,
+      "tarball_files": [
+        "LICENSE",
+        "README.md",
+        "package.json",
+        "plotly-strict.min.js"
+      ],
+      "files": [
+        {
+          "path": "plotly.js-strict-dist-min/LICENSE",
+          "from": "LICENSE",
+          "size": 1086,
+          "sha256": "8c45d9eaf50c2f72dd9c7ab9ef440788ba58a3538484b5c51c1f17d5128752e7"
+        },
+        {
+          "path": "plotly.js-strict-dist-min/README.md",
+          "from": "README.md",
+          "size": 1377,
+          "sha256": "72f797aa0519dbd5b5bcac3f245583852a78e82932048175f8796fb4a145fc08"
+        },
+        {
+          "path": "plotly.js-strict-dist-min/package.json",
+          "from": "package.json",
+          "size": 573,
+          "sha256": "1496d2060f4a988cf9c2e32b31cb3f4f115a0e66791a8e7c25bb410c2015a852"
+        },
+        {
+          "path": "plotly.js-strict-dist-min/plotly-strict.min.js",
+          "from": "plotly-strict.min.js",
+          "size": 5163723,
+          "sha256": "96c1883db9f485ca1d90198b60ed354d04b72a8c291c241a89fa916d220e50c9"
+        }
+      ]
+    }
+  ],
+  "derived": [
+    {
+      "path": "vega-lite/vega-lite.es2020.min.js",
+      "size": 259778,
+      "sha256": "2adb82ddabfbc5e5cf8cf371c20d832b2f5c99d37c9f545b7ea29cec96b30159",
+      "source": "vega-lite/upstream/vega-lite.min.js",
+      "source_sha256": "83e215e84e308ee8688fa6503ba0f1cf8a3c05c0d61df2841a0b92bf86809e00",
+      "esbuild": "0.27.3",
+      "arguments": {
+        "target": "es2020",
+        "minify": true
+      }
+    },
+    {
+      "path": "vega-interpreter/vega-interpreter.min.js",
+      "size": 5778,
+      "sha256": "3c4edafa10c7a17b28cf1d3a2f5d6102deb270c827fa6dd961915ee4307207a9",
+      "source": "vega-interpreter/upstream/vega-interpreter.js",
+      "source_sha256": "c0bdb735a63f9276f136e8d90d7fdf5d8e9df8031eb069048fc9975c876fd7f9",
+      "esbuild": "0.27.3",
+      "arguments": {
+        "bundle": true,
+        "format": "iife",
+        "globalName": "vegaInterpreter",
+        "platform": "browser",
+        "target": "es2020",
+        "minify": true,
+        "globals": {
+          "vega-util": "vega"
+        }
+      }
+    },
+    {
+      "path": "vega-tooltip/vega-tooltip.min.js",
+      "size": 6125,
+      "sha256": "3e1717d1fc9cd6361fddc2a439e63e69ebe79b228d0d2d8ddd189b1f14920db0",
+      "source": "vega-tooltip/upstream/index.js",
+      "source_sha256": "7d108c85cf1a0b37685b12eef93a28c40e82d833c58027d4a88a6aacd80eef75",
+      "esbuild": "0.27.3",
+      "arguments": {
+        "bundle": true,
+        "format": "iife",
+        "globalName": "vegaTooltip",
+        "platform": "browser",
+        "target": "es2020",
+        "minify": true,
+        "globals": {
+          "vega-util": "vega"
+        }
+      }
+    }
+  ]
+}

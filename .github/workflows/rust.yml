@@ -259,6 +259,18 @@ jobs:
           ./scripts/check-vendored-whisper-cpp.sh
           ./scripts/check-vendored-whisper-cpp.sh --self-test
 
+      # The figure libraries (Vega, Vega-Lite, the expression interpreter, the tooltip and the
+      # whole Plotly package) are vendored in crates/biorouter-mcp/src/autovisualiser/figure/lib,
+      # pinned by version, npm integrity and the size and SHA-256 of every file, and nothing is
+      # fetched at build or run time. The tree must match pin.json both ways, keep each package's
+      # licence, hold Plotly exactly as published, and be committable and exempt from end-of-line
+      # conversion. The self test proves the check fails on each fault. The derived files are
+      # re-derived with the pinned esbuild in frontend.yml's `Static checks`, which installs it.
+      - name: Vendored figure libraries
+        run: |
+          ./scripts/check-vendored-figure-libraries.sh
+          ./scripts/check-vendored-figure-libraries.sh --self-test
+
       # Dictation fixtures stay within 2.75 MiB in all, 1 MiB per file and 0.75 MiB of
       # audio; real speech models belong in release assets. The self test proves a
       # 1.1 MiB dummy fails.

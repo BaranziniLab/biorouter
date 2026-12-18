@@ -28,6 +28,8 @@ check-everything:
     ./scripts/check-vendored-computer-use.sh
     @echo "  → Checking the vendored whisper.cpp source matches its manifest and pin..."
     ./scripts/check-vendored-whisper-cpp.sh
+    @echo "  → Checking the vendored figure libraries match their pin..."
+    ./scripts/check-vendored-figure-libraries.sh
     @echo "  → Checking the dictation test fixtures stay inside their size budget..."
     ./scripts/check-dictation-fixtures.sh
     @echo "  → Checking cross-compile recipes have not drifted (glibc floor pin)..."

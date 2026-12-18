@@ -1307,6 +1307,8 @@ dependencies = [
  "base64 0.21.7",
  "biorouter-sandbox",
  "bm25",
+ "brotli",
+ "brotli-decompressor",
  "bzip2 0.6.1",
  "calamine",
  "chrono",

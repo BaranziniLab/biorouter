@@ -1,0 +1,27 @@
+{
+  "name": "plotly.js-strict-dist-min",
+  "version": "4.3.1",
+  "description": "Ready-to-use minified plotly.js strict distributed bundle.",
+  "license": "MIT",
+  "main": "plotly-strict.min.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/plotly/plotly.js.git"
+  },
+  "bugs": {
+    "url": "https://github.com/plotly/plotly.js/issues"
+  },
+  "author": "Plotly, Inc.",
+  "keywords": [
+    "graphing",
+    "plotting",
+    "data",
+    "visualization",
+    "plotly"
+  ],
+  "files": [
+    "LICENSE",
+    "README.md",
+    "plotly-strict.min.js"
+  ]
+}
