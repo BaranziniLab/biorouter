@@ -1,4 +1,4 @@
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use biorouter::conversation::message::{Message, MessageContent};
 use biorouter::providers::formats::openai::response_to_streaming_message;

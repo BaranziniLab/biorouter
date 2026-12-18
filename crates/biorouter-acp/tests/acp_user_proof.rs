@@ -9,7 +9,7 @@
 //! configuration, and it installs a Crew tool host, which no test sharing its process could
 //! undo. With nothing else in the process, neither can reach another test.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use biorouter::agents::ExtensionConfig;
 use biorouter::config::BioRouterMode;

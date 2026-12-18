@@ -10,7 +10,7 @@
 //! The load-bearing assertions are therefore comparative: the same request under
 //! `Approve` vs `SmartApprove` must now land in different buckets.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::collections::HashSet;
 use std::sync::Arc;

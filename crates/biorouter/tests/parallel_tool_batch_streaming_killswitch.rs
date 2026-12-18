@@ -16,7 +16,7 @@
 //! Its own test binary: the variable is process-global and read per dispatch, so
 //! a sibling test in the same process would race it.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 mod parallel_batch_support;
 

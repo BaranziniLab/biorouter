@@ -12,7 +12,7 @@
 //! is a real operational constraint, not just a test artifact: setting the
 //! variable on a *running* daemon has no effect, it must be set at start-up.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 mod parallel_batch_support;
 

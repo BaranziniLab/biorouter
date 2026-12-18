@@ -14,7 +14,7 @@
 //! `timeout` is a failure bound around a handshake, never a guess about
 //! scheduling.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

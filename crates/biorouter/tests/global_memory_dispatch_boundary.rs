@@ -22,7 +22,7 @@
 //!
 //! Run with `cargo test -p biorouter --test global_memory_dispatch_boundary`.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::sync::Arc;
 

@@ -9,36 +9,16 @@
 //! ([`crate::app_folder`]). Under a root of its own, `platform_dirs` looks at
 //! neither, and no store resolves outside the sandbox.
 //!
-//! An outer root wins, read with the predicate every resolver uses
+//! The root comes from [`crate::test_binary_root`], the one function every
+//! `tests/*.rs` of this crate, `biorouter` and `biorouter-acp` also runs before
+//! `main`. An outer root wins, read with the predicate every resolver uses
 //! ([`crate::paths::path_root_override`]): unset, blank and not UTF-8 all count
 //! as no root, so a blank value cannot pass for a sandbox here while the
 //! resolvers read the real folders.
 
-use std::sync::OnceLock;
-
-/// Never dropped: every resolution in the binary may land here.
-static SANDBOX_ROOT: OnceLock<tempfile::TempDir> = OnceLock::new();
-
 #[ctor::ctor]
 fn sandbox_this_crates_lib_test_binary() {
-    if crate::paths::path_root_override().is_some() {
-        return;
-    }
-    match tempfile::TempDir::new() {
-        Ok(root) => {
-            std::env::set_var("BIOROUTER_PATH_ROOT", root.path());
-            let _ = SANDBOX_ROOT.set(root);
-        }
-        Err(error) => {
-            // A panic cannot unwind out of a ctor, and the message is the point.
-            eprintln!(
-                "biorouter-mcp test sandbox: could not create a temporary directory ({error}); \
-                 without one every test would read the developer's real config and data \
-                 directories. Fix the temp directory, or export BIOROUTER_PATH_ROOT."
-            );
-            std::process::abort();
-        }
-    }
+    crate::test_binary_root::keep_off_the_real_app_folder();
 }
 
 /// Write `contents` to `path` with permission bits `mode`, from a child process, for a
@@ -141,9 +121,9 @@ mod tests {
     #[test]
     fn this_binary_never_reaches_the_real_app_folder() {
         assert!(
-            crate::paths::path_root_override().is_some(),
-            "the lib test binary runs without a BIOROUTER_PATH_ROOT, so every resolver reaches the \
-             developer's real folders"
+            crate::test_binary_root::root_before_main().is_some(),
+            "the lib test binary had no BIOROUTER_PATH_ROOT before main, so every resolver reaches \
+             the developer's real folders"
         );
         // Resolve the way every store does.
         let _ = crate::paths::platform_dirs();

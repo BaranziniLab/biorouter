@@ -7,7 +7,7 @@
 //! (`docs.ollama.com/api/chat`): a top-level `logprobs` array of
 //! `{token, logprob, bytes, top_logprobs}`.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::sync::{Arc, Mutex};
 

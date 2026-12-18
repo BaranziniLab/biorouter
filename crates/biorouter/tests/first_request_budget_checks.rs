@@ -5,7 +5,7 @@
 //! shrinking it must fail ("lower the ceiling"), and so must a block with no ceiling and a ceiling
 //! with no block; a prompt without its `shell:` fact line must fail rather than be counted whole.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 mod budget_support;
 

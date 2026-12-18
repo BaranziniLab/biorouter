@@ -1,6 +1,6 @@
 //! Account catalogue policy and existing Copilot wire compatibility, using loopback only.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use biorouter::config::paths::Paths;
 use biorouter::conversation::message::Message;

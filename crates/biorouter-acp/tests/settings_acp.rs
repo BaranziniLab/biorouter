@@ -7,7 +7,7 @@
 //! person's own configuration, and it installs the process-global settings host, which no test
 //! sharing its process could undo.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use biorouter::agents::extension_manager::ExtensionManager;
 use biorouter::agents::settings_extension::{CHANGE_TOOL, READ_TOOL};

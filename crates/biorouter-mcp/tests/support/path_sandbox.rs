@@ -1,7 +1,8 @@
 //! Included by every integration binary in this directory (`#[path]`), and
 //! required of each by `every_integration_binary_is_sandboxed` below: points
 //! `BIOROUTER_PATH_ROOT` at a throwaway directory before `main`, unless a root
-//! is already in force.
+//! is already in force (`biorouter_mcp::test_binary_root`, the function every
+//! `biorouter` and `biorouter-acp` integration binary runs too).
 //!
 //! Without it a test that reaches a resolver reads the developer's real
 //! folders, and on Windows the resolver also holds the lock beside the folder
@@ -11,29 +12,9 @@
 //! (`biorouter_mcp::paths::path_root_override`): unset, blank and not UTF-8
 //! count as no root.
 
-/// Never dropped: any resolution in the binary may land here.
-static SANDBOX_ROOT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-
 #[ctor::ctor]
 fn sandbox_this_integration_binary() {
-    if biorouter_mcp::paths::path_root_override().is_some() {
-        return;
-    }
-    match tempfile::TempDir::new() {
-        Ok(root) => {
-            std::env::set_var("BIOROUTER_PATH_ROOT", root.path());
-            let _ = SANDBOX_ROOT.set(root);
-        }
-        Err(error) => {
-            // A panic cannot unwind out of a ctor, and the message is the point.
-            eprintln!(
-                "test sandbox: could not create a temporary directory ({error}); without one \
-                 a test would read the developer's real config and data directories. Fix the \
-                 temp directory, or export BIOROUTER_PATH_ROOT."
-            );
-            std::process::abort();
-        }
-    }
+    biorouter_mcp::test_binary_root::keep_off_the_real_app_folder();
 }
 
 /// Every `tests/*.rs` includes this file, so a new binary cannot run
@@ -42,8 +23,8 @@ fn sandbox_this_integration_binary() {
 #[test]
 fn every_integration_binary_is_sandboxed() {
     assert!(
-        biorouter_mcp::paths::path_root_override().is_some(),
-        "this binary runs without a BIOROUTER_PATH_ROOT"
+        biorouter_mcp::test_binary_root::root_before_main().is_some(),
+        "this binary had no BIOROUTER_PATH_ROOT before main"
     );
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let include = ["#[path = \"support/path_", "sandbox.rs\"]"].concat();

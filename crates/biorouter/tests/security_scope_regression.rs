@@ -1,6 +1,6 @@
 //! Public permission-boundary replays for the defensive security audit.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use biorouter::config::permission::PermissionLevel;
 use biorouter::config::PermissionManager;

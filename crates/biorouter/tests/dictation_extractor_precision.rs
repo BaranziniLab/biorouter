@@ -4,7 +4,7 @@
 //! ships in a public repository. Each owner-only test returns early, and says so, when that
 //! variable or its own inputs are not set.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use biorouter::dictation::extractor::candidates;
 use biorouter::security::dictionary_store::store::fold_key;
@@ -59,7 +59,12 @@ fn m21_source_path_matches_resolver() {
         return;
     };
     let supplied = PathBuf::from(supplied);
-    let expected = biorouter::config::paths::Paths::data_dir()
+    // The platform's own data folder: every test binary runs under a temporary
+    // `BIOROUTER_PATH_ROOT` (`biorouter::sandbox_this_test_binary!`), which `Paths::data_dir()`
+    // would follow, and the owner's database is in the real one.
+    let expected = biorouter_mcp::paths::platform_dirs()
+        .expect("the platform folders")
+        .data
         .join(biorouter::session::session_manager::SESSIONS_FOLDER)
         .join(biorouter::session::session_manager::DB_NAME);
     assert!(

@@ -16,7 +16,7 @@ use biorouter::figure_worker::{self, Role, LOOP, WORKER_MARKER};
 use biorouter_mcp::autovisualiser::plot_runner::{self, Runner};
 use serde_json::{json, Value};
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 #[ctor::ctor]
 fn answer_the_worker_role() {

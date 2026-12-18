@@ -10,7 +10,7 @@
 //! Its own binary with `BIOROUTER_PATH_ROOT` on a temp tree: it writes `config.yaml`, and runs
 //! the real watcher against the process-global catalog.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};

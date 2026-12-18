@@ -8,7 +8,7 @@
 //! In process, so this binary clears its own environment before `main` (`isolate_this_process`):
 //! a provider key or a `BIOROUTER_*` variable in the developer's shell must not change the roster.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 mod budget_support;
 

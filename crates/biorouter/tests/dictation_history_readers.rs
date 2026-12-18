@@ -33,7 +33,7 @@
 //! `use ... as`, or a file read through a path that came from somewhere else. Review covers
 //! those; this covers the ordinary spellings, which are how a new reader would arrive.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

@@ -19,7 +19,7 @@
 //! keyring off), so the key comes from the environment and nothing reads
 //! `~/.config/biorouter` or the Keychain. Every note is synthetic.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::sync::Arc;
 

@@ -23,7 +23,7 @@
 //! version — a real `claude` and a real `codex` driving a real ingest — is
 //! `--ignored` in `crates/biorouter-server/tests/tool_bridge_routes.rs`.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::sync::Arc;
 

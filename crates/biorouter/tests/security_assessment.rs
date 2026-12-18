@@ -1,6 +1,6 @@
 //! Synthetic security-audit observations and regression checks.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::sync::{Arc, Mutex};
 use std::time::Instant;

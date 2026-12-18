@@ -1,4 +1,4 @@
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 // OP-P0-04: the untrusted-data envelope for tool results, from outside the
 // crate, through the public API. Nothing a result says about itself labels

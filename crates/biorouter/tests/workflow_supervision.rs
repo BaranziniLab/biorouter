@@ -17,7 +17,7 @@
 //! install asks), and the chat model is a scripted provider. Every decision
 //! request is counted; a seed only checks, so it must send none.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};

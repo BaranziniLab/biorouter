@@ -1,4 +1,4 @@
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 // Claude Code's model list, read from a fake `claude` that answers the
 // stream-json control requests from the recorded fixtures under

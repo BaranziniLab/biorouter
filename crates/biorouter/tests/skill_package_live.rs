@@ -25,7 +25,7 @@
 //! A fixture is a statement about what you *think* the world looks like. Run
 //! this after touching `archive.rs`, `manifest.rs` or `plan.rs`.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use biorouter::agents::skill_package::{self, Evidence, ImportKind, ImportSource};
 

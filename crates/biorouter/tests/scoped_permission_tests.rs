@@ -7,7 +7,7 @@
 //! `needs_approval`. An over-broad remembered approval is worse than no feature,
 //! so the MUST-NOT cases outnumber the MUST cases here on purpose.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::fs;
 use std::path::{Path, PathBuf};

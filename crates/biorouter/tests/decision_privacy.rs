@@ -8,7 +8,7 @@
 //! ([`biorouter::decision::service::CrewUseGate`]) against this binary's
 //! sandboxed, empty Crew registry.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::sync::Arc;
 

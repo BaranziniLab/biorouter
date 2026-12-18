@@ -16,7 +16,7 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, RawContent, ResourceContents};
 use serde_json::{json, Value};
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 #[ctor::ctor]
 fn answer_the_worker_role() {

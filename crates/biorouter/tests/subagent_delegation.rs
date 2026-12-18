@@ -6,7 +6,7 @@
 //! back attached to *its own* call, does a failure surface honestly, and does
 //! cancelling the parent take the children with it.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 mod subagent_support;
 

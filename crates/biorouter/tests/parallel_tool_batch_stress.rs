@@ -17,7 +17,7 @@
 //! get their own single-test binaries because the process env is global
 //! (`tool_response_streaming_killswitch.rs`, `tool_max_concurrent_serialization.rs`).
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 mod parallel_batch_support;
 

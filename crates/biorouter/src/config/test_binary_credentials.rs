@@ -30,6 +30,15 @@
 //! Where each test binary invokes it, and the census that keeps a new one from forgetting:
 //! `tests::every_test_binary_that_links_biorouter_keeps_off_the_os_credential_store`. User-facing
 //! account: `docs/security/secret-storage.md`, "Tests never use the credential store".
+//!
+//! **The app folder too.** A test binary that resolves a path with no `BIOROUTER_PATH_ROOT` in
+//! force reads and writes the developer's real config and data folders. Every `tests/*.rs` of
+//! `biorouter` and `biorouter-acp` therefore invokes `sandbox_this_test_binary!` (below), which
+//! installs this store AND points `BIOROUTER_PATH_ROOT` at a throwaway folder before `main`
+//! (`biorouter_mcp::test_binary_root`). The `biorouter`, `biorouter-cli` and `biorouter-server`
+//! lib test binaries, and every `biorouter-cli` and `biorouter-server` integration binary, get
+//! their root from their crate's `test_sandbox.rs` instead, and so invoke the credential macro
+//! alone. The same census requires one or the other of every test binary.
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -162,6 +171,47 @@ macro_rules! keep_this_test_binary_off_the_os_credential_store {
     };
 }
 
+/// Point this process at a throwaway app folder; see `biorouter_mcp::test_binary_root`. Called by
+/// the `#[ctor]` that `sandbox_this_test_binary!` expands to, and by nothing else.
+#[doc(hidden)]
+pub use biorouter_mcp::test_binary_root::{keep_off_the_real_app_folder, root_before_main};
+
+/// Sandbox this test binary: invoke once, at module level, in every `tests/*.rs` of `biorouter`
+/// and `biorouter-acp`, and in a lib test binary that has no `test_sandbox.rs` of its own.
+///
+/// It does what `keep_this_test_binary_off_the_os_credential_store!` does, and also, from a
+/// second `#[ctor]`, points `BIOROUTER_PATH_ROOT` at a new temporary folder before `main` unless
+/// a root is already in force, with a test that fails if no root was in force before `main`. A
+/// binary that sets a root of its own (in its own `#[ctor]`, or inside a test) keeps it. The
+/// caller needs `ctor` among its dependencies.
+///
+/// ⚠ Never in a crate's `test_sandbox.rs`, nor in a file that declares one: those make and
+/// freeze their own root, and their guard tests check that root, so a second `#[ctor]` racing
+/// to make one would decide by link order which root the binary gets. They invoke the
+/// credential macro alone, and the census refuses both.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! sandbox_this_test_binary {
+    () => {
+        $crate::keep_this_test_binary_off_the_os_credential_store!();
+
+        #[ctor::ctor]
+        fn keep_this_test_binary_off_the_real_app_folder() {
+            $crate::config::test_binary_credentials::keep_off_the_real_app_folder();
+        }
+
+        #[test]
+        fn this_test_binary_runs_in_a_throwaway_app_folder() {
+            assert!(
+                $crate::config::test_binary_credentials::root_before_main().is_some(),
+                "this test binary had no BIOROUTER_PATH_ROOT in force before main, so a test \
+                 that resolves a path reads and writes the developer's real config and data \
+                 folders"
+            );
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
@@ -271,6 +321,9 @@ mod tests {
 
     const MACRO: &str = "keep_this_test_binary_off_the_os_credential_store!";
 
+    /// The macro that also sandboxes the app folder (`sandbox_this_test_binary!`).
+    const SANDBOX_MACRO: &str = "sandbox_this_test_binary!";
+
     /// `source`'s lines, trimmed, without its comment lines: a doc comment that names the
     /// macro or `mod test_sandbox;` must never count as the code doing it. (The sandboxes' own
     /// docs name the macro, so a census that matched comments passed with the invocation gone.)
@@ -305,9 +358,9 @@ mod tests {
         (0..code.len()).any(|i| declares_the_sandbox_module(code[i]) && under_cfg_test(code, i))
     }
 
-    /// `code` invokes the macro as a `#[cfg(test)]` item.
-    fn invokes_under_cfg_test(code: &[&str]) -> bool {
-        (0..code.len()).any(|i| code[i].contains(MACRO) && under_cfg_test(code, i))
+    /// `code` invokes `macro_name` as a `#[cfg(test)]` item.
+    fn invokes_under_cfg_test(code: &[&str], macro_name: &str) -> bool {
+        (0..code.len()).any(|i| code[i].contains(macro_name) && under_cfg_test(code, i))
     }
 
     /// `path`, relative to `crates/`, for a failure message.
@@ -380,17 +433,23 @@ mod tests {
             .collect()
     }
 
-    /// The census. Every test binary that links `biorouter` installs the process-memory store,
-    /// because each is its own executable and nothing it does not declare runs in it:
+    /// The census. Every test binary that links `biorouter` installs the process-memory store
+    /// and runs under a throwaway `BIOROUTER_PATH_ROOT`, because each is its own executable and
+    /// nothing it does not declare runs in it:
     ///
     /// - each crate's library test binary, through `#[cfg(test)] mod test_sandbox;` (whose
-    ///   `src/test_sandbox.rs` invokes the macro) or a `#[cfg(test)]` invocation in `lib.rs`;
+    ///   `src/test_sandbox.rs` invokes the credential macro and makes its own root) or a
+    ///   `#[cfg(test)]` invocation of `sandbox_this_test_binary!` in `lib.rs`;
     /// - each binary target whose root declares modules or tests (`biorouterd`'s `main.rs`
     ///   re-declares the server's module tree, tests included), the same way;
-    /// - each top-level `tests/*.rs`, by invoking the macro, or by declaring `mod test_sandbox;`
-    ///   where that crate's `src/test_sandbox.rs` invokes it.
+    /// - each top-level `tests/*.rs`, by invoking `biorouter::sandbox_this_test_binary!`, or by
+    ///   declaring `mod test_sandbox;` where that crate's `src/test_sandbox.rs` invokes the
+    ///   credential macro.
     ///
-    /// A new test file, crate or binary that forgets fails here, naming itself.
+    /// The credential macro alone in a `tests/*.rs` or a `lib.rs` is not enough: it leaves the
+    /// app folder where it was, the developer's own. And `sandbox_this_test_binary!` never sits
+    /// beside a `test_sandbox.rs`, whose root it would race. A new test file, crate or binary
+    /// that gets either wrong fails here, naming itself.
     #[test]
     fn every_test_binary_that_links_biorouter_keeps_off_the_os_credential_store() {
         let crates_dir = crates_dir();
@@ -412,16 +471,24 @@ mod tests {
         }
 
         let mut missing = Vec::new();
+        let mut racing = Vec::new();
         let mut checked = 0;
         for dir in &crates {
-            let sandbox_invokes = std::fs::read_to_string(dir.join("src/test_sandbox.rs"))
-                .is_ok_and(|source| code_of(&source).iter().any(|line| line.contains(MACRO)));
+            let sandbox = std::fs::read_to_string(dir.join("src/test_sandbox.rs")).ok();
+            let sandbox_code = sandbox.as_deref().map(code_of).unwrap_or_default();
+            let sandbox_invokes = sandbox_code.iter().any(|line| line.contains(MACRO));
+            if sandbox_code.iter().any(|line| line.contains(SANDBOX_MACRO)) {
+                racing.push(shown(&dir.join("src/test_sandbox.rs"), &crates_dir));
+            }
             for root in library_and_binary_roots(dir) {
                 checked += 1;
                 let source = std::fs::read_to_string(&root).unwrap();
                 let code = code_of(&source);
-                if !((declares_test_sandbox(&code) && sandbox_invokes)
-                    || invokes_under_cfg_test(&code))
+                let declares = declares_test_sandbox(&code);
+                if declares && code.iter().any(|line| line.contains(SANDBOX_MACRO)) {
+                    racing.push(shown(&root, &crates_dir));
+                }
+                if !((declares && sandbox_invokes) || invokes_under_cfg_test(&code, SANDBOX_MACRO))
                 {
                     missing.push(shown(&root, &crates_dir));
                 }
@@ -432,8 +499,11 @@ mod tests {
                 let code = code_of(&source);
                 let invokes = code
                     .iter()
-                    .any(|line| line.starts_with(&format!("biorouter::{MACRO}")));
+                    .any(|line| line.starts_with(&format!("biorouter::{SANDBOX_MACRO}")));
                 let declares = code.iter().any(|line| declares_the_sandbox_module(line));
+                if declares && code.iter().any(|line| line.contains(SANDBOX_MACRO)) {
+                    racing.push(shown(&file, &crates_dir));
+                }
                 if !(invokes || (declares && sandbox_invokes)) {
                     missing.push(shown(&file, &crates_dir));
                 }
@@ -444,26 +514,40 @@ mod tests {
             checked > 150,
             "the census checked only {checked} test binaries; it has stopped looking where they are"
         );
+        racing.sort();
+        assert!(
+            racing.is_empty(),
+            "these invoke sandbox_this_test_binary! beside a test_sandbox.rs, whose #[ctor] makes \
+             and checks its own root; two ctors racing to make one leave link order to decide \
+             which root the binary gets: {racing:?}. Invoke \
+             keep_this_test_binary_off_the_os_credential_store! there instead."
+        );
         missing.sort();
         assert!(
             missing.is_empty(),
-            "these test binaries link biorouter but do not keep off the OS credential store, so \
-             a test in them that reads a secret raises a Keychain password dialog: {missing:?}\n\n\
-             In a tests/*.rs file, add near the top:\n\n    \
-             biorouter::keep_this_test_binary_off_the_os_credential_store!();\n\n\
+            "these test binaries link biorouter but are not sandboxed, so a test in them that \
+             resolves a path writes the developer's real config and data folders, and one that \
+             reads a secret raises a Keychain password dialog: {missing:?}\n\n\
+             In a tests/*.rs file (or under #[cfg(test)] in a lib.rs with no test_sandbox.rs), \
+             put near the top, in place of any keep_this_test_binary_off_the_os_credential_store! \
+             line:\n\n    \
+             biorouter::sandbox_this_test_binary!();\n\n\
              (biorouter-cli and biorouter-server test files declare `mod test_sandbox;` instead, \
              which does it for them.)"
         );
     }
 
-    /// ⚠ The guarantee that no production path loses the Keychain: nothing under any crate's
-    /// `src/` invokes the macro, calls `keep_off_the_os_store` or replaces `keyring`'s
-    /// default credential builder, except a `test_sandbox.rs` (declared `#[cfg(test)]`
-    /// everywhere, which the census above and this test both check) or a `#[cfg(test)]` item.
+    /// ⚠ The guarantee that no production path loses the Keychain or the person's own app
+    /// folder: nothing under any crate's `src/` invokes either macro, calls `keep_off_the_os_store`
+    /// or `keep_off_the_real_app_folder`, or replaces `keyring`'s default credential builder,
+    /// except a `test_sandbox.rs` (declared `#[cfg(test)]` everywhere, which the census above and
+    /// this test both check) or a `#[cfg(test)]` item. The two files that define them are
+    /// exempt.
     #[test]
     fn only_test_code_keeps_a_binary_off_the_os_credential_store() {
         let crates_dir = crates_dir();
         let this_file = crates_dir.join("biorouter/src/config/test_binary_credentials.rs");
+        let root_file = crates_dir.join("biorouter-mcp/src/test_binary_root.rs");
         let mut files = Vec::new();
         for entry in std::fs::read_dir(&crates_dir).unwrap() {
             rust_files_under(&entry.unwrap().path().join("src"), &mut files);
@@ -472,7 +556,7 @@ mod tests {
 
         let mut offenders = Vec::new();
         for file in files {
-            if file == this_file {
+            if file == this_file || file == root_file {
                 continue;
             }
             let source = std::fs::read_to_string(&file).unwrap();
@@ -487,11 +571,20 @@ mod tests {
                 {
                     offenders.push(format!("{shown}: replaces the credential store directly"));
                 }
-                // A `test_sandbox.rs` may invoke it unconditionally: every declaration of one,
-                // checked just below, is `#[cfg(test)]`.
-                if line.contains(MACRO) && !in_a_sandbox && !under_cfg_test(&code, index) {
+                // A `test_sandbox.rs` may invoke a macro or call the app-folder sandbox
+                // unconditionally: every declaration of one, checked just below, is
+                // `#[cfg(test)]`.
+                if (line.contains(MACRO) || line.contains(SANDBOX_MACRO))
+                    && !in_a_sandbox
+                    && !under_cfg_test(&code, index)
+                {
                     offenders.push(format!(
                         "{shown}: invokes the macro outside a #[cfg(test)] item: {line}"
+                    ));
+                }
+                if line.contains("keep_off_the_real_app_folder") && !in_a_sandbox {
+                    offenders.push(format!(
+                        "{shown}: points the process at a throwaway app folder: {line}"
                     ));
                 }
                 if declares_the_sandbox_module(line) && !under_cfg_test(&code, index) {

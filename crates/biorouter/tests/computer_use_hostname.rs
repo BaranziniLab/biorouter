@@ -1,6 +1,6 @@
 //! Exercise the production consent scope without contacting a model or granting desktop access.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use biorouter::agents::types::SharedProvider;
 use biorouter::privacy::ProviderTier;

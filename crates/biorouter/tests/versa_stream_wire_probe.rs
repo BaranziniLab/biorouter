@@ -11,7 +11,7 @@
 //! does not override that budget. Only the synthetic prompts below can leave
 //! the process. Response bodies and signed headers stay in memory.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};

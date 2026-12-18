@@ -33,6 +33,9 @@ pub mod paths;
 pub mod privacy_toggle;
 pub mod safe_fetch;
 pub mod secret_guard;
+/// Test binaries only; see the module docs.
+#[doc(hidden)]
+pub mod test_binary_root;
 #[cfg(test)]
 mod test_sandbox;
 /// Test binaries only; see the module docs.

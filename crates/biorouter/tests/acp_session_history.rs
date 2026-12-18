@@ -9,7 +9,7 @@ use biorouter::session::{
 };
 use chrono::Utc;
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 fn origin(project: &str) -> AcpOrigin {
     AcpOrigin {

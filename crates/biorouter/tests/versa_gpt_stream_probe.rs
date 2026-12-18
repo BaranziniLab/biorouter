@@ -7,7 +7,7 @@
 //! stream over the Responses route, so they exercise that decoder; gpt-5.5
 //! streams over Chat Completions. The bare `gpt-5.6` is not a deployment.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::fs::OpenOptions;
 use std::io::{Seek, SeekFrom, Write};

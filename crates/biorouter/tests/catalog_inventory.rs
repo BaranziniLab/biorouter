@@ -21,7 +21,7 @@
 //! would make any test running beside it see a catalogue full of changes it did
 //! not make.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::sync::OnceLock;
 

@@ -39,7 +39,7 @@
 //! answers the CLI gave on 2026-12-06, so a live run that fails is a fact
 //! about the CLI and not about this file.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use serde_json::Value;
 

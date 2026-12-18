@@ -5,7 +5,7 @@
 //! rmcp's own, so whether a person is there has to travel with the call. Every `timeout` is a bound
 //! on a failing run, never a rendezvous.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

@@ -20,7 +20,7 @@
 //! (a changed file) are run by hand from the QA checklist
 //! (`docs/providers/llama-server/model-catalog-qa-checklist.md`).
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::time::{Duration, Instant};
 

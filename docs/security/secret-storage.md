@@ -169,17 +169,22 @@ Every test binary that links the `biorouter` crate replaces the store before `ma
   unset, so `Config::global()` keeps its secrets in the sandbox's own `secrets.yaml` under its
   temporary `BIOROUTER_PATH_ROOT`, as every CI test step does, and a process a test starts
   inherits the same.
-- Every `tests/*.rs` of `biorouter` and `biorouter-acp`, and the `biorouter-acp` library, invoke
-  the macro directly. These binaries set no temporary root of their own, so they leave the
-  variable alone and their secrets stay in memory.
+- Every `tests/*.rs` of `biorouter` and `biorouter-acp`, and the `biorouter-acp` and
+  `biorouter-bench` libraries, invoke `biorouter::sandbox_this_test_binary!()`, which installs the
+  same store and also points `BIOROUTER_PATH_ROOT` at a temporary folder before `main` unless a
+  root is already in force, so nothing these binaries write reaches the developer's own config,
+  data and state folders. They leave `BIOROUTER_DISABLE_KEYRING` alone, so their secrets stay in
+  memory.
 
 Two tests in `crates/biorouter/src/config/test_binary_credentials.rs` keep this true.
 `every_test_binary_that_links_biorouter_keeps_off_the_os_credential_store` fails when a new test
-file, crate or binary target forgets the macro, and names it.
+file, crate or binary target forgets its macro, or carries the credential macro alone where
+`sandbox_this_test_binary!` belongs, and names it.
 `only_test_code_keeps_a_binary_off_the_os_credential_store` fails when anything under a crate's
-`src/` invokes it outside a `#[cfg(test)]` item. No environment variable and no Cargo feature can
-switch the store off, so shipped binaries, and the development binaries the desktop app runs,
-use the credential store exactly as described above.
+`src/` invokes either macro, or the temporary-folder function behind the second
+(`biorouter_mcp::test_binary_root`), outside a `#[cfg(test)]` item or a `test_sandbox.rs`. No
+environment variable and no Cargo feature can switch the store off, so shipped binaries, and the
+development binaries the desktop app runs, use the credential store exactly as described above.
 
 The store replacement reaches only the test process itself. A test that starts a real `biorouter`
 or `biorouterd` starts another process: under the CLI and server sandboxes it inherits

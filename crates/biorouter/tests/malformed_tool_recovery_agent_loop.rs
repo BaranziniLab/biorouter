@@ -1,7 +1,7 @@
 //! Malformed tool calls must teach the next model request what failed without
 //! inventing executable arguments or replaying the provider's raw input.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

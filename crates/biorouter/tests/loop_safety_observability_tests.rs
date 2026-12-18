@@ -6,7 +6,7 @@
 //! which tool, how deep into the run, and did it stop the agent" — and with
 //! nothing else: no tool arguments, no reason prose.
 
-biorouter::keep_this_test_binary_off_the_os_credential_store!();
+biorouter::sandbox_this_test_binary!();
 
 use std::sync::{Arc, Mutex};
 
