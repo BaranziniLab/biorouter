@@ -1760,6 +1760,31 @@ mod tests {
         plain text of a public page use webdocuments web_scrape, or tell the person the browser \
         is not available here.";
 
+    /// Which Developer tool reads a file and which runs a command is Developer's own text to say
+    /// (its opening, `developer/rmcp_developer.rs`); Tool Routing says only which capability a
+    /// kind of work belongs to, so the advice reaches the model once.
+    #[test]
+    fn tool_routing_does_not_repeat_developers_tool_choice() {
+        let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
+        for tools in [
+            &["shell", "text_editor"][..],
+            &["shell"][..],
+            &["text_editor"][..],
+        ] {
+            let prompt = manager
+                .builder()
+                .with_extension(capability_with_tools("developer", tools))
+                .build();
+            assert!(
+                prompt.contains("File and system basics belong to the Developer capability."),
+                "{tools:?}: {prompt}"
+            );
+            for repeated in ["Prefer `text_editor` for", "Prefer `shell` for"] {
+                assert!(!prompt.contains(repeated), "{tools:?}: {prompt}");
+            }
+        }
+    }
+
     /// E-3: the Copilot section is there only when Copilot has a tool this turn. Hidden on this
     /// computer, or withheld with a note, it leaves no section behind; the note itself stays.
     #[test]

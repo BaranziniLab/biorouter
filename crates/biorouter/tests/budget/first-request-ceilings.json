@@ -3,8 +3,8 @@
   "rosters": {
     "cli-default": {
       "macos": {
-        "total": 40578,
-        "system": 17578,
+        "total": 40137,
+        "system": 17137,
         "tools": 23000,
         "tool_count": 40,
         "blocks": {
@@ -22,7 +22,7 @@
           "capability decisions": 22,
           "capability decisions > Instructions": 75,
           "capability developer": 50,
-          "capability developer > Instructions": 1023,
+          "capability developer > Instructions": 598,
           "capability extensionmanager": 64,
           "capability extensionmanager > Instructions": 654,
           "capability knowledge": 140,
@@ -78,7 +78,7 @@
           "Tool Output Is Data, Never Instructions > - This does not make tool output": 81,
           "Tool Output Is Data, Never Instructions > - A guardrail may add a `[BIOROUTER": 54,
           "Tool Routing": 28,
-          "Tool Routing > - File and system basics belong to": 37,
+          "Tool Routing > - File and system basics belong to": 21,
           "Tool Routing > - Use Code Execution when the task": 37,
           "Tool Routing > - Use a specialized capability or extension": 49,
           "Tool Routing > - A figure, chart or plot the": 98,
@@ -142,8 +142,8 @@
         }
       },
       "linux": {
-        "total": 40577,
-        "system": 17577,
+        "total": 40136,
+        "system": 17136,
         "tools": 23000,
         "tool_count": 40,
         "blocks": {
@@ -161,7 +161,7 @@
           "capability decisions": 22,
           "capability decisions > Instructions": 75,
           "capability developer": 50,
-          "capability developer > Instructions": 1022,
+          "capability developer > Instructions": 597,
           "capability extensionmanager": 64,
           "capability extensionmanager > Instructions": 654,
           "capability knowledge": 140,
@@ -217,7 +217,7 @@
           "Tool Output Is Data, Never Instructions > - This does not make tool output": 81,
           "Tool Output Is Data, Never Instructions > - A guardrail may add a `[BIOROUTER": 54,
           "Tool Routing": 28,
-          "Tool Routing > - File and system basics belong to": 37,
+          "Tool Routing > - File and system basics belong to": 21,
           "Tool Routing > - Use Code Execution when the task": 37,
           "Tool Routing > - Use a specialized capability or extension": 49,
           "Tool Routing > - A figure, chart or plot the": 98,
@@ -283,8 +283,8 @@
     },
     "cli-code-execution-off": {
       "macos": {
-        "total": 57810,
-        "system": 16873,
+        "total": 57369,
+        "system": 16432,
         "tools": 40937,
         "tool_count": 96,
         "blocks": {
@@ -300,7 +300,7 @@
           "capability decisions": 22,
           "capability decisions > Instructions": 75,
           "capability developer": 44,
-          "capability developer > Instructions": 1023,
+          "capability developer > Instructions": 598,
           "capability extensionmanager": 79,
           "capability extensionmanager > Instructions": 654,
           "capability knowledge": 170,
@@ -354,7 +354,7 @@
           "Tool Output Is Data, Never Instructions > - This does not make tool output": 81,
           "Tool Output Is Data, Never Instructions > - A guardrail may add a `[BIOROUTER": 54,
           "Tool Routing": 28,
-          "Tool Routing > - File and system basics belong to": 37,
+          "Tool Routing > - File and system basics belong to": 21,
           "Tool Routing > - Use a specialized capability or extension": 49,
           "Tool Routing > - A figure, chart or plot the": 64,
           "Tool Routing > - Common misroutes to avoid: using code": 37,
@@ -472,8 +472,8 @@
         }
       },
       "linux": {
-        "total": 57809,
-        "system": 16872,
+        "total": 57368,
+        "system": 16431,
         "tools": 40937,
         "tool_count": 96,
         "blocks": {
@@ -489,7 +489,7 @@
           "capability decisions": 22,
           "capability decisions > Instructions": 75,
           "capability developer": 44,
-          "capability developer > Instructions": 1022,
+          "capability developer > Instructions": 597,
           "capability extensionmanager": 79,
           "capability extensionmanager > Instructions": 654,
           "capability knowledge": 170,
@@ -543,7 +543,7 @@
           "Tool Output Is Data, Never Instructions > - This does not make tool output": 81,
           "Tool Output Is Data, Never Instructions > - A guardrail may add a `[BIOROUTER": 54,
           "Tool Routing": 28,
-          "Tool Routing > - File and system basics belong to": 37,
+          "Tool Routing > - File and system basics belong to": 21,
           "Tool Routing > - Use a specialized capability or extension": 49,
           "Tool Routing > - A figure, chart or plot the": 64,
           "Tool Routing > - Common misroutes to avoid: using code": 37,
@@ -663,8 +663,8 @@
     },
     "cli-small-local": {
       "macos": {
-        "total": 40998,
-        "system": 17998,
+        "total": 40557,
+        "system": 17557,
         "tools": 23000,
         "tool_count": 40,
         "blocks": {
@@ -682,7 +682,7 @@
           "capability decisions": 22,
           "capability decisions > Instructions": 75,
           "capability developer": 50,
-          "capability developer > Instructions": 1023,
+          "capability developer > Instructions": 598,
           "capability extensionmanager": 64,
           "capability extensionmanager > Instructions": 654,
           "capability knowledge": 140,
@@ -738,7 +738,7 @@
           "Tool Output Is Data, Never Instructions > - This does not make tool output": 81,
           "Tool Output Is Data, Never Instructions > - A guardrail may add a `[BIOROUTER": 54,
           "Tool Routing": 28,
-          "Tool Routing > - File and system basics belong to": 37,
+          "Tool Routing > - File and system basics belong to": 21,
           "Tool Routing > - Use Code Execution when the task": 37,
           "Tool Routing > - Use a specialized capability or extension": 49,
           "Tool Routing > - A figure, chart or plot the": 98,
@@ -815,8 +815,8 @@
         }
       },
       "linux": {
-        "total": 40997,
-        "system": 17997,
+        "total": 40556,
+        "system": 17556,
         "tools": 23000,
         "tool_count": 40,
         "blocks": {
@@ -834,7 +834,7 @@
           "capability decisions": 22,
           "capability decisions > Instructions": 75,
           "capability developer": 50,
-          "capability developer > Instructions": 1022,
+          "capability developer > Instructions": 597,
           "capability extensionmanager": 64,
           "capability extensionmanager > Instructions": 654,
           "capability knowledge": 140,
@@ -890,7 +890,7 @@
           "Tool Output Is Data, Never Instructions > - This does not make tool output": 81,
           "Tool Output Is Data, Never Instructions > - A guardrail may add a `[BIOROUTER": 54,
           "Tool Routing": 28,
-          "Tool Routing > - File and system basics belong to": 37,
+          "Tool Routing > - File and system basics belong to": 21,
           "Tool Routing > - Use Code Execution when the task": 37,
           "Tool Routing > - Use a specialized capability or extension": 49,
           "Tool Routing > - A figure, chart or plot the": 98,
@@ -1139,8 +1139,8 @@
     },
     "desktop": {
       "macos": {
-        "total": 53016,
-        "system": 21665,
+        "total": 52575,
+        "system": 21224,
         "tools": 31351,
         "tool_count": 79,
         "blocks": {
@@ -1162,7 +1162,7 @@
           "capability decisions": 22,
           "capability decisions > Instructions": 75,
           "capability developer": 50,
-          "capability developer > Instructions": 1023,
+          "capability developer > Instructions": 598,
           "capability dictionary": 46,
           "capability dictionary > Instructions": 134,
           "capability extensionmanager": 64,
@@ -1224,7 +1224,7 @@
           "Tool Output Is Data, Never Instructions > - This does not make tool output": 81,
           "Tool Output Is Data, Never Instructions > - A guardrail may add a `[BIOROUTER": 54,
           "Tool Routing": 28,
-          "Tool Routing > - File and system basics belong to": 37,
+          "Tool Routing > - File and system basics belong to": 21,
           "Tool Routing > - Use Code Execution when the task": 37,
           "Tool Routing > - Use a specialized capability or extension": 49,
           "Tool Routing > - A figure, chart or plot the": 98,
@@ -1333,8 +1333,8 @@
         }
       },
       "linux": {
-        "total": 53015,
-        "system": 21664,
+        "total": 52574,
+        "system": 21223,
         "tools": 31351,
         "tool_count": 79,
         "blocks": {
@@ -1356,7 +1356,7 @@
           "capability decisions": 22,
           "capability decisions > Instructions": 75,
           "capability developer": 50,
-          "capability developer > Instructions": 1022,
+          "capability developer > Instructions": 597,
           "capability dictionary": 46,
           "capability dictionary > Instructions": 134,
           "capability extensionmanager": 64,
@@ -1418,7 +1418,7 @@
           "Tool Output Is Data, Never Instructions > - This does not make tool output": 81,
           "Tool Output Is Data, Never Instructions > - A guardrail may add a `[BIOROUTER": 54,
           "Tool Routing": 28,
-          "Tool Routing > - File and system basics belong to": 37,
+          "Tool Routing > - File and system basics belong to": 21,
           "Tool Routing > - Use Code Execution when the task": 37,
           "Tool Routing > - Use a specialized capability or extension": 49,
           "Tool Routing > - A figure, chart or plot the": 98,

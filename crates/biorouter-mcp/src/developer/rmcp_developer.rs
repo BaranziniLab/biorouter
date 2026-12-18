@@ -250,10 +250,6 @@ fn base_instructions(os: &str, cwd: &str, shell_fact: &str, in_container: bool) 
             The Developer capability lets you edit files and run shell commands,
             and can be used to solve a wide range of problems.
 
-            You can use the shell tool to run Windows commands.
-
-            Use the shell tool as needed to locate files or interact with the project.
-
             This capability is the default, first-choice tool for everyday file and system work: use `shell`
             to list, copy, move, delete, or find files and to run commands, and use `text_editor` to read
             (`view`), create/overwrite (`write`), and edit (`str_replace`, `insert`) files. Prefer these
@@ -273,9 +269,6 @@ fn base_instructions(os: &str, cwd: &str, shell_fact: &str, in_container: bool) 
             The Developer capability lets you edit files and run shell commands,
             and can be used to solve a wide range of problems.
 
-            You can use the shell tool to run any command that would work on the relevant operating system.
-            Use the shell tool as needed to locate files or interact with the project.
-
             This capability is the default, first-choice tool for everyday file and system work: use `shell`
             to list, copy, move, delete, or find files (`ls`, `cp`, `mv`, `rm`, `mkdir`, `rg`) and to run
             commands, and use `text_editor` to read (`view`), create/overwrite (`write`), and edit
@@ -286,8 +279,6 @@ fn base_instructions(os: &str, cwd: &str, shell_fact: &str, in_container: bool) 
 
             Use `analyze` for delegated codebase understanding when it is in the effective tool roster; retain its summary.
 
-            Always prefer ripgrep (rg -C 3) to grep.
-
             operating system: {os}
             current directory: {cwd}
             {shell_fact}
@@ -297,38 +288,15 @@ fn base_instructions(os: &str, cwd: &str, shell_fact: &str, in_container: bool) 
     }
 }
 
-/// The shell tool's instructions: what holds in every shell, then
-/// [`shell_guidance`] for the kind of shell that runs.
+/// The shell tool's instructions: what holds in every shell and that the shell
+/// tool's own description does not say, then [`shell_guidance`] for the kind of
+/// shell that runs. What a call returns, the foreground budget and background
+/// jobs are the description's (`shell`, `shell_status`, `shell_kill`), which goes
+/// out with the tool, and which tool reads or edits a file is the opening's
+/// ([`base_instructions`]), so neither is said here again.
 fn shell_tool_instructions(kind: ShellKind) -> String {
     let common = indoc! {r#"
         Additional Shell Tool Instructions:
-        Execute a command in the shell.
-
-        This will return the output and error concatenated into a single string, as
-        you would see from running on the command line. There will also be an indication
-        of if the command succeeded or failed.
-
-        Avoid commands that produce a large amount of output, and consider piping those outputs to files.
-
-        A command run in the foreground has a wall-clock budget (240 seconds by default). When it
-        expires the command's whole process group is killed and the call fails, and nothing is left
-        running. Work that may legitimately take longer belongs in background=true, where its log
-        file (and shell_status / shell_kill, when you have them) let you watch it without blocking
-        the turn.
-
-        For a long-lived command (dev server, build, test suite, training run) that you need to
-        keep running and observe, run shell with `background=true` rather than backgrounding it inside
-        the command. That returns a job_id and the path of a log file, with the command that reads it,
-        and keeps the process alive across tool calls. The log's last line gives the exit status once
-        the job ends. If you have them, call `shell_status` to wait for it to finish (it returns the
-        moment it exits, or after a timeout still running, so it never blocks your turn or kills the
-        job), `shell_status` with no timeout to peek at new output, and `shell_kill` to stop it.
-        Completion is decided by the command's exit status.
-
-        Use this shell tool directly for filesystem operations rather than wrapping them in a
-        code-execution script. To read or write a file's contents, prefer the
-        `text_editor` tool (view/write/str_replace) over `cat`/`head`/`sed`/`echo >` in the shell.
-
         **Important**: Each shell command runs in its own process. Things like directory changes or
         sourcing files do not persist between tool calls. So you may need to repeat them each time by
         stringing together commands.
@@ -4283,18 +4251,140 @@ mod tests {
         }
     }
 
-    /// Background jobs work in every shell, so every kind is told how to use them.
+    /// Background jobs work in every shell, and what the model reads about them
+    /// is the shell and job tools' own descriptions, which go out with the
+    /// tools on every operating system. The instructions never repeat it.
     #[test]
-    fn background_advice_is_given_on_every_os() {
+    fn background_advice_lives_in_the_tool_descriptions_only() {
+        let tools = DeveloperServer::tool_router().list_all();
+        let description = |name: &str| {
+            tools
+                .iter()
+                .find(|tool| tool.name == name)
+                .and_then(|tool| tool.description.as_deref())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let shell = description("shell");
+        assert!(shell.contains("set background=true"), "{shell}");
+        assert!(shell.contains("job_id"), "{shell}");
+        assert!(shell.contains("shell_status and shell_kill"), "{shell}");
+        assert!(shell.contains("wall-clock budget"), "{shell}");
+        assert!(
+            description("shell_status").contains("BLOCK until it exits"),
+            "shell_status says how to wait"
+        );
         for kind in ShellKind::ALL {
             let text = shell_tool_instructions(kind);
+            for owned in [
+                "background=true",
+                "job_id",
+                "shell_status",
+                "shell_kill",
+                "wall-clock",
+            ] {
+                assert!(
+                    !text.contains(owned),
+                    "{kind:?}: the instructions repeat {owned:?}, which the tool descriptions say: {text}"
+                );
+            }
+        }
+    }
+
+    /// Words, lower-cased, with the punctuation at either end of each taken off,
+    /// so a repeat is found whatever wraps or ends it.
+    fn words(text: &str) -> Vec<String> {
+        text.split_whitespace()
+            .map(|word| {
+                word.trim_matches(|c: char| !c.is_alphanumeric() && c != '`' && c != '_')
+                    .to_lowercase()
+            })
+            .filter(|word| !word.is_empty())
+            .collect()
+    }
+
+    /// Every run of [`REPEAT_WORDS`] consecutive words in `text`.
+    fn runs(text: &str) -> Vec<String> {
+        let words = words(text);
+        words
+            .windows(REPEAT_WORDS)
+            .map(|window| window.join(" "))
+            .collect()
+    }
+
+    /// The shortest run of words that counts as saying something twice. Two
+    /// sentences that differ only after their first seven words, such as the
+    /// editor's two `str_replace` sentences, are not a repeat.
+    const REPEAT_WORDS: usize = 8;
+
+    /// Each thing the Developer text says, it says once: no run of words
+    /// appears twice in the instructions, nor in the instructions and a
+    /// Developer tool's own description. Checked for every operating system
+    /// and every kind of shell it can run, from the pure parts of the text.
+    #[test]
+    fn the_developer_text_says_each_thing_once() {
+        let tools = DeveloperServer::tool_router().list_all();
+        let described: std::collections::HashSet<String> = tools
+            .iter()
+            .filter_map(|tool| tool.description.as_deref())
+            .flat_map(runs)
+            .collect();
+        for (os, kinds) in [
+            (
+                "windows",
+                &[
+                    ShellKind::PowerShell7,
+                    ShellKind::WindowsPowerShell51,
+                    ShellKind::Cmd,
+                ][..],
+            ),
+            ("macos", &[ShellKind::Posix, ShellKind::OtherUnix][..]),
+            ("linux", &[ShellKind::Posix, ShellKind::OtherUnix][..]),
+        ] {
+            for kind in kinds {
+                let text = format!(
+                    "{}\n{}",
+                    base_instructions(os, "/work", &kind.fact_line("/bin/sh"), false),
+                    shell_tool_instructions(*kind)
+                );
+                let mut seen = std::collections::HashSet::new();
+                for run in runs(&text) {
+                    assert!(
+                        seen.insert(run.clone()),
+                        "{os} {kind:?}: the instructions say {run:?} twice:\n{text}"
+                    );
+                    assert!(
+                        !described.contains(&run),
+                        "{os} {kind:?}: the instructions repeat a tool description, {run:?}:\n{text}"
+                    );
+                }
+                // The same advice in other words: which tool reads a file is
+                // said once, in the opening, never again in the shell section.
+                let shell_section = shell_tool_instructions(*kind);
+                assert!(
+                    !shell_section.contains("text_editor"),
+                    "{os} {kind:?}: {shell_section}"
+                );
+                assert!(
+                    !shell_section.contains("code-execution"),
+                    "{os} {kind:?}: {shell_section}"
+                );
+            }
+        }
+        // The whole text this machine sends, the editor's block included.
+        let instructions = create_test_server()
+            .get_info()
+            .instructions
+            .unwrap_or_default();
+        let mut seen = std::collections::HashSet::new();
+        for run in runs(&instructions) {
             assert!(
-                text.contains("run shell with `background=true`"),
-                "{kind:?}: {text}"
+                seen.insert(run.clone()),
+                "the instructions say {run:?} twice:\n{instructions}"
             );
             assert!(
-                text.contains("If you have them, call `shell_status`"),
-                "{kind:?}: {text}"
+                !described.contains(&run),
+                "the instructions repeat a tool description, {run:?}:\n{instructions}"
             );
         }
     }

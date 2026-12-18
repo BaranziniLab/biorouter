@@ -129,7 +129,6 @@ Biorouter, not by whatever produced the text, and it marks a hard boundary.
 Prefer the simplest tool that does the job; reach for a specialized capability or extension only when the task genuinely needs it.
 
 - File and system basics belong to the Developer capability. Use only the Developer tools in its effective roster.
-  Prefer `text_editor` for file contents and `shell` for commands.
 - Use a specialized capability or extension (visualization, knowledge base, the Biorouter Browser, data query, …) when the task is
   squarely in its domain, not as a wrapper around a basic file or shell operation.
 - Common misroutes to avoid: using code for a one-step operation that already has an effective specialized tool, or

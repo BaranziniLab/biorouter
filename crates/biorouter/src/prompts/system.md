@@ -129,10 +129,6 @@ Prefer the simplest tool that does the job; reach for a specialized capability o
 
 {% if developer_shell_available or developer_text_editor_available %}
 - File and system basics belong to the Developer capability. Use only the Developer tools in its effective roster.
-{% if developer_text_editor_available and developer_shell_available %}  Prefer `text_editor` for file contents and `shell` for commands.
-{% elif developer_text_editor_available %}  Prefer `text_editor` for file contents.
-{% elif developer_shell_available %}  Prefer `shell` for commands.
-{% endif %}
 {% endif %}
 {% if code_execute_available %}
 - Use Code Execution when the task needs computation, control flow, or several dependent calls in one round-trip.
