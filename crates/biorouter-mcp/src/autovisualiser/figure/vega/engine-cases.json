@@ -1,0 +1,1932 @@
+{
+ "about": "Figures the vega role of the figure worker draws in Boa and scripts/figure-vega-reference.mjs draws in Node. engine-cases.node.json holds Node's answers; crates/biorouter/tests/vega_dry_run.rs requires Boa's to equal them field by field. Synthetic data only, and no dates: Vega writes a date in the machine's own time zone, which the reference machine and a test machine need not share.",
+ "cases": [
+  {
+   "name": "layered",
+   "about": "Vega-Lite layers: a line, its points and an end label per series.",
+   "spec": {
+    "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+    "title": "Monthly rainfall at two stations",
+    "data": {
+     "values": [
+      {
+       "station": "Harbor",
+       "month": 1,
+       "rain_mm": 26.9
+      },
+      {
+       "station": "Harbor",
+       "month": 2,
+       "rain_mm": 36.9
+      },
+      {
+       "station": "Harbor",
+       "month": 3,
+       "rain_mm": 62.4
+      },
+      {
+       "station": "Harbor",
+       "month": 4,
+       "rain_mm": 70.7
+      },
+      {
+       "station": "Harbor",
+       "month": 5,
+       "rain_mm": 90.9
+      },
+      {
+       "station": "Harbor",
+       "month": 6,
+       "rain_mm": 92.9
+      },
+      {
+       "station": "Harbor",
+       "month": 7,
+       "rain_mm": 83.2
+      },
+      {
+       "station": "Harbor",
+       "month": 8,
+       "rain_mm": 77.6
+      },
+      {
+       "station": "Harbor",
+       "month": 9,
+       "rain_mm": 52.6
+      },
+      {
+       "station": "Harbor",
+       "month": 10,
+       "rain_mm": 41.4
+      },
+      {
+       "station": "Harbor",
+       "month": 11,
+       "rain_mm": 22.8
+      },
+      {
+       "station": "Harbor",
+       "month": 12,
+       "rain_mm": 18.5
+      },
+      {
+       "station": "Ridge",
+       "month": 1,
+       "rain_mm": 63.5
+      },
+      {
+       "station": "Ridge",
+       "month": 2,
+       "rain_mm": 82.7
+      },
+      {
+       "station": "Ridge",
+       "month": 3,
+       "rain_mm": 89.0
+      },
+      {
+       "station": "Ridge",
+       "month": 4,
+       "rain_mm": 108.1
+      },
+      {
+       "station": "Ridge",
+       "month": 5,
+       "rain_mm": 127.3
+      },
+      {
+       "station": "Ridge",
+       "month": 6,
+       "rain_mm": 137.2
+      },
+      {
+       "station": "Ridge",
+       "month": 7,
+       "rain_mm": 126.5
+      },
+      {
+       "station": "Ridge",
+       "month": 8,
+       "rain_mm": 110.8
+      },
+      {
+       "station": "Ridge",
+       "month": 9,
+       "rain_mm": 102.6
+      },
+      {
+       "station": "Ridge",
+       "month": 10,
+       "rain_mm": 70.2
+      },
+      {
+       "station": "Ridge",
+       "month": 11,
+       "rain_mm": 70.4
+      },
+      {
+       "station": "Ridge",
+       "month": 12,
+       "rain_mm": 56.6
+      }
+     ]
+    },
+    "encoding": {
+     "x": {
+      "field": "month",
+      "type": "quantitative",
+      "title": "Month",
+      "scale": {
+       "domain": [
+        1,
+        12.8
+       ]
+      }
+     },
+     "y": {
+      "field": "rain_mm",
+      "type": "quantitative",
+      "title": "Rainfall (mm)"
+     },
+     "color": {
+      "field": "station",
+      "type": "nominal",
+      "legend": null
+     }
+    },
+    "layer": [
+     {
+      "mark": {
+       "type": "line",
+       "strokeWidth": 2
+      }
+     },
+     {
+      "mark": {
+       "type": "point",
+       "filled": true,
+       "size": 40
+      }
+     },
+     {
+      "transform": [
+       {
+        "filter": "datum.month == 12"
+       }
+      ],
+      "mark": {
+       "type": "text",
+       "align": "left",
+       "dx": 6,
+       "fontSize": 12
+      },
+      "encoding": {
+       "text": {
+        "field": "station"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "hconcat",
+   "about": "Two views side by side; one axis cuts long labels to a width with an ellipsis.",
+   "spec": {
+    "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+    "title": "Fruit stall, one week",
+    "data": {
+     "values": [
+      {
+       "fruit": "Apples",
+       "kg": 38,
+       "price": 3.93
+      },
+      {
+       "fruit": "Pears",
+       "kg": 93,
+       "price": 2.89
+      },
+      {
+       "fruit": "Plums",
+       "kg": 124,
+       "price": 4.57
+      },
+      {
+       "fruit": "Cherries",
+       "kg": 33,
+       "price": 4.12
+      },
+      {
+       "fruit": "Figs",
+       "kg": 101,
+       "price": 2.35
+      },
+      {
+       "fruit": "Quinces and medlars",
+       "kg": 32,
+       "price": 3.96
+      }
+     ]
+    },
+    "hconcat": [
+     {
+      "width": 260,
+      "height": 200,
+      "mark": "bar",
+      "encoding": {
+       "y": {
+        "field": "fruit",
+        "type": "nominal",
+        "sort": "-x",
+        "title": null,
+        "axis": {
+         "labelLimit": 60
+        }
+       },
+       "x": {
+        "field": "kg",
+        "type": "quantitative",
+        "title": "Sold (kg)"
+       }
+      }
+     },
+     {
+      "width": 260,
+      "height": 200,
+      "mark": {
+       "type": "point",
+       "filled": true,
+       "size": 70
+      },
+      "encoding": {
+       "x": {
+        "field": "price",
+        "type": "quantitative",
+        "title": "Price per kg",
+        "axis": {
+         "format": ".2f"
+        }
+       },
+       "y": {
+        "field": "kg",
+        "type": "quantitative",
+        "title": "Sold (kg)"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "facet",
+   "about": "A facet into one column per region.",
+   "spec": {
+    "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+    "title": "Delivery time by distance",
+    "data": {
+     "values": [
+      {
+       "region": "North",
+       "distance_km": 2.8,
+       "minutes": 11.0
+      },
+      {
+       "region": "North",
+       "distance_km": 20.7,
+       "minutes": 38.2
+      },
+      {
+       "region": "North",
+       "distance_km": 13.4,
+       "minutes": 23.4
+      },
+      {
+       "region": "North",
+       "distance_km": 14.1,
+       "minutes": 31.5
+      },
+      {
+       "region": "North",
+       "distance_km": 9.7,
+       "minutes": 21.2
+      },
+      {
+       "region": "North",
+       "distance_km": 8.1,
+       "minutes": 11.0
+      },
+      {
+       "region": "North",
+       "distance_km": 17.7,
+       "minutes": 24.2
+      },
+      {
+       "region": "North",
+       "distance_km": 22.2,
+       "minutes": 38.2
+      },
+      {
+       "region": "North",
+       "distance_km": 9.4,
+       "minutes": 20.9
+      },
+      {
+       "region": "North",
+       "distance_km": 13.1,
+       "minutes": 24.8
+      },
+      {
+       "region": "North",
+       "distance_km": 23.0,
+       "minutes": 43.4
+      },
+      {
+       "region": "North",
+       "distance_km": 2.1,
+       "minutes": 11.2
+      },
+      {
+       "region": "North",
+       "distance_km": 20.4,
+       "minutes": 37.1
+      },
+      {
+       "region": "North",
+       "distance_km": 26.4,
+       "minutes": 41.0
+      },
+      {
+       "region": "North",
+       "distance_km": 10.1,
+       "minutes": 18.3
+      },
+      {
+       "region": "South",
+       "distance_km": 17.8,
+       "minutes": 32.8
+      },
+      {
+       "region": "South",
+       "distance_km": 14.2,
+       "minutes": 36.2
+      },
+      {
+       "region": "South",
+       "distance_km": 14.7,
+       "minutes": 23.9
+      },
+      {
+       "region": "South",
+       "distance_km": 20.3,
+       "minutes": 48.3
+      },
+      {
+       "region": "South",
+       "distance_km": 19.8,
+       "minutes": 43.9
+      },
+      {
+       "region": "South",
+       "distance_km": 29.8,
+       "minutes": 62.0
+      },
+      {
+       "region": "South",
+       "distance_km": 12.2,
+       "minutes": 24.2
+      },
+      {
+       "region": "South",
+       "distance_km": 20.4,
+       "minutes": 47.1
+      },
+      {
+       "region": "South",
+       "distance_km": 5.9,
+       "minutes": 15.8
+      },
+      {
+       "region": "South",
+       "distance_km": 4.4,
+       "minutes": 18.7
+      },
+      {
+       "region": "South",
+       "distance_km": 4.8,
+       "minutes": 15.5
+      },
+      {
+       "region": "South",
+       "distance_km": 8.2,
+       "minutes": 13.3
+      },
+      {
+       "region": "South",
+       "distance_km": 3.3,
+       "minutes": 15.5
+      },
+      {
+       "region": "South",
+       "distance_km": 14.0,
+       "minutes": 22.8
+      },
+      {
+       "region": "South",
+       "distance_km": 24.8,
+       "minutes": 48.5
+      },
+      {
+       "region": "East",
+       "distance_km": 26.1,
+       "minutes": 60.6
+      },
+      {
+       "region": "East",
+       "distance_km": 11.4,
+       "minutes": 33.2
+      },
+      {
+       "region": "East",
+       "distance_km": 26.6,
+       "minutes": 64.8
+      },
+      {
+       "region": "East",
+       "distance_km": 6.1,
+       "minutes": 16.8
+      },
+      {
+       "region": "East",
+       "distance_km": 7.7,
+       "minutes": 21.5
+      },
+      {
+       "region": "East",
+       "distance_km": 18.1,
+       "minutes": 48.4
+      },
+      {
+       "region": "East",
+       "distance_km": 8.6,
+       "minutes": 27.1
+      },
+      {
+       "region": "East",
+       "distance_km": 11.7,
+       "minutes": 29.9
+      },
+      {
+       "region": "East",
+       "distance_km": 17.4,
+       "minutes": 48.2
+      },
+      {
+       "region": "East",
+       "distance_km": 15.9,
+       "minutes": 37.3
+      },
+      {
+       "region": "East",
+       "distance_km": 18.9,
+       "minutes": 45.0
+      },
+      {
+       "region": "East",
+       "distance_km": 27.1,
+       "minutes": 62.4
+      },
+      {
+       "region": "East",
+       "distance_km": 23.6,
+       "minutes": 61.0
+      },
+      {
+       "region": "East",
+       "distance_km": 12.4,
+       "minutes": 26.2
+      },
+      {
+       "region": "East",
+       "distance_km": 12.6,
+       "minutes": 36.2
+      },
+      {
+       "region": "West",
+       "distance_km": 2.8,
+       "minutes": 14.4
+      },
+      {
+       "region": "West",
+       "distance_km": 3.0,
+       "minutes": 12.0
+      },
+      {
+       "region": "West",
+       "distance_km": 10.9,
+       "minutes": 33.5
+      },
+      {
+       "region": "West",
+       "distance_km": 2.5,
+       "minutes": 12.6
+      },
+      {
+       "region": "West",
+       "distance_km": 3.9,
+       "minutes": 13.9
+      },
+      {
+       "region": "West",
+       "distance_km": 11.5,
+       "minutes": 40.9
+      },
+      {
+       "region": "West",
+       "distance_km": 18.8,
+       "minutes": 52.3
+      },
+      {
+       "region": "West",
+       "distance_km": 5.3,
+       "minutes": 17.2
+      },
+      {
+       "region": "West",
+       "distance_km": 11.6,
+       "minutes": 36.6
+      },
+      {
+       "region": "West",
+       "distance_km": 4.6,
+       "minutes": 22.8
+      },
+      {
+       "region": "West",
+       "distance_km": 14.5,
+       "minutes": 30.0
+      },
+      {
+       "region": "West",
+       "distance_km": 15.0,
+       "minutes": 43.2
+      },
+      {
+       "region": "West",
+       "distance_km": 10.9,
+       "minutes": 32.3
+      },
+      {
+       "region": "West",
+       "distance_km": 8.7,
+       "minutes": 26.8
+      },
+      {
+       "region": "West",
+       "distance_km": 1.7,
+       "minutes": 6.1
+      }
+     ]
+    },
+    "facet": {
+     "column": {
+      "field": "region",
+      "type": "nominal",
+      "title": null
+     }
+    },
+    "spec": {
+     "width": 130,
+     "height": 160,
+     "mark": {
+      "type": "point",
+      "filled": true,
+      "opacity": 0.7
+     },
+     "encoding": {
+      "x": {
+       "field": "distance_km",
+       "type": "quantitative",
+       "title": "Distance (km)"
+      },
+      "y": {
+       "field": "minutes",
+       "type": "quantitative",
+       "title": "Minutes"
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "density",
+   "about": "A density transform per group, drawn as areas with a legend.",
+   "spec": {
+    "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+    "title": "Commute times",
+    "data": {
+     "values": [
+      {
+       "city": "Lakeside",
+       "minutes": 31.0
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 21.8
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 28.5
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 30.0
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 31.2
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 25.2
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 35.9
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 22.4
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 22.5
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 19.6
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 21.6
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 26.7
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 25.0
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 16.7
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 25.0
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 18.7
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 25.8
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 34.8
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 35.7
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 22.9
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 27.8
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 13.6
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 23.7
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 19.7
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 18.4
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 23.4
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 25.4
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 24.3
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 23.1
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 28.6
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 18.7
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 9.9
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 10.7
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 28.6
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 38.9
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 22.9
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 21.2
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 27.2
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 24.6
+      },
+      {
+       "city": "Lakeside",
+       "minutes": 27.9
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 36.6
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 45.1
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 47.0
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 22.9
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 20.0
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 34.7
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 34.2
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 29.4
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 22.5
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 16.3
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 36.0
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 18.3
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 27.4
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 33.8
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 35.0
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 25.2
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 40.5
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 10.2
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 25.8
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 38.6
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 46.7
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 28.3
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 35.3
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 37.1
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 44.4
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 48.9
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 34.8
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 28.3
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 44.7
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 10.6
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 28.4
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 26.0
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 28.5
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 31.6
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 56.8
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 35.1
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 26.5
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 24.1
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 41.8
+      },
+      {
+       "city": "Hilltop",
+       "minutes": 29.1
+      },
+      {
+       "city": "Old Town",
+       "minutes": 23.2
+      },
+      {
+       "city": "Old Town",
+       "minutes": 12.6
+      },
+      {
+       "city": "Old Town",
+       "minutes": 18.7
+      },
+      {
+       "city": "Old Town",
+       "minutes": 21.0
+      },
+      {
+       "city": "Old Town",
+       "minutes": 17.2
+      },
+      {
+       "city": "Old Town",
+       "minutes": 20.9
+      },
+      {
+       "city": "Old Town",
+       "minutes": 15.3
+      },
+      {
+       "city": "Old Town",
+       "minutes": 16.4
+      },
+      {
+       "city": "Old Town",
+       "minutes": 16.1
+      },
+      {
+       "city": "Old Town",
+       "minutes": 19.0
+      },
+      {
+       "city": "Old Town",
+       "minutes": 21.2
+      },
+      {
+       "city": "Old Town",
+       "minutes": 16.0
+      },
+      {
+       "city": "Old Town",
+       "minutes": 12.9
+      },
+      {
+       "city": "Old Town",
+       "minutes": 19.4
+      },
+      {
+       "city": "Old Town",
+       "minutes": 21.4
+      },
+      {
+       "city": "Old Town",
+       "minutes": 15.6
+      },
+      {
+       "city": "Old Town",
+       "minutes": 22.1
+      },
+      {
+       "city": "Old Town",
+       "minutes": 15.7
+      },
+      {
+       "city": "Old Town",
+       "minutes": 13.2
+      },
+      {
+       "city": "Old Town",
+       "minutes": 17.0
+      },
+      {
+       "city": "Old Town",
+       "minutes": 22.3
+      },
+      {
+       "city": "Old Town",
+       "minutes": 18.5
+      },
+      {
+       "city": "Old Town",
+       "minutes": 18.1
+      },
+      {
+       "city": "Old Town",
+       "minutes": 18.3
+      },
+      {
+       "city": "Old Town",
+       "minutes": 18.7
+      },
+      {
+       "city": "Old Town",
+       "minutes": 15.7
+      },
+      {
+       "city": "Old Town",
+       "minutes": 11.7
+      },
+      {
+       "city": "Old Town",
+       "minutes": 19.1
+      },
+      {
+       "city": "Old Town",
+       "minutes": 14.7
+      },
+      {
+       "city": "Old Town",
+       "minutes": 16.8
+      },
+      {
+       "city": "Old Town",
+       "minutes": 12.9
+      },
+      {
+       "city": "Old Town",
+       "minutes": 17.4
+      },
+      {
+       "city": "Old Town",
+       "minutes": 18.4
+      },
+      {
+       "city": "Old Town",
+       "minutes": 16.1
+      },
+      {
+       "city": "Old Town",
+       "minutes": 15.2
+      },
+      {
+       "city": "Old Town",
+       "minutes": 16.9
+      },
+      {
+       "city": "Old Town",
+       "minutes": 16.8
+      },
+      {
+       "city": "Old Town",
+       "minutes": 24.8
+      },
+      {
+       "city": "Old Town",
+       "minutes": 12.9
+      },
+      {
+       "city": "Old Town",
+       "minutes": 17.8
+      }
+     ]
+    },
+    "transform": [
+     {
+      "density": "minutes",
+      "groupby": [
+       "city"
+      ],
+      "extent": [
+       0,
+       60
+      ],
+      "steps": 60
+     }
+    ],
+    "mark": {
+     "type": "area",
+     "opacity": 0.45
+    },
+    "encoding": {
+     "x": {
+      "field": "value",
+      "type": "quantitative",
+      "title": "Minutes"
+     },
+     "y": {
+      "field": "density",
+      "type": "quantitative",
+      "title": "Density",
+      "stack": null
+     },
+     "color": {
+      "field": "city",
+      "type": "nominal",
+      "title": "City"
+     }
+    }
+   }
+  },
+  {
+   "name": "slider",
+   "about": "A parameter bound to a range input (no page here, so it keeps its value) and a regression line.",
+   "spec": {
+    "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+    "title": "Practice hours and match score",
+    "data": {
+     "values": [
+      {
+       "player": "P00",
+       "score": 76.0,
+       "hours": 36.6
+      },
+      {
+       "player": "P01",
+       "score": 44.3,
+       "hours": 24.9
+      },
+      {
+       "player": "P02",
+       "score": 50.6,
+       "hours": 21.0
+      },
+      {
+       "player": "P03",
+       "score": 69.3,
+       "hours": 18.6
+      },
+      {
+       "player": "P04",
+       "score": 53.3,
+       "hours": 19.6
+      },
+      {
+       "player": "P05",
+       "score": 94.2,
+       "hours": 28.3
+      },
+      {
+       "player": "P06",
+       "score": 87.7,
+       "hours": 37.7
+      },
+      {
+       "player": "P07",
+       "score": 26.0,
+       "hours": 22.8
+      },
+      {
+       "player": "P08",
+       "score": 94.3,
+       "hours": 33.8
+      },
+      {
+       "player": "P09",
+       "score": 13.7,
+       "hours": 5.7
+      },
+      {
+       "player": "P10",
+       "score": 44.2,
+       "hours": 3.8
+      },
+      {
+       "player": "P11",
+       "score": 24.1,
+       "hours": 3.9
+      },
+      {
+       "player": "P12",
+       "score": 66.9,
+       "hours": 31.6
+      },
+      {
+       "player": "P13",
+       "score": 89.7,
+       "hours": 7.0
+      },
+      {
+       "player": "P14",
+       "score": 71.6,
+       "hours": 26.8
+      },
+      {
+       "player": "P15",
+       "score": 14.3,
+       "hours": 35.4
+      },
+      {
+       "player": "P16",
+       "score": 96.8,
+       "hours": 9.6
+      },
+      {
+       "player": "P17",
+       "score": 95.3,
+       "hours": 16.5
+      },
+      {
+       "player": "P18",
+       "score": 48.7,
+       "hours": 39.6
+      },
+      {
+       "player": "P19",
+       "score": 83.2,
+       "hours": 7.3
+      },
+      {
+       "player": "P20",
+       "score": 43.2,
+       "hours": 21.1
+      },
+      {
+       "player": "P21",
+       "score": 33.9,
+       "hours": 8.6
+      },
+      {
+       "player": "P22",
+       "score": 31.9,
+       "hours": 29.2
+      },
+      {
+       "player": "P23",
+       "score": 1.9,
+       "hours": 22.6
+      },
+      {
+       "player": "P24",
+       "score": 44.0,
+       "hours": 1.7
+      },
+      {
+       "player": "P25",
+       "score": 33.1,
+       "hours": 25.3
+      },
+      {
+       "player": "P26",
+       "score": 51.2,
+       "hours": 3.5
+      },
+      {
+       "player": "P27",
+       "score": 98.5,
+       "hours": 31.7
+      },
+      {
+       "player": "P28",
+       "score": 97.2,
+       "hours": 5.1
+      },
+      {
+       "player": "P29",
+       "score": 26.6,
+       "hours": 2.5
+      }
+     ]
+    },
+    "params": [
+     {
+      "name": "cutoff",
+      "value": 50,
+      "bind": {
+       "input": "range",
+       "min": 0,
+       "max": 100,
+       "step": 1
+      }
+     }
+    ],
+    "layer": [
+     {
+      "mark": {
+       "type": "point",
+       "filled": true,
+       "size": 60
+      },
+      "encoding": {
+       "x": {
+        "field": "hours",
+        "type": "quantitative",
+        "title": "Practice (hours a week)"
+       },
+       "y": {
+        "field": "score",
+        "type": "quantitative",
+        "title": "Match score"
+       },
+       "color": {
+        "condition": {
+         "test": "datum.score >= cutoff",
+         "value": "#2f6db5"
+        },
+        "value": "#b9b4aa"
+       }
+      }
+     },
+     {
+      "mark": {
+       "type": "rule",
+       "strokeDash": [
+        4,
+        3
+       ]
+      },
+      "encoding": {
+       "y": {
+        "datum": {
+         "expr": "cutoff"
+        },
+        "type": "quantitative"
+       }
+      }
+     },
+     {
+      "mark": {
+       "type": "line",
+       "color": "#888"
+      },
+      "transform": [
+       {
+        "regression": "score",
+        "on": "hours"
+       }
+      ],
+      "encoding": {
+       "x": {
+        "field": "hours",
+        "type": "quantitative"
+       },
+       "y": {
+        "field": "score",
+        "type": "quantitative"
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "labels",
+   "about": "A full Vega spec with the label transform, which draws the points into the small canvas to keep labels off them.",
+   "spec": {
+    "$schema": "https://vega.github.io/schema/vega/v6.json",
+    "width": 360,
+    "height": 240,
+    "padding": 5,
+    "title": {
+     "text": "Named points"
+    },
+    "data": [
+     {
+      "name": "points",
+      "values": [
+       {
+        "name": "Panene",
+        "x": 45.2,
+        "y": 35.2
+       },
+       {
+        "name": "Panero",
+        "x": 18.5,
+        "y": 30.5
+       },
+       {
+        "name": "Milone",
+        "x": 61.4,
+        "y": 55.5
+       },
+       {
+        "name": "Feroka",
+        "x": 81.0,
+        "y": 72.3
+       },
+       {
+        "name": "Sonero",
+        "x": 59.5,
+        "y": 54.8
+       },
+       {
+        "name": "Paloka",
+        "x": 62.3,
+        "y": 44.4
+       },
+       {
+        "name": "Radika",
+        "x": 3.6,
+        "y": 23.5
+       },
+       {
+        "name": "Rapara",
+        "x": 59.1,
+        "y": 47.6
+       },
+       {
+        "name": "Nekaro",
+        "x": 64.0,
+        "y": 69.7
+       },
+       {
+        "name": "Palofe",
+        "x": 40.7,
+        "y": 51.1
+       },
+       {
+        "name": "Rapatu",
+        "x": 25.4,
+        "y": 46.6
+       },
+       {
+        "name": "Lotuso",
+        "x": 10.8,
+        "y": 28.6
+       },
+       {
+        "name": "Karoka",
+        "x": 6.7,
+        "y": 28.7
+       },
+       {
+        "name": "Sofeso",
+        "x": 5.2,
+        "y": 43.2
+       },
+       {
+        "name": "Dirora",
+        "x": 42.0,
+        "y": 46.5
+       },
+       {
+        "name": "Vekaso",
+        "x": 8.7,
+        "y": 18.2
+       },
+       {
+        "name": "Lomira",
+        "x": 75.8,
+        "y": 65.1
+       },
+       {
+        "name": "Nemiro",
+        "x": 46.5,
+        "y": 46.6
+       },
+       {
+        "name": "Nepara",
+        "x": 55.9,
+        "y": 68.9
+       },
+       {
+        "name": "Soloso",
+        "x": 41.9,
+        "y": 43.7
+       },
+       {
+        "name": "Rakatu",
+        "x": 42.1,
+        "y": 61.3
+       },
+       {
+        "name": "Karami",
+        "x": 59.3,
+        "y": 37.2
+       },
+       {
+        "name": "Dirodi",
+        "x": 39.4,
+        "y": 65.6
+       },
+       {
+        "name": "Tukadi",
+        "x": 21.3,
+        "y": 48.8
+       }
+      ]
+     }
+    ],
+    "scales": [
+     {
+      "name": "x",
+      "type": "linear",
+      "domain": {
+       "data": "points",
+       "field": "x"
+      },
+      "range": "width",
+      "nice": true,
+      "zero": false
+     },
+     {
+      "name": "y",
+      "type": "linear",
+      "domain": {
+       "data": "points",
+       "field": "y"
+      },
+      "range": "height",
+      "nice": true,
+      "zero": false
+     }
+    ],
+    "axes": [
+     {
+      "orient": "bottom",
+      "scale": "x",
+      "title": "Effort"
+     },
+     {
+      "orient": "left",
+      "scale": "y",
+      "title": "Yield"
+     }
+    ],
+    "marks": [
+     {
+      "name": "dots",
+      "type": "symbol",
+      "from": {
+       "data": "points"
+      },
+      "encode": {
+       "enter": {
+        "x": {
+         "scale": "x",
+         "field": "x"
+        },
+        "y": {
+         "scale": "y",
+         "field": "y"
+        },
+        "size": {
+         "value": 50
+        },
+        "fill": {
+         "value": "#2f6db5"
+        }
+       }
+      }
+     },
+     {
+      "type": "text",
+      "from": {
+       "data": "dots"
+      },
+      "encode": {
+       "enter": {
+        "text": {
+         "field": "datum.name"
+        },
+        "fontSize": {
+         "value": 11
+        },
+        "fill": {
+         "value": "#333"
+        }
+       }
+      },
+      "transform": [
+       {
+        "type": "label",
+        "size": {
+         "signal": "[width, height]"
+        },
+        "anchor": [
+         "right",
+         "left",
+         "top",
+         "bottom"
+        ],
+        "offset": [
+         3
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "tree",
+   "about": "A full Vega tree: stratify, a tidy tree layout, link paths and node labels.",
+   "spec": {
+    "$schema": "https://vega.github.io/schema/vega/v6.json",
+    "width": 360,
+    "height": 200,
+    "padding": 5,
+    "data": [
+     {
+      "name": "tree",
+      "values": [
+       {
+        "id": 1,
+        "name": "Kitchen"
+       },
+       {
+        "id": 2,
+        "parent": 1,
+        "name": "Stove"
+       },
+       {
+        "id": 3,
+        "parent": 1,
+        "name": "Sink"
+       },
+       {
+        "id": 4,
+        "parent": 2,
+        "name": "Kettle"
+       },
+       {
+        "id": 5,
+        "parent": 2,
+        "name": "Pan"
+       },
+       {
+        "id": 6,
+        "parent": 3,
+        "name": "Sponge"
+       },
+       {
+        "id": 7,
+        "parent": 3,
+        "name": "Rack"
+       },
+       {
+        "id": 8,
+        "parent": 1,
+        "name": "Pantry"
+       },
+       {
+        "id": 9,
+        "parent": 8,
+        "name": "Flour"
+       }
+      ],
+      "transform": [
+       {
+        "type": "stratify",
+        "key": "id",
+        "parentKey": "parent"
+       },
+       {
+        "type": "tree",
+        "method": "tidy",
+        "size": [
+         {
+          "signal": "height"
+         },
+         {
+          "signal": "width - 80"
+         }
+        ],
+        "as": [
+         "y",
+         "x",
+         "depth",
+         "children"
+        ]
+       }
+      ]
+     },
+     {
+      "name": "links",
+      "source": "tree",
+      "transform": [
+       {
+        "type": "treelinks"
+       },
+       {
+        "type": "linkpath",
+        "orient": "horizontal",
+        "shape": "diagonal"
+       }
+      ]
+     }
+    ],
+    "marks": [
+     {
+      "type": "path",
+      "from": {
+       "data": "links"
+      },
+      "encode": {
+       "update": {
+        "path": {
+         "field": "path"
+        },
+        "stroke": {
+         "value": "#bbb"
+        }
+       }
+      }
+     },
+     {
+      "type": "symbol",
+      "from": {
+       "data": "tree"
+      },
+      "encode": {
+       "enter": {
+        "size": {
+         "value": 80
+        },
+        "fill": {
+         "value": "#2f6db5"
+        }
+       },
+       "update": {
+        "x": {
+         "field": "x"
+        },
+        "y": {
+         "field": "y"
+        }
+       }
+      }
+     },
+     {
+      "type": "text",
+      "from": {
+       "data": "tree"
+      },
+      "encode": {
+       "enter": {
+        "text": {
+         "field": "name"
+        },
+        "fontSize": {
+         "value": 10
+        },
+        "baseline": {
+         "value": "middle"
+        }
+       },
+       "update": {
+        "x": {
+         "field": "x"
+        },
+        "y": {
+         "field": "y"
+        },
+        "dx": {
+         "value": 7
+        }
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "name": "invalid",
+   "about": "A Vega-Lite spec with a mark type that does not exist: compiling fails with Vega-Lite's own message.",
+   "spec": {
+    "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+    "data": {
+     "values": [
+      {
+       "fruit": "Apples",
+       "kg": 38,
+       "price": 3.93
+      },
+      {
+       "fruit": "Pears",
+       "kg": 93,
+       "price": 2.89
+      },
+      {
+       "fruit": "Plums",
+       "kg": 124,
+       "price": 4.57
+      }
+     ]
+    },
+    "mark": "bars",
+    "encoding": {
+     "x": {
+      "field": "fruit",
+      "type": "nominal"
+     },
+     "y": {
+      "field": "kg",
+      "type": "quantitative"
+     }
+    }
+   }
+  },
+  {
+   "name": "missing-field",
+   "about": "Fields the data does not have: compiles and runs, but no mark draws anything.",
+   "spec": {
+    "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+    "data": {
+     "values": [
+      {
+       "fruit": "Apples",
+       "kg": 38,
+       "price": 3.93
+      },
+      {
+       "fruit": "Pears",
+       "kg": 93,
+       "price": 2.89
+      },
+      {
+       "fruit": "Plums",
+       "kg": 124,
+       "price": 4.57
+      }
+     ]
+    },
+    "mark": "point",
+    "encoding": {
+     "x": {
+      "field": "weight",
+      "type": "quantitative"
+     },
+     "y": {
+      "field": "cost",
+      "type": "quantitative"
+     }
+    }
+   }
+  },
+  {
+   "name": "data-url",
+   "about": "Data named by address: there is no network, so loading fails and Vega reports it.",
+   "spec": {
+    "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+    "data": {
+     "url": "https://example.org/data.csv"
+    },
+    "mark": "point",
+    "encoding": {
+     "x": {
+      "field": "a",
+      "type": "quantitative"
+     },
+     "y": {
+      "field": "b",
+      "type": "quantitative"
+     }
+    }
+   }
+  },
+  {
+   "name": "bad-signal",
+   "about": "A Vega spec whose expression calls a function that does not exist: parsing fails.",
+   "spec": {
+    "$schema": "https://vega.github.io/schema/vega/v6.json",
+    "width": 100,
+    "height": 100,
+    "signals": [
+     {
+      "name": "s",
+      "update": "nosuchfunction(1)"
+     }
+    ],
+    "marks": [
+     {
+      "type": "rect",
+      "encode": {
+       "enter": {
+        "x": {
+         "value": 0
+        },
+        "y": {
+         "value": 0
+        },
+        "width": {
+         "signal": "s"
+        },
+        "height": {
+         "value": 10
+        }
+       }
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

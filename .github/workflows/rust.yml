@@ -317,6 +317,14 @@ jobs:
           node --test scripts/check-harness-decoupling.test.mjs
           node scripts/check-harness-decoupling.mjs
 
+      # The figure worker's vega role is held to Node: engine-cases.node.json is what Node draws
+      # for every case of engine-cases.json with the same files the worker loads into Boa, and
+      # tests/vega_dry_run.rs holds Boa's answers equal to it. This fails when a case, the shims,
+      # dry.js or a vendored library changed and the reference was not written again. Node only,
+      # nothing installed, under a second.
+      - name: Vega dry run reference is current
+        run: node scripts/figure-vega-reference.mjs --check
+
       # The BRXT adapter kit's own tests (scripts/brxt-adapter-kit/tests; see
       # docs/extensions/brxt-adapter-kit.md#tests). Every adapter extension
       # vendors the kit, so a change to it reaches every adapter's next release.

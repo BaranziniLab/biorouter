@@ -1,0 +1,347 @@
+//! The figure worker's vega role against Node: every case of `engine-cases.json`, drawn in Boa, gives the answer
+//! `scripts/figure-vega-reference.mjs` recorded from Node in `engine-cases.node.json`, field by field. Also: the
+//! spawned worker is the same code path, a spec that never settles is stopped, the vega context refuses code made
+//! from strings, and the published Vega-Lite still fails in Boa, which is why the worker loads the lowered build.
+//!
+//! This binary is its own worker: the constructor below answers `__br-figure-worker vega` before the harness
+//! starts, as `biorouterd`'s `main` does, so the spawned worker is the real code path with no binary to build.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use biorouter::figure_worker::{self, Role, LOOP, WORKER_MARKER};
+use biorouter_mcp::autovisualiser::plot_runner::{self, Runner};
+use serde_json::{json, Value};
+
+biorouter::keep_this_test_binary_off_the_os_credential_store!();
+
+#[ctor::ctor]
+fn answer_the_worker_role() {
+    figure_worker::run_if_invoked();
+}
+
+fn figure_folder() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../biorouter-mcp/src/autovisualiser/figure")
+}
+
+fn read_json(path: PathBuf) -> Value {
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    serde_json::from_str(&text).unwrap()
+}
+
+/// `[(name, spec)]` from `engine-cases.json`.
+fn cases() -> Vec<(String, Value)> {
+    let file = read_json(figure_folder().join("vega/engine-cases.json"));
+    file["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|case| {
+            (
+                case["name"].as_str().unwrap().to_owned(),
+                case["spec"].clone(),
+            )
+        })
+        .collect()
+}
+
+/// Node's recorded answers: `{published: {case, answer}, cases: {name: answer}}`.
+fn node() -> Value {
+    read_json(figure_folder().join("vega/engine-cases.node.json"))
+}
+
+fn spec_of(name: &str) -> Value {
+    cases()
+        .into_iter()
+        .find(|(case, _)| case == name)
+        .unwrap_or_else(|| panic!("no case {name}"))
+        .1
+}
+
+fn dry(spec: &Value) -> Result<Value, String> {
+    figure_worker::dry_vega(&spec.to_string()).map(|text| serde_json::from_str(&text).unwrap())
+}
+
+/// Where `boa` and `node` differ, as paths into the answer (`marks.symbol[3][1]: 12.5 != 12.6`). Numbers are
+/// compared as numbers, so `2` and `2.0` are one value; everything else must be equal as JSON.
+fn differences(boa: &Value, node: &Value) -> Vec<String> {
+    fn walk(boa: &Value, node: &Value, at: &str, out: &mut Vec<String>) {
+        match (boa, node) {
+            (Value::Object(b), Value::Object(n)) => {
+                let keys: BTreeSet<&String> = b.keys().chain(n.keys()).collect();
+                for key in keys {
+                    let path = if at.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{at}.{key}")
+                    };
+                    match (b.get(key), n.get(key)) {
+                        (Some(b), Some(n)) => walk(b, n, &path, out),
+                        (Some(_), None) => out.push(format!("{path}: only in Boa's answer")),
+                        (None, _) => out.push(format!("{path}: only in Node's answer")),
+                    }
+                }
+            }
+            (Value::Array(b), Value::Array(n)) => {
+                if b.len() != n.len() {
+                    out.push(format!("{at}: {} items != {} items", b.len(), n.len()));
+                }
+                for (i, (b, n)) in b.iter().zip(n).enumerate() {
+                    walk(b, n, &format!("{at}[{i}]"), out);
+                }
+            }
+            (Value::Number(b), Value::Number(n)) if b.as_f64() == n.as_f64() => {}
+            (b, n) if b == n => {}
+            (b, n) => out.push(format!("{at}: {b} != {n}")),
+        }
+    }
+    let mut out = Vec::new();
+    walk(boa, node, "", &mut out);
+    out
+}
+
+/// The heart of it: each case drawn in Boa equals Node's answer. The cases run a few at a time, each in a fresh
+/// context, as the worker runs one spec in a fresh process.
+#[test]
+fn every_engine_case_draws_in_boa_as_it_draws_in_node() {
+    let cases = cases();
+    let node = node();
+    let recorded: BTreeSet<&str> = node["cases"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let named: BTreeSet<&str> = cases.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        recorded, named,
+        "engine-cases.node.json is stale: run node scripts/figure-vega-reference.mjs"
+    );
+    let lanes = std::thread::available_parallelism()
+        .map_or(2, |n| n.get())
+        .clamp(1, 6);
+    let next = Mutex::new(cases.iter());
+    let found: Vec<(String, Vec<String>)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..lanes)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut found = Vec::new();
+                    loop {
+                        let Some((name, spec)) = next.lock().unwrap().next() else {
+                            return found;
+                        };
+                        let differ = match dry(spec) {
+                            Ok(boa) => differences(&boa, &node["cases"][name.as_str()]),
+                            Err(sentence) => vec![format!("stopped: {sentence}")],
+                        };
+                        found.push((name.clone(), differ));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap())
+            .collect()
+    });
+    assert_eq!(found.len(), cases.len());
+    let failed: Vec<String> = found
+        .into_iter()
+        .filter(|(_, differ)| !differ.is_empty())
+        .map(|(name, differ)| {
+            let shown: Vec<&String> = differ.iter().take(12).collect();
+            format!("{name} ({} differences): {shown:#?}", differ.len())
+        })
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "Boa and Node differ:\n{}",
+        failed.join("\n")
+    );
+}
+
+/// The cases between them reach every way a figure ends: drawn, refused by Vega-Lite, refused by Vega's parser,
+/// warned about, and run with nothing drawn. A case list that lost one would test less with nothing failing.
+#[test]
+fn the_engine_cases_reach_every_ending() {
+    let node = node();
+    let answers: Vec<&Value> = node["cases"].as_object().unwrap().values().collect();
+    let kinds: BTreeSet<String> = answers
+        .iter()
+        .flat_map(|answer| answer["problems"].as_array().unwrap())
+        .map(|problem| {
+            format!(
+                "{}:{}",
+                problem["level"].as_str().unwrap(),
+                problem["kind"].as_str().unwrap()
+            )
+        })
+        .collect();
+    for kind in ["error:compile", "error:parse", "check:vega"] {
+        assert!(kinds.contains(kind), "no case ends with {kind}: {kinds:?}");
+    }
+    assert!(answers.iter().any(|a| a["drawn"] == true));
+    assert!(answers.iter().any(|a| a["drawn"] == false
+        && a["problems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["level"] != "error")));
+    // The label transform drew into the small canvas and placed labels.
+    assert!(
+        node["cases"]["labels"]["marks"]["text"]
+            .as_array()
+            .unwrap()
+            .len()
+            > 10
+    );
+}
+
+/// One case through the spawned worker, the path a chat takes: the process, the pipe and the parent's reader.
+#[tokio::test]
+async fn a_case_drawn_by_the_spawned_worker_matches_node() {
+    let exe = std::env::current_exe().unwrap();
+    let spawned: Arc<Runner> =
+        Arc::new(move |spec: &str| figure_worker::spawn_vega_worker(&exe, spec));
+    let spec = spec_of("layered");
+    let node = node();
+    let expected = &node["cases"]["layered"];
+    let read = plot_runner::scoped_vega(Some(spawned), plot_runner::run_vega(&spec))
+        .await
+        .expect("the worker started")
+        .expect("the worker answered");
+    assert!(read.drawn);
+    assert_eq!(read.receipt, expected["receipt"].as_str().unwrap());
+    assert_eq!(read.counts, expected["counts"]);
+    assert!(differences(&read.marks, &expected["marks"]).is_empty());
+    assert!(differences(&read.seen, &expected["seen"]).is_empty());
+    assert!(read.problems.is_empty());
+}
+
+/// A spec that never settles: one data loop of a billion turns is ended by the loop limit, in this process and
+/// through the worker; a worker that is still loading when its time is up is told the time sentence.
+#[test]
+fn a_spec_that_never_settles_is_stopped() {
+    let endless = json!({
+        "$schema": "https://vega.github.io/schema/vega/v6.json",
+        "data": [{"name": "n", "transform": [{"type": "sequence", "start": 0, "stop": 1_000_000_000}]}],
+        "marks": [{"type": "symbol", "from": {"data": "n"}}]
+    });
+    assert_eq!(dry(&endless), Err(LOOP.to_owned()));
+    let exe = std::env::current_exe().unwrap();
+    let spawned = figure_worker::spawn_vega_worker(&exe, &endless.to_string());
+    assert_eq!(spawned, Some(Err(LOOP.to_owned())));
+
+    let limit = Duration::from_millis(50);
+    let late =
+        figure_worker::spawn_role_within(&exe, Role::Vega, &spec_of("tree").to_string(), limit);
+    assert_eq!(late, Some(Err(figure_worker::timed_out(limit))));
+}
+
+/// The vega context keeps the sandbox: no `eval`, no `Function`, whichever way they are reached, and nothing of
+/// the host. Vega's own expressions run through vega-interpreter, which is why the cases that filter and test
+/// (`layered`, `slider`) draw at all. One context, since building one takes seconds in a debug build.
+#[test]
+fn eval_and_function_are_refused_in_the_vega_context() {
+    let ran = figure_worker::in_vega_context(
+        None,
+        r#"JSON.stringify({
+          refused: [
+            () => eval('1 + 1'),
+            () => (0, eval)('1 + 1'),
+            () => Function('return 1')(),
+            () => new Function('return 1')(),
+            () => (function () {}).constructor('return 1')(),
+            () => (async function () {}).constructor('return 1'),
+          ].map((f) => { try { f(); return 'ran'; } catch (e) { return String(e.message); } }),
+          interpreter: typeof vegaInterpreter.expressionInterpreter.encode,
+          outside: [typeof fetch, typeof require, typeof process, typeof XMLHttpRequest].join(),
+        })"#,
+    )
+    .unwrap();
+    let ran: Value = serde_json::from_str(&ran).unwrap();
+    let refused = "eval and dynamic Function compilation are disabled";
+    assert_eq!(ran["refused"], json!(vec![refused; 6]), "{ran}");
+    assert_eq!(ran["interpreter"], "function");
+    assert_eq!(ran["outside"], "undefined,undefined,undefined,undefined");
+}
+
+/// The worker takes exactly a role and nothing after it.
+#[test]
+fn the_vega_role_with_anything_after_it_exits_2() {
+    let exe = std::env::current_exe().unwrap();
+    for args in [
+        vec![WORKER_MARKER, "vega", "extra"],
+        vec![WORKER_MARKER, "plot", "vega"],
+        vec![WORKER_MARKER, "vegas"],
+        vec![WORKER_MARKER],
+    ] {
+        let status = Command::new(&exe)
+            .args(&args)
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(2), "{args:?}");
+    }
+}
+
+/// Where Node and Boa disagree on purpose. The published `vega-lite.min.js` declares class fields Boa reads as
+/// used before they are set, so loading it throws; Node draws the same case with it exactly as with the lowered
+/// build. When a Boa update loads it, the worker can load the published file, and this test says so.
+#[test]
+fn the_published_vega_lite_still_fails_in_boa() {
+    let published = figure_folder().join("lib/vega-lite/upstream/vega-lite.min.js");
+    let published = std::fs::read_to_string(published).unwrap();
+    let loaded = figure_worker::in_vega_context(Some(&published), "typeof vegaLite.compile");
+    let error = loaded.expect_err("the published Vega-Lite now loads in Boa");
+    assert!(
+        error.starts_with("loading: ReferenceError") && error.contains("uninitialized binding"),
+        "{error}"
+    );
+    // The lowered build loads, and Node drew the published one.
+    assert_eq!(
+        figure_worker::in_vega_context(None, "typeof vegaLite.compile"),
+        Ok("function".to_owned())
+    );
+    let node = node();
+    let first = node["published"]["case"].as_str().unwrap();
+    assert_eq!(node["published"]["answer"]["drawn"], true);
+    assert!(differences(&node["published"]["answer"], &node["cases"][first]).is_empty());
+}
+
+/// The comparison is not vacuous: a changed, missing or extra field in the reference is found, at its path.
+#[test]
+fn a_changed_reference_field_fails_the_comparison() {
+    let node = node();
+    let answer = &node["cases"]["layered"];
+    assert!(differences(answer, answer).is_empty());
+
+    let mut changed = answer.clone();
+    let x = changed["marks"]["symbol"][3][0].as_f64().unwrap();
+    changed["marks"]["symbol"][3][0] = json!(x + 0.1);
+    changed["receipt"] = json!("Drawn: something else.");
+    changed["counts"].as_object_mut().unwrap().remove("symbol");
+    changed["seen"]["texts"].as_array_mut().unwrap().pop();
+    changed["extra"] = json!(1);
+    let found = differences(answer, &changed);
+    let paths: Vec<&str> = found.iter().map(|d| d.split(':').next().unwrap()).collect();
+    assert_eq!(
+        paths,
+        [
+            "counts.symbol",
+            "extra",
+            "marks.symbol[3][0]",
+            "receipt",
+            "seen.texts"
+        ],
+        "{found:#?}"
+    );
+    // 2 and 2.0 are one number.
+    assert!(differences(&json!({"a": 2}), &json!({"a": 2.0})).is_empty());
+}

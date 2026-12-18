@@ -8,10 +8,14 @@
 //!
 //! With no runner installed (this crate used as a library, or a test that asks for none), a plot is still drawn:
 //! its page says what was drawn, and a look is judged as a custom figure's is.
+//!
+//! A Vega-Lite or Vega spec is dry-run the same way by the worker's `vega` role ([`run_vega`]): compiled, parsed
+//! and run in a headless view, its scenegraph read back as a [`VegaAnswer`]. The worker loads the three scripts
+//! below around the vendored libraries (`figure_libraries`).
 
 use std::sync::{Arc, OnceLock};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// A dry run: the call's `data` as JSON text in, the worker's answer as JSON text out, or the sentence the model
@@ -94,12 +98,7 @@ impl Answer {
             ),
             _ => json!({}),
         };
-        let receipt = if raw.receipt.chars().count() > MAX_RECEIPT {
-            let cut: String = raw.receipt.chars().take(MAX_RECEIPT).collect();
-            format!("{cut} ...")
-        } else {
-            raw.receipt
-        };
+        let receipt = cut(&raw.receipt, MAX_RECEIPT);
         Ok(Self {
             drawn: raw.drawn && !receipt.starts_with(NOT_DRAWN),
             receipt,
@@ -120,13 +119,174 @@ pub const STOPPED: &str =
 /// The dry run of one call's data, or `None` with no runner. An `Err` is the sentence a stopped run is told.
 pub async fn dry(data: &Value) -> Option<Result<Answer, String>> {
     let runner = current()?;
-    let text = data.to_string();
-    let ran = tokio::task::spawn_blocking(move || runner(&text)).await;
-    match ran {
-        Ok(None) => None,
-        Ok(Some(Ok(answer))) => Some(Answer::read(&answer)),
-        Ok(Some(Err(sentence))) => Some(Err(sentence)),
+    match ran(runner, data.to_string()).await? {
+        Ok(answer) => Some(Answer::read(&answer)),
+        Err(sentence) => Some(Err(sentence)),
+    }
+}
+
+/// `runner` on `text` off the async threads: `None` when it could not start, `Err` the sentence a stopped run is
+/// told.
+async fn ran(runner: Arc<Runner>, text: String) -> Option<Result<String, String>> {
+    match tokio::task::spawn_blocking(move || runner(&text)).await {
+        Ok(ran) => ran,
         Err(_) => Some(Err(STOPPED.to_owned())),
+    }
+}
+
+/// What the worker's `vega` role loads before the libraries: what Boa lacks (a console that keeps nothing,
+/// `performance.now`, timers the host runs, `structuredClone`, `String.prototype.substr`, `escape`).
+pub const VEGA_SHIMS: &str = include_str!("figure/vega/shims.js");
+/// ... a small software canvas, for the label transform only.
+pub const VEGA_CANVAS_SHIM: &str = include_str!("figure/vega/canvas-shim.js");
+/// ... and after them, the dry run: a function of the font width table returning `{start(spec), take()}`.
+pub const VEGA_DRY: &str = include_str!("figure/vega/dry.js");
+
+static VEGA_RUNNER: OnceLock<Arc<Runner>> = OnceLock::new();
+
+tokio::task_local! {
+    /// A spec runner for one task, in place of the process's own.
+    static VEGA_SCOPED: Option<Arc<Runner>>;
+}
+
+/// Install the process's spec runner: the spec as JSON text in, the worker's answer out. The first install wins.
+pub fn install_vega(runner: Arc<Runner>) -> bool {
+    VEGA_RUNNER.set(runner).is_ok()
+}
+
+/// Run `fut` with `runner` in place of the installed spec runner, or with none.
+pub async fn scoped_vega<F: std::future::Future>(runner: Option<Arc<Runner>>, fut: F) -> F::Output {
+    VEGA_SCOPED.scope(runner, fut).await
+}
+
+/// The most problems passed on, and the longest message of one.
+const PROBLEMS_UP_TO: usize = 20;
+const MAX_MESSAGE: usize = 300;
+/// The most words `seen` passes on a list, and the longest of one.
+const SEEN_UP_TO: usize = 500;
+const MAX_WORD: usize = 200;
+
+/// One thing the dry run of a spec found: an `error` means nothing was drawn, a `check` is worth a look, a
+/// `fixed` was put right.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Problem {
+    pub level: String,
+    /// The step that found it: `read`, `compile`, `parse`, `view`, `run`, or `vega` for what Vega reported.
+    pub kind: String,
+    /// Where in the spec, when known; empty otherwise.
+    pub path: String,
+    pub message: String,
+}
+
+/// What the `vega` role answers for a spec, read as untrusted text: every field is checked before it is used.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VegaAnswer {
+    /// Whether no error was found and a mark drew at least one item.
+    pub drawn: bool,
+    /// One plain line: "Drawn in 400 by 300 px: 24 symbols; 2 axes, 1 title." or "This figure could not be drawn. ...".
+    pub receipt: String,
+    pub problems: Vec<Problem>,
+    /// The box of each visible item per mark type and role (`symbol`, `text:axis-label`), `[x1, y1, x2, y2]` with
+    /// a text's words last.
+    pub marks: Value,
+    /// Items per mark type and role, visible or not.
+    pub counts: Value,
+    /// `{texts, titles}`: the words the figure shows, and which of them are axis, legend and figure titles.
+    pub seen: Value,
+}
+
+impl VegaAnswer {
+    fn read(text: &str) -> Result<Self, String> {
+        #[derive(Deserialize)]
+        struct Raw {
+            #[serde(default)]
+            drawn: bool,
+            receipt: String,
+            #[serde(default)]
+            problems: Vec<Value>,
+            #[serde(default)]
+            marks: Option<Value>,
+            #[serde(default)]
+            counts: Option<Value>,
+            #[serde(default)]
+            seen: Option<Value>,
+        }
+        let raw: Raw = serde_json::from_str(text).map_err(|_| STOPPED.to_owned())?;
+        let receipt = cut(&raw.receipt, MAX_RECEIPT);
+        let word = |value: &Value| value.as_str().map(|text| cut(text, MAX_WORD));
+        let problems = raw
+            .problems
+            .iter()
+            .filter_map(|problem| {
+                let field = |name: &str| problem.get(name).and_then(Value::as_str);
+                let level =
+                    field("level").filter(|level| ["error", "fixed", "check"].contains(level))?;
+                Some(Problem {
+                    level: level.to_owned(),
+                    kind: cut(field("kind").unwrap_or(""), 20),
+                    path: cut(field("path").unwrap_or(""), MAX_WORD),
+                    message: cut(field("message")?, MAX_MESSAGE),
+                })
+            })
+            .take(PROBLEMS_UP_TO)
+            .collect();
+        let marks = match raw.marks {
+            Some(Value::Object(types)) => Value::Object(
+                types
+                    .into_iter()
+                    .filter(|(_, items)| items.is_array())
+                    .collect(),
+            ),
+            _ => json!({}),
+        };
+        let counts = match raw.counts {
+            Some(Value::Object(types)) => Value::Object(
+                types
+                    .into_iter()
+                    .filter(|(_, count)| count.is_u64())
+                    .collect(),
+            ),
+            _ => json!({}),
+        };
+        let list = |name: &str| -> Vec<String> {
+            raw.seen
+                .as_ref()
+                .and_then(|seen| seen.get(name))
+                .and_then(Value::as_array)
+                .map(|words| words.iter().filter_map(word).take(SEEN_UP_TO).collect())
+                .unwrap_or_default()
+        };
+        let seen = json!({ "texts": list("texts"), "titles": list("titles") });
+        Ok(Self {
+            drawn: raw.drawn && !receipt.starts_with(NOT_DRAWN),
+            receipt,
+            problems,
+            marks,
+            counts,
+            seen,
+        })
+    }
+}
+
+/// `text` cut to `most` characters, marked when cut.
+fn cut(text: &str, most: usize) -> String {
+    if text.chars().count() > most {
+        let kept: String = text.chars().take(most).collect();
+        format!("{kept} ...")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// The dry run of a Vega-Lite or Vega spec, or `None` with no runner. An `Err` is the sentence a stopped run is
+/// told.
+pub async fn run_vega(spec: &Value) -> Option<Result<VegaAnswer, String>> {
+    let runner = VEGA_SCOPED
+        .try_with(Option::clone)
+        .unwrap_or_else(|_| VEGA_RUNNER.get().cloned())?;
+    match ran(runner, spec.to_string()).await? {
+        Ok(answer) => Some(VegaAnswer::read(&answer)),
+        Err(sentence) => Some(Err(sentence)),
     }
 }
 
@@ -173,5 +333,66 @@ mod tests {
         );
         let gone: Arc<Runner> = Arc::new(|_| None);
         assert!(scoped(Some(gone), dry(&json!({}))).await.is_none());
+    }
+
+    #[test]
+    fn a_vega_answer_is_read_as_untrusted_text() {
+        let read = VegaAnswer::read(
+            &json!({
+                "drawn": true,
+                "receipt": "Drawn in 10 by 10 px: 1 symbol.",
+                "problems": [
+                    {"level": "check", "kind": "vega", "message": "m".repeat(MAX_MESSAGE + 5)},
+                    {"level": "panic", "kind": "vega", "message": "an unknown level"},
+                    {"level": "error", "kind": "parse"},
+                    "not a problem"
+                ],
+                "marks": {"symbol": [[0, 0, 1, 1]], "text": "not a list"},
+                "counts": {"symbol": 1, "text": -1, "rect": "2"},
+                "seen": {"texts": ["a", 3, "w".repeat(MAX_WORD + 1)], "titles": "not a list"},
+                "extra": true
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(read.drawn);
+        assert_eq!(read.problems.len(), 1, "{:?}", read.problems);
+        assert_eq!(read.problems[0].path, "");
+        assert_eq!(read.problems[0].message.chars().count(), MAX_MESSAGE + 4);
+        assert_eq!(read.marks, json!({"symbol": [[0, 0, 1, 1]]}));
+        assert_eq!(read.counts, json!({"symbol": 1}));
+        assert_eq!(read.seen["texts"].as_array().unwrap().len(), 2);
+        assert_eq!(read.seen["titles"], json!([]));
+
+        let failed = VegaAnswer::read(
+            &json!({"drawn": true, "receipt": format!("{NOT_DRAWN} Vega reported: no data.")})
+                .to_string(),
+        )
+        .unwrap();
+        assert!(!failed.drawn, "a failed receipt never counts as drawn");
+        assert_eq!(VegaAnswer::read("[]"), Err(STOPPED.to_owned()));
+    }
+
+    /// The dry run's own failure receipt opens with the sentence this crate reads as not drawn.
+    #[test]
+    fn the_vega_dry_run_opens_a_failed_receipt_as_this_crate_reads_it() {
+        assert!(VEGA_DRY.contains(&format!("const NOT_DRAWN = '{NOT_DRAWN}';")));
+    }
+
+    #[tokio::test]
+    async fn a_scoped_vega_runner_replaces_the_installed_one() {
+        let fixed: Arc<Runner> = Arc::new(|_| {
+            Some(Ok(
+                r#"{"drawn": true, "receipt": "Drawn in 1 by 1 px: 1 rect."}"#.into(),
+            ))
+        });
+        let ran = scoped_vega(Some(fixed), run_vega(&json!({}))).await;
+        assert_eq!(ran.unwrap().unwrap().receipt, "Drawn in 1 by 1 px: 1 rect.");
+        assert!(scoped_vega(None, run_vega(&json!({}))).await.is_none());
+        // The plot's scoped runner is not the spec's.
+        let plot: Arc<Runner> = Arc::new(|_| Some(Err("plot".into())));
+        assert!(scoped(Some(plot), scoped_vega(None, run_vega(&json!({}))))
+            .await
+            .is_none());
     }
 }

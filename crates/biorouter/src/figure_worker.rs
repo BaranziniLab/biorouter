@@ -19,6 +19,14 @@
 //! What the kit runs is the page's own code: `figure-core.mjs` and `plot.mjs` in their plain forms, measured with
 //! the font width table, plus a small `Intl.NumberFormat` for the options the core uses (Boa here is built with no
 //! `Intl`). `tests/plot_cases.rs` holds every case of `plot-cases.json` equal to the page's receipts.
+//!
+//! A second role, `<exe> __br-figure-worker vega`, dry-runs a Vega-Lite or Vega spec with the same process, limits
+//! and sandbox: stdin carries the spec, stdout gives `{drawn, receipt, problems, marks, counts, seen}`
+//! (`plot_runner::VegaAnswer`). It loads what Boa lacks (`figure/vega/shims.js`), a small canvas for the label
+//! transform, the vendored Vega, Vega-Lite (lowered to ES2020, which this Boa reads) and vega-interpreter, then
+//! `figure/vega/dry.js`, which compiles the spec, parses it with no code made from strings, runs a headless view
+//! and reads its scenegraph. The host runs promise jobs and the shims' timers until none is left.
+//! `tests/vega_dry_run.rs` holds every case of `engine-cases.json` equal to Node's answers.
 
 use std::cell::RefCell;
 use std::ffi::OsStr;
@@ -29,12 +37,12 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-use biorouter_mcp::autovisualiser::{self as figures, plot_runner};
+use biorouter_mcp::autovisualiser::{self as figures, figure_libraries, plot_runner};
 use boa_engine::object::builtins::JsFunction;
 use boa_engine::property::PropertyDescriptor;
 use boa_engine::{
-    js_string, Context, JsError, JsNativeError, JsNativeErrorKind, JsResult, JsString, JsValue,
-    NativeFunction, Source,
+    js_string, Context, JsError, JsNativeError, JsNativeErrorKind, JsObject, JsResult, JsString,
+    JsValue, NativeFunction, Source,
 };
 use serde_json::{json, Value};
 
@@ -44,8 +52,27 @@ use crate::agents::code_execution_extension::{
 
 /// The first argument that makes this binary the worker. Not a subcommand, and never in `--help`.
 pub const WORKER_MARKER: &str = "__br-figure-worker";
-/// The one role it has.
-const ROLE: &str = "plot";
+
+/// What the worker dry-runs, named by the argument after [`WORKER_MARKER`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// A plot's script (`plot`).
+    Plot,
+    /// A Vega-Lite or Vega spec (`vega`).
+    Vega,
+}
+
+impl Role {
+    const ALL: [Role; 2] = [Role::Plot, Role::Vega];
+
+    /// The argument that names the role.
+    pub fn arg(self) -> &'static str {
+        match self {
+            Role::Plot => "plot",
+            Role::Vega => "vega",
+        }
+    }
+}
 
 /// The per-frame loop limit: ten times the most any case of `plot-cases.json` needs (`too-many-marks`, 301,056,
 /// measured in the spike). The parent's kill at [`TIME_LIMIT`] is the time bound; this ends a busy loop sooner.
@@ -292,26 +319,30 @@ pub fn run_if_invoked() {
     if args.next().as_deref() != Some(OsStr::new(WORKER_MARKER)) {
         return;
     }
-    let role = args.next();
-    let code = if role.as_deref() == Some(OsStr::new(ROLE)) && args.next().is_none() {
-        serve()
-    } else {
-        EXIT_ROLE
+    let named = args.next();
+    let role = Role::ALL
+        .into_iter()
+        .find(|role| named.as_deref() == Some(OsStr::new(role.arg())));
+    let code = match role {
+        Some(role) if args.next().is_none() => serve(role),
+        _ => EXIT_ROLE,
     };
     std::process::exit(code);
 }
 
-/// Install the runner that starts this binary as the worker, once per process. With no executable to start, no
-/// runner is installed, and a plot is drawn with no dry run.
+/// Install the runners that start this binary as the worker, once per process. With no executable to start, no
+/// runner is installed, and a figure is drawn with no dry run.
 pub fn install_runner() {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
+    let vega = exe.clone();
     plot_runner::install(Arc::new(move |data: &str| spawn_worker(&exe, data)));
+    plot_runner::install_vega(Arc::new(move |spec: &str| spawn_vega_worker(&vega, spec)));
 }
 
 /// The worker's whole life: limit its memory, read the call's data, dry-run it, answer.
-fn serve() -> i32 {
+fn serve(role: Role) -> i32 {
     limit_memory();
     let mut input = Vec::new();
     let read = std::io::stdin()
@@ -324,7 +355,10 @@ fn serve() -> i32 {
     let Ok(text) = String::from_utf8(input) else {
         return EXIT_INPUT;
     };
-    let answer = dry(&text);
+    let answer = match role {
+        Role::Plot => dry(&text),
+        Role::Vega => dry_vega(&text),
+    };
     if over_memory() {
         return EXIT_MEMORY;
     }
@@ -392,11 +426,27 @@ pub fn spawn_worker_within(
     data: &str,
     limit: Duration,
 ) -> Option<Result<String, String>> {
+    spawn_role_within(exe, Role::Plot, data, limit)
+}
+
+/// Start `exe` as the worker's `vega` role on a spec's JSON text and read its answer, as [`spawn_worker`] does.
+pub fn spawn_vega_worker(exe: &Path, spec: &str) -> Option<Result<String, String>> {
+    spawn_role_within(exe, Role::Vega, spec, TIME_LIMIT)
+}
+
+/// Start `exe` as the worker in `role` on `data`, waiting at most `limit`; the one place a worker is started.
+#[doc(hidden)]
+pub fn spawn_role_within(
+    exe: &Path,
+    role: Role,
+    data: &str,
+    limit: Duration,
+) -> Option<Result<String, String>> {
     let _place = Place::take();
     let mut command = Command::new(exe);
     command
         .arg(WORKER_MARKER)
-        .arg(ROLE)
+        .arg(role.arg())
         .env_clear()
         .current_dir(std::env::temp_dir())
         .stdin(Stdio::piped())
@@ -476,13 +526,7 @@ pub fn spawn_worker_within(
 /// answer's JSON text; `Err` is one of [`LOOP`], [`DEPTH`] or `plot_runner::STOPPED`.
 pub fn dry(data: &str) -> Result<String, String> {
     let data = data.to_owned();
-    std::thread::Builder::new()
-        .name("figure-dry-run".into())
-        .stack_size(WORKER_STACK)
-        .spawn(move || dry_here(&data))
-        .map_err(|_| plot_runner::STOPPED.to_owned())?
-        .join()
-        .unwrap_or_else(|_| Err(plot_runner::STOPPED.to_owned()))
+    on_worker_stack(move || dry_here(&data))
 }
 
 /// Any failure of the kit itself, which the model cannot fix by changing its script.
@@ -580,6 +624,149 @@ fn dry_here(data_text: &str) -> Result<String, String> {
     };
     SCRIPT.with(|script| script.borrow_mut().take());
     answer(out.ok_or_else(|| plot_runner::STOPPED.to_owned())?)
+}
+
+/// The most timers one spec's run may start; past it the answer is taken as it stands. Node's reference
+/// (`scripts/figure-vega-reference.mjs`) stops at the same count.
+pub const TIMERS_UP_TO: usize = 10_000;
+
+/// The vega role's dry run of a spec's JSON text in this process, on a thread of its own: the worker's body, and
+/// what tests call. `Ok` is the answer's JSON text; `Err` is one of [`LOOP`], [`DEPTH`] or `plot_runner::STOPPED`.
+pub fn dry_vega(spec: &str) -> Result<String, String> {
+    let spec = spec.to_owned();
+    on_worker_stack(move || dry_vega_here(&spec))
+}
+
+fn on_worker_stack(
+    run: impl FnOnce() -> Result<String, String> + Send + 'static,
+) -> Result<String, String> {
+    std::thread::Builder::new()
+        .name("figure-dry-run".into())
+        .stack_size(WORKER_STACK)
+        .spawn(run)
+        .map_err(|_| plot_runner::STOPPED.to_owned())?
+        .join()
+        .unwrap_or_else(|_| Err(plot_runner::STOPPED.to_owned()))
+}
+
+fn dry_vega_here(spec: &str) -> Result<String, String> {
+    let ended = |error: JsError| {
+        limit_sentence(&error)
+            .unwrap_or(plot_runner::STOPPED)
+            .to_owned()
+    };
+    let (mut ctx, figure) = vega_context(None).map_err(ended)?;
+    let method = |name: &str, ctx: &mut Context| {
+        figure
+            .get(JsString::from(name), ctx)
+            .ok()
+            .and_then(|f| {
+                f.as_object()
+                    .and_then(|f| JsFunction::from_object(f.clone()))
+            })
+            .ok_or_else(|| plot_runner::STOPPED.to_owned())
+    };
+    let start = method("start", &mut ctx)?;
+    let take = method("take", &mut ctx)?;
+    // The figure's first pass runs inside `start`, the rest in the drain; a limit reached in either ends the run.
+    start
+        .call(
+            &JsValue::undefined(),
+            &[JsString::from(spec).into()],
+            &mut ctx,
+        )
+        .and_then(|_| drain(&mut ctx))
+        .map_err(ended)?;
+    let text = take
+        .call(&JsValue::undefined(), &[], &mut ctx)
+        .and_then(|text| text.to_string(&mut ctx))
+        .map_err(ended)?
+        .to_std_string_escaped();
+    answer(serde_json::from_str(&text).map_err(stopped)?)
+}
+
+/// A context for the vega role: the plot role's sandbox and limits, then, in order, the number formats, what Boa
+/// lacks, the small canvas, Vega, Vega-Lite, vega-interpreter and the dry run, which it returns. `vega_lite` stands
+/// in for the embedded Vega-Lite, for the test that the published build still fails here.
+fn vega_context(vega_lite: Option<&str>) -> Result<(Context, JsObject), JsError> {
+    let mut ctx = Context::builder()
+        .host_hooks(Rc::new(SandboxHooks))
+        .build()?;
+    let limits = ctx.runtime_limits_mut();
+    limits.set_loop_iteration_limit(MAX_LOOP_ITERATIONS);
+    limits.set_recursion_limit(MAX_JS_RECURSION);
+    limits.set_stack_size_limit(MAX_JS_STACK);
+    let mut load =
+        |text: &str, path: &str| ctx.eval(Source::from_bytes(text).with_path(Path::new(path)));
+    load(INTL, "intl.js")?;
+    load(TO_FIXED, "to-fixed.js")?;
+    load(plot_runner::VEGA_SHIMS, "shims.js")?;
+    load(plot_runner::VEGA_CANVAS_SHIM, "canvas-shim.js")?;
+    for name in figure_libraries::names() {
+        let text = match vega_lite {
+            Some(text) if name == figure_libraries::VEGA_LITE => text.into(),
+            _ => figure_libraries::text(name),
+        };
+        load(&text, &format!("{name}.js"))?;
+    }
+    let figure = load(
+        &format!(
+            "({})({})",
+            plot_runner::VEGA_DRY,
+            figures::FONT_WIDTHS.trim()
+        ),
+        "dry.js",
+    )?;
+    let figure = figure
+        .as_object()
+        .ok_or_else(|| JsError::from(JsNativeError::typ().with_message("dry.js made no figure")))?;
+    Ok((ctx, figure))
+}
+
+/// Run promise jobs and the shims' timers until none is left, at most [`TIMERS_UP_TO`] timers.
+fn drain(ctx: &mut Context) -> JsResult<()> {
+    let run_timer = ctx
+        .global_object()
+        .get(js_string!("__br_run_timer"), ctx)?
+        .as_object()
+        .and_then(|f| JsFunction::from_object(f.clone()))
+        .ok_or_else(|| JsNativeError::typ().with_message("no timers"))?;
+    for _ in 0..TIMERS_UP_TO {
+        ctx.run_jobs()?;
+        if !run_timer
+            .call(&JsValue::undefined(), &[], ctx)?
+            .to_boolean()
+        {
+            break;
+        }
+    }
+    ctx.run_jobs()
+}
+
+/// Build the vega role's context, with `vega_lite` in place of the embedded Vega-Lite when given, and evaluate
+/// `code` in it: its value as text, or the error that loading or `code` threw. For `tests/vega_dry_run.rs`.
+#[doc(hidden)]
+pub fn in_vega_context(vega_lite: Option<&str>, code: &str) -> Result<String, String> {
+    let vega_lite = vega_lite.map(str::to_owned);
+    let code = code.to_owned();
+    on_worker_stack(move || {
+        let (mut ctx, _) = match vega_context(vega_lite.as_deref()) {
+            Ok(loaded) => loaded,
+            Err(error) => return Err(format!("loading: {}", error_text(error))),
+        };
+        ctx.eval(Source::from_bytes(code.as_bytes()))
+            .and_then(|value| value.to_string(&mut ctx))
+            .map(|text| text.to_std_string_escaped())
+            .map_err(error_text)
+    })
+}
+
+/// An error as its kind and message: `ReferenceError: ...`.
+fn error_text(error: JsError) -> String {
+    match error.as_native() {
+        Some(native) => native.to_string(),
+        None => error.to_string(),
+    }
 }
 
 /// What a run that reached one of the engine's limits is told: [`LOOP`] or [`DEPTH`]. `None` for any other error.
@@ -1014,6 +1201,83 @@ mod tests {
             ["0", "-0", "0", "1.5", "-0", "1.5", "1.2K", "NaN", "NaN", "-0", "1.2K", "∞", "-∞"],
         ]);
         assert_eq!(serde_json::from_str::<Value>(&written).unwrap(), node);
+    }
+
+    /// The vega role's drain runs promise jobs and the shims' timers, earliest first, until none is left; a loop
+    /// the limit ends inside a timer is that limit's error; and a timer that sets another for ever stops at
+    /// [`TIMERS_UP_TO`] rather than holding the worker until its time is up.
+    #[test]
+    fn the_drain_runs_jobs_and_timers_and_ends_at_a_limit_or_the_cap() {
+        let mut ctx = shims_only();
+        ctx.eval(Source::from_bytes(
+            "globalThis.seen = [];\n\
+             setTimeout(() => seen.push('b'), 20);\n\
+             setTimeout(() => { seen.push('a'); setTimeout(() => seen.push('c'), 15); }, 10);\n\
+             Promise.resolve().then(() => seen.push('job'));",
+        ))
+        .unwrap();
+        drain(&mut ctx).unwrap();
+        let seen = ctx.eval(Source::from_bytes("seen.join()")).unwrap();
+        assert_eq!(
+            seen.to_string(&mut ctx).unwrap().to_std_string_escaped(),
+            "job,a,b,c"
+        );
+
+        let mut ctx = shims_only();
+        ctx.eval(Source::from_bytes(
+            "setTimeout(() => { while (true) {} }, 5)",
+        ))
+        .unwrap();
+        let error = drain(&mut ctx).expect_err("a timer that never ends");
+        assert_eq!(limit_sentence(&error), Some(LOOP));
+
+        let mut ctx = shims_only();
+        ctx.eval(Source::from_bytes(
+            "globalThis.ticks = 0; const tick = () => { ticks++; setTimeout(tick, 1); }; tick();",
+        ))
+        .unwrap();
+        drain(&mut ctx).unwrap();
+        let ticks = ctx.eval(Source::from_bytes("ticks")).unwrap();
+        assert_eq!(
+            ticks.to_number(&mut ctx).unwrap(),
+            (TIMERS_UP_TO + 1) as f64
+        );
+    }
+
+    /// Boa 0.21 panics when a loop limit ends a promise job (`error.rs`: the limit "cannot be converted to an
+    /// opaque type"). The run still ends with a sentence, on its own thread: the limit's, or `STOPPED` while Boa
+    /// panics. Never a hang, never the caller's thread.
+    #[test]
+    fn a_limit_inside_a_promise_job_ends_the_run_with_a_sentence() {
+        let ended = on_worker_stack(|| {
+            let mut ctx = shims_only();
+            ctx.eval(Source::from_bytes(
+                "Promise.resolve().then(() => { while (true) {} })",
+            ))
+            .map_err(stopped)?;
+            drain(&mut ctx).map(|()| String::new()).map_err(|error| {
+                limit_sentence(&error)
+                    .unwrap_or(plot_runner::STOPPED)
+                    .to_owned()
+            })
+        });
+        assert!(
+            ended == Err(LOOP.to_owned()) || ended == Err(plot_runner::STOPPED.to_owned()),
+            "{ended:?}"
+        );
+    }
+
+    /// A sandboxed context with the loop limit and the vega role's shims, and nothing else.
+    fn shims_only() -> Context {
+        let mut ctx = Context::builder()
+            .host_hooks(Rc::new(SandboxHooks))
+            .build()
+            .unwrap();
+        ctx.runtime_limits_mut()
+            .set_loop_iteration_limit(MAX_LOOP_ITERATIONS);
+        ctx.eval(Source::from_bytes(plot_runner::VEGA_SHIMS))
+            .unwrap();
+        ctx
     }
 
     #[test]
