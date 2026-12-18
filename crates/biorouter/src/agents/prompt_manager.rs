@@ -1846,17 +1846,20 @@ mod tests {
         }
     }
 
-    /// The rule against reaching the desktop through the shell, joined into one line.
-    const NO_COPILOT_SENTENCE: &str = "Biorouter Copilot is not offered in this chat: never \
-        capture or read the screen, its windows or apps, or send them clicks or keys, through \
-        the shell or a script. Say it cannot be done here and point to Copilot's setup if the \
-        person wants it done for them, or tell them how to do it themselves.";
+    /// The rule against reaching the desktop through the shell, joined into one line. It names no
+    /// capability and points to no setup, so a chat where Copilot is hidden or absent is not told
+    /// about Copilot by it.
+    const NO_DESKTOP_SCRIPTING_SENTENCE: &str = "Never capture or read the screen, windows or \
+        apps, or send them clicks or keys, through the shell or a script; if no listed tool does \
+        it, say so and tell the person how to do it themselves.";
 
     /// Where Biorouter Copilot has no tool this turn, one sentence keeps the model off the
     /// desktop through the shell. The rule lived only in the Copilot section, which E-3 hides
     /// there, and a direct shell then named the front app with osascript (chat 15, 5 runs of 5).
-    /// It is said once in the stock, small-local and composed prompts, beside the not-yet-allowed
-    /// note, and never where Copilot has a tool, so the Copilot section never repeats it.
+    /// It is said once in the stock, small-local and composed prompts and never where Copilot has
+    /// a tool, so the Copilot section never repeats it. It is the header's one sentence between
+    /// the roster rule and the capabilities, and it never names Copilot: hidden until allowed,
+    /// Copilot is mentioned only by its own not-yet-allowed note, and not at all without an entry.
     #[test]
     fn a_chat_without_copilot_is_told_not_to_script_the_desktop() {
         let at = DateTime::<Utc>::from_timestamp(0, 0).unwrap();
@@ -1893,7 +1896,7 @@ mod tests {
                             .build(),
                     );
                     assert_eq!(
-                        prompt.matches(NO_COPILOT_SENTENCE).count(),
+                        prompt.matches(NO_DESKTOP_SCRIPTING_SENTENCE).count(),
                         usize::from(!offered),
                         "{prompt}"
                     );
@@ -1901,6 +1904,25 @@ mod tests {
                     assert_eq!(
                         prompt.matches("## Biorouter Copilot").count(),
                         usize::from(offered && !is_composed),
+                        "{prompt}"
+                    );
+                    if offered {
+                        continue;
+                    }
+                    let header = prompt
+                        .split("call or claim only the tools that line lists. ")
+                        .nth(1)
+                        .and_then(|rest| rest.split(" # Enabled Capabilities").next())
+                        .expect("the tool state header");
+                    assert_eq!(header, NO_DESKTOP_SCRIPTING_SENTENCE, "{prompt}");
+                    // The small-local overlay's own desktop line is older and outside this test.
+                    let main = prompt
+                        .split("# Running on a Smaller Model")
+                        .next()
+                        .unwrap_or_default();
+                    assert_eq!(
+                        main.matches("Copilot").count(),
+                        usize::from(noted),
                         "{prompt}"
                     );
                 }

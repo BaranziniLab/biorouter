@@ -56,24 +56,24 @@ The ceilings at `84af75815`, in o200k tokens. The `desktop-copilot-not-allowed` 
 
 | Roster | OS | Total | System | Tools | Tool count |
 | --- | --- | --- | --- | --- | --- |
-| `cli-default` | macOS | 40,208 | 17,208 | 23,000 | 40 |
-| `cli-default` | Linux | 40,207 | 17,207 | 23,000 | 40 |
-| `cli-default` | Windows | 40,162 | 17,162 | 23,000 | 40 |
-| `cli-small-local` | macOS | 40,628 | 17,628 | 23,000 | 40 |
-| `cli-small-local` | Linux | 40,627 | 17,627 | 23,000 | 40 |
-| `cli-small-local` | Windows | 40,582 | 17,582 | 23,000 | 40 |
-| `cli-code-execution-off` | macOS | 57,440 | 16,503 | 40,937 | 96 |
-| `cli-code-execution-off` | Linux | 57,439 | 16,502 | 40,937 | 96 |
-| `cli-code-execution-off` | Windows | 57,394 | 16,457 | 40,937 | 96 |
+| `cli-default` | macOS | 40,182 | 17,182 | 23,000 | 40 |
+| `cli-default` | Linux | 40,181 | 17,181 | 23,000 | 40 |
+| `cli-default` | Windows | 40,136 | 17,136 | 23,000 | 40 |
+| `cli-small-local` | macOS | 40,602 | 17,602 | 23,000 | 40 |
+| `cli-small-local` | Linux | 40,601 | 17,601 | 23,000 | 40 |
+| `cli-small-local` | Windows | 40,556 | 17,556 | 23,000 | 40 |
+| `cli-code-execution-off` | macOS | 57,414 | 16,477 | 40,937 | 96 |
+| `cli-code-execution-off` | Linux | 57,413 | 16,476 | 40,937 | 96 |
+| `cli-code-execution-off` | Windows | 57,368 | 16,431 | 40,937 | 96 |
 | `desktop` | macOS | 52,575 | 21,224 | 31,351 | 79 |
 | `desktop` | Linux | 52,574 | 21,223 | 31,351 | 79 |
 | `desktop` | Windows | 52,528 | 21,177 | 31,351 | 79 |
-| `desktop-copilot-not-allowed` | macOS | 48,687 | 20,005 | 28,682 | 66 |
-| `desktop-copilot-not-allowed` | Linux | 48,686 | 20,004 | 28,682 | 66 |
-| `desktop-copilot-not-allowed` | Windows | 48,640 | 19,958 | 28,682 | 66 |
+| `desktop-copilot-not-allowed` | macOS | 48,661 | 19,979 | 28,682 | 66 |
+| `desktop-copilot-not-allowed` | Linux | 48,660 | 19,978 | 28,682 | 66 |
+| `desktop-copilot-not-allowed` | Windows | 48,614 | 19,932 | 28,682 | 66 |
 | `subagent` | all three | 17,873 | 2,316 | 15,557 | 41 |
 
-Where Biorouter Copilot offers no tool (the three CLI rosters and `desktop-copilot-not-allowed`), the `tool state` block is 149 tokens against 78 in `desktop`: the header carries one more sentence, which tells the model never to read or drive the screen, its windows or apps through the shell or a script (`crates/biorouter/src/prompts/system_tool_state.md:9`). Those 71 tokens were measured on macOS; the Linux and Windows sections were raised by the same 71, because the sentence names no operating system.
+Where Biorouter Copilot offers no tool (the three CLI rosters and `desktop-copilot-not-allowed`), the `tool state` block is 123 tokens against 78 in `desktop`: the header carries one more sentence, which tells the model never to read or drive the screen, its windows or apps through the shell or a script (`crates/biorouter/src/prompts/system_tool_state.md:9`). Those 45 tokens were measured on macOS; the Linux and Windows sections move by the same amount, because the sentence names no operating system.
 
 Linux is one token below macOS in each roster that carries Developer's full text, because the operating system's name, "linux", is one token fewer. Windows differs only in the Developer instructions block (552 against 598) and, for the two desktop rosters, one token in the models block. The tools and the tool counts are the same on the three operating systems.
 
