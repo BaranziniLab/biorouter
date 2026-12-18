@@ -61,7 +61,7 @@ The target is the backend host. A browser connected to `biorouter serve` does no
 
 ## Where Copilot is offered
 
-A model is offered Copilot's tools only on a computer where Copilot can work. Its builtin entry gives one of three answers each time a model's tool list or system prompt is built, and again when a call is dispatched (`Support`, `crates/biorouter-mcp/src/lib.rs:87`; `machine_supported`, `crates/biorouter-mcp/src/computer_use/support.rs:160`):
+A model is offered Copilot's tools only on a computer where Copilot can work. Its builtin entry gives one of three answers each time a model's tool list or system prompt is built, and again when a call is dispatched (`Support`, `crates/biorouter-mcp/src/lib.rs:90`; `machine_supported`, `crates/biorouter-mcp/src/computer_use/support.rs:160`):
 
 | Answer | When | What the model gets |
 | --- | --- | --- |
@@ -85,6 +85,8 @@ Where Copilot is not offered:
 - A call is refused at dispatch with the same sentence, before any consent card can be raised (`builtin_refusal`, `extension_manager.rs:4561`, asked at `extension_manager.rs:5742`).
 
 The permission editors (Settings and `biorouter configure`) still list every Copilot tool, so a person can set their permissions and an allowlist can still name them (`the_permission_editor_still_lists_an_unsupported_builtin`, `extension_manager.rs:9515`; `only_model_listers_hide_unsupported_builtins`, `extension_manager.rs:9537`).
+
+The one sentence a not yet allowed Copilot keeps has a token ceiling: the first-request budget's `desktop-copilot-not-allowed` roster opens a desktop chat with Copilot installed but not allowed, so a longer sentence, or Copilot's tools coming back in that state, fails a test on every OS ([The first-request budget](../../testing/first-request-budget.md)).
 
 Offering is not a security decision. Consent, the readiness check at call time and the refusals above still decide every call, which is why an answer that cannot be read in time offers the tools rather than hiding them.
 

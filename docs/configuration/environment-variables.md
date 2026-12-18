@@ -360,9 +360,10 @@ These variables are primarily used for developing, testing, and debugging biorou
 
 | Variable | Purpose | Values | Default |
 |----------|---------|---------|---------|
-| `BIOROUTER_PATH_ROOT` | Override the root directory for all biorouter data, config, and state files | Absolute path to a directory | Platform-specific defaults |
+| `BIOROUTER_PATH_ROOT` | Override the root directory for all biorouter data, config, state, and cache files | Absolute path to a directory; a blank value counts as unset | Platform-specific defaults |
+| `BIOROUTER_DEVELOPER_RUN_DIR` | Folder where the Developer extension records its running background jobs, so that a later Biorouter process can stop the jobs a crashed one left running. Tests and measurement kits point it at a scratch folder | Path to a directory; a blank value counts as unset | `<data>/developer/run` |
 
-Default locations. There is no single root: config, data, and state resolve separately, and `biorouter info` prints the ones your machine is using.
+Default locations. There is no single root: config, data, state, and cache resolve separately, and `biorouter info` prints the ones your machine is using.
 
 - macOS and Linux: config `~/.config/biorouter`, data `~/.local/share/biorouter`, state `~/.local/state/biorouter`, cache `~/.cache/biorouter`
 - Windows: config `%APPDATA%\UCSF\biorouter\config`, data `%APPDATA%\UCSF\biorouter\data` (there is no separate state directory, so state and logs go under data), and cache `%LOCALAPPDATA%\UCSF\biorouter\cache`
@@ -370,6 +371,10 @@ Default locations. There is no single root: config, data, and state resolve sepa
 Earlier releases kept these folders under a different author folder on Windows. The daemon (`biorouterd`, which the desktop app starts) moves them to the folders above as it starts, both the `%APPDATA%` one and the `%LOCALAPPDATA%` one, and updates the paths saved inside (extension commands, chats, knowledge bases, schedules). The command line tool never moves them. While any other Biorouter program is using the earlier folder (a command line session, an extension, or a program from the earlier release with a file open), the move waits for a later start and the earlier folder stays in use until then. If both folders exist, the new one is used, the earlier one is left as it was, and the desktop app says so; see [two folders after an update](../troubleshooting/common-problems-and-fixes.md#two-folders-after-an-update). Nothing is moved while `BIOROUTER_PATH_ROOT` is set.
 
 When set, biorouter creates `config/`, `data/`, `state/`, and `cache/` subdirectories under the specified path. This is useful for isolating test environments, running multiple configurations, or CI/CD pipelines. The model store Llama Server shares with Ollama (`OLLAMA_MODELS`, or `~/.ollama/models`) stays where it is.
+
+The other stores follow the root as well, among them the Developer extension's records of running background jobs (`data/developer/run`), the undo history (`config/developer_undo`), the web and document cache (`cache/computer_controller`, which the `cache` tool's clear removes), and figure debug dumps (`cache/autovisualiser`, written only with `BIOROUTER_AUTOVIS_DEBUG`). They resolve through `app_dir` (`crates/biorouter-mcp/src/paths.rs:209`), which `the_mcp_app_dirs_agree_with_paths` (`crates/biorouter/tests/path_resolver_agreement.rs:592`) holds to the config and data folders the rest of Biorouter uses, and to `<root>/cache` for the cache. The root's global `config/.biorouterignore` is read first and the person's own global file after it, so a run under a root adds its own rules and keeps the person's (see [Secret guard](../security/secret-guard.md)).
+
+Every Rust test binary sets this variable for itself before `main`, so `cargo test` needs no root of yours; see [Test binaries run in a throwaway app folder](../testing/test-binary-sandbox.md).
 
 ```bash
 # Isolated environment for a single command
@@ -439,6 +444,7 @@ Some user-facing variables are not listed above and are documented on their own 
 
 - [Configuration file reference](config-file-reference.md) — the persistent YAML form of most settings on this page, and the file these variables override.
 - [Secret storage](../security/secret-storage.md) — why `BIOROUTER_DISABLE_KEYRING` exists and what changes when you set it.
+- [Test binaries run in a throwaway app folder](../testing/test-binary-sandbox.md): how `cargo test` sets `BIOROUTER_PATH_ROOT` for every test binary.
 - [Permission modes](../security/permission-modes.md) — what each `BIOROUTER_MODE` value permits.
 - [biorouter CLI command reference](../cli/command-reference.md) — the commands these variables modify, including themes and slash commands.
 - [Reaching Biorouter from a browser](../deployment/browser-access.md) — what `BIOROUTER_SERVE_UI` and `BIOROUTER_BROWSER_TOKEN` do in practice, and the command that sets them.

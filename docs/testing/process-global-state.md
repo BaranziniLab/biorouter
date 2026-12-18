@@ -206,4 +206,5 @@ grep -rn 'config_dir()' crates/ --include='*.rs' | grep 'join("skills")'
 
 - [How this documentation is organized](../organization.md) — where a document like this one belongs
 - [Secret storage](../security/secret-storage.md) — the credential path two of the production environment writers above reach into
+- [Test binaries run in a throwaway app folder](test-binary-sandbox.md): the temporary `BIOROUTER_PATH_ROOT` every test binary gets before `main`, the default underneath the `env_lock` writers above
 - [System overview](../architecture/system-overview.md) — the crate boundaries the audit walks

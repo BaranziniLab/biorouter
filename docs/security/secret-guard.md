@@ -418,6 +418,8 @@ slash is anchored, so reopening a store at any depth takes `**/`: `!**/.kube/con
 file reopens every kubeconfig, for the agent and for Crew, and leaves the rest of the floor
 standing (`q4_56_a_negation_reopens_one_store`).
 
+Under `BIOROUTER_PATH_ROOT` there are two global files, layered in this order: the root's own `config/.biorouterignore`, which the workspace map reads too, then the person's platform file, so a run under a root adds its own rules and never drops the person's (`global_ignore_files`, `crates/biorouter-mcp/src/secret_guard.rs:1226`). With no root, or a blank one, there is one global file, as before.
+
 ### Templates
 
 `.env.*` also matches the templates a repository commits next to its `.env`, which hold variable

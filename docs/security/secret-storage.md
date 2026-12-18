@@ -174,7 +174,8 @@ Every test binary that links the `biorouter` crate replaces the store before `ma
   same store and also points `BIOROUTER_PATH_ROOT` at a temporary folder before `main` unless a
   root is already in force, so nothing these binaries write reaches the developer's own config,
   data and state folders. They leave `BIOROUTER_DISABLE_KEYRING` alone, so their secrets stay in
-  memory.
+  memory. [Test binaries run in a throwaway app folder](../testing/test-binary-sandbox.md) has
+  the whole rule and the line a new test file needs.
 
 Two tests in `crates/biorouter/src/config/test_binary_credentials.rs` keep this true.
 `every_test_binary_that_links_biorouter_keeps_off_the_os_credential_store` fails when a new test
@@ -215,6 +216,8 @@ provisioning-profile entitlements, which the Rust `keyring` ecosystem doesn't su
   `BIOROUTER_DISABLE_KEYRING` and the provider key variables.
 - [Choosing a model provider](../getting-started/choosing-a-model-provider.md) — where the API
   keys stored here come from.
+- [Test binaries run in a throwaway app folder](../testing/test-binary-sandbox.md): the temporary
+  `BIOROUTER_PATH_ROOT` every test binary gets beside the in-memory credential store.
 - [Process-global state in tests](../testing/process-global-state.md) — the other per-binary
   test sandbox rules, which the test credential store sits beside.
 - [Common problems and fixes](../troubleshooting/common-problems-and-fixes.md) — for

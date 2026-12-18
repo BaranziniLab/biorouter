@@ -170,6 +170,8 @@ A foreground command is finished when its shell exits. If the shell started some
 
 **Background** is `background=true`. The call returns a `job_id` and the job keeps running across tool calls, watched or peeked at with `shell_status` (omit `job_id` to list every job; give `job_id` for one job's status and the output since the last look; add `timeout_secs` to block until it exits), and stopped with `shell_kill`. There is no budget. This is where a dev server, a build, a test suite or a long training run belongs.
 
+Each running job is also recorded in `<data>/developer/run` (`BIOROUTER_DEVELOPER_RUN_DIR` when set; under `BIOROUTER_PATH_ROOT`, `<root>/data/developer/run`), so the next Developer capability to start, in any Biorouter process, stops the jobs a crashed process left running, once it has confirmed each is still the process that was started (`run_dir`, `crates/biorouter-mcp/src/developer/background.rs:1532`). The jobs of a Biorouter process that is still running are left alone.
+
 ### Reading a background job
 
 A background job can be followed with the shell alone, because a roster may grant `shell` without `shell_status` (issue #538):
