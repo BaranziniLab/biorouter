@@ -12279,6 +12279,216 @@
           "role": "author"
         }
       ]
+    },
+    {
+      "id": "rbaischolar",
+      "display_name": "RBAi Scholar",
+      "manifest_name": "rbaischolar",
+      "repository": "Insightwithhari/biorouter-rbai-scholar",
+      "group": "adapters",
+      "version": "0.1.0",
+      "status": "active",
+      "aliases": [],
+      "job": "literature.rbai-scholar-search",
+      "role": "data-access",
+      "summary": "Search more than 24 million biomedical journal abstracts by meaning, by exact terms or both, look up papers by PubMed ID or DOI, find similar papers, and list a paper's references and citing papers. Your key goes only to scholar.thedreamlabinnovations.com, and a free key gives 20 searches a day. Tools: scholar_status, scholar_search, scholar_papers, scholar_similar, scholar_references, scholar_citing.",
+      "keywords": [
+        "MCP",
+        "RBAi Scholar",
+        "Semantic Search",
+        "Citations",
+        "Apache-2.0"
+      ],
+      "source": {
+        "origin": "third-party",
+        "upstreams": [
+          {
+            "kind": "program",
+            "repo": null,
+            "display": "RBAi Scholar",
+            "url": "https://thedreamlabinnovations.com/rbai-scholar",
+            "path": null,
+            "commit": null,
+            "version": null,
+            "licence": "LicenseRef-RBAi-Scholar-Terms",
+            "licence_note": "a hosted service: nothing of it ships with the extension, and The Dream Lab Innovations' terms of service govern its use (https://thedreamlabinnovations.com/terms-of-service)",
+            "copyright": null,
+            "copyright_note": null,
+            "credit": "The Dream Lab Innovations",
+            "people": [],
+            "use": [
+              "hosted"
+            ],
+            "what": "the hosted search service of biomedical journal abstracts that every tool call is forwarded to, at scholar.thedreamlabinnovations.com/v1/corpus",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "PrefectHQ/fastmcp",
+            "display": "FastMCP",
+            "url": "https://github.com/PrefectHQ/fastmcp",
+            "path": null,
+            "commit": null,
+            "version": "4.2.3",
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "its LICENSE is the Apache License 2.0 with no holder named; credit is the authors its pyproject.toml lists and Prefect, which its README names as the team that builds it",
+            "credit": "Jeremiah Lowin, Nate Nowack and Prefect",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP server framework the adapter runs on",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "encode/httpx",
+            "display": "HTTPX",
+            "url": "https://github.com/encode/httpx",
+            "path": null,
+            "commit": null,
+            "version": "0.28.1",
+            "licence": "BSD-3-Clause",
+            "copyright": "Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).",
+            "copyright_note": "licence read at 0.28.1, the wheel's LICENSE.md",
+            "credit": "Encode OSS Ltd",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the HTTP client the kit's safe_http sends every request with",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "pydantic/pydantic",
+            "display": "Pydantic",
+            "url": "https://github.com/pydantic/pydantic",
+            "path": null,
+            "commit": null,
+            "version": "2.14.4",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.",
+            "copyright_note": "licence read at 2.14.4, the wheel's LICENSE",
+            "credit": "Pydantic Services Inc. and individual contributors",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the schemas of the tools' arguments",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          },
+          {
+            "kind": "package",
+            "repo": "modelcontextprotocol/python-sdk",
+            "display": "MCP Python SDK",
+            "name": "mcp",
+            "url": "https://github.com/modelcontextprotocol/python-sdk",
+            "path": null,
+            "commit": null,
+            "version": "2.3.0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2024 Anthropic, PBC",
+            "copyright_note": "licence read at 2.3.0, the wheel's LICENSE (the PyPI package is mcp); its package metadata names Model Context Protocol a Series of LF Projects, LLC. as author",
+            "credit": "Anthropic, PBC",
+            "people": [],
+            "use": [
+              "dependency"
+            ],
+            "what": "Python dependency: the MCP types (mcp.types) the kit's tools return and annotate; FastMCP installs it",
+            "files": [],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": null
+          }
+        ],
+        "ideas_from": [],
+        "data_and_services": [
+          {
+            "kind": "service",
+            "name": "RBAi Scholar API (scholar.thedreamlabinnovations.com)",
+            "url": "https://scholar.thedreamlabinnovations.com/v1/corpus",
+            "terms": "Used with the person's own RBAi Scholar key. A free key gives 20 searches a day and resets at 00:00 UTC, and The Dream Lab Innovations' terms of service apply (https://thedreamlabinnovations.com/terms-of-service, read 2026-12-18).",
+            "credit": "The Dream Lab Innovations",
+            "cite": null,
+            "how": "read at run time"
+          },
+          {
+            "kind": "dataset",
+            "name": "OpenAlex",
+            "url": "https://openalex.org",
+            "terms": "OpenAlex releases every record under CC0, in the public domain (https://help.openalex.org/data/licenses/). RBAi Scholar's paper records, citation counts, references and citing papers come from it.",
+            "credit": "OurResearch",
+            "cite": null,
+            "how": "read at run time, through RBAi Scholar"
+          }
+        ],
+        "references": [],
+        "refused_sources": [],
+        "changes": "Packaging only: The Dream Lab Innovations wrote this extension on the Biorouter BRXT adapter kit, and BAAM lists it as released.",
+        "built_with": "brxt-adapter-kit 1.2.2"
+      },
+      "licence": "Apache-2.0",
+      "release": {
+        "tag": "v0.1.0",
+        "asset": "rbaischolar.brxt",
+        "sha256": "af393704e395516aa705485e26acf4f9bea6be518bf293afaedd5f9947bef214"
+      },
+      "privacy": "public",
+      "affiliation": null,
+      "bundled_skills": [
+        {
+          "name": "rbai-scholar",
+          "job": "literature.rbai-scholar-search.tool-usage",
+          "method_skill": "literature-landscape-review"
+        }
+      ],
+      "overlaps_builtin": [],
+      "distinct_from": [
+        {
+          "id": "literature",
+          "boundary": "RBAi Scholar searches its own index of more than 24 million biomedical journal abstracts by meaning, by exact terms or both, and follows references and citing papers within it. Literature Search reaches public scholarly metadata services (OpenAlex, Crossref, PubMed, Semantic Scholar, Europe PMC, bioRxiv and medRxiv, and arXiv) one service at a time, preprints included."
+        }
+      ],
+      "history": [
+        {
+          "version": "0.1.0",
+          "date": "2026-12-18",
+          "note": "First release: scholar_status and five typed read-only tools (search, papers, similar, references and citing), built by The Dream Lab Innovations on BRXT adapter kit 1.2.2.",
+          "origin": "third-party",
+          "licence": "Apache-2.0"
+        }
+      ],
+      "contributors": [
+        {
+          "name": "Hariom Chaudhary",
+          "affiliation": "The Dream Lab Innovations",
+          "role": "author"
+        },
+        {
+          "name": "The Dream Lab Innovations",
+          "affiliation": null,
+          "role": "maintainer"
+        }
+      ]
     }
   ]
 }
