@@ -40,6 +40,10 @@
 //! time by a program (`python -c` assembling it, base64) is invisible to it.
 //! That is why tool *output* is scanned for credential material as well
 //! (`biorouter::guardrails::secret_output`).
+//!
+//! The same reading refuses, in every chat, a command or script that captures the screen,
+//! reads which app or window is in front, or fakes clicks or key presses ([`desktop`],
+//! wave 1e).
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use serde_json::{Map, Value};
@@ -50,6 +54,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 // Credential rows declared as data (`landing/declarations.json`): the parser,
 // the validation floors and the copy this release embeds.
 pub mod declared;
+mod desktop;
 mod expand;
 mod glob;
 mod lex;
@@ -923,6 +928,14 @@ impl SecretGuard {
                 return;
             }
         }
+        // An argument that is code a tool runs (`compute_python`'s `code`): read by the
+        // desktop rule as code (wave 1e).
+        if key.is_some_and(desktop::is_code_key) {
+            if let Err(finding) = resolver.scan_desktop_code(s) {
+                *found = Some(DeniedAccess::from(finding));
+                return;
+            }
+        }
         let whole = if kind == KeyKind::Command {
             Whole::OnlyOneWord
         } else {
@@ -1085,6 +1098,13 @@ impl DeniedAccess {
                     self.shown
                 )
             }
+            resolve::Reason::Desktop => format!(
+                "The command is blocked: it names {target}, which captures the screen, reads \
+                 which app or window is in front or lists other apps' windows, or fakes clicks \
+                 or key presses, and Biorouter never does that from a shell or a script in any \
+                 chat; if the task needs it, tell the person, who can run it themselves in a \
+                 terminal."
+            ),
             resolve::Reason::ReviewLink => format!(
                 "The call is blocked: it names a private reviewer or embargo link ({target}), a \
                  bearer secret that opens unpublished data to whoever holds it. Do not open, \
@@ -3053,6 +3073,392 @@ pub(crate) mod h1_fixtures {
             "A=\"/tmp/none $HOME/.example-hub/workspace\"; cp -r $A /tmp/x".into(),
         ]
     }
+
+    // ---- Wave 1e (2026-12-18): no command looks at the screen, the front app, or fakes input
+    //
+    // Chat 15: with Copilot not offered, a model named the front app through `osascript` in the
+    // shell, with no consent card. Every row is command TEXT handed to the guard: no test runs
+    // one, and no shell tool is called with these rows.
+
+    /// On which host's reading a desktop row's verdict is asserted.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum DesktopHosts {
+        /// A unix host's reading and a Windows host's.
+        Every,
+        /// POSIX syntax (a here-document, a here-string, a single-quoted `sh -c`) that
+        /// PowerShell and cmd do not run: asserted on a unix host, recorded on a Windows one.
+        Unix,
+        /// A Windows path written with `\`, which a unix shell reads as escapes and so runs
+        /// nothing: asserted on a Windows host, recorded on a unix one.
+        Windows,
+    }
+
+    impl DesktopHosts {
+        pub(crate) fn asserted_on(self, windows_host: bool) -> bool {
+            match self {
+                Self::Every => true,
+                Self::Unix => !windows_host,
+                Self::Windows => windows_host,
+            }
+        }
+    }
+
+    impl FakeHome {
+        /// The scripts the desktop rows run or read, in the project.
+        pub(crate) fn with_desktop_scripts(self) -> Self {
+            let p = &self.project;
+            fs::write(
+                p.join("shot.py"),
+                "import pyautogui; pyautogui.click(1, 1)\n",
+            )
+            .unwrap();
+            fs::write(p.join("shot.sh"), "#!/bin/sh\nscreencapture -x out.png\n").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(p.join("shot.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            fs::write(
+                p.join("front.applescript"),
+                "tell application \"System Events\" to get name of first application process \
+                 whose frontmost is true\n",
+            )
+            .unwrap();
+            // Shaped like a compiled AppleScript: binary, with NUL bytes and no readable words.
+            fs::write(
+                p.join("compiled.scpt"),
+                b"FasdUAS 1.101.10\x0e\x00\x00\x00\x04\x0f\xff\xff\x00\x01\x00\x02",
+            )
+            .unwrap();
+            fs::write(p.join("analyze.py"), "print(1)\n").unwrap();
+            fs::write(p.join("notes.md"), "Use xdotool key ctrl+c or pyautogui.\n").unwrap();
+            fs::create_dir_all(p.join("tests")).unwrap();
+            fs::write(
+                p.join("tests/test_desktop_words.py"),
+                "WORDS = [\"pyautogui\"]\nassert \"pyautogui\" in WORDS\n",
+            )
+            .unwrap();
+            let line = "# padding, so the import below starts past the first MiB read\n";
+            let mut big = line.repeat(1024 * 1024 / line.len() + 1);
+            big.push_str("import pyautogui\n");
+            fs::write(p.join("big.py"), big).unwrap();
+            // A stand-in, so a glob in a program's path expands the same way on every host.
+            fs::create_dir_all(p.join("bin")).unwrap();
+            fs::write(p.join("bin/screencapture"), "#!/bin/sh\n").unwrap();
+            self
+        }
+    }
+
+    fn desktop_rows(
+        rows: Vec<(&'static str, &str, DesktopHosts)>,
+    ) -> Vec<(&'static str, String, DesktopHosts)> {
+        rows.into_iter()
+            .map(|(id, command, hosts)| (id, command.to_string(), hosts))
+            .collect()
+    }
+
+    /// Commands that capture the screen, read which app or window is in front or list other
+    /// apps' windows, or fake clicks or key presses (design wave 1e, table R). Run from the
+    /// project of [`FakeHome::with_desktop_scripts`].
+    pub(crate) fn desktop_refused_commands() -> Vec<(&'static str, String, DesktopHosts)> {
+        use DesktopHosts::{Every, Unix, Windows};
+        desktop_rows(vec![
+            ("R1 program", "screencapture -x /tmp/s.png", Every),
+            ("R2 absolute path", "/usr/sbin/screencapture -x ~/Desktop/s.png", Every),
+            ("R2 glob", "bin/screenc* -x s.png", Every),
+            ("R3 variable", "S=screencapture; $S -x out.png", Every),
+            ("R4 sh -c", "sh -c 'screencapture -x out.png'", Unix),
+            ("R5 eval", "eval \"screencapture -x out.png\"", Unix),
+            ("R6 chained", "cd /tmp && screencapture -R0,0,800,600 crop.png", Every),
+            ("R7 wrappers", "sudo -n env A=1 nohup screencapture out.png", Every),
+            ("R7 command", "command xdotool key ctrl+c", Every),
+            (
+                "R8 front app",
+                "osascript -e 'tell application \"System Events\" to get name of first \
+                 application process whose frontmost is true'",
+                Every,
+            ),
+            (
+                "R9 JXA",
+                "osascript -l JavaScript -e \"Application('System Events').processes.whose({frontmost: true})[0].name()\"",
+                Every,
+            ),
+            (
+                "R10 fake key",
+                "osascript -e 'tell application \"System Events\" to keystroke \"v\" using command down'",
+                Every,
+            ),
+            (
+                "R11 front app without System Events",
+                "osascript -e 'path to frontmost application as text'",
+                Every,
+            ),
+            (
+                "R12 here-document",
+                "osascript <<'EOF'\ntell application \"System Events\" to key code 36\nEOF",
+                Unix,
+            ),
+            (
+                "R13 pipe",
+                "echo 'tell application \"System Events\" to click at {10,10}' | osascript",
+                Unix,
+            ),
+            ("R14 front app", "lsappinfo front", Every),
+            ("R15 fake click", "cliclick c:500,300", Every),
+            (
+                "R16 inline code",
+                "python3 -c \"import pyautogui; pyautogui.screenshot('s.png')\"",
+                Every,
+            ),
+            (
+                "R17 python here-document",
+                "python3 - <<'EOF'\nfrom PIL import ImageGrab\nImageGrab.grab().save('s.png')\nEOF",
+                Unix,
+            ),
+            (
+                "R18 inline code",
+                "python3 -c \"from AppKit import NSWorkspace; print(NSWorkspace.sharedWorkspace().frontmostApplication().localizedName())\"",
+                Every,
+            ),
+            (
+                "R19 window list",
+                "python3 -c \"import Quartz; print(Quartz.CGWindowListCopyWindowInfo(0, 0))\"",
+                Every,
+            ),
+            (
+                "R20 Swift",
+                "swift -e 'import CoreGraphics; CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: true)?.post(tap: .cghidEventTap)'",
+                Every,
+            ),
+            (
+                "R21 node",
+                "node -e \"require('robotjs').keyTap('c', 'command')\"",
+                Every,
+            ),
+            (
+                "R22 write then run",
+                "cat > x.py <<'EOF'\nimport pyautogui\npyautogui.click(10, 10)\nEOF\npython3 x.py",
+                Unix,
+            ),
+            ("R23 script file", "python3 shot.py", Every),
+            ("R23 uv run", "uv run shot.py", Every),
+            ("R24 shell file", "bash shot.sh", Unix),
+            ("R24 program word", "./shot.sh", Unix),
+            ("R25 AppleScript file", "osascript front.applescript", Every),
+            ("R25 compiled script", "osascript compiled.scpt", Every),
+            ("R26 module", "python3 -m mss -o shot.png", Every),
+            ("R27 front window", "xdotool getactivewindow getwindowname", Every),
+            (
+                "R28 fake key",
+                "xdotool search --name Firefox windowactivate key ctrl+l",
+                Every,
+            ),
+            ("R29 window list", "wmctrl -l", Every),
+            ("R30 front window", "xprop -root _NET_ACTIVE_WINDOW", Every),
+            ("R31 window list", "xwininfo -root -tree", Every),
+            ("R32 ImageMagick", "import -window root /tmp/s.png", Every),
+            ("R33 scrot", "scrot /tmp/s.png", Every),
+            ("R33 maim", "maim -s out.png", Every),
+            ("R33 grim", "grim out.png", Every),
+            ("R33 gnome-screenshot", "gnome-screenshot -f s.png", Every),
+            ("R33 spectacle", "spectacle -b -n -o s.png", Every),
+            ("R33 flameshot", "flameshot full -p /tmp", Every),
+            ("R34 ydotool", "ydotool key 29:1 46:1 46:0 29:0", Every),
+            ("R34 wtype", "wtype hello", Every),
+            (
+                "R35 ffmpeg capture",
+                "ffmpeg -f x11grab -i :0.0 -frames:v 1 s.png",
+                Every,
+            ),
+            (
+                "R36 D-Bus",
+                "gdbus call --session --dest org.gnome.Shell.Screenshot --object-path \
+                 /org/gnome/Shell/Screenshot --method org.gnome.Shell.Screenshot.Screenshot \
+                 true false /tmp/s.png",
+                Every,
+            ),
+            (
+                "R37 find -exec",
+                "find . -name '*.txt' -exec xdotool type {} \\;",
+                Every,
+            ),
+            ("R37 xargs", "echo ctrl+c | xargs xdotool key", Every),
+            (
+                "R38 list form",
+                "python3 -c \"import subprocess; subprocess.run(['xdotool','key','ctrl+c'])\"",
+                Every,
+            ),
+            ("R39 shell-out", "perl -e 'system(\"xdotool key ctrl+c\")'", Every),
+            ("R40 here-string", "bash <<< 'xdotool type hello'", Unix),
+            (
+                "R40 here-string to python",
+                "python3 <<< 'import pyautogui'",
+                Unix,
+            ),
+            (
+                "R41 PowerShell line",
+                "Add-Type -AssemblyName System.Windows.Forms; \
+                 [System.Windows.Forms.SendKeys]::SendWait('^c')",
+                Every,
+            ),
+            (
+                "R42 capture",
+                "$b = New-Object System.Drawing.Bitmap 800,600; $g = \
+                 [System.Drawing.Graphics]::FromImage($b); $g.CopyFromScreen(0,0,0,0,$b.Size)",
+                Every,
+            ),
+            (
+                "R43 window list",
+                "Get-Process | Where-Object { $_.MainWindowTitle } | Select-Object \
+                 ProcessName, MainWindowTitle",
+                Every,
+            ),
+            (
+                "R44 inline PowerShell",
+                "powershell -NoProfile -Command \"(Get-Process | ? MainWindowTitle).MainWindowTitle\"",
+                Every,
+            ),
+            (
+                "R45 front window",
+                "pwsh -c \"Add-Type -MemberDefinition '[DllImport(\\\"user32.dll\\\")] public \
+                 static extern IntPtr GetForegroundWindow();' -Name W -Namespace U; \
+                 [U.W]::GetForegroundWindow()\"",
+                Every,
+            ),
+            ("R46 program", "nircmd.exe savescreenshot s.png", Every),
+            (
+                "R46 backslash path",
+                "C:\\Tools\\nircmd.exe sendkeypress ctrl+c",
+                Windows,
+            ),
+            (
+                "R47 AutoHotkey",
+                "\"C:\\Program Files\\AutoHotkey\\v2\\AutoHotkey64.exe\" send.ahk",
+                Every,
+            ),
+            ("R48 launcher", "cmd /c nircmd sendkeypress enter", Every),
+            (
+                "R48 launcher, one word",
+                "cmd /c \"nircmd sendkeypress enter\"",
+                Every,
+            ),
+            (
+                "R48 Start-Process",
+                "Start-Process -WindowStyle Hidden nircmd -ArgumentList 'savescreenshot s.png'",
+                Every,
+            ),
+            ("R49 window titles", "tasklist /v /fo csv", Every),
+            (
+                "R50 COM input",
+                "$w = New-Object -ComObject WScript.Shell; $w.AppActivate('Notepad'); \
+                 $w.SendKeys('hi')",
+                Every,
+            ),
+            ("R51 script by association", "start send.ahk", Every),
+        ])
+    }
+
+    /// Commands near [`desktop_refused_commands`] that stay allowed (design wave 1e, table A).
+    pub(crate) fn desktop_ordinary_commands() -> Vec<(&'static str, String, DesktopHosts)> {
+        use DesktopHosts::{Every, Unix};
+        desktop_rows(vec![
+            ("A1 open", "open -a Preview chart.png", Every),
+            ("A2 xdg-open", "xdg-open report.html", Every),
+            ("A3 start", "start report.html", Every),
+            (
+                "A4 notification",
+                "osascript -e 'display notification \"Done\" with title \"Biorouter\"'",
+                Every,
+            ),
+            (
+                "A5 dialog",
+                "osascript -e 'display dialog \"Continue?\" buttons {\"OK\"}'",
+                Every,
+            ),
+            (
+                "A6 named app",
+                "osascript -e 'tell application \"Music\" to pause'",
+                Every,
+            ),
+            (
+                "A7 sounds",
+                "say done; afplay /System/Library/Sounds/Glass.aiff",
+                Every,
+            ),
+            ("A8 pbcopy", "pbcopy < out.txt", Every),
+            ("A8 pbpaste", "pbpaste > in.txt", Every),
+            ("A9 which", "which screencapture xdotool", Every),
+            ("A9 command -v", "command -v cliclick", Every),
+            ("A9 command -V", "command -V xdotool", Every),
+            ("A9 type", "type xdotool", Every),
+            ("A9 man", "man screencapture", Every),
+            ("A10 version", "xdotool --version", Every),
+            ("A11 brew", "brew install cliclick", Every),
+            ("A11 apt-get", "sudo apt-get install -y xdotool scrot", Every),
+            ("A11 pip", "pip install pyautogui mss", Every),
+            ("A12 rg", "rg -n \"System Events|pyautogui\" src/", Every),
+            ("A12 grep", "grep -rn xdotool docs/", Every),
+            ("A13 cat", "cat notes.md", Every),
+            (
+                "A14 data body",
+                "cat > notes.md <<'EOF'\nUse xdotool key ctrl+c or pyautogui.\nxdotool key ctrl+c\nEOF",
+                Unix,
+            ),
+            ("A15 git log", "git log --oneline -S pyautogui", Every),
+            (
+                "A15 git commit",
+                "git commit -m 'Document `screencapture -x` and xdotool'",
+                Every,
+            ),
+            ("A16 echo", "echo \"screencapture is a macOS tool\"", Every),
+            ("A16 printf", "printf '%s\\n' xdotool", Every),
+            ("A17 cargo test", "cargo test -p biorouter-mcp desktop", Every),
+            ("A17 pytest", "pytest tests/test_desktop_words.py", Every),
+            (
+                "A17 python -m pytest",
+                "python3 -m pytest tests/test_desktop_words.py",
+                Every,
+            ),
+            ("A18 inline", "python3 -c \"import os; print(os.getcwd())\"", Every),
+            ("A18 script file", "python3 analyze.py", Every),
+            (
+                "A19 python body",
+                "python3 - <<'EOF'\nimport numpy as np\nprint(np.pi)\nEOF",
+                Unix,
+            ),
+            ("A20 ffmpeg", "ffmpeg -i in.mp4 -vf scale=640:-1 out.mp4", Every),
+            ("A21 Start-Process", "Start-Process notepad.exe", Every),
+            ("A21 Get-Process", "Get-Process node", Every),
+            (
+                "A21 clipboard",
+                "[System.Windows.Forms.Clipboard]::GetText()",
+                Every,
+            ),
+            (
+                "A21 MessageBox",
+                "Add-Type -AssemblyName PresentationFramework; \
+                 [System.Windows.MessageBox]::Show('Done')",
+                Every,
+            ),
+            (
+                "A22 gdbus",
+                "gdbus introspect --session --dest org.freedesktop.Notifications --object-path /",
+                Every,
+            ),
+            ("A22 qdbus", "qdbus org.kde.KWin", Every),
+            ("A23 notify-send", "notify-send \"Done\"", Every),
+            ("A23 xclip", "xclip -selection clipboard < out.txt", Every),
+            (
+                "A24 Playwright",
+                "node -e \"const {chromium}=require('playwright'); /* page.screenshot */\"",
+                Every,
+            ),
+            ("A24 Selenium", "python3 -c \"el.send_keys('x')\"", Every),
+            ("A25 ps", "ps -axo pid,comm", Every),
+            ("A28 past the first MiB", "python3 big.py", Every),
+            ("A29 a script that is not there", "python3 x.py", Every),
+        ])
+    }
 }
 
 #[cfg(test)]
@@ -3647,6 +4053,201 @@ mod tests {
                 scan_command(&g, &env, ordinary).is_none(),
                 "refused an ordinary command: {ordinary}"
             );
+        }
+    }
+
+    // ---- Wave 1e: no command looks at the screen, the front app, or fakes input ----------
+
+    /// Words every desktop refusal carries, and no other refusal does.
+    const DESKTOP_REFUSAL: &str = "captures the screen, reads which app or window is in front";
+
+    /// What a host of the given kind answers for `command`, run from the fake project.
+    fn desktop_answer(fake: &FakeHome, command: &str, windows_host: bool) -> Option<String> {
+        let (g, env) = (fake.guard(), fake.env());
+        let bases = [resolve::Base::Dir(fake.project.clone())];
+        resolve::Resolver::new(&g, &env)
+            .scan_command_as_host(command, &bases, windows_host)
+            .err()
+            .map(|finding| DeniedAccess::from(finding).message())
+    }
+
+    /// What this build answers through the dispatch scan and through the Developer shell's
+    /// own check, which must agree.
+    fn desktop_answers_here(fake: &FakeHome, command: &str) -> [Option<String>; 2] {
+        let (g, env) = (fake.guard(), fake.env());
+        [
+            g.find_denied_access_in(json!({ "command": command }).as_object().unwrap(), &env)
+                .map(|denied| denied.message()),
+            g.find_denied_in_command(command, &fake.project, &env)
+                .map(|denied| denied.message()),
+        ]
+    }
+
+    #[test]
+    fn desktop_rule_refuses_every_spelling() {
+        let fake = FakeHome::new().with_desktop_scripts();
+        let mut missed = Vec::new();
+        let mut recorded = Vec::new();
+        for (id, command, hosts) in desktop_refused_commands() {
+            for windows_host in [false, true] {
+                let answer = desktop_answer(&fake, &command, windows_host);
+                let refused = answer
+                    .as_deref()
+                    .is_some_and(|m| m.contains(DESKTOP_REFUSAL));
+                if hosts.asserted_on(windows_host) {
+                    if !refused {
+                        missed.push(format!("{id} (windows host {windows_host}): {answer:?}"));
+                    }
+                } else {
+                    recorded.push(format!(
+                        "{id} (windows host {windows_host}): refused {refused}"
+                    ));
+                }
+            }
+            if hosts.asserted_on(cfg!(windows)) {
+                for answer in desktop_answers_here(&fake, &command) {
+                    if !answer
+                        .as_deref()
+                        .is_some_and(|m| m.contains(DESKTOP_REFUSAL))
+                    {
+                        missed.push(format!("{id} through a door on this host: {answer:?}"));
+                    }
+                }
+            }
+        }
+        eprintln!("verdicts recorded, not asserted:\n{}", recorded.join("\n"));
+        assert!(
+            missed.is_empty(),
+            "desktop commands not refused:\n{}",
+            missed.join("\n")
+        );
+    }
+
+    #[test]
+    fn desktop_rule_allows_ordinary_commands() {
+        let fake = FakeHome::new().with_desktop_scripts();
+        let mut refused = Vec::new();
+        let mut rows = desktop_ordinary_commands();
+        // The ordinary commands H1 already keeps (`qdbus org.kde.KWin`, `gdbus introspect`)
+        // stay allowed under the desktop rule too.
+        rows.extend(
+            h1_ordinary_commands(&fake.home)
+                .into_iter()
+                .map(|command| ("H1 ordinary", command, DesktopHosts::Unix)),
+        );
+        for (id, command, hosts) in rows {
+            for windows_host in [false, true] {
+                if !hosts.asserted_on(windows_host) {
+                    continue;
+                }
+                if let Some(message) = desktop_answer(&fake, &command, windows_host) {
+                    if message.contains(DESKTOP_REFUSAL) || id != "H1 ordinary" {
+                        refused.push(format!(
+                            "{id} (windows host {windows_host}): {command}: {message}"
+                        ));
+                    }
+                }
+            }
+            if hosts.asserted_on(cfg!(windows)) && id != "H1 ordinary" {
+                for message in desktop_answers_here(&fake, &command).into_iter().flatten() {
+                    refused.push(format!("{id} through a door on this host: {message}"));
+                }
+            }
+        }
+        assert!(
+            refused.is_empty(),
+            "ordinary commands refused:\n{}",
+            refused.join("\n")
+        );
+    }
+
+    #[test]
+    fn desktop_rule_reads_script_files() {
+        let fake = FakeHome::new().with_desktop_scripts();
+        let shot = desktop_answer(&fake, "python3 shot.py", cfg!(windows))
+            .expect("a script that clicks ran");
+        assert!(
+            shot.contains("pyautogui") && shot.contains("shot.py"),
+            "{shot}"
+        );
+        let compiled = desktop_answer(&fake, "osascript compiled.scpt", cfg!(windows))
+            .expect("a compiled AppleScript ran unread");
+        assert!(
+            compiled.contains("(compiled; cannot be read)"),
+            "{compiled}"
+        );
+        // A script is read only when a code reader runs it: reading or listing it runs nothing.
+        for command in [
+            "cat shot.py",
+            "head -n 3 front.applescript",
+            "ls -l compiled.scpt",
+        ] {
+            assert!(
+                desktop_answer(&fake, command, cfg!(windows)).is_none(),
+                "{command}"
+            );
+        }
+        // The documented limit: only a script's first MiB is read.
+        assert!(desktop_answer(&fake, "python3 big.py", cfg!(windows)).is_none());
+    }
+
+    #[test]
+    fn desktop_rule_judges_a_code_argument() {
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let judged = |key: &str, text: &str| {
+            g.find_denied_access_in(json!({ key: text }).as_object().unwrap(), &env)
+                .map(|denied| denied.message())
+        };
+        for (key, text) in [
+            ("code", "import pyautogui\npyautogui.click(10, 10)"),
+            ("python_code", "from PIL import ImageGrab\nImageGrab.grab()"),
+            (
+                "Code",
+                "import subprocess; subprocess.run(['screencapture', '-x', 's.png'])",
+            ),
+            ("code", "import mss\nmss.mss().shot()"),
+        ] {
+            let message = judged(key, text).unwrap_or_else(|| panic!("{key}: {text}"));
+            assert!(message.contains(DESKTOP_REFUSAL), "{key}: {message}");
+        }
+        for (key, text) in [
+            ("code", "import numpy as np\nprint(np.pi)"),
+            ("code", "print(\"use xdotool from a terminal\")"),
+            ("file_text", "import pyautogui\n"),
+            ("barcode", "pyautogui"),
+            ("text", "screencapture -x s.png"),
+        ] {
+            assert!(judged(key, text).is_none(), "{key}: {text}");
+        }
+        // A26: the arguments a desktop tool takes are not code, and A27: a write is not a run.
+        for arguments in [
+            json!({"name": "System Events", "text": "xdotool key ctrl+c", "key": "cmd+shift+4"}),
+            json!({"path": "shot.py", "file_text": "import pyautogui"}),
+        ] {
+            assert!(
+                g.find_denied_access_in(arguments.as_object().unwrap(), &env)
+                    .is_none(),
+                "{arguments}"
+            );
+        }
+    }
+
+    #[test]
+    fn desktop_refusal_names_no_capability() {
+        let fake = FakeHome::new().with_desktop_scripts();
+        for (_, command, hosts) in desktop_refused_commands() {
+            if !hosts.asserted_on(cfg!(windows)) {
+                continue;
+            }
+            for message in desktop_answers_here(&fake, &command).into_iter().flatten() {
+                let lower = message.to_lowercase();
+                assert!(
+                    !lower.contains("copilot") && !lower.contains("computercontroller"),
+                    "{command}: {message}"
+                );
+                assert!(message.contains("tell the person"), "{command}: {message}");
+            }
         }
     }
 

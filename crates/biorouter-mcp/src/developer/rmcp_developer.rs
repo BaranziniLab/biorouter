@@ -3889,6 +3889,81 @@ mod tests {
         });
     }
 
+    /// Wave 1e through the Developer shell: every desktop row is refused by its own check, every
+    /// ordinary row is let through, and the refusal reaches the model from the `shell` tool, in
+    /// the foreground and as a background job, before anything is spawned. The tool is called
+    /// only with a program that is not installed on a test host, so nothing could act on the
+    /// desktop even if the check failed.
+    #[test]
+    fn desktop_developer_shell_refuses_and_allows() {
+        use crate::secret_guard::h1_fixtures::{
+            desktop_ordinary_commands, desktop_refused_commands, FakeHome,
+        };
+        let fake = FakeHome::new().with_desktop_scripts();
+        let env = fake.env();
+        let server = DeveloperServer::new().with_working_dir(fake.project.clone());
+        let here = cfg!(windows);
+        for (id, command, hosts) in desktop_refused_commands() {
+            if !hosts.asserted_on(here) {
+                continue;
+            }
+            let refusal = server
+                .validate_shell_command_in(&command, Some(&fake.project), &env)
+                .expect_err(id);
+            assert!(
+                refusal.message.contains("captures the screen"),
+                "{id}: {}",
+                refusal.message
+            );
+        }
+        for (id, command, hosts) in desktop_ordinary_commands() {
+            if hosts.asserted_on(here) {
+                assert!(
+                    server
+                        .validate_shell_command_in(&command, Some(&fake.project), &env)
+                        .is_ok(),
+                    "{id}: {command}"
+                );
+            }
+        }
+
+        run_shell_test(|| async {
+            for background in [None, Some(true)] {
+                let running_service = serve_directly(server.clone(), create_test_transport(), None);
+                let peer = running_service.peer().clone();
+                let result = server
+                    .shell(
+                        Parameters(ShellParams {
+                            working_directory: None,
+                            command: "nircmd savescreenshot s.png".to_string(),
+                            background,
+                            label: None,
+                        }),
+                        RequestContext {
+                            ct: Default::default(),
+                            id: NumberOrString::Number(1),
+                            meta: Default::default(),
+                            extensions: Default::default(),
+                            peer: peer.clone(),
+                        },
+                    )
+                    .await;
+                cleanup_test_service(running_service, peer);
+                match result {
+                    Err(e) => assert!(
+                        e.code == ErrorCode::INTERNAL_ERROR
+                            && e.message.contains("captures the screen"),
+                        "background {background:?}: {e:?}"
+                    ),
+                    Ok(r) => panic!(
+                        "background {background:?}: the command ran: {:?}",
+                        r.content
+                    ),
+                }
+            }
+        });
+    }
+
     /// #68: pinning the canonical base must not reject a base that is *itself*
     /// reached through a symlink and simply stays put. Every macOS temp
     /// directory is one (`/var/…` → `/private/var/…`), and so is many a user's

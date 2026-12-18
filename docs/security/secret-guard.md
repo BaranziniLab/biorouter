@@ -420,6 +420,70 @@ standing (`q4_56_a_negation_reopens_one_store`).
 
 Under `BIOROUTER_PATH_ROOT` there are two global files, layered in this order: the root's own `config/.biorouterignore`, which the workspace map reads too, then the person's platform file, so a run under a root adds its own rules and never drops the person's (`global_ignore_files`, `crates/biorouter-mcp/src/secret_guard.rs:1226`). With no root, or a blank one, there is one global file, as before.
 
+### Screen, front app and fake input
+
+A third kind of command is refused by what it does to the desktop (wave 1e). In every chat,
+whatever its tier, approval mode or extensions, a shell command or a script the shell runs is
+refused when it captures the screen, reads which app or window is in front or lists other apps'
+windows, or fakes clicks or key presses. A chat with no desktop tool once named the front app
+through `osascript` in the shell, and no card asked the person first. The rule is in
+`secret_guard/desktop.rs`, and the resolver applies it wherever it already reads a command.
+
+Two rules decide it:
+
+- **The program.** A program that does nothing else is refused whatever its arguments, unless
+  every argument asks for help or the version: `screencapture`, `cliclick`, `lsappinfo` and
+  `peekaboo` on macOS; `xdotool`, `xte`, `xvkbd`, `wmctrl`, `xwininfo`, `xprop`, `xlsclients`,
+  `xwd`, `scrot`, `maim`, `gnome-screenshot`, `spectacle`, `flameshot`, `ksnip`,
+  `xfce4-screenshooter` and `mate-screenshot` on X11; `ydotool`, `ydotoold`, `wtype`, `dotool`,
+  `dotoolc`, `kdotool`, `grim`, `grimshot`, `hyprshot`, `wayshot`, `wf-recorder` and
+  `wl-screenrec` on Wayland; `nircmd`, `nircmdc`, AutoHotkey and AutoIt (and an `.ahk` or `.au3`
+  script started by name) on Windows; and `mss` anywhere. A few programs are refused only for
+  some arguments: ImageMagick's `import` with `-window`, `-screen` or an image to write (also as
+  `magick import` and `gm import`), `ffmpeg` and GStreamer with a screen capture device
+  (`x11grab`, `gdigrab`, `avfoundation`, `ximagesrc`, `pipewiresrc` and the like), `tasklist /v`,
+  a D-Bus call (`qdbus`, `gdbus`, `dbus-send`, `busctl`) naming a screenshot, a screencast, remote
+  desktop or the active window, `hyprctl activewindow`, `clients` or `dispatch`, and
+  `swaymsg -t get_tree` or `seat`. The program is found the way the secret readers find theirs:
+  behind wrappers, through variables and globs, in `sh -c` and `eval`, in a here-document a shell
+  runs, and in what `xargs` and `find -exec` start. The command line a launcher starts is read
+  too (`cmd /c`, `start`, `Start-Process`).
+- **The code.** Code text is refused when it names an interface that does those things
+  (`System Events`, `frontmost application`, `CGWindowList…`, `CGEventPost`, `AXUIElement`,
+  ScreenCaptureKit, `pyautogui`, `pynput`, `ImageGrab`, `robotjs`, `java.awt.Robot`,
+  `CopyFromScreen`, `SendKeys`, `GetForegroundWindow`, `MainWindowTitle`, `_NET_ACTIVE_WINDOW`,
+  the desktop portals, GNOME Shell's screenshot and the like), imports `mss`, `keyboard` or
+  `mouse`, or starts one of the programs above at the start of a line, a quoted string or a
+  backquote (`subprocess.run(["xdotool", …])`, `os.system('scrot s.png')`). It is read in an
+  interpreter's inline code (`python3 -c`, `node -e`, and every word after `osascript`, `swift`,
+  `pwsh`, `powershell`, `cscript` or `wscript`), in `python -m MODULE` as an import, in every
+  here-document body that is not data, in a here-string or printed text a program that reads code
+  takes (`python3 <<< …`, `echo … | osascript`), in a command line that looks like PowerShell, in
+  a tool argument named `code` or ending `_code` (`compute_python`), and in a script file a
+  program that reads code runs (`python3 shot.py`, `bash shot.sh`, `./shot.sh`,
+  `uv run shot.py`): its first MiB, at most 16 files in one scan. A compiled AppleScript cannot be
+  read, so one that `osascript` runs is refused.
+
+What stays allowed: opening a file or an app (`open`, `xdg-open`, `start report.html`,
+`Start-Process notepad.exe`), notifications and dialogs (`display notification`, `notify-send`),
+a named app's own Apple Events (`tell application "Music" to pause`), sounds, the clipboard,
+`ffmpeg` on a file, and finding, installing, reading, searching, writing and testing these tools:
+`which xdotool`, `command -v cliclick`, `xdotool --version`, `brew install cliclick`,
+`pip install pyautogui`, `rg -n "System Events|pyautogui" src/`, `cat notes.md`, a data here-document body, a
+`text_editor` write, `git commit -m` with a backquoted name in it, and `python3 -m pytest`.
+Selenium's and Playwright's `send_keys`, `sendKeys` and `page.screenshot` drive the tool's own
+browser and stay allowed.
+
+The refusal says the command "captures the screen, reads which app or window is in front or
+lists other apps' windows, or fakes clicks or key presses, and Biorouter never does that from a
+shell or a script in any chat", and tells the model to tell the person, who can run it in a
+terminal. It names no tool or capability, so it advertises none a chat has not been given, and no
+`.biorouterignore` line reopens it. Biorouter Copilot's engine is started by Copilot's own tools
+directly, never through a shell, so the rule does not touch it.
+
+Like the rest of the guard, the rule prevents accidents by a cooperative model: it reads what a
+command says, and does not chase a word a program builds while it runs (see "Known gaps").
+
 ### Templates
 
 `.env.*` also matches the templates a repository commits next to its `.env`, which hold variable
@@ -458,6 +522,10 @@ so a `.biorouterignore` line that names the template in either case still holds
 | `/headless/fs/read` and `/headless/fs/artifact` (`refuse_floor` in `routes/shell.rs`) | The file a served page's preview asks for, or any caller holding the daemon secret (which a public chat's shell can recover), after its links are resolved: the floor and the nearest project `.biorouterignore` refuse it whether or not it exists, and a text body the route does return passes the output redaction below. Both routes ask the same question, so they cannot disagree about a file. |
 
 The command argument checks share one resolver, so they cannot disagree about what a command means.
+The screen, front app and fake input rule (above) is part of that resolver, so it holds at every
+one of these doors: a `developer__shell` command in the foreground or as a background job, a
+command or `code` argument of any extension at dispatch (Compute, a third party's), each nested
+call a Code Execution script makes, and a Crew request before it is sent.
 
 ## How a command is judged
 
@@ -1033,6 +1101,22 @@ boundary against a determined adversary — the same ruling that governs
   the current drive) or a one-letter part (`\d\.env`). The output redactor is the backstop for
   that residue: it withholds the credential bytes from the result whatever the path spelling.
 
+- **The screen, front app and fake input rule reads only what a command says** (wave 1e). It
+  does not refuse a word a program builds while it runs (string joins, base64, PowerShell's
+  `-EncodedCommand`), a program word from a command substitution (`$(which screencapture)`) or a
+  renamed copy, code under a tool argument that is neither a command nor `code` (Python under a
+  key named `script` is read as a shell command), `cat shot.py | python3` (only `echo`, `printf`
+  and `print` are read as printed text), macOS `shortcuts run` and `automator`, a compiled
+  program, `npm run`, `make` and `python -m localmodule`, `ffmpeg -f avfoundation` written as a
+  Python list, a command run on another machine over `ssh`, a script past its first MiB or past
+  the 16th in one command, and a named app's own Apple Events (`tell application "Safari" to get
+  URL of front window`, which macOS asks the person about once per app). A non-empty quoted title
+  before `start`'s program is read as the program. Some text is refused although nothing would
+  run: a comment or printed string that names an interface (`print("xdotool")`,
+  `# don't use pyautogui`), a here-document body such as a `git commit -F - <<'EOF'` message that
+  names System Events, a setup script that installs `pyautogui`, and a diagram passed as `code`
+  that names one. Rewording, `git commit -m` or a `text_editor` write is the way around.
+
 ## Tests
 
 ```bash
@@ -1050,7 +1134,19 @@ BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --features local-dictatio
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib figure_script_
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib editor_file_text_
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib g2_
+BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- secret_guard::desktop desktop_
+BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib -- desktop_rule_holds_at_dispatch the_secret_guard_refuses_desktop_control
 ```
+
+The desktop tables (`desktop_refused_commands` and `desktop_ordinary_commands` in `h1_fixtures`)
+run every row through the dispatch scan, the Developer shell's own check, and the resolver as a
+unix host and as a Windows host. A row in POSIX syntax that PowerShell and cmd do not run
+(`sh -c '…'`, a here-document) is asserted on a unix host and its Windows verdict is recorded; a
+program written as a Windows path with `\` is asserted on a Windows host. The door tests reach
+the refusal through the `shell` tool in the foreground and as a background job, through the
+dispatch scan for `compute_run`, `compute_python` and `developer__shell`, through a script's nested
+`shell()`, and through a Crew request. No test runs a desktop command: the guard is handed the
+text, and a call that would run is made only with a program no test host has installed.
 
 The H1 tables run every measured spelling — and the families around them — against a throwaway
 HOME holding made-up credentials, through the dispatch scan, through the resolver alone, through

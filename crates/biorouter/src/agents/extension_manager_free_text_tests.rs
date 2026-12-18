@@ -452,6 +452,67 @@ async fn issue522_compute_code_keeps_the_floor() {
     assert_eq!(runs.lock().unwrap().len(), 1, "the refused program ran");
 }
 
+/// Wave 1e at the dispatch scan: a command or a `code` argument that captures the screen, reads
+/// the front app or fakes input is refused before the tool is reached, for any extension, and a
+/// script's nested `shell()` is refused the same way. The sandbox records and runs nothing, and
+/// the nested shell names a program no test host has installed.
+#[tokio::test]
+async fn desktop_rule_holds_at_dispatch() {
+    let (dir, em, _sm, id) = manager_with_a_session().await;
+    let em = Arc::new(em);
+    em.set_working_dir(dir.path().to_path_buf()).await;
+    let sandbox = RecordingSandbox::default();
+    let runs = Arc::clone(&sandbox.runs);
+    em.add_inprocess_server(
+        "compute",
+        biorouter_mcp::compute_server::ComputeServer::new(Arc::new(sandbox)),
+    )
+    .await
+    .unwrap();
+    em.add_extension(builtin("developer")).await.unwrap();
+    em.add_extension(platform("code_execution", &[]))
+        .await
+        .unwrap();
+
+    for (name, arguments) in [
+        (
+            "compute__compute_python",
+            serde_json::json!({"code": "import pyautogui\npyautogui.click(1, 1)"}),
+        ),
+        (
+            "compute__compute_run",
+            serde_json::json!({"command": "screencapture -x s.png"}),
+        ),
+        (
+            "developer__shell",
+            serde_json::json!({"command": "nircmd savescreenshot s.png"}),
+        ),
+    ] {
+        let message = refusal(&em, &id, name, arguments).await;
+        assert!(message.contains("captures the screen"), "{name}: {message}");
+    }
+    assert!(runs.lock().unwrap().is_empty(), "a refused program ran");
+
+    let nested = "import { shell } from \"developer\"; \
+                  shell({ command: \"nircmd savescreenshot s.png\" });";
+    let result = em
+        .dispatch_tool_call(
+            &id,
+            call_with("code_execution__execute_code", serde_json::json!({"code": nested})),
+            CallCapability::for_test_restricted(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap()
+        .result
+        .await
+        .unwrap();
+    assert_eq!(result.is_error, Some(true), "{result:?}");
+    let text = text_of(&result);
+    assert!(text.contains("Dispatch error from developer__shell"), "{text}");
+    assert!(text.contains("captures the screen"), "{text}");
+}
+
 /// The projection itself: exactly the mapped strings are emptied, in a copy.
 #[test]
 fn issue522_free_text_fields_empty_only_their_own_strings() {

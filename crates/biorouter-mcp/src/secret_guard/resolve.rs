@@ -48,6 +48,7 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 
 use super::declared;
+use super::desktop;
 use super::expand::{self, Atom, ExpandCtx, Globbing, ShellEnv, Template};
 use super::glob::{self, Tok};
 use super::lex::{self, Piece, Token, Word, UNKNOWN};
@@ -189,6 +190,9 @@ pub(crate) enum Reason {
     /// The command reads, copies or archives every file in a folder that holds a credential
     /// store (OP-P0-03a). See [`Resolver::refuse_store_folder_read`].
     StoreFolder,
+    /// The command captures the screen, reads which app or window is in front or lists other
+    /// apps' windows, or fakes clicks or key presses (wave 1e). See [`desktop`].
+    Desktop,
 }
 
 /// What a scan has seen of the browser-key helper (BB-23), across every word, nested script
@@ -371,6 +375,14 @@ pub(crate) struct Resolver<'a> {
     /// The app bundles in Biorouter's extensions folder, found once per scan and only when a
     /// command names an app rather than a path (`open -a`, `open -b`, `osascript`).
     extension_bundles: Option<Vec<ExtensionBundle>>,
+    /// Inside [`Self::scan_code_in`]'s walk of the strings code hands to a shell, which ignores
+    /// the shell's quoting: the desktop rule stays quiet there, so a commit message naming
+    /// `screencapture` in backquotes is not refused (wave 1e).
+    desktop_quiet: bool,
+    /// The script files a code reader runs, each read once per scan and judged by the desktop
+    /// rule, keyed by the file and whether it is read as compiled AppleScript
+    /// ([`desktop::judge_script`]).
+    desktop_scripts: HashMap<(PathBuf, bool), Option<String>>,
 }
 
 /// An app bundle found in Biorouter's extensions folder, and the names it may be started by.
@@ -406,6 +418,8 @@ impl<'a> Resolver<'a> {
             reading_data: false,
             helper: HelperSighting::default(),
             extension_bundles: None,
+            desktop_quiet: false,
+            desktop_scripts: HashMap::new(),
         }
     }
 
@@ -545,7 +559,13 @@ impl<'a> Resolver<'a> {
             let data_tokens: Vec<usize> = data.iter().map(|(index, _)| *index).collect();
             let mut state = State::new(bases);
             me.walk_tokens(tokens, &data_tokens, &mut state)?;
-            me.scan_code_in(&outside_data, &state)
+            me.scan_code_in(&outside_data, &state)?;
+            // The Windows Developer shell runs PowerShell, whose lines the walk reads with shell
+            // grammars: a line that looks like PowerShell is also read as code (wave 1e).
+            if desktop::looks_like_powershell(&outside_data) {
+                me.refuse_desktop_code(&outside_data)?;
+            }
+            Ok(())
         })?;
         self.refuse_helper()
     }
@@ -649,6 +669,15 @@ impl<'a> Resolver<'a> {
         let Some(program) = words.get(start) else {
             return Ok(());
         };
+        // Text printed into a program that reads code is code (`echo 'import pyautogui' |
+        // python3`), judged by the desktop rule (wave 1e).
+        if reads_code(&program_name(program)) {
+            let mut printed = Vec::new();
+            self.printed_by(from, state, &mut printed);
+            for text in &printed {
+                self.refuse_desktop_code(text)?;
+            }
+        }
         let reads_stdin = program_candidates(program)
             .iter()
             .any(|name| is_shell(name))
@@ -771,6 +800,10 @@ impl<'a> Resolver<'a> {
                         self.nested(&text, state)?;
                     }
                 }
+                if redirect.here_string {
+                    let program = preview.as_ref().map(|(at, _)| at.name.as_str());
+                    self.refuse_desktop_here_string(program, target, state)?;
+                }
             }
             if let Some(body) = &redirect.body {
                 let (read, reading) = if redirect.data {
@@ -782,7 +815,8 @@ impl<'a> Resolver<'a> {
                     let read = self
                         .nested(body, state)
                         .and_then(|()| self.scan_code_in(body, state))
-                        .and_then(|()| self.scan_code_strings(body, state));
+                        .and_then(|()| self.scan_code_strings(body, state))
+                        .and_then(|()| self.refuse_desktop_code(body));
                     (read, BodyReading::Script)
                 };
                 // The outermost body wins: it is the one the caller wrote.
@@ -1171,6 +1205,7 @@ impl<'a> Resolver<'a> {
             return Ok(());
         }
         self.refuse_reader_at(&at.name, program, rest, state)?;
+        self.refuse_desktop_at(args, at, rest, state, depth)?;
         self.refuse_store_folder_read(&at.name, rest, state)?;
         // The word read as the program may be the value of an option a wrapper's table does
         // not know, as in `refuse_extension_app`: read the next word as the program too.
@@ -1198,6 +1233,175 @@ impl<'a> Resolver<'a> {
         };
         let at = self.program_at(line, &mut scratch)?;
         self.refuse_reading(line, &at, &scratch, depth)
+    }
+
+    // ---- the screen, the front app and fake input (wave 1e, [`desktop`]) --
+
+    /// The desktop rule for one command line whose program is `args[at.index]`: the program
+    /// and its arguments (Rule P), the command line a launcher starts (`cmd /c`, `start`,
+    /// `Start-Process`), and the code it runs (Rule C): an interpreter's inline code, every word
+    /// after a program whose every word is code (`osascript -e …`), `python -m MODULE` as
+    /// `import MODULE`, and the script files a code reader runs. Quiet in a data body, in
+    /// [`Self::scan_code_in`]'s own walk, and for a lookup (`command -v xdotool`).
+    fn refuse_desktop_at(
+        &mut self,
+        args: &[Word],
+        at: &ProgramAt,
+        rest: &[Word],
+        state: &State,
+        depth: u8,
+    ) -> Scan {
+        let Some(program) = args.get(at.index) else {
+            return Ok(());
+        };
+        let before: Vec<String> = args[..at.index].iter().map(word_text).collect();
+        if self.reading_data || self.desktop_quiet || desktop::is_lookup(&before) {
+            return Ok(());
+        }
+        let name = desktop::bare_name(&at.name);
+        let lines = self.argument_lines(rest, state);
+        if lines
+            .iter()
+            .any(|line| desktop::program_controls_desktop(&name, line))
+        {
+            let shown = std::iter::once(program)
+                .chain(rest)
+                .map(word_text)
+                .collect::<Vec<_>>()
+                .join(" ");
+            return Err(self.finding(&shown, None, Reason::Desktop));
+        }
+        if let Some(first) = lines.first() {
+            let words: Vec<String> = first
+                .iter()
+                .map(|readings| readings.first().cloned().unwrap_or_default())
+                .collect();
+            for line in desktop::launched(&name, &words) {
+                let line: Vec<Word> = line.iter().map(|word| literal_word(word)).collect();
+                self.refuse_desktop_line(&line, state, depth + 1)?;
+            }
+        }
+        for code in interpreter_code(&at.name, rest) {
+            for text in self.readings_as_text(code, state) {
+                self.refuse_desktop_code(&text)?;
+            }
+        }
+        if desktop::JUDGE_ARGUMENTS.contains(&name.as_str()) {
+            for text in self.joined_readings(rest, state) {
+                self.refuse_desktop_code(&text)?;
+            }
+        }
+        if desktop::is_python(&name) {
+            if let Some(module) = python_module(rest) {
+                for text in self.readings_as_text(module, state) {
+                    self.refuse_desktop_code(&format!("import {text}"))?;
+                }
+            }
+        }
+        self.refuse_desktop_scripts(&name, program, rest, state)
+    }
+
+    /// [`Self::refuse_desktop_at`] for a command line a launcher starts, whose program is not
+    /// yet found. Only the desktop rule reads it: the secret readers are not extended to
+    /// launchers.
+    fn refuse_desktop_line(&mut self, line: &[Word], state: &State, depth: u8) -> Scan {
+        let Some(first) = line.first() else {
+            return Ok(());
+        };
+        if depth > MAX_RUNNER_DEPTH {
+            return Err(self.finding(&word_text(first), None, Reason::TooComplex));
+        }
+        let mut scratch = state.clone();
+        let at = self.program_at(line, &mut scratch)?;
+        let rest = line.get(at.index + 1..).unwrap_or(&[]);
+        self.refuse_desktop_at(line, &at, rest, &scratch, depth)
+    }
+
+    /// A here-string is code to a program that reads code (`python3 <<< 'import pyautogui'`),
+    /// and is judged by the desktop rule. An unknown program counts as one.
+    fn refuse_desktop_here_string(
+        &self,
+        program: Option<&str>,
+        target: &Word,
+        state: &State,
+    ) -> Scan {
+        if program.is_some_and(|name| !name.is_empty() && !reads_code(name)) {
+            return Ok(());
+        }
+        for text in self.readings_as_text(target, state) {
+            self.refuse_desktop_code(&text)?;
+        }
+        Ok(())
+    }
+
+    /// The desktop rule over code text ([`desktop::code_controls_desktop`]). Quiet where
+    /// [`Self::refuse_desktop_at`] is.
+    fn refuse_desktop_code(&self, text: &str) -> Scan {
+        if self.reading_data || self.desktop_quiet {
+            return Ok(());
+        }
+        match desktop::code_controls_desktop(text) {
+            Some(words) => Err(self.finding(&words, None, Reason::Desktop)),
+            None => Ok(()),
+        }
+    }
+
+    /// The desktop rule over a dispatch argument that is code a tool runs (`code`, `*_code`).
+    pub(crate) fn scan_desktop_code(&self, text: &str) -> Scan {
+        self.refuse_desktop_code(text)
+    }
+
+    /// The script files a program runs, read and judged by the desktop rule
+    /// ([`desktop::judge_script`]): the program word itself when it names a file by a path
+    /// (`./shot.sh`) or by a script's extension (`uv run shot.py`), and each operand of a
+    /// program that reads code (Python's up to `-m` or `-c`; for `cmd`, not the `/` options).
+    /// What `osascript` and `osacompile` run is read as possibly compiled. At most
+    /// [`desktop::MAX_SCRIPT_FILES`] files per scan, each read once.
+    fn refuse_desktop_scripts(
+        &mut self,
+        name: &str,
+        program: &Word,
+        rest: &[Word],
+        state: &State,
+    ) -> Scan {
+        let by_extension = desktop::has_script_extension(&word_text(program));
+        let mut files: Vec<(PathBuf, bool)> = self
+            .word_paths(program, state, !by_extension)
+            .into_iter()
+            .map(|path| (path, false))
+            .collect();
+        if reads_code(name) {
+            let compiled = matches!(name, "osascript" | "osacompile");
+            for word in rest {
+                let text = plain_text(word).unwrap_or_else(|| leading_text(word));
+                if desktop::is_python(name) && matches!(text.as_str(), "-m" | "-c") {
+                    break;
+                }
+                if text.starts_with('-') || (name == "cmd" && text.starts_with('/')) {
+                    continue;
+                }
+                let paths = self.word_paths(word, state, false);
+                files.extend(paths.into_iter().map(|path| (path, compiled)));
+            }
+        }
+        for key in files {
+            if !key.0.is_file() {
+                continue;
+            }
+            let verdict = match self.desktop_scripts.get(&key) {
+                Some(verdict) => verdict.clone(),
+                None if self.desktop_scripts.len() >= desktop::MAX_SCRIPT_FILES => continue,
+                None => {
+                    let verdict = desktop::judge_script(&key.0, key.1);
+                    self.desktop_scripts.insert(key, verdict.clone());
+                    verdict
+                }
+            };
+            if let Some(shown) = verdict {
+                return Err(self.finding(&shown, None, Reason::Desktop));
+            }
+        }
+        Ok(())
     }
 
     /// The command lines a program word may begin, when it is not one plain name: each reading
@@ -1277,8 +1481,7 @@ impl<'a> Resolver<'a> {
         if too_large {
             let pattern = glob::parse_pattern(basename(text));
             names.extend(
-                KNOWN_PROGRAMS
-                    .iter()
+                known_programs()
                     .filter(|known| glob::matches(&pattern, known, false))
                     .map(|known| known.to_string()),
             );
@@ -3021,14 +3224,20 @@ impl<'a> Resolver<'a> {
             for caps in BACKQUOTED.captures_iter(text).take(64) {
                 scripts.push(caps[1].to_string());
             }
-            for script in scripts {
+            // This walk ignores the shell's quoting, so the desktop rule stays quiet in it
+            // (`git commit -m 'Document `scrot`'` runs nothing); the token walk and the code
+            // rule read what really runs (wave 1e).
+            let quiet = std::mem::replace(&mut self.desktop_quiet, true);
+            let walked = scripts.iter().try_for_each(|script| {
                 let mut nested = State {
                     cwds: state.cwds.clone(),
                     vars: state.vars.clone(),
                     depth: state.depth + 1,
                 };
-                self.walk(&script, &mut nested)?;
-            }
+                self.walk(script, &mut nested)
+            });
+            self.desktop_quiet = quiet;
+            walked?;
         }
         Ok(())
     }
@@ -4689,6 +4898,14 @@ const KNOWN_PROGRAMS: &[&str] = &[
     "rbash",
 ];
 
+/// [`KNOWN_PROGRAMS`] and the programs the desktop rule names ([`desktop::known_programs`]).
+fn known_programs() -> impl Iterator<Item = &'static str> {
+    KNOWN_PROGRAMS
+        .iter()
+        .copied()
+        .chain(desktop::known_programs())
+}
+
 /// The last component of a path as written, `/` and `\` both separating.
 fn basename(text: &str) -> &str {
     text.rsplit(['/', '\\']).next().unwrap_or_default()
@@ -6134,6 +6351,24 @@ fn program_name(word: &Word) -> String {
         .unwrap_or_default()
 }
 
+/// A program that reads code: a shell, `source`, an interpreter ([`desktop::runs_code`]).
+fn reads_code(name: &str) -> bool {
+    is_shell(name) || desktop::runs_code(name)
+}
+
+/// The module `python -m MODULE` runs, when `-m` comes before the script or the code.
+fn python_module(rest: &[Word]) -> Option<&Word> {
+    for (k, word) in rest.iter().enumerate() {
+        match plain_text(word)?.as_str() {
+            "-m" => return rest.get(k + 1),
+            "-c" | "-" | "--" => return None,
+            option if option.starts_with('-') => {}
+            _ => return None,
+        }
+    }
+    None
+}
+
 fn is_shell(name: &str) -> bool {
     let name = name.strip_suffix(".exe").unwrap_or(name);
     matches!(
@@ -6160,8 +6395,7 @@ fn program_candidates(word: &Word) -> Vec<String> {
         return vec![name];
     }
     let pattern = glob::parse_pattern(&name);
-    KNOWN_PROGRAMS
-        .iter()
+    known_programs()
         .filter(|known| glob::matches(&pattern, known, false))
         .map(|known| known.to_string())
         .collect()

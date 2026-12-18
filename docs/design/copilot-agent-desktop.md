@@ -559,6 +559,14 @@ its executable path inside the install, or `org.biorouter.computer-use`, includi
 It does not refuse a command naming an `agent-desktop` the person installed themselves: that copy
 gets its permissions from whoever launches it, and Biorouter.app holds none (AD-04).
 
+The secret guard also refuses, in every chat and whether or not Copilot is granted, any shell
+command or script that captures the screen, reads which app or window is in front or lists other
+apps' windows, or fakes clicks or key presses (`screencapture`, `xdotool`, `lsappinfo front`,
+System Events' `frontmost` or `keystroke`, `pyautogui`, `SendKeys` and the like; "Screen, front
+app and fake input" in [the secret guard](../security/secret-guard.md), wave 1e). Its refusal
+names no capability. Copilot's engine is started by the wrapper directly, never through a shell,
+so the rule does not touch it.
+
 ## Results returned to the model (AD-13)
 
 - **Framing.** App text is untrusted. The wrapper renders a snapshot as compact lines

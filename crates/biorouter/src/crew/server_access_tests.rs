@@ -674,6 +674,52 @@ async fn the_secret_guard_reads_a_full_access_request_against_the_server_account
     }
 }
 
+/// Wave 1e: a Crew request that captures the screen, reads the front app or fakes input is
+/// refused before it is sent, as a shell command and as an argv, with the same words the
+/// Developer shell gives.
+#[tokio::test]
+async fn the_secret_guard_refuses_desktop_control_in_a_crew_request() {
+    let root = tempfile::tempdir().unwrap();
+    let manager = CrewManager::new(root.path().to_owned()).unwrap();
+    let c = connection(RemoteAccess::Full, Some(FOLDER));
+    manager.remember_bridge(
+        &c.id,
+        BridgeState {
+            hello: full_bridge(),
+            broker_takes_full: true,
+        },
+    );
+    for (method, params) in [
+        ("remote.shell", json!({"command": "xdotool key ctrl+c"})),
+        (
+            "remote.shell",
+            json!({"command": "python3 -c 'import pyautogui; pyautogui.screenshot()'"}),
+        ),
+        ("remote.execute", json!({"argv": ["scrot", "s.png"]})),
+        ("remote.execute", json!({"argv": ["sh", "-c", "wmctrl -l"]})),
+    ] {
+        let refusal = manager
+            .refuse_remote_secrets(&c, method, &params)
+            .expect_err(&params.to_string());
+        assert!(
+            refusal.to_string().contains("captures the screen"),
+            "{params}: {refusal}"
+        );
+    }
+    for (method, params) in [
+        ("remote.shell", json!({"command": "grep -rn xdotool docs/"})),
+        (
+            "remote.execute",
+            json!({"argv": ["ffmpeg", "-i", "in.mp4", "out.mp4"]}),
+        ),
+    ] {
+        assert!(
+            manager.refuse_remote_secrets(&c, method, &params).is_ok(),
+            "{params}"
+        );
+    }
+}
+
 /// OW-5: a workspace that answers `workspace_deleted` is remembered as deleted, so the
 /// interface offers Remove from this computer, and the refusal is typed. Any other refusal is
 /// left as it came.
