@@ -17,6 +17,7 @@ use boa_engine::builtins::promise::PromiseState;
 use boa_engine::context::HostHooks;
 use boa_engine::module::{Module, ModuleLoader, Referrer, SyntheticModuleInitializer};
 use boa_engine::object::JsObject;
+use boa_engine::property::PropertyDescriptor;
 use boa_engine::realm::Realm;
 use boa_engine::{
     js_string, Context, JsError, JsNativeError, JsResult, JsString, JsValue, NativeFunction, Source,
@@ -2168,7 +2169,8 @@ impl ModuleLoader for ToolModuleLoader {
 
 /// A tool's result as the script receives it: a parsed object or array when
 /// the result is a JSON object or array, and the result's text, as a string,
-/// otherwise.
+/// otherwise. A parsed result still reads as that text wherever the script
+/// turns it into a string ([`reads_as_its_text`]).
 ///
 /// ⚠ A JSON *scalar* is text, not a parsed value. A command that prints a
 /// number prints text: `python3 factorial.py 5` hands the script `"120\n"`,
@@ -2185,9 +2187,60 @@ impl ModuleLoader for ToolModuleLoader {
 fn parse_result_to_js(result: &str, ctx: &mut Context) -> JsValue {
     match serde_json::from_str::<serde_json::Value>(result) {
         Ok(value @ (serde_json::Value::Object(_) | serde_json::Value::Array(_))) => {
-            JsValue::from_json(&value, ctx).unwrap_or_else(|_| JsValue::from(js_string!(result)))
+            match JsValue::from_json(&value, ctx) {
+                Ok(parsed) => {
+                    reads_as_its_text(&parsed, result, ctx);
+                    parsed
+                }
+                Err(_) => JsValue::from(js_string!(result)),
+            }
         }
         Ok(_) | Err(_) => JsValue::from(js_string!(result)),
+    }
+}
+
+/// Make a parsed result read as the tool's own text wherever JavaScript turns
+/// it into a string: `String(out)`, `` `${out}` ``, `"" + out` and
+/// `JSON.parse(out)`, which converts its argument to a string first.
+///
+/// A tool's description promises text (the shell's "a single string", and
+/// every signature without an output schema says `: string`), while a JSON
+/// object or array reaches the script parsed. Chat 06 of the agentic layer
+/// runs (2026-12-18, Versa) parsed a command's JSON list with
+/// `JSON.parse(out)` and `String(out)`, and both read
+/// "[object Object],[object Object]". With this, the fields read as before
+/// and the text reads as the tool's output, so both promises hold. Only the
+/// top-level value gets it; a nested object is an ordinary one.
+///
+/// ⚠ The `toString` sits on a prototype of its own, between the value and
+/// `Object.prototype` (or `Array.prototype`), never on the value: Boa's
+/// `JsValue::to_json`, which `record_result` and every tool call's arguments
+/// go through, writes all of an object's own properties, enumerable or not,
+/// so an own `toString` would appear in the recorded result and in the next
+/// call's arguments. If the property cannot be defined the value is left as
+/// it was.
+fn reads_as_its_text(value: &JsValue, text: &str, ctx: &mut Context) {
+    let Some(object) = value.as_object() else {
+        return;
+    };
+    let between = JsObject::with_null_proto();
+    between.set_prototype(object.prototype());
+    let to_string = NativeFunction::from_copy_closure_with_captures(
+        |_this, _args, text: &JsString, _ctx| Ok(JsValue::from(text.clone())),
+        js_string!(text),
+    )
+    .to_js_function(ctx.realm());
+    let defined = between.define_property_or_throw(
+        js_string!("toString"),
+        PropertyDescriptor::builder()
+            .value(to_string)
+            .writable(true)
+            .enumerable(false)
+            .configurable(true),
+        ctx,
+    );
+    if defined.is_ok() {
+        object.set_prototype(Some(between));
     }
 }
 
@@ -9409,6 +9462,86 @@ record_result({ trimmed: out5.trim(), doubled: Number(out5) * 2, raw: out5 });"#
         assert!(out.contains(r#""trimmed": "120""#), "{out}");
         assert!(out.contains(r#""doubled": 240"#), "{out}");
         assert!(out.contains(r#""raw": "120\n""#), "{out}");
+    }
+
+    /// Chat 06 of the agentic layer runs (2026-12-18, Versa, in the baseline
+    /// and in wave 1): a command printed a JSON list, so `shell()` handed the
+    /// script a parsed array, and `JSON.parse(out)` and `String(out)` read it
+    /// as "[object Object],[object Object]". The parse failed with "expected
+    /// value at line 1 column 2" three times in one run, and the model drew a
+    /// stray test figure looking for the cause. The shell's description
+    /// promises a string and the module message a parsed value; a parsed
+    /// result is both: its fields read as before, and turned into a string it
+    /// is the tool's own text.
+    #[test]
+    fn a_parsed_result_turned_into_a_string_is_the_tools_own_text() {
+        const PRINTED: &str =
+            "[{\"hour\": \"0\", \"ph\": \"7.01\"}, {\"hour\": \"1\", \"ph\": \"6.98\"}]\n";
+        let tools = one_tool("developer", "shell");
+        let out = run_js_module(
+            r#"import { shell } from "developer";
+const out = shell({ command: "python3 rows.py" });
+const raw = String(out).trim();
+record_result({
+  parsed: JSON.parse(out)[1].ph,
+  sliced: JSON.parse(raw.slice(raw.indexOf("[")))[0].hour,
+  text: String(out),
+  template: `${out}`,
+  joined: "" + out,
+  list: Array.isArray(out),
+  first: out[0].hour,
+  mapped: out.map((row) => row.ph),
+});"#,
+            &tools,
+            answer_tool_calls_with(PRINTED),
+        )
+        .expect("each way of reading the result works");
+        let value: Value = serde_json::from_str(&out).expect("an object was recorded");
+        assert_eq!(value["parsed"], "6.98", "{out}");
+        assert_eq!(value["sliced"], "0", "{out}");
+        for key in ["text", "template", "joined"] {
+            assert_eq!(value[key], PRINTED, "{key}: {out}");
+        }
+        assert_eq!(value["list"], true, "{out}");
+        assert_eq!(value["first"], "0", "{out}");
+        assert_eq!(
+            value["mapped"],
+            serde_json::json!(["7.01", "6.98"]),
+            "{out}"
+        );
+
+        // Nothing is added to the value itself: recorded whole, walked, or
+        // passed on as the next call's argument, it is exactly the JSON.
+        const OBJECT: &str = "{\"name\": \"demo\", \"rows\": [1, 2]}";
+        let (tx, mut rx) = mpsc::unbounded_channel::<ToolCallRequest>();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen_by_tool = seen.clone();
+        std::thread::spawn(move || {
+            while let Some((_name, args, responder)) = rx.blocking_recv() {
+                seen_by_tool.lock().unwrap().push(args);
+                let _ = responder.send(Ok(OBJECT.to_string()));
+            }
+        });
+        let out = run_js_module(
+            r#"import { shell } from "developer";
+const info = shell({ command: "cat package.json" });
+const keys = [];
+for (const key in info) keys.push(key);
+shell({ command: "echo", data: info });
+record_result({ info, keys, own: Object.getOwnPropertyNames(info), text: String(info) });"#,
+            &tools,
+            tx,
+        )
+        .expect("the object reads as before");
+        let value: Value = serde_json::from_str(&out).expect("an object was recorded");
+        let expected = serde_json::json!({"name": "demo", "rows": [1, 2]});
+        assert_eq!(value["info"], expected, "{out}");
+        assert_eq!(value["keys"], serde_json::json!(["name", "rows"]), "{out}");
+        assert_eq!(value["own"], serde_json::json!(["name", "rows"]), "{out}");
+        assert_eq!(value["text"], OBJECT, "{out}");
+        let seen = seen.lock().unwrap();
+        let passed: Value = serde_json::from_str(&seen[1]).expect("arguments are JSON");
+        assert_eq!(passed["data"], expected, "{}", seen[1]);
     }
 
     /// Answer the sandbox's tool calls with `replies`, one per call in order.
